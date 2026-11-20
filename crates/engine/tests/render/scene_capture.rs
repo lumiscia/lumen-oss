@@ -73,3 +73,22 @@ fn an_override_renders_through_its_camera_until_cleared() {
     renderer.set_camera_override(None);
     assert!(covered(&render(&mut renderer, &composition, 0.0, &media)));
 }
+
+#[test]
+fn the_copies_an_instance_makes_are_captured_under_the_node_copied() {
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    renderer.set_scene_capture(true);
+    let composition: Composition = render_3d(vec![
+        json!({ "id": 1, "type": "shape_3d", "params": { "size": [0.2, 0.2, 0.2] } }),
+        json!({ "id": 2, "type": "instance_3d", "params": { "count": 3 }, "in": { "scene": 1 } }),
+    ])
+    .into();
+    render(&mut renderer, &composition, 0.0, &TestMedia::default());
+    let captures = renderer.take_scene_captures();
+    let nodes: Vec<u64> = captures[0].objects.iter().map(|o| o.node.0).collect();
+    assert!(
+        !nodes.is_empty() && nodes.iter().all(|&node| node == 1),
+        "{nodes:?}"
+    );
+}

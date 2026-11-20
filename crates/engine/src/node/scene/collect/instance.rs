@@ -513,7 +513,9 @@ impl Collected {
         // lists, by the input's list and the copies of it drawn, and by what places them.
         let mut own = None;
         let mut made: Vec<(ListSource, u32)> = Vec::new();
-        for (object, extent) in objects.iter().zip(&inner.extents) {
+        for ((object, extent), &maker) in
+            objects.iter().zip(&inner.extents).zip(&inner.object_nodes)
+        {
             if !from_list(object) {
                 continue;
             }
@@ -539,6 +541,7 @@ impl Collected {
                         ..copies
                     });
                     self.scene.objects.push(object);
+                    self.object_nodes.push(maker);
                     self.extents.push(extent);
                     continue;
                 }
@@ -579,6 +582,7 @@ impl Collected {
                     orientation,
                 });
                 self.scene.objects.push(object.clone());
+                self.object_nodes.push(maker);
                 self.extents.push(extent);
             }
         }
@@ -661,6 +665,7 @@ impl Collected {
                 local @ Extent::Local(_) => local,
             };
             self.scene.objects.push(object);
+            self.object_nodes.push(inner.object_nodes[index]);
             self.extents.push(extent);
         }
     }
