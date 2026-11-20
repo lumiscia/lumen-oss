@@ -33,6 +33,96 @@ pub struct NodeTiming {
     pub frames: u32,
 }
 
+/// Where a `render_3d` node placed its scene on a frame, as
+/// [`GpuCompositionRenderer::take_scene_captures`](super::GpuCompositionRenderer::take_scene_captures)
+/// returns it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneCapture {
+    /// The `render_3d` node.
+    pub render: crate::node::NodeId,
+    /// The template the node is in, or `None` at the root. Node ids are only unique within one.
+    pub template: Option<String>,
+    pub objects: Vec<CapturedObject>,
+    /// Every camera the scene holds, in the order its walk reaches them. The scene renders
+    /// through the first, unless a camera override is set.
+    pub cameras: Vec<CapturedCamera>,
+}
+
+/// One drawn object of a captured scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapturedObject {
+    /// The node that made it, such as a `shape_3d` or a `model_3d`.
+    pub node: crate::node::NodeId,
+    /// Object to world, column major.
+    pub world: [f32; 16],
+    /// Its corners in the world, least first; an instanced object's cover all its copies.
+    pub bounds: [[f32; 3]; 2],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapturedCamera {
+    /// The `camera_3d`, or the `model_3d` whose model holds the camera.
+    pub node: crate::node::NodeId,
+    pub camera: SceneCamera,
+}
+
+/// A viewpoint, looking down its own -Z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneCamera {
+    /// Camera to world, column major.
+    pub world: [f32; 16],
+    pub projection: CameraProjection,
+    /// The nearest and farthest distances drawn.
+    pub near: f32,
+    pub far: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CameraProjection {
+    /// Over a vertical field of view in radians.
+    Perspective { fov_y: f32 },
+    /// Over a view this many world units tall.
+    Orthographic { height: f32 },
+}
+
+#[cfg(feature = "3d")]
+impl From<lumen_3d::Camera> for SceneCamera {
+    fn from(camera: lumen_3d::Camera) -> Self {
+        Self {
+            world: camera.world.to_cols_array(),
+            projection: match camera.projection {
+                lumen_3d::Projection::Perspective { fov_y } => {
+                    CameraProjection::Perspective { fov_y }
+                }
+                lumen_3d::Projection::Orthographic { height } => {
+                    CameraProjection::Orthographic { height }
+                }
+            },
+            near: camera.near,
+            far: camera.far,
+        }
+    }
+}
+
+#[cfg(feature = "3d")]
+impl From<SceneCamera> for lumen_3d::Camera {
+    fn from(camera: SceneCamera) -> Self {
+        Self {
+            world: lumen_3d::glam::Mat4::from_cols_array(&camera.world),
+            projection: match camera.projection {
+                CameraProjection::Perspective { fov_y } => {
+                    lumen_3d::Projection::Perspective { fov_y }
+                }
+                CameraProjection::Orthographic { height } => {
+                    lumen_3d::Projection::Orthographic { height }
+                }
+            },
+            near: camera.near,
+            far: camera.far,
+        }
+    }
+}
+
 /// A frame submitted to the GPU.
 #[derive(Debug, Clone)]
 pub struct RenderedFrame {

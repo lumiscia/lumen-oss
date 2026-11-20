@@ -409,6 +409,11 @@ pub(crate) struct RecordSettings {
     pub(crate) max_image_side: u32,
     /// Whether to time each node's own recording, which `take_node_timing` returns.
     pub(crate) profile_nodes: bool,
+    /// Whether `render_3d` nodes record where they place their scenes, which
+    /// `take_scene_captures` returns.
+    pub(crate) capture_scenes: bool,
+    /// The camera every `render_3d` renders through in place of its scene's.
+    pub(crate) camera_override: Option<crate::gpu::SceneCamera>,
     /// Device pixels per canvas pixel, which every raster is recorded at.
     pub(crate) render_scale: f64,
 }
@@ -789,6 +794,11 @@ impl FrameGraph {
         std::mem::take(&mut self.state.diagnostics)
     }
 
+    /// The scenes `render_3d` nodes recorded since the last call.
+    pub(crate) fn take_scene_captures(&mut self) -> Vec<crate::gpu::SceneCapture> {
+        std::mem::take(&mut self.state.captures)
+    }
+
     /// The time nodes have spent recording since the last call, slowest first.
     pub(crate) fn take_node_timing(&mut self) -> Vec<crate::gpu::types::NodeTiming> {
         self.state.profile.take()
@@ -925,6 +935,46 @@ impl<'a> FrameCx<'a> {
             self.scope.id,
             self.composition,
         )
+    }
+
+    /// Whether `render_3d` nodes record where they place their scenes.
+    #[cfg(feature = "3d")]
+    pub(crate) fn captures_scenes(&self) -> bool {
+        self.settings.capture_scenes
+    }
+
+    /// Keeps where the `render_3d` node `render` placed its scene, once per frame and instance.
+    #[cfg(feature = "3d")]
+    pub(crate) fn capture_scene(
+        &mut self,
+        render: NodeId,
+        objects: Vec<crate::gpu::CapturedObject>,
+        cameras: Vec<crate::gpu::CapturedCamera>,
+    ) {
+        let template = self
+            .composition
+            .template_name(self.scope.id)
+            .map(str::to_string);
+        if self
+            .st
+            .captures
+            .iter()
+            .any(|capture| capture.render == render && capture.template == template)
+        {
+            return;
+        }
+        self.st.captures.push(crate::gpu::SceneCapture {
+            render,
+            template,
+            objects,
+            cameras,
+        });
+    }
+
+    /// The camera every `render_3d` renders through in place of its scene's, if one is set.
+    #[cfg(feature = "3d")]
+    pub(crate) fn camera_override(&self) -> Option<lumen_3d::Camera> {
+        self.settings.camera_override.map(Into::into)
     }
 
     pub(crate) fn expr(&self) -> ExpressionContext<'_> {

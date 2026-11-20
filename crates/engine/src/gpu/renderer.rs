@@ -176,6 +176,8 @@ pub struct GpuCompositionRenderer {
     max_text_glyphs: usize,
     max_image_side: u32,
     profile_nodes: bool,
+    capture_scenes: bool,
+    camera_override: Option<super::SceneCamera>,
     /// What [`Self::set_render_scale`] set, and the device pixels per canvas pixel it stands for.
     render_scale: (f32, f64),
     cache_budgets: super::CacheBudgets,
@@ -225,6 +227,8 @@ impl GpuCompositionRenderer {
             max_text_glyphs: DEFAULT_MAX_TEXT_GLYPHS,
             max_image_side: u32::MAX,
             profile_nodes: false,
+            capture_scenes: false,
+            camera_override: None,
             render_scale: (1.0, 1.0),
             cache_budgets: super::CacheBudgets::default(),
             media_texture_cache: MediaTextureCache::new(),
@@ -252,6 +256,26 @@ impl GpuCompositionRenderer {
     /// is on.
     pub fn take_node_timing(&mut self) -> Vec<super::NodeTiming> {
         self.graph.take_node_timing()
+    }
+
+    /// Has each `render_3d` node record where it places its scene's objects and cameras from now
+    /// on, which [`take_scene_captures`](Self::take_scene_captures) returns. Off by default. While
+    /// it is on, no output is kept from earlier frames, so every scene is captured.
+    pub fn set_scene_capture(&mut self, capture: bool) {
+        self.capture_scenes = capture;
+    }
+
+    /// The scenes `render_3d` nodes placed in the frames rendered since the last call, one per
+    /// node and frame. Empty unless [`set_scene_capture`](Self::set_scene_capture) is on.
+    pub fn take_scene_captures(&mut self) -> Vec<super::SceneCapture> {
+        self.graph.take_scene_captures()
+    }
+
+    /// Renders every `render_3d` through `camera` in place of its scene's own, as an editor's
+    /// viewport does, until it is set back to `None`. While one is set, no output is kept from
+    /// earlier frames.
+    pub fn set_camera_override(&mut self, camera: Option<super::SceneCamera>) {
+        self.camera_override = camera;
     }
 
     /// Sets the longest side an image is decoded at where its uses let it be reduced (only
@@ -578,11 +602,15 @@ impl GpuCompositionRenderer {
                 output_encoding: self.output_encoding,
                 full_frame_sources: self.full_frame_sources,
                 single_tile_repeats: self.single_tile_repeats,
-                retain_static: self.reuse_static_output,
+                retain_static: self.reuse_static_output
+                    && !self.capture_scenes
+                    && self.camera_override.is_none(),
                 max_rebinds: max_font_rebinds(composition),
                 max_text_glyphs: self.max_text_glyphs,
                 max_image_side: self.max_image_side,
                 profile_nodes: self.profile_nodes,
+                capture_scenes: self.capture_scenes,
+                camera_override: self.camera_override,
                 render_scale: self.render_scale.1,
             },
             media_cache: &mut self.media_texture_cache,

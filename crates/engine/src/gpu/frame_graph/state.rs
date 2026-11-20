@@ -64,12 +64,16 @@ pub(super) struct RecordState {
     pub(super) mips: crate::gpu::mips::MipCache,
     pub(super) drawings: crate::node::vector::drawing::DrawingCache,
     pub(super) profile: super::profile::NodeProfile,
+    /// Scenes `render_3d` nodes recorded, not yet taken.
+    pub(super) captures: Vec<crate::gpu::SceneCapture>,
 }
 
 impl RecordState {
     /// Starts recording a frame, dropping what only the last frame used.
     pub(super) fn begin_frame(&mut self) {
         self.tick += 1;
+        // A frame recorded again captures its scenes again.
+        self.captures.clear();
         self.memo.clear();
         self.full_frames.clear();
         self.media.begin_frame();

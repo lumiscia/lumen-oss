@@ -843,6 +843,12 @@ pub(super) struct Collected {
     pub(super) scene: Scene<GpuMesh, TexRef>,
     /// The node of each of the scene's lights.
     pub(super) light_nodes: Vec<NodeId>,
+    /// The node that made each of the scene's objects.
+    pub(super) object_nodes: Vec<NodeId>,
+    /// Every camera the walk reached, with its node; the scene's own is the first.
+    pub(super) cameras: Vec<(NodeId, lumen_3d::Camera)>,
+    /// The node being walked.
+    current: NodeId,
     /// The lists of placements instanced objects draw their copies from.
     pub(super) lists: Vec<CopyList>,
     /// Objects the scene draws, counting each copy.
@@ -871,6 +877,9 @@ impl Collected {
         Self {
             scene: Scene::default(),
             light_nodes: Vec::new(),
+            object_nodes: Vec::new(),
+            cameras: Vec::new(),
+            current: render_id,
             lists: Vec::new(),
             drawn: 0,
             extents: Vec::new(),
@@ -889,6 +898,7 @@ impl Collected {
         self.indices += u64::from(object.index_count);
         self.drawn += 1;
         self.scene.objects.push(object);
+        self.object_nodes.push(self.current);
         self.extents.push(extent);
     }
 
@@ -970,6 +980,35 @@ impl Collected {
         }
     }
 
+    /// The objects and cameras walked so far, with the bounds [`Self::place_bounds`] last set.
+    pub(super) fn capture(
+        &self,
+    ) -> (
+        Vec<crate::gpu::CapturedObject>,
+        Vec<crate::gpu::CapturedCamera>,
+    ) {
+        let objects = self
+            .scene
+            .objects
+            .iter()
+            .zip(&self.object_nodes)
+            .map(|(object, &node)| crate::gpu::CapturedObject {
+                node,
+                world: object.world.to_cols_array(),
+                bounds: [object.bounds.min.to_array(), object.bounds.max.to_array()],
+            })
+            .collect();
+        let cameras = self
+            .cameras
+            .iter()
+            .map(|&(node, camera)| crate::gpu::CapturedCamera {
+                node,
+                camera: camera.into(),
+            })
+            .collect();
+        (objects, cameras)
+    }
+
     /// Adds the scene `node_id` outputs, walking its nodes depth first in input order. A scene
     /// that reaches more than [`MAX_SCENE_NODES`] nodes fails as soon as it does, before a node
     /// wired in many times over can expand much further.
@@ -990,6 +1029,7 @@ impl Collected {
             let node = cx.node(node_id).ok_or(RenderError::MissingNode {
                 at: crate::error::At::node(node_id),
             })?;
+            self.current = node_id;
             let children = cx.time_node(node, |cx| self.add_node(cx, node, parent));
             if let Some(children) = children? {
                 pending.extend(children.into_iter().rev());
@@ -1243,9 +1283,9 @@ impl Collected {
             }
             NodeKind::Camera3d(camera) => {
                 let params = camera.params.eval(&ctx)?;
-                self.scene
-                    .camera
-                    .get_or_insert_with(|| camera::camera_3d(&params, parent));
+                let camera = camera::camera_3d(&params, parent);
+                self.cameras.push((node_id, camera));
+                self.scene.camera.get_or_insert(camera);
             }
             NodeKind::Light3d(light) => {
                 let params = light.params.eval(&ctx)?;
@@ -1400,6 +1440,7 @@ impl Collected {
         if let Some(camera) = camera
             && let Some(camera) = camera::model_camera(scene, &pose, camera, root)
         {
+            self.cameras.push((node.id, camera));
             self.scene.camera.get_or_insert(camera);
         }
         // Each skin's joint matrices start, in the pose, at the first joint of the primitives it

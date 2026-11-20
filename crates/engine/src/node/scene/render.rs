@@ -899,6 +899,14 @@ impl RecordNode for Render3d {
         }
         let mut collected = Collected::new(self.id);
         collected.add(cx, required_input(self.id, "scene", self.scene)?)?;
+        if cx.captures_scenes() {
+            collected.place_bounds();
+            let (objects, cameras) = collected.capture();
+            cx.capture_scene(self.id, objects, cameras);
+        }
+        if let Some(camera) = cx.camera_override() {
+            collected.scene.camera = Some(camera);
+        }
         if let Some(program) = data_program(params.output) {
             return self.record_data(cx, &params, &collected, size, program);
         }
