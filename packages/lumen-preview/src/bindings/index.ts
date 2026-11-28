@@ -1,6 +1,24 @@
-import type { LumenPreviewBindings } from "@lumiscia/lumen-preview/advanced";
+import type { LumenPreviewBindings } from "../runtime.js";
 
-import initPreview, * as previewBindings from "../wasm/lumen_wasm.js";
+import initPreview, * as previewBindings from "../../wasm/lumen_wasm.js";
+
+export { initSync, LumenPreviewController } from "../../wasm/lumen_wasm.js";
+export type { InitInput, InitOutput, SyncInitInput } from "../../wasm/lumen_wasm.js";
+
+/** For pages that host the wasm themselves. */
+export interface LumenBrowserBindingsOptions {
+  previewWasmUrl?: string | URL;
+}
+
+/** Loads the wasm on this thread, to parse compositions and answer timeline questions. */
+export async function loadLumenBindings(
+  options: LumenBrowserBindingsOptions = {},
+): Promise<LumenPreviewBindings> {
+  await initialize(
+    options.previewWasmUrl ?? new URL("../../wasm/lumen_wasm_bg.wasm", import.meta.url),
+  );
+  return previewBindings;
+}
 
 let ready: Promise<void> | null = null;
 
@@ -35,9 +53,4 @@ async function install(wasmUrl: string | URL): Promise<void> {
     // of a different module under 8 MB would succeed, and this would then replace its instance.
     await initPreview({ module_or_path: module });
   }
-}
-
-export async function loadBindings(wasmUrl: string | URL): Promise<LumenPreviewBindings> {
-  await initialize(wasmUrl);
-  return previewBindings;
 }

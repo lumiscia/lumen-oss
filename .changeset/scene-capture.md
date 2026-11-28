@@ -1,5 +1,5 @@
 ---
-"@lumiscia/lumen-bindings": minor
+"@lumiscia/lumen-preview": minor
 ---
 
 Hosts that build an editor on the Rust engine can ask where each `render_3d` places its scene on a frame, and draw it from a camera of their own without editing the composition. `GpuCompositionRenderer::set_scene_capture` makes every recorded frame report a `SceneCapture` per `render_3d`, with each drawn object's node, world matrix and world bounds, and every camera the scene holds, the first being the one it renders through. `set_camera_override` draws every `render_3d` through a given camera instead, with no recompile. While either is on, no output is kept from earlier frames, so each frame is placed again.

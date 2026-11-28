@@ -1,6 +1,6 @@
 # lumen-wasm
 
-`lumen-wasm` is the Rust crate that exposes Lumen renderer bindings for browser environments. It is compiled by the binding generator into `packages/lumen-bindings`, which is the TypeScript package consumed by `lumen-preview` and the framework preview wrappers.
+`lumen-wasm` is the Rust crate that exposes Lumen renderer bindings for browser environments. It is compiled by the binding generator into `packages/lumen-preview/wasm`, which `@lumiscia/lumen-preview` ships with its preview worker and the framework preview wrappers use.
 
 This crate is experimental. Binding names, payload shapes, and browser render behavior may change.
 
@@ -17,4 +17,4 @@ cargo check -p lumen-wasm --target wasm32-unknown-unknown
 just wasm-bindings-release
 ```
 
-`just wasm-bindings-release` compiles this crate and writes generated WASM, JavaScript, and declaration files into `packages/lumen-bindings/wasm`.
+`just wasm-bindings-release` compiles this crate and writes generated WASM, JavaScript, and declaration files into `packages/lumen-preview/wasm`.

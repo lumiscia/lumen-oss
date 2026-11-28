@@ -4,7 +4,7 @@ const FALLBACK =
 /** How to fix a Lumen runtime file that didn't load from `url`. */
 export function assetHint(url: string): string {
   if (pathOf(url).includes("/.vite/deps/")) {
-    return 'Vite 6 and 7 move it there when they pre-bundle dependencies in dev; add `optimizeDeps: { exclude: ["@lumiscia/lumen-bindings"] }` to the Vite config.';
+    return 'Vite 6 and 7 move it there when they pre-bundle dependencies in dev; add `optimizeDeps: { exclude: ["@lumiscia/lumen-preview"] }` to the Vite config.';
   }
   return FALLBACK;
 }

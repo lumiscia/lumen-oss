@@ -1,14 +1,16 @@
 {
   "name": "@lumiscia/lumen-preview",
   "version": "0.6.0",
-  "description": "Browser preview runtime and media bridge for Lumen compositions.",
+  "description": "Browser preview runtime, media bridge and WebAssembly renderer for Lumen compositions, with a Node adapter.",
   "keywords": [
     "gpu",
     "lumen",
     "lumiscia",
     "media",
     "preview",
-    "rendering"
+    "rendering",
+    "wasm",
+    "webassembly"
   ],
   "homepage": "https://github.com/lumiscia/lumen-oss#readme",
   "bugs": {
@@ -22,12 +24,20 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "urls-2d.d.ts",
+    "urls-2d.js",
+    "urls.d.ts",
+    "urls.js",
+    "wasm"
   ],
   "type": "module",
   "sideEffects": [
     "./dist/audio-worker.js",
     "./dist/audio-worklet.js",
+    "./dist/bindings/node.js",
+    "./dist/bindings/worker-2d.js",
+    "./dist/bindings/worker.js",
     "./dist/index.js"
   ],
   "main": "./dist/index.js",
@@ -37,14 +47,6 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./audio-worker": {
-      "types": "./dist/audio-worker.d.ts",
-      "default": "./dist/audio-worker.js"
-    },
-    "./audio-worklet": {
-      "types": "./dist/audio-worklet.d.ts",
-      "default": "./dist/audio-worklet.js"
-    },
     "./advanced": {
       "types": "./dist/advanced.d.ts",
       "default": "./dist/advanced.js"
@@ -53,19 +55,43 @@
       "types": "./dist/preview.d.ts",
       "default": "./dist/preview.js"
     },
-    "./worker-host": {
-      "types": "./dist/worker-host.d.ts",
-      "default": "./dist/worker-host.js"
-    }
+    "./bindings": {
+      "types": "./dist/bindings/index.d.ts",
+      "default": "./dist/bindings/index.js"
+    },
+    "./node": {
+      "types": "./dist/bindings/node.d.ts",
+      "default": "./dist/bindings/node.js"
+    },
+    "./urls": {
+      "types": "./urls.d.ts",
+      "default": "./urls.js"
+    },
+    "./urls-2d": {
+      "types": "./urls-2d.d.ts",
+      "default": "./urls-2d.js"
+    },
+    "./wasm": "./wasm/lumen_wasm_bg.wasm",
+    "./wasm-2d": "./wasm/lumen_wasm_2d_bg.wasm",
+    "./worker": "./dist/bindings/worker.js",
+    "./worker-2d": "./dist/bindings/worker-2d.js",
+    "./audio-worker": "./dist/audio-worker.js",
+    "./audio-worklet": "./dist/audio-worklet.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "clean": "rm -rf dist *.tsbuildinfo",
-    "test": "vitest run"
+    "build": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && (tsc -p tsconfig.json && esbuild dist/bindings/worker.js dist/bindings/worker-2d.js dist/audio-worker.js dist/audio-worklet.js --bundle --minify --format=esm --platform=browser --allow-overwrite --outdir=dist && rm -f dist/bindings/worker.js.map dist/bindings/worker-2d.js.map dist/audio-worker.js.map dist/audio-worklet.js.map)",
+    "build:runtime": "tsc -p tsconfig.runtime.json",
+    "check": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "clean": "rm -rf dist wasm wasm.tmp-* *.tsbuildinfo",
+    "test": "vitest run",
+    "test:node": "node test/node-load.mjs && node test/init-overlap.mjs && node test/wasm-2d.mjs && node test/urls.mjs"
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*",
     "mediabunny": "^1.62.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "esbuild": "catalog:"
   }
 }

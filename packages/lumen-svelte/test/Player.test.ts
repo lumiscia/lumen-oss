@@ -3,8 +3,8 @@
 import { flushSync, mount, unmount } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { runtime } from "@lumiscia/lumen-bindings/urls";
-import { runtime2d } from "@lumiscia/lumen-bindings/urls-2d";
+import { runtime } from "@lumiscia/lumen-preview/urls";
+import { runtime2d } from "@lumiscia/lumen-preview/urls-2d";
 import type { LumenPreviewComposition } from "@lumiscia/lumen-preview";
 
 import Player2d from "../src/lib/Player2d.svelte";

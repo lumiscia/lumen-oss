@@ -6,8 +6,8 @@ import type { LumenPreviewContext } from "./preview.svelte.js";
 export interface PlayerProps extends LumenPreviewSessionInputs {
   preview: LumenPreviewContext;
   /**
-   * The runtime files to load. Defaults to `runtime` from `@lumiscia/lumen-bindings/urls`, or
-   * `runtime2d` from `@lumiscia/lumen-bindings/urls-2d` for the `Player` from
+   * The runtime files to load. Defaults to `runtime` from `@lumiscia/lumen-preview/urls`, or
+   * `runtime2d` from `@lumiscia/lumen-preview/urls-2d` for the `Player` from
    * `@lumiscia/lumen-svelte/2d`.
    */
   runtime?: LumenRuntime | undefined;

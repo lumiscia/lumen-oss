@@ -1,5 +1,5 @@
 ---
-"@lumiscia/lumen-bindings": minor
+"@lumiscia/lumen-preview": minor
 "@lumiscia/lumen-types": minor
 ---
 

@@ -1,4 +1,4 @@
-import { runtime } from "@lumiscia/lumen-bindings/urls";
+import { runtime } from "@lumiscia/lumen-preview/urls";
 
 import { createPlayer } from "./Player.js";
 
