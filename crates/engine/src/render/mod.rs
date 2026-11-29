@@ -28,7 +28,7 @@ pub use crate::gpu::NodeTiming;
 pub use error::{Error, ErrorCode};
 pub use fonts::{FONT_DIR_ENV, FontCatalog, ResolvedFont, existing_font_dir};
 pub use gpu::{
-    Mp4Render, RenderReport, RenderTiming, RenderedOutput, create_gpu_renderer, render_project,
+    RenderReport, RenderTiming, RenderedOutput, VideoRender, create_gpu_renderer, render_project,
     render_project_to_path,
 };
 pub use image_render::{EncodedImage, ImageRender};
