@@ -235,7 +235,7 @@ const { animations, materials, cameras } = modelInfo(new Uint8Array(await file.a
 | `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                             |
 | `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                          |
 | `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                           |
-| `range`        | `null`  | `{ in, out }` plays only frames `in` to `out - 1`; `out` is exclusive. `null` plays the whole composition.                                            |
+| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                      |
 | `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                |
 | `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself. |
 
@@ -244,7 +244,7 @@ const session = mountPreview(document.body, {
   preview,
   composition,
   runtime,
-  range: { in: 30, out: 90 }, // frames 30 to 89
+  range: { start: 30, end: 90 }, // frames 30 to 89
   loop: true,
   rate: 1.5,
   volume: 0.8,
@@ -252,16 +252,22 @@ const session = mountPreview(document.body, {
   onEnded: () => console.log("done"),
 });
 
-session.setInputs({ composition, range: { in: 30, out: 90 }, loop: true, rate: 1.5, muted: true });
+session.setInputs({
+  composition,
+  range: { start: 30, end: 90 },
+  loop: true,
+  rate: 1.5,
+  muted: true,
+});
 session.rate; // 1.5: the options in effect are readable as loop, rate, volume, muted and range
 ```
 
 `setInputs()` replaces every input, so pass the ones that should stay, and it does nothing for inputs that are unchanged, so it is safe to call whenever one may have changed. It reads the composition again each time, so a composition edited in place is picked up, at the cost of serializing it: a UI that renders often should call it only when an input changed. Some details:
 
-- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= in < out`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
-- A `range` with `out` past the end of the composition is cut to the end, with a console warning. An `in` past the end is ignored with a warning, which plays the whole composition. The range is checked again when a different composition loads.
-- Seeks land inside the range, whether or not it loops, and a playhead outside a new range moves to its `in`. Clearing the range restores the whole timeline without moving the playhead. Changing `loop` or `range` keeps the position playback had reached, also when a looping playback has already wrapped round and when the audio has stopped arriving.
-- Playback that reached the end of the range stops on its last frame and calls `onEnded` once. A pause, a seek or a change of `rate`, `loop` or `range` just before the end doesn't. Playing from the last frame of a range that doesn't loop starts it from `in` again.
+- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
+- A `range` with `end` past the end of the composition is cut to it, with a console warning. A `start` past the end is ignored with a warning, which plays the whole composition. The range is checked again when a different composition loads.
+- Seeks land inside the range, whether or not it loops, and a playhead outside a new range moves to its `start`. Clearing the range restores the whole timeline without moving the playhead. Changing `loop` or `range` keeps the position playback had reached, also when a looping playback has already wrapped round and when the audio has stopped arriving.
+- Playback that reached the end of the range stops on its last frame and calls `onEnded` once. A pause, a seek or a change of `rate`, `loop` or `range` just before the end doesn't. Playing from the last frame of a range that doesn't loop starts it from `start` again.
 - Changing `loop` or `range` while audio plays restarts the audio mix at the current position, which can leave a brief gap in the sound. Changing `rate`, `volume` and `muted` doesn't.
 - Lookahead decoding stays inside the range, and wraps round it only when it loops.
 

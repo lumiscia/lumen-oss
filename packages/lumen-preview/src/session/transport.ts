@@ -100,8 +100,8 @@ export class Transport {
       return;
     }
     // Playing from the last frame of a range that doesn't loop starts it again.
-    if (!range.loop && frameAt(this.positionMs(), this.timeline.fps) >= range.outFrame - 1) {
-      void this.seek(range.inFrame);
+    if (!range.loop && frameAt(this.positionMs(), this.timeline.fps) >= range.endFrame - 1) {
+      void this.seek(range.startFrame);
     }
     this.state = "playing";
     this.revision += 1;
@@ -134,7 +134,7 @@ export class Transport {
     }
     const target = clampFrame(
       Math.max(0, Math.round(frame)),
-      this.range ?? { inFrame: 0, loop: false, outFrame: timeline.totalFrames },
+      this.range ?? { startFrame: 0, endFrame: timeline.totalFrames, loop: false },
     );
     const originMs = (target * 1_000) / timeline.fps;
     this.audio?.seekMs(originMs);
@@ -209,7 +209,7 @@ export class Transport {
     if (!this.isPlaying || !range || !timeline) {
       return false;
     }
-    const lastFrame = range.outFrame - 1;
+    const lastFrame = range.endFrame - 1;
     const lastFrameMs = (lastFrame * 1_000) / timeline.fps;
     this.state = "paused";
     this.audio?.pause();
@@ -283,7 +283,7 @@ export class Transport {
       }) ?? false;
 
     const range = this.#applyRange(timeline);
-    const lastFrame = range.outFrame - 1;
+    const lastFrame = range.endFrame - 1;
     const lastFrameMs = (lastFrame * 1_000) / fps;
     const restartAudio = audioChanged && this.running;
     let frame = shownFrame;
@@ -304,7 +304,7 @@ export class Transport {
     } else if (this.running) {
       this.correctClock();
       // The frame on screen stands until the worker shows the next, unless it's outside the range.
-      if (frame < range.inFrame || frame > lastFrame) {
+      if (frame < range.startFrame || frame > lastFrame) {
         frame = rangeFrame(frameAt(this.positionMs(), fps), range);
       }
     } else {
@@ -362,8 +362,8 @@ export class Transport {
       return;
     }
     const frame = frameAt(positionMs, timeline.fps);
-    if (frame < range.inFrame || frame >= range.outFrame) {
-      void this.seek(range.inFrame);
+    if (frame < range.startFrame || frame >= range.endFrame) {
+      void this.seek(range.startFrame);
     } else {
       this.correctClock();
     }
@@ -380,9 +380,9 @@ export class Transport {
     const range = resolvePlaybackRange(requested, loop, timeline.totalFrames);
     this.range = range;
     this.audio?.setRange({
-      endMs: (range.outFrame * 1_000) / timeline.fps,
+      endMs: (range.endFrame * 1_000) / timeline.fps,
       loop: range.loop,
-      startMs: (range.inFrame * 1_000) / timeline.fps,
+      startMs: (range.startFrame * 1_000) / timeline.fps,
     });
     return range;
   }
@@ -429,11 +429,11 @@ function audioClock(audio: LumenAudioEngine, rate: number): PreviewClock {
 
 /** A seek lands inside the range, whether or not it loops. */
 function clampFrame(frame: number, range: PlaybackRange): number {
-  return Math.max(range.inFrame, Math.min(frame, range.outFrame - 1));
+  return Math.max(range.startFrame, Math.min(frame, range.endFrame - 1));
 }
 
 function sameRange(left: LumenPreviewRange | null, right: LumenPreviewRange | null): boolean {
-  return left?.in === right?.in && left?.out === right?.out;
+  return left?.start === right?.start && left?.end === right?.end;
 }
 
 // Matches the worker's rounding, so a frame's own start time doesn't land on the frame before.

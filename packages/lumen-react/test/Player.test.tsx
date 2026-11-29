@@ -95,7 +95,7 @@ describe("Player", () => {
     const options = {
       loop: true,
       muted: true,
-      range: { in: 10, out: 40 },
+      range: { start: 10, end: 40 },
       rate: 2,
       volume: 0.5,
     };
@@ -144,12 +144,12 @@ describe("Player", () => {
     const root = createRoot(document.createElement("div"));
     const composition = { toJSON: () => ({}) } as never;
     const calls: string[] = [];
-    const render = (out: number, label: string) =>
+    const render = (end: number, label: string) =>
       root.render(
         <Player
           preview={preview}
           composition={composition}
-          range={{ in: 0, out }}
+          range={{ start: 0, end }}
           onEnded={() => calls.push(label)}
         />,
       );
@@ -164,7 +164,7 @@ describe("Player", () => {
     await act(async () => render(60, "third"));
     expect(setInputs).toHaveBeenCalledTimes((initial ?? 0) + 1);
     expect(setInputs).toHaveBeenLastCalledWith(
-      expect.objectContaining({ composition, range: { in: 0, out: 60 } }),
+      expect.objectContaining({ composition, range: { start: 0, end: 60 } }),
     );
 
     const onEnded = sessions[0]?.options.onEnded;

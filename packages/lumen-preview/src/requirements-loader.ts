@@ -102,7 +102,7 @@ export class FrameRequirementLoader {
     if (!range) {
       return frame;
     }
-    return !range.loop && frame >= range.outFrame ? null : rangeFrame(frame, range);
+    return !range.loop && frame >= range.endFrame ? null : rangeFrame(frame, range);
   }
 
   #normalizeFrame(frame: number): number {

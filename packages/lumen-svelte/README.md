@@ -27,7 +27,7 @@ pnpm add @lumiscia/lumen-svelte @lumiscia/lumen-shared
 <button disabled={!preview.state.isLoaded} onclick={() => preview.play()}>Play</button>
 ```
 
-`Player` also takes `loop`, `rate` (0.25 to 4), `volume` (0 to 1), `muted` and `range` (`{ in, out }` in frames, `out` exclusive). They change live, without a remount or a restart of playback. `onEnded` is called once when playback reaches the end of the range without `loop`, and `onTimeUpdate` with `{ frame, timeMs }` for each frame shown; neither touches `preview.state`.
+`Player` also takes `loop`, `rate` (0.25 to 4), `volume` (0 to 1), `muted` and `range` (`{ start, end }` in frames, `end` exclusive). They change live, without a remount or a restart of playback. `onEnded` is called once when playback reaches the end of the range without `loop`, and `onTimeUpdate` with `{ frame, timeMs }` for each frame shown; neither touches `preview.state`.
 
 ```svelte
 <Player
@@ -37,7 +37,7 @@ pnpm add @lumiscia/lumen-svelte @lumiscia/lumen-shared
   {rate}
   {volume}
   {muted}
-  range={{ in: 30, out: 90 }}
+  range={{ start: 30, end: 90 }}
   onEnded={() => (playing = false)}
   onTimeUpdate={({ frame }) => (scrubber = frame)}
 />

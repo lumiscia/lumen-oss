@@ -64,11 +64,11 @@ describe("FrameRequirementLoader", () => {
     });
 
     it("stops at the end of a range that doesn't loop", async () => {
-      expect(await prefetched({ inFrame: 2, loop: false, outFrame: 6 }, 4, 6)).toEqual([4, 5]);
+      expect(await prefetched({ startFrame: 2, endFrame: 6, loop: false }, 4, 6)).toEqual([4, 5]);
     });
 
     it("carries on from the start of a range that loops", async () => {
-      expect(await prefetched({ inFrame: 2, loop: true, outFrame: 6 }, 4, 6)).toEqual([
+      expect(await prefetched({ startFrame: 2, endFrame: 6, loop: true }, 4, 6)).toEqual([
         4, 5, 2, 3, 4, 5,
       ]);
     });

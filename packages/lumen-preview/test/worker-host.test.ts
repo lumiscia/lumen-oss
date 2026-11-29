@@ -584,7 +584,7 @@ describe("createLumenPreviewWorkerHost", () => {
     receive({
       clock: { atEpochMs: 0, originMs: 0, rate: 0 },
       loop: false,
-      range: { in: 10, out: 14 },
+      range: { start: 10, end: 14 },
       revision: 3,
       type: "set-playback",
     });

@@ -21,8 +21,8 @@ export function fitClock(clock: PreviewClock, range: PlaybackRange, fps: number)
   if (clock.rate !== 0) {
     return clock;
   }
-  const firstFrameMs = (range.inFrame * 1_000) / fps;
-  const lastFrameMs = (Math.max(range.outFrame - 1, 0) * 1_000) / fps;
+  const firstFrameMs = (range.startFrame * 1_000) / fps;
+  const lastFrameMs = (Math.max(range.endFrame - 1, 0) * 1_000) / fps;
   const originMs = Math.min(Math.max(clock.originMs, firstFrameMs), lastFrameMs);
   return originMs === clock.originMs ? clock : { ...clock, originMs };
 }
