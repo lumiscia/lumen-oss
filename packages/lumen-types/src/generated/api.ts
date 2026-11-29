@@ -309,7 +309,7 @@ export interface Render {
 /**
  * A message on a render's socket, `GET /renders/{id}/socket`, named by its `type`. The socket
  * sends the render's current state when it opens, then each change, and closes after
- * `render.completed`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;
+ * `render.succeeded`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;
  * another host can send others.
  */
 export type RenderEvent = {
@@ -325,7 +325,7 @@ export type RenderEvent = {
   readonly type: "render.progress";
 } | {
   readonly renderId: string;
-  readonly type: "render.completed";
+  readonly type: "render.succeeded";
   /** Where the output downloads from, as the render's `url`. */
   readonly url: string;
 } | {
@@ -342,7 +342,7 @@ export type RenderEventType =
   | "render.queued"
   | "render.started"
   | "render.progress"
-  | "render.completed"
+  | "render.succeeded"
   | "render.failed"
   | "render.cancelled"
   | (string & {});

@@ -113,7 +113,7 @@ describe("Lumen.waitForRender", () => {
     expect(socket.init.headers.authorization).toBe("Bearer test-key");
     socket.say({ type: "render.started", renderId: "r1" });
     socket.say({ type: "render.progress", renderId: "r1", progress: 0.5 });
-    socket.say({ type: "render.completed", renderId: "r1", url: "/x" });
+    socket.say({ type: "render.succeeded", renderId: "r1", url: "/x" });
 
     await expect(waiting).resolves.toMatchObject({
       id: "r1",
@@ -142,7 +142,7 @@ describe("Lumen.waitForRender", () => {
       socket.say({ type, state: { renderId: "r1", state, progress } });
     say("render.progress", "queued", 0.1);
     say("render.progress", "processing", 0.25);
-    say("render.completed", "processing", 0.75);
+    say("render.succeeded", "processing", 0.75);
     expect(socket.closed).toBe(false);
     socket.emit("close");
     await vi.advanceTimersByTimeAsync(10_000);
@@ -253,7 +253,7 @@ describe("Lumen.waitForRender", () => {
 
   test("a socket that reports the end before the read does not skip the 5 second gap", async () => {
     FakeSocket.greeting = {
-      type: "render.completed",
+      type: "render.succeeded",
       state: { renderId: "r1", state: "succeeded", progress: 1 },
     };
     const { lumen, reads } = scriptedApi((read) =>
@@ -351,7 +351,7 @@ describe("Lumen.waitForRender", () => {
     });
     await vi.advanceTimersByTimeAsync(0);
     const socket = FakeSocket.instances[0]!;
-    socket.say({ type: "render.completed", renderId: "r1" });
+    socket.say({ type: "render.succeeded", renderId: "r1" });
     await session;
     socket.say({ type: "render.progress", renderId: "r1", progress: 0.5 });
     expect(seen).toEqual(["succeeded"]);

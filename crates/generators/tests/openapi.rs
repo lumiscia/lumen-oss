@@ -104,7 +104,7 @@ fn renders_and_their_events_match_the_schema() {
             render_id: render_id.clone(),
             progress: 0.5,
         },
-        RenderEvent::Completed {
+        RenderEvent::Succeeded {
             render_id: render_id.clone(),
             url: "/renders/r_1/artifact".to_string(),
         },

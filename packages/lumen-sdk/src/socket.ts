@@ -34,7 +34,7 @@ const eventStatuses = new Map<RenderEventType, RenderStatus>([
   ["render.queued", "queued"],
   ["render.started", "processing"],
   ["render.progress", "processing"],
-  ["render.completed", "succeeded"],
+  ["render.succeeded", "succeeded"],
   ["render.failed", "failed"],
   ["render.cancelled", "cancelled"],
 ]);
