@@ -157,16 +157,15 @@ Lumen needs a GPU for its main render paths. [docs/support-matrix.md](docs/suppo
 
 </td><td>
 
-| Package          | Role                                      |
-| ---------------- | ----------------------------------------- |
-| `lumen-sdk`      | Render API client and composition builder |
-| `lumen-shared`   | Dependency-light composition builder      |
-| `lumen-types`    | Generated schema and metadata types       |
-| `lumen-preview`  | Browser preview engine and media bridge   |
-| `lumen-bindings` | The renderer compiled to WebAssembly      |
-| `lumen-react`    | `Player` for React                        |
-| `lumen-svelte`   | `Player` for Svelte                       |
-| `lumen-cli`      | The `lumen` CLI as prebuilt binaries      |
+| Package         | Role                                      |
+| --------------- | ----------------------------------------- |
+| `lumen-sdk`     | Render API client and composition builder |
+| `lumen-shared`  | Dependency-light composition builder      |
+| `lumen-types`   | Generated schema and metadata types       |
+| `lumen-preview` | Browser preview, renderer in WebAssembly  |
+| `lumen-react`   | `Player` for React                        |
+| `lumen-svelte`  | `Player` for Svelte                       |
+| `lumen-cli`     | The `lumen` CLI as prebuilt binaries      |
 
 </td></tr>
 </table>
@@ -194,7 +193,7 @@ just generate-definitions
 just generate-types
 ```
 
-`just wasm-bindings-debug` and `just wasm-bindings-release` write the bindings into `packages/lumen-bindings/wasm`, which is not committed. They need the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version pinned in `crates/wasm/Cargo.toml`. Use `debug` while developing and `release` for a size-optimised build.
+`just wasm-bindings-debug` and `just wasm-bindings-release` write the bindings into `packages/lumen-preview/wasm`, which is not committed. They need the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version pinned in `crates/wasm/Cargo.toml`. Use `debug` while developing and `release` for a size-optimised build.
 
 </details>
 

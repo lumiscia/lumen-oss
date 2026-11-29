@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import type { LumenPreviewBindings } from "@lumiscia/lumen-preview/advanced";
+import type { LumenPreviewBindings } from "../runtime.js";
 
 import * as previewBindings from "../../wasm/lumen_wasm.js";
 

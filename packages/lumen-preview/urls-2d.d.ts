@@ -1,4 +1,4 @@
-import type { LumenRuntime } from "@lumiscia/lumen-preview";
+import type { LumenRuntime } from "./dist/index.js";
 
 /**
  * The preview's runtime files for the 2D-only wasm, which reports 3D nodes as `node.unsupported`.

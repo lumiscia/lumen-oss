@@ -1,4 +1,4 @@
-import { createLumenPreviewWorkerHost } from "@lumiscia/lumen-preview/worker-host";
+import { createLumenPreviewWorkerHost } from "../worker-host.js";
 
 import initPreview, * as previewBindings from "../../wasm/lumen_wasm.js";
 

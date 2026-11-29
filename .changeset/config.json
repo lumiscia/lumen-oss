@@ -4,7 +4,6 @@
   "commit": false,
   "fixed": [
     [
-      "@lumiscia/lumen-bindings",
       "@lumiscia/lumen-cli",
       "@lumiscia/lumen-cli-darwin-arm64",
       "@lumiscia/lumen-cli-linux-arm64",

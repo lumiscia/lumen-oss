@@ -1,5 +1,5 @@
 definitions_out := justfile_directory() / "definitions"
-wasm_bindings_out := justfile_directory() / "packages/lumen-bindings/wasm"
+wasm_bindings_out := justfile_directory() / "packages/lumen-preview/wasm"
 generated_types_out := justfile_directory() / "packages/lumen-types/src/generated"
 generated_expressions_out := justfile_directory() / "packages/lumen-shared/src/generated"
 node_reference := justfile_directory() / "docs/node-reference.md"
@@ -9,7 +9,7 @@ engine_readme := justfile_directory() / "crates/engine/README.md"
 # lavapipe-backed SDK integration test.
 ready: verify-typescript-artifacts
     pnpm build
-    pnpm --filter @lumiscia/lumen-bindings test:node
+    pnpm --filter @lumiscia/lumen-preview test:node
     pnpm check
     pnpm test
 

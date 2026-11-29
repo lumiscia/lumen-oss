@@ -10,7 +10,7 @@
   - `pnpm lint` to run Oxlint
 - Run `just ready` before publishing substantial changes.
 - Generated TypeScript definition files must be regenerated with `just generate-types`; do not hand-edit generated outputs.
-- WASM bindings are generated into `packages/lumen-bindings/wasm` with `just wasm-bindings-release`. This compiles the Rust WASM crate and can take a long time, especially on a clean checkout, so run it only when binding output or WASM-facing code needs to be validated.
+- WASM bindings are generated into `packages/lumen-preview/wasm` with `just wasm-bindings-release`. This compiles the Rust WASM crate and can take a long time, especially on a clean checkout, so run it only when binding output or WASM-facing code needs to be validated.
 
 ## Definitions
 
@@ -33,7 +33,7 @@
 - Avoid introducing runtime dependencies into type-only packages unless they are truly needed.
 - Keep package exports narrow and intentional.
 - Do not rely on pre-commit hooks; CI is the source of truth for formatting, linting, tests, and builds.
-- If `lumen-bindings` imports fail during local TypeScript checks, generate the bindings with `just wasm-bindings-debug` rather than adding handwritten stubs.
+- If the `lumen-preview` wasm imports fail during local TypeScript checks, generate the bindings with `just wasm-bindings-debug` rather than adding handwritten stubs.
 
 ## Git
 
@@ -42,5 +42,5 @@
   - `chore: update generated types`
   - `feat(types): add composition types`
   - `fix(node): update schema references`
-- Add a changeset with `pnpm changeset` to any PR that should be released. Rust-only changes need one too, because the Rust workspace version follows the fixed TypeScript package group; name `@lumiscia/lumen-bindings` for them.
+- Add a changeset with `pnpm changeset` to any PR that should be released. Rust-only changes need one too, because the Rust workspace version follows the fixed TypeScript package group; name `@lumiscia/lumen-preview` for them.
 - Prefer squash merging when asked to merge a PR.

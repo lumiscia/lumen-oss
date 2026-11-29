@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { runtime } from "@lumiscia/lumen-bindings/urls";
+    import { runtime } from "@lumiscia/lumen-preview/urls";
     import PreviewPlayer from "./PreviewPlayer.svelte";
     import type { PlayerProps } from "./types.js";
 

@@ -750,7 +750,7 @@ function resolveRuntime(
 ): RuntimeUrls {
   if (!runtime) {
     throw new TypeError(
-      "The Lumen preview needs `runtime`: `runtime` from `@lumiscia/lumen-bindings/urls`, or `runtime2d` from `@lumiscia/lumen-bindings/urls-2d`.",
+      "The Lumen preview needs `runtime`: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `@lumiscia/lumen-preview/urls-2d`.",
     );
   }
   const locate = ({ file, url }: LumenRuntimeFile) =>

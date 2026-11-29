@@ -33,7 +33,7 @@ function holdFetches() {
 }
 
 async function bindingsLoader() {
-  const { loadLumenBindings } = await import("@lumiscia/lumen-bindings");
+  const { loadLumenBindings } = await import("@lumiscia/lumen-preview/bindings");
   return () => loadLumenBindings({ previewWasmUrl: "https://a.test/lumen.wasm" });
 }
 
@@ -67,7 +67,7 @@ async function overlappingPreviews() {
 async function initSyncDuringPreview() {
   const held = holdFetches();
   const load = await bindingsLoader();
-  const { initSync, LumenPreviewController } = await import("@lumiscia/lumen-bindings");
+  const { initSync, LumenPreviewController } = await import("@lumiscia/lumen-preview/bindings");
   const pending = load();
   await settle();
 
@@ -111,5 +111,5 @@ if (scenario) {
     });
     assert.equal(status, 0, `${name} failed`);
   }
-  console.log("@lumiscia/lumen-bindings keeps one wasm instance through overlapping inits");
+  console.log("@lumiscia/lumen-preview/bindings keeps one wasm instance through overlapping inits");
 }

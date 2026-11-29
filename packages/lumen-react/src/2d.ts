@@ -1,4 +1,4 @@
-import { runtime2d } from "@lumiscia/lumen-bindings/urls-2d";
+import { runtime2d } from "@lumiscia/lumen-preview/urls-2d";
 
 import { createPlayer } from "./Player.js";
 

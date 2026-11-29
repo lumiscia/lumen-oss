@@ -40,7 +40,7 @@ try {
   await rm(tmpDir, { recursive: true, force: true });
 }
 console.log(
-  `Generated ${mode} bindings in ${outDir}. Run \`pnpm --filter @lumiscia/lumen-bindings build\` to bundle them into the preview worker.`,
+  `Generated ${mode} bindings in ${outDir}. Run \`pnpm --filter @lumiscia/lumen-preview build\` to bundle them into the preview worker.`,
 );
 
 function buildWasm(features: string[]) {

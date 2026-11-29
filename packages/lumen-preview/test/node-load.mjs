@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { LumenPreviewController, loadLumenBindings } from "@lumiscia/lumen-bindings/node";
+import { LumenPreviewController, loadLumenBindings } from "@lumiscia/lumen-preview/node";
 
 const {
   LumenPreviewController: Controller,
@@ -109,4 +109,4 @@ assert.ok(info.animations[0].duration > 0);
 assert.equal(info.materials.length, 1);
 assert.throws(() => modelInfo(new Uint8Array(8)), /the model could not be read/);
 
-console.log("@lumiscia/lumen-bindings/node loaded the web wasm build");
+console.log("@lumiscia/lumen-preview/node loaded the web wasm build");

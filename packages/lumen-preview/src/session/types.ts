@@ -100,8 +100,8 @@ export interface LumenRuntimeFile {
 }
 
 /**
- * The files the preview runs on: `runtime` from `@lumiscia/lumen-bindings/urls`, or `runtime2d`
- * from `@lumiscia/lumen-bindings/urls-2d` for the 2D-only build.
+ * The files the preview runs on: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d`
+ * from `@lumiscia/lumen-preview/urls-2d` for the 2D-only build.
  */
 export interface LumenRuntime {
   worker: LumenRuntimeFile;
