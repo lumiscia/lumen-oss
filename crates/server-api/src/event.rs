@@ -4,7 +4,7 @@ use crate::RenderFailure;
 
 /// A message on a render's socket, `GET /renders/{id}/socket`, named by its `type`. The socket
 /// sends the render's current state when it opens, then each change, and closes after
-/// `render.completed`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;
+/// `render.succeeded`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;
 /// another host can send others.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
@@ -24,8 +24,8 @@ pub enum RenderEvent {
         progress: f32,
     },
     /// The render succeeded.
-    #[serde(rename = "render.completed")]
-    Completed {
+    #[serde(rename = "render.succeeded")]
+    Succeeded {
         render_id: String,
         /// Where the output downloads from, as the render's `url`.
         url: String,

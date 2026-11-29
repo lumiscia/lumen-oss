@@ -49,7 +49,7 @@ fn render_event(id: &str, status: &RenderStatus) -> RenderEvent {
             render_id,
             progress: status.progress(),
         },
-        RenderStatus::Succeeded { artifact } => RenderEvent::Completed {
+        RenderStatus::Succeeded { artifact } => RenderEvent::Succeeded {
             render_id,
             url: artifact.url.clone(),
         },

@@ -731,7 +731,7 @@
         "type": "object"
       },
       "RenderEvent": {
-        "description": "A message on a render's socket, `GET /renders/{id}/socket`, named by its `type`. The socket\nsends the render's current state when it opens, then each change, and closes after\n`render.completed`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;\nanother host can send others.",
+        "description": "A message on a render's socket, `GET /renders/{id}/socket`, named by its `type`. The socket\nsends the render's current state when it opens, then each change, and closes after\n`render.succeeded`, `render.failed` or `render.cancelled`. These are `lumen-server`'s events;\nanother host can send others.",
         "oneOf": [
           {
             "description": "The render is waiting for a slot.",
@@ -787,7 +787,7 @@
                 "type": "string"
               },
               "type": {
-                "const": "render.completed",
+                "const": "render.succeeded",
                 "type": "string"
               },
               "url": {
@@ -837,7 +837,7 @@
           "render.queued",
           "render.started",
           "render.progress",
-          "render.completed",
+          "render.succeeded",
           "render.failed",
           "render.cancelled"
         ],

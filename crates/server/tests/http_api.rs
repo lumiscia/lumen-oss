@@ -571,7 +571,7 @@ fn sockets_send_the_current_status_then_changes_and_close_when_the_render_ends()
 
     let last = events.last().unwrap();
     assert!(
-        ["render.completed", "render.failed"].contains(&last["type"].as_str().unwrap()),
+        ["render.succeeded", "render.failed"].contains(&last["type"].as_str().unwrap()),
         "{events:?}"
     );
     assert!(
@@ -583,7 +583,7 @@ fn sockets_send_the_current_status_then_changes_and_close_when_the_render_ends()
     assert!(events.iter().all(|event| event["renderId"] == id.as_str()));
 
     let progress = server.progress(&id);
-    if last["type"] == "render.completed" {
+    if last["type"] == "render.succeeded" {
         assert_eq!(last["url"], format!("/renders/{id}/artifact"));
         assert_eq!(progress["url"], last["url"]);
     } else {
