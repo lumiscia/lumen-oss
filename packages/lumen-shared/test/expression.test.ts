@@ -299,7 +299,7 @@ const cases: Readonly<Record<string, Case>> = {
 function fixture() {
   const composition = new Composition({
     renderSettings: { height: 1080, width: 1920 },
-    timeline: { duration_frames: 120, fps: 30 },
+    timeline: { durationFrames: 120, fps: 30 },
   })
     .addFunction(rise)
     .addFunction(bob);
