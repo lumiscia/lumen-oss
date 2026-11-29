@@ -555,15 +555,10 @@ function renderSettings(
 }
 
 function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
-  const {
-    duration_frames: durationFrames,
-    durationSeconds,
-    fps = defaultTimeline.fps,
-    ...rest
-  } = input;
+  const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
   if (durationFrames !== undefined && durationSeconds !== undefined) {
     throw new TypeError(
-      "Pass either `duration_frames` or `durationSeconds` in `timeline`, not both.",
+      "Pass either `durationFrames` or `durationSeconds` in `timeline`, not both.",
     );
   }
   return {

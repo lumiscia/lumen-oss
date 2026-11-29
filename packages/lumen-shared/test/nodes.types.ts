@@ -156,7 +156,7 @@ n.opacity({ source: exportedClip.id });
 // @ts-expect-error `NodeParamPortNameClash` is `never`
 const clash: NodeParamPortNameClash = "source";
 
-// @ts-expect-error a timeline takes `duration_frames` or `durationSeconds`, not both
-new Composition({ timeline: { duration_frames: 90, durationSeconds: 3 } });
+// @ts-expect-error a timeline takes `durationFrames` or `durationSeconds`, not both
+new Composition({ timeline: { durationFrames: 90, durationSeconds: 3 } });
 
 void [sceneValue, raster, rasterScene, clash];

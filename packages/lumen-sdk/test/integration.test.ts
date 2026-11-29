@@ -115,7 +115,7 @@ describeIntegration("a Lumen API host, through the SDK", () => {
 
       const composition = new Composition({
         renderSettings: { width: 64, height: 64 },
-        timeline: { fps: 24, duration_frames: 1 },
+        timeline: { fps: 24, durationFrames: 1 },
       });
       const clip = composition.addNode({
         type: "media_in",
@@ -178,7 +178,7 @@ function tinyComposition(): Composition {
     },
     timeline: {
       fps: 24,
-      duration_frames: 1,
+      durationFrames: 1,
     },
   });
   const background = composition.addNode({

@@ -393,11 +393,17 @@ describe("Composition timeline defaults", () => {
     expect(composition.toJSON().timeline).toEqual({ duration_frames: 60, fps: 24 });
   });
 
-  test("throws when given both duration_frames and durationSeconds", () => {
-    const both = { duration_frames: 60, durationSeconds: 2 } as never;
+  test("writes durationFrames as the timeline's duration_frames", () => {
+    const composition = new Composition({ timeline: { durationFrames: 45, fps: 24 } });
+
+    expect(composition.toJSON().timeline).toEqual({ duration_frames: 45, fps: 24 });
+  });
+
+  test("throws when given both durationFrames and durationSeconds", () => {
+    const both = { durationFrames: 60, durationSeconds: 2 } as never;
 
     expect(() => new Composition({ timeline: both })).toThrow(
-      new TypeError("Pass either `duration_frames` or `durationSeconds` in `timeline`, not both."),
+      new TypeError("Pass either `durationFrames` or `durationSeconds` in `timeline`, not both."),
     );
   });
 });

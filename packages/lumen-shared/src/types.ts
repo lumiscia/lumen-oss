@@ -274,11 +274,11 @@ export type Size = RenderSettings;
 
 export type RenderSettingsInput = Partial<LumenComposition["render_settings"]>;
 
-/** The length is `duration_frames` or `durationSeconds`, not both. */
+/** The length is `durationFrames` or `durationSeconds`, not both. */
 export type TimelineInput = Partial<Omit<LumenComposition["timeline"], "duration_frames">> &
   (
-    | { readonly duration_frames?: number; readonly durationSeconds?: never }
-    | { readonly durationSeconds?: number; readonly duration_frames?: never }
+    | { readonly durationFrames?: number; readonly durationSeconds?: never }
+    | { readonly durationSeconds?: number; readonly durationFrames?: never }
   );
 
 /**
