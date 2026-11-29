@@ -125,7 +125,7 @@ export class LumenPreviewSession {
   /** The range being played, or null for the whole composition. */
   get range(): LumenPreviewRange | null {
     const { range } = this.#playback();
-    return range && { in: range.in, out: range.out };
+    return range && { start: range.start, end: range.end };
   }
 
   get rate(): number {

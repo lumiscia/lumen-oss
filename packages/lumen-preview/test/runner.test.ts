@@ -6,7 +6,7 @@ import { PreviewRunner } from "../src/runner.js";
 
 const FPS = 10;
 const DURATION = 20;
-const LOOP: PlaybackRange = { inFrame: 0, loop: true, outFrame: DURATION };
+const LOOP: PlaybackRange = { startFrame: 0, endFrame: DURATION, loop: true };
 
 /** A fake clock and timer queue, where a render takes no time unless a test holds it. */
 function createRunner() {
@@ -347,7 +347,7 @@ describe("PreviewRunner", () => {
     });
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    runner.load(10_000, FAST_FPS, clock(0, 0), { inFrame: 0, loop: true, outFrame: 10_000 });
+    runner.load(10_000, FAST_FPS, clock(0, 0), { startFrame: 0, endFrame: 10_000, loop: true });
     runner.setClock(clock(0, 1));
     await wait(300);
     expect(failures).toEqual([]);
@@ -387,7 +387,7 @@ describe("PreviewRunner ranges", () => {
   }
 
   it("shows each frame of a looping range once per pass, with none skipped or repeated at the wrap", async () => {
-    const fake = await inRange({ inFrame: 5, loop: true, outFrame: 10 }, 500);
+    const fake = await inRange({ startFrame: 5, endFrame: 10, loop: true }, 500);
     fake.runner.setClock(fake.clock(500, 1));
     await fake.advance(1_250);
     expect(fake.rendered).toEqual([5, 6, 7, 8, 9, 5, 6, 7, 8, 9, 5, 6, 7]);
@@ -395,14 +395,14 @@ describe("PreviewRunner ranges", () => {
   });
 
   it("keeps the wrap seamless at a faster rate", async () => {
-    const fake = await inRange({ inFrame: 5, loop: true, outFrame: 10 }, 500);
+    const fake = await inRange({ startFrame: 5, endFrame: 10, loop: true }, 500);
     fake.runner.setClock(fake.clock(500, 2));
     await fake.advance(600);
     expect(fake.rendered).toEqual([5, 6, 7, 8, 9, 5, 6, 7, 8, 9, 5, 6, 7]);
   });
 
   it("holds the last frame of a range that doesn't loop, and says so once", async () => {
-    const fake = await inRange({ inFrame: 5, loop: false, outFrame: 10 }, 500);
+    const fake = await inRange({ startFrame: 5, endFrame: 10, loop: false }, 500);
     fake.runner.setClock(fake.clock(500, 1));
     await fake.advance(450);
     expect(fake.ended).toEqual([]);
@@ -417,7 +417,7 @@ describe("PreviewRunner ranges", () => {
   });
 
   it("ends a playback that started past the end of its range on the last frame", async () => {
-    const fake = await inRange({ inFrame: 0, loop: false, outFrame: 10 });
+    const fake = await inRange({ startFrame: 0, endFrame: 10, loop: false });
     fake.runner.seek(1, fake.clock(1_500, 1));
     await fake.advance(100);
     expect(fake.rendered).toEqual([0, 9]);
@@ -425,7 +425,7 @@ describe("PreviewRunner ranges", () => {
   });
 
   it("doesn't end while parked at the end of a range", async () => {
-    const fake = await inRange({ inFrame: 0, loop: false, outFrame: 10 });
+    const fake = await inRange({ startFrame: 0, endFrame: 10, loop: false });
     fake.runner.seek(1, fake.clock(900, 0));
     await fake.advance(2_000);
     expect(fake.rendered).toEqual([0, 9]);
@@ -433,12 +433,12 @@ describe("PreviewRunner ranges", () => {
   });
 
   it("follows a range that changes while playing", async () => {
-    const fake = await inRange({ inFrame: 0, loop: true, outFrame: 20 });
+    const fake = await inRange({ startFrame: 0, endFrame: 20, loop: true });
     fake.runner.setClock(fake.clock(0, 1));
     await fake.advance(250);
     expect(fake.rendered).toEqual([0, 1, 2]);
 
-    fake.runner.setRange({ inFrame: 10, loop: true, outFrame: 14 }, fake.clock(250, 1));
+    fake.runner.setRange({ startFrame: 10, endFrame: 14, loop: true }, fake.clock(250, 1));
     await fake.advance(500);
     expect(fake.rendered.slice(3).every((frame) => frame >= 10 && frame < 14)).toBe(true);
     expect(fake.rendered.at(-1)).toBeGreaterThanOrEqual(10);
@@ -450,14 +450,14 @@ describe("PreviewRunner ranges", () => {
     await fake.advance(2_500);
     expect(fake.rendered.at(-1)).toBe(5);
 
-    fake.runner.setRange({ inFrame: 0, loop: false, outFrame: 20 }, fake.clock(500, 1));
+    fake.runner.setRange({ startFrame: 0, endFrame: 20, loop: false }, fake.clock(500, 1));
     await fake.advance(100);
     expect(fake.ended).toEqual([]);
     expect(fake.rendered.at(-1)).toBe(6);
   });
 
   it("parks a pause before the range on its first frame", async () => {
-    const fake = await inRange({ inFrame: 5, loop: false, outFrame: 10 });
+    const fake = await inRange({ startFrame: 5, endFrame: 10, loop: false });
     expect(fake.rendered).toEqual([5]);
   });
 });

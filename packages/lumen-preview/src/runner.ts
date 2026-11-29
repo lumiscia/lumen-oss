@@ -50,7 +50,7 @@ export class PreviewRunner<TTimer> {
   // Bumped by every load, so nothing started for an older timeline can land on the new one.
   #generation = 0;
   readonly #host: PreviewRunnerHost<TTimer>;
-  #range: PlaybackRange = { inFrame: 0, loop: false, outFrame: 0 };
+  #range: PlaybackRange = { startFrame: 0, endFrame: 0, loop: false };
   #rendered: number | null = null;
   readonly #renderer: PreviewRunnerRenderer;
   #running = false;
@@ -217,7 +217,7 @@ export class PreviewRunner<TTimer> {
     }
     const positionMs = clockPositionMs(this.#clock, this.#host.now());
     const framePosition = this.#framePosition(positionMs);
-    if (!this.#range.loop && framePosition >= this.#range.outFrame) {
+    if (!this.#range.loop && framePosition >= this.#range.endFrame) {
       this.#end();
       return;
     }
@@ -226,7 +226,7 @@ export class PreviewRunner<TTimer> {
   }
 
   #end(): void {
-    const lastFrameMs = ((this.#range.outFrame - 1) * 1_000) / this.#fps;
+    const lastFrameMs = ((this.#range.endFrame - 1) * 1_000) / this.#fps;
     this.#clock = { atEpochMs: this.#host.now(), originMs: lastFrameMs, rate: 0 };
     this.#host.onEnded(this.#seekId);
   }
@@ -261,7 +261,7 @@ export class PreviewRunner<TTimer> {
 
   /** The shortest way round a looping range, because the audio clock wraps where this clock keeps going. */
   #wrappedMs(ms: number): number {
-    const loopMs = ((this.#range.outFrame - this.#range.inFrame) * 1_000) / this.#fps;
+    const loopMs = ((this.#range.endFrame - this.#range.startFrame) * 1_000) / this.#fps;
     return this.#range.loop && loopMs > 0 ? ms - loopMs * Math.round(ms / loopMs) : ms;
   }
 }

@@ -64,14 +64,14 @@ describe("LumenPreviewSession: playback", () => {
       const { session, worker } = await playable({
         loop: true,
         muted: true,
-        range: { in: 20, out: 50 },
+        range: { start: 20, end: 50 },
         rate: 2,
         volume: 0.4,
       });
       const [engine] = audio.instances;
 
       expect(worker.ofType("set-playback")).toMatchObject([
-        { loop: true, range: { in: 20, out: 50 }, revision: 1, type: "set-playback" },
+        { loop: true, range: { start: 20, end: 50 }, revision: 1, type: "set-playback" },
       ]);
       expect(worker.posted.findIndex(({ type }) => type === "set-playback")).toBeLessThan(
         worker.posted.findIndex(({ type }) => type === "load"),
@@ -83,7 +83,7 @@ describe("LumenPreviewSession: playback", () => {
         2,
         0.4,
         true,
-        { in: 20, out: 50 },
+        { start: 20, end: 50 },
       ]);
     });
 
@@ -95,11 +95,11 @@ describe("LumenPreviewSession: playback", () => {
       expect(worker.ofType("set-playback")).toMatchObject([
         { loop: true, range: null, revision: 1, type: "set-playback" },
       ]);
-      update(session, { loop: true, range: { in: 10, out: 20 } });
-      update(session, { loop: true, range: { in: 10, out: 20 } });
+      update(session, { loop: true, range: { start: 10, end: 20 } });
+      update(session, { loop: true, range: { start: 10, end: 20 } });
       expect(worker.ofType("set-playback")).toHaveLength(2);
       expect(worker.ofType("load")).toHaveLength(1);
-      expect(session.range).toEqual({ in: 10, out: 20 });
+      expect(session.range).toEqual({ start: 10, end: 20 });
     });
 
     it("sets the volume and mute independently", async () => {
@@ -192,7 +192,7 @@ describe("LumenPreviewSession: playback", () => {
         preview.play();
         nowMs = 25_000;
 
-        update(session, { loop: true, range: { in: 0, out: 60 } });
+        update(session, { loop: true, range: { start: 0, end: 60 } });
         const { clock } = worker.ofType("set-playback").at(-1) as { clock: PreviewClock };
         expect(clockPositionMs(clock, epochAt(25_000))).toBeCloseTo(5_000);
         expect(worker.ofType("seek")).toEqual([]);
@@ -202,14 +202,14 @@ describe("LumenPreviewSession: playback", () => {
         const { preview, session, worker } = await playable();
         void preview.seek(30);
 
-        update(session, { range: { in: 0, out: 50 } });
+        update(session, { range: { start: 0, end: 50 } });
         expect(worker.ofType("set-playback").at(-1)?.clock).toMatchObject({
           originMs: 3_000,
           rate: 0,
         });
         expect(worker.ofType("seek")).toHaveLength(1);
 
-        update(session, { range: { in: 40, out: 60 } });
+        update(session, { range: { start: 40, end: 60 } });
         expect(worker.ofType("seek").at(-1)?.clock).toMatchObject({ originMs: 4_000, rate: 0 });
       });
     });
@@ -273,10 +273,10 @@ describe("LumenPreviewSession: playback", () => {
         [{ volume: -0.1 }, "volume"],
         [{ volume: 1.1 }, "volume"],
         [{ volume: Number.NaN }, "volume"],
-        [{ range: { in: 5, out: 5 } }, "range.in must be less than range.out"],
-        [{ range: { in: 6, out: 5 } }, "range.in must be less than range.out"],
-        [{ range: { in: -1, out: 5 } }, "whole frame numbers"],
-        [{ range: { in: 1.5, out: 5 } }, "whole frame numbers"],
+        [{ range: { start: 5, end: 5 } }, "range.start must be less than range.end"],
+        [{ range: { start: 6, end: 5 } }, "range.start must be less than range.end"],
+        [{ range: { start: -1, end: 5 } }, "whole frame numbers"],
+        [{ range: { start: 1.5, end: 5 } }, "whole frame numbers"],
       ] satisfies [Inputs, string][])(
         "rejects %j, and keeps what was in effect",
         async (invalid, message) => {
@@ -313,7 +313,7 @@ describe("LumenPreviewSession: playback", () => {
 
     describe("range", () => {
       it("opens on the first frame of the range, and keeps seeks inside it", async () => {
-        const { preview, session, worker } = await playable({ range: { in: 20, out: 50 } });
+        const { preview, session, worker } = await playable({ range: { start: 20, end: 50 } });
         const [engine] = audio.instances;
         expect(preview.getSnapshot().frame).toBe(20);
         expect(engine?.setRange).toHaveBeenLastCalledWith({
@@ -345,32 +345,32 @@ describe("LumenPreviewSession: playback", () => {
         preview.play();
         const seeks = worker.ofType("seek").length;
 
-        update(session, { range: { in: 60, out: 90 } });
+        update(session, { range: { start: 60, end: 90 } });
         expect(worker.ofType("seek")).toHaveLength(seeks);
 
-        update(session, { range: { in: 20, out: 50 } });
+        update(session, { range: { start: 20, end: 50 } });
         expect(worker.ofType("seek").at(-1)?.clock).toMatchObject({ originMs: 2_000 });
         expect(preview.getSnapshot()).toMatchObject({ frame: 20, isPlaying: true });
       });
 
-      it("cuts an out past the end with a warning, and ignores an in past it", async () => {
+      it("cuts an end past the end with a warning, and ignores a start past it", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const { session } = await playable({ range: { in: 20, out: 500 } });
+        const { session } = await playable({ range: { start: 20, end: 500 } });
         const [engine] = audio.instances;
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0]?.[0])).toContain("range.out is 500");
+        expect(String(warn.mock.calls[0]?.[0])).toContain("range.end is 500");
         expect(engine?.setRange).toHaveBeenLastCalledWith({
           endMs: 10_000,
           loop: false,
           startMs: 2_000,
         });
 
-        update(session, { range: { in: 20, out: 500 }, loop: true });
+        update(session, { range: { start: 20, end: 500 }, loop: true });
         expect(warn).toHaveBeenCalledTimes(1);
 
-        update(session, { range: { in: 200, out: 300 } });
+        update(session, { range: { start: 200, end: 300 } });
         expect(warn).toHaveBeenCalledTimes(2);
-        expect(String(warn.mock.calls[1]?.[0])).toContain("range.in is 200");
+        expect(String(warn.mock.calls[1]?.[0])).toContain("range.start is 200");
         expect(engine?.setRange).toHaveBeenLastCalledWith({
           endMs: 10_000,
           loop: false,
@@ -379,10 +379,10 @@ describe("LumenPreviewSession: playback", () => {
       });
 
       it("fits the range to a composition that loads later", async () => {
-        const { preview, session, worker } = await playable({ range: { in: 20, out: 50 } });
+        const { preview, session, worker } = await playable({ range: { start: 20, end: 50 } });
         void preview.seek(30);
 
-        session.setInputs({ composition: composition("second"), range: { in: 20, out: 50 } });
+        session.setInputs({ composition: composition("second"), range: { start: 20, end: 50 } });
         worker.emit({
           audioTimelineJson: audioTimeline(),
           fps: 10,
@@ -434,12 +434,12 @@ describe("LumenPreviewSession: playback", () => {
         const onEnded = vi.fn();
         const { preview, session, worker } = await playable({
           onEnded,
-          range: { in: 0, out: 50 },
+          range: { start: 0, end: 50 },
         });
         preview.play();
         const queued = revisionOf(worker);
 
-        update(session, { onEnded, range: { in: 0, out: 100 } });
+        update(session, { onEnded, range: { start: 0, end: 100 } });
         expect(worker.ofType("seek")).toEqual([]);
         ended(worker, 0, queued);
         expect(onEnded).not.toHaveBeenCalled();
@@ -485,7 +485,7 @@ describe("LumenPreviewSession: playback", () => {
       it("plays again from the start of the range after it ended", async () => {
         const { preview, worker } = await playable({
           onEnded: () => {},
-          range: { in: 20, out: 50 },
+          range: { start: 20, end: 50 },
         });
         preview.play();
         ended(worker);

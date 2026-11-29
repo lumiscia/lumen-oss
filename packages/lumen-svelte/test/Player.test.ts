@@ -122,7 +122,7 @@ describe("Player", () => {
       muted: true,
       onEnded,
       onTimeUpdate,
-      range: { in: 10, out: 40 },
+      range: { start: 10, end: 40 },
       rate: 2,
       volume: 0.5,
     });
@@ -135,7 +135,7 @@ describe("Player", () => {
         muted: true,
         onEnded,
         onTimeUpdate,
-        range: { in: 10, out: 40 },
+        range: { start: 10, end: 40 },
         rate: 2,
         volume: 0.5,
       }),

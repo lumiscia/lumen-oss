@@ -1,10 +1,10 @@
 export const MIN_PLAYBACK_RATE = 0.25;
 export const MAX_PLAYBACK_RATE = 4;
 
-/** A section of the timeline, in frames. `out` is exclusive: the range plays frames `in` to `out - 1`. */
+/** A section of the timeline, in frames. `end` is exclusive: the range plays frames `start` to `end - 1`. */
 export interface LumenPreviewRange {
-  in: number;
-  out: number;
+  start: number;
+  end: number;
 }
 
 /** What the playback options ask for, with defaults filled in. */
@@ -16,11 +16,11 @@ export interface PlaybackSettings {
   volume: number;
 }
 
-/** The frames `[inFrame, outFrame)` a playback covers on a loaded timeline. */
+/** The frames `[startFrame, endFrame)` a playback covers on a loaded timeline. */
 export interface PlaybackRange {
-  inFrame: number;
+  startFrame: number;
+  endFrame: number;
   loop: boolean;
-  outFrame: number;
 }
 
 export const DEFAULT_PLAYBACK: PlaybackSettings = {
@@ -51,21 +51,21 @@ export function readPlaybackSettings(inputs: {
     throw new RangeError(`volume must be a number from 0 to 1, got ${String(volume)}`);
   }
   if (range !== null) {
-    const { in: inFrame, out: outFrame } = range;
-    if (!Number.isInteger(inFrame) || !Number.isInteger(outFrame) || inFrame < 0) {
+    const { start, end } = range;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0) {
       throw new RangeError(
-        `range.in and range.out must be whole frame numbers, with in at least 0, got ${String(inFrame)} and ${String(outFrame)}`,
+        `range.start and range.end must be whole frame numbers, with start at least 0, got ${String(start)} and ${String(end)}`,
       );
     }
-    if (inFrame >= outFrame) {
-      throw new RangeError(`range.in must be less than range.out, got ${inFrame} and ${outFrame}`);
+    if (start >= end) {
+      throw new RangeError(`range.start must be less than range.end, got ${start} and ${end}`);
     }
   }
-  return { loop, muted, range: range && { in: range.in, out: range.out }, rate, volume };
+  return { loop, muted, range: range && { start: range.start, end: range.end }, rate, volume };
 }
 
 /**
- * The range a timeline of `totalFrames` plays: `out` past the end is cut to it, and a range that
+ * The range a timeline of `totalFrames` plays: `end` past the end is cut to it, and a range that
  * starts past the end is ignored, which leaves the whole timeline.
  */
 export function resolvePlaybackRange(
@@ -73,10 +73,10 @@ export function resolvePlaybackRange(
   loop: boolean,
   totalFrames: number,
 ): PlaybackRange {
-  if (!range || range.in >= totalFrames) {
-    return { inFrame: 0, loop, outFrame: totalFrames };
+  if (!range || range.start >= totalFrames) {
+    return { startFrame: 0, endFrame: totalFrames, loop };
   }
-  return { inFrame: range.in, loop, outFrame: Math.min(range.out, totalFrames) };
+  return { startFrame: range.start, endFrame: Math.min(range.end, totalFrames), loop };
 }
 
 /** Why a requested range doesn't fit a timeline, or null when it does. */
@@ -87,25 +87,25 @@ export function describeRangeMisfit(
   if (!range) {
     return null;
   }
-  if (range.in >= totalFrames) {
-    return `range.in is ${range.in}, but the composition has ${totalFrames} frames; playing all of them`;
+  if (range.start >= totalFrames) {
+    return `range.start is ${range.start}, but the composition has ${totalFrames} frames; playing all of them`;
   }
-  return range.out > totalFrames
-    ? `range.out is ${range.out}, but the composition has ${totalFrames} frames; playing to the end`
+  return range.end > totalFrames
+    ? `range.end is ${range.end}, but the composition has ${totalFrames} frames; playing to the end`
     : null;
 }
 
 /** The frame a playback at absolute frame position `framePosition` shows. */
 export function rangeFrame(framePosition: number, range: PlaybackRange): number {
   return range.loop
-    ? range.inFrame + mod(framePosition - range.inFrame, range.outFrame - range.inFrame)
-    : Math.min(Math.max(framePosition, range.inFrame), range.outFrame - 1);
+    ? range.startFrame + mod(framePosition - range.startFrame, range.endFrame - range.startFrame)
+    : Math.min(Math.max(framePosition, range.startFrame), range.endFrame - 1);
 }
 
 /** A time in the timeline, wrapped round a looping range or held inside one that isn't. */
 export function rangeMs(positionMs: number, range: PlaybackRange, fps: number): number {
-  const startMs = (range.inFrame * 1_000) / fps;
-  const endMs = (range.outFrame * 1_000) / fps;
+  const startMs = (range.startFrame * 1_000) / fps;
+  const endMs = (range.endFrame * 1_000) / fps;
   return range.loop
     ? startMs + mod(positionMs - startMs, endMs - startMs)
     : Math.min(Math.max(positionMs, startMs), endMs);
