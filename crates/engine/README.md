@@ -545,7 +545,7 @@ match render_project(&composition, &options, &mut |_| {}) {
 }
 ```
 
-To stop a render, give it a `CancelToken` and call `cancel()` on a clone of it from anywhere. The render checks it while it waits for GPU device room, before each frame, between the audio chunks and drained frames after the last frame, and before it finishes the encoder, so it stops within a frame, closes its encoder, removes its temporary output, releases its media, and ends with `ErrorCode::Cancelled`. `Mp4Render::open` takes the token for a render opened by hand. A cancel that arrives once the output is complete is too late and the render succeeds.
+To stop a render, give it a `CancelToken` and call `cancel()` on a clone of it from anywhere. The render checks it while it waits for GPU device room, before each frame, between the audio chunks and drained frames after the last frame, and before it finishes the encoder, so it stops within a frame, closes its encoder, removes its temporary output, releases its media, and ends with `ErrorCode::Cancelled`. `VideoRender::open` takes the token for a render opened by hand. A cancel that arrives once the output is complete is too late and the render succeeds.
 
 ```rust
 use lumen_engine::render::{CancelToken, RenderOptions};
@@ -593,7 +593,7 @@ let options = RenderOptions {
 };
 ```
 
-Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `Mp4Render` take a `RenderOutput` too, for renders opened by hand: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
+Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `VideoRender` take a `RenderOutput` too, for renders opened by hand: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
 
 On the CPU upload path, frames are read back through a ring of three buffers while the next ones render, so memory stays at three frames and frames reach the encoder in order.
 

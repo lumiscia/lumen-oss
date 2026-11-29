@@ -116,7 +116,7 @@ pub fn render_project_to_path(
                 QualityRequest::default(),
             )?,
         };
-        let mut render = Mp4Render::open(
+        let mut render = VideoRender::open(
             composition,
             media_store,
             choice,
@@ -275,7 +275,7 @@ pub struct RenderTiming {
 }
 
 /// A render with its encoder open and its composition compiled, ready to write frames to `output`.
-pub struct Mp4Render<'a> {
+pub struct VideoRender<'a> {
     composition: &'a Composition,
     frames: Range<u32>,
     target: EncodeTarget,
@@ -288,7 +288,7 @@ pub struct Mp4Render<'a> {
     _devices: DeviceReservation<'static>,
 }
 
-impl<'a> Mp4Render<'a> {
+impl<'a> VideoRender<'a> {
     /// Checks that `render` is a video of a range that fits the timeline, in a format that holds
     /// the codec and alpha `choice` encodes, then opens the first of `choice`'s encoders that
     /// starts, on the path that keeps frames on the GPU when it has one and the render is opaque,

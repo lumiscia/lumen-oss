@@ -3,8 +3,8 @@ use std::{fs, path::Path, time::Duration};
 use anyhow::{Context, Result};
 use clap::Parser;
 use lumen_engine::render::{
-    CancelToken, CheckReport, ImageRender, LocalMediaStore, Mp4Render, NodeTiming, RenderOutput,
-    RenderProgress, RenderReport,
+    CancelToken, CheckReport, ImageRender, LocalMediaStore, NodeTiming, RenderOutput,
+    RenderProgress, RenderReport, VideoRender,
 };
 use lumen_engine::{
     composition::Composition,
@@ -123,7 +123,7 @@ fn run(args: &RenderArgs) -> Result<()> {
 
     if let Some(choice) = render_plan.encoder {
         return render_to_partial(&args.output, |partial| {
-            render_mp4(
+            render_video(
                 &composition,
                 media_store,
                 partial,
@@ -217,7 +217,7 @@ fn print_progress(progress: RenderProgress) {
     }
 }
 
-fn render_mp4(
+fn render_video(
     composition: &Composition,
     media_store: LocalMediaStore,
     output: &Path,
@@ -226,7 +226,7 @@ fn render_mp4(
     max_text_glyphs: u32,
     profile_nodes: bool,
 ) -> Result<()> {
-    let mut render = Mp4Render::open(
+    let mut render = VideoRender::open(
         composition,
         media_store,
         choice,
