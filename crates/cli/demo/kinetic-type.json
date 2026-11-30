@@ -62,7 +62,7 @@
       "params": {
         "content": "per glyph\nper word\nper line",
         "font_size": 44,
-        "position": [40, 450],
+        "position": [640, 450],
         "max_width": 1200,
         "alignment_horizontal": "center",
         "glyph_offset": "=vec2(tween(-120 + 240 * (line % 2), 0, 48 + line * 8, 20, 'out_expo'), 0)",
