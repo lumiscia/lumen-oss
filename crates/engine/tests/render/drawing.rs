@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::support::{CLEAR, Case, Expect, Scene, check, filled_and_stroked, scene};
+use crate::support::{CLEAR, Case, Expect, Scene, check, filled_and_stroked, filled_shape, scene};
 
 const SIZE: (u32, u32) = (160, 96);
 const WHITE: [u8; 4] = [255, 255, 255, 255];
@@ -419,5 +419,112 @@ fn switch_2d_draws_only_the_selected_drawing() {
             ]),
         )
         .frames([0.0, 1.0, 2.0, 3.0]),
+    ]);
+}
+
+/// The issue's reveal wipe: a circle shown below a rectangle rising half a pixel past whole ones,
+/// clipped in one `render_2d` when `clipped`, and otherwise masked by the rectangle drawn in a
+/// `render_2d` of its own.
+fn wipe(clipped: bool) -> Scene {
+    let mut nodes = vec![
+        json!({ "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 80, "height": 80, "position": [40, 8] } }),
+        json!({ "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" }, "in": { "geometry": 1 } }),
+        json!({ "id": 3, "type": "shape_2d", "params": { "width": 160, "height": 96, "position": "=vec2(0, 96 - frame * 6.5)" } }),
+    ];
+    if clipped {
+        nodes.extend([
+            json!({ "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } }),
+            json!({ "id": 5, "type": "render_2d", "in": { "drawing": 4 } }),
+        ]);
+    } else {
+        nodes.extend([
+            json!({ "id": 4, "type": "fill_2d", "in": { "geometry": 3 } }),
+            json!({ "id": 5, "type": "render_2d", "in": { "drawing": 2 } }),
+            json!({ "id": 6, "type": "render_2d", "in": { "drawing": 4 } }),
+            json!({ "id": 7, "type": "background", "params": { "paint": CLEAR, "width": SIZE.0, "height": SIZE.1 } }),
+            json!({ "id": 8, "type": "merge", "in": { "base": 7, "overlay": 5, "mask": 6 } }),
+        ]);
+    }
+    scene(SIZE, json!(nodes)).frames(16)
+}
+
+/// A square with an ellipse cut out of it by an inverted clip, or, when `clipped` is false,
+/// masked by the ellipse drawn in a `render_2d` of its own, inverted.
+fn cut_out(clipped: bool) -> Scene {
+    let mut nodes = vec![
+        json!({ "id": 1, "type": "shape_2d", "params": { "width": 80, "height": 80, "position": [40, 8] } }),
+        json!({ "id": 2, "type": "fill_2d", "params": { "paint": [40, 200, 255, 255] }, "in": { "geometry": 1 } }),
+        json!({ "id": 3, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 50, "height": 34, "position": [55, 31], "anchor": [25, 17], "rotation": 30 } }),
+    ];
+    if clipped {
+        nodes.extend([
+            json!({ "id": 4, "type": "merge_2d", "params": { "clip_invert": true }, "in": { "drawings": [2], "clip": 3 } }),
+            json!({ "id": 5, "type": "render_2d", "in": { "drawing": 4 } }),
+        ]);
+    } else {
+        nodes.extend([
+            json!({ "id": 4, "type": "fill_2d", "in": { "geometry": 3 } }),
+            json!({ "id": 5, "type": "render_2d", "in": { "drawing": 2 } }),
+            json!({ "id": 6, "type": "render_2d", "in": { "drawing": 4 } }),
+            json!({ "id": 7, "type": "background", "params": { "paint": CLEAR, "width": SIZE.0, "height": SIZE.1 } }),
+            json!({ "id": 8, "type": "merge", "params": { "invert": true }, "in": { "base": 7, "overlay": 5, "mask": 6 } }),
+        ]);
+    }
+    scene(SIZE, json!(nodes))
+}
+
+#[test]
+fn merge_2d_clips_its_drawings() {
+    let blue = [40, 200, 255, 255];
+    check(vec![
+        Case::new(
+            "a clip reveals the drawing as a mask of the clip's own render does",
+            wipe(true),
+            Expect::Matches(wipe(false).into()),
+        )
+        .frames([3.0, 9.0]),
+        Case::new(
+            "an inverted clip cuts its shape out as an inverted mask does",
+            cut_out(true),
+            Expect::Matches(cut_out(false).into()),
+        ),
+        Case::new(
+            "an inverted clip leaves a hole",
+            cut_out(true),
+            Expect::Probes(vec![
+                (80, 48, CLEAR),
+                (44, 12, blue),
+                (115, 85, blue),
+                (130, 48, CLEAR),
+            ]),
+        ),
+        // The outer merge moves the inner one and both clips, which overlap from (58, 14) to
+        // (108, 44) on the canvas.
+        Case::new(
+            "a clipped merge inside a clipped merge shows only where both clips cover",
+            scene(
+                SIZE,
+                json!([
+                    { "id": 1, "type": "shape_2d", "params": { "width": 160, "height": 96 } },
+                    { "id": 2, "type": "fill_2d", "params": { "paint": blue }, "in": { "geometry": 1 } },
+                    { "id": 3, "type": "shape_2d", "params": { "width": 80, "height": 50, "position": [20, 10] } },
+                    { "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
+                    { "id": 5, "type": "shape_2d", "params": { "width": 100, "height": 40, "position": [50, 0] } },
+                    { "id": 6, "type": "merge_2d", "params": { "position": [8, 4] }, "in": { "drawings": [4], "clip": 5 } },
+                    { "id": 7, "type": "render_2d", "in": { "drawing": 6 } }
+                ]),
+            ),
+            Expect::Matches(
+                scene(
+                    SIZE,
+                    json!(filled_shape(
+                        1,
+                        json!({ "width": 50, "height": 30, "position": [58, 14] }),
+                        json!({ "paint": blue }),
+                    )),
+                )
+                .into(),
+            ),
+        ),
     ]);
 }

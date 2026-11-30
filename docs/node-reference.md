@@ -153,15 +153,29 @@ Params:
 
 Draws drawings one over another in input order, the first lowest, placing them together by its transform. The transform applies to everything inside, strokes and shadows included.
 
+With a `clip` geometry, everything inside shows only where a fill of that geometry would cover, measured in the same pass. The clip is laid out in the merge's own pixels, so the transform moves it with the drawings, and clips of nested merges multiply. A wipe that reveals a circle from the bottom up:
+
+```json
+{ "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 300, "height": 300, "position": [50, 50] } },
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" }, "in": { "geometry": 1 } },
+{ "id": 3, "type": "shape_2d", "params": { "width": 400, "height": 400, "position": "=vec2(0, 400 - frame * 6)" } },
+{ "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
+{ "id": 5, "type": "render_2d", "in": { "drawing": 4 } }
+```
+
+With `clip_invert` the clip cuts its shape out instead, as a hole through the drawings. A `shadow_2d` around a clipped merge casts the clipped drawing, its clip moved and softened with each shadow. A `text_2d` clip of more than 8192 outline points is a render error.
+
 Category: vector. Output: drawing.
 
 Inputs:
 
 - `drawings`: drawing, optional, takes several connections
+- `clip`: geometry, optional
 
 Params:
 
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
+- **`clip_invert`** (boolean; default `false`) Shows the drawings only where a fill of the `clip` geometry would not cover, cutting its shape out of them.
 - **`position`** ([number, number]; default `[0,0]`) Origin in pixels.
 - **`rotation`** (number; default `0`) Clockwise rotation in degrees, about the anchor.
 - **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis, about the anchor.

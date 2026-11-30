@@ -25,7 +25,8 @@ enum Coverage {
 
 /// The tile column count and lists of a texture of `size` texels whose first texel is canvas
 /// pixel `origin`: a `(start, count)` pair per tile, row by row, then the copies each tile lists,
-/// topmost first. A tile leaves out those below an opaque copy that covers all of it.
+/// topmost first. A tile leaves out those below an opaque copy that covers all of it, and a copy
+/// leaves out the tiles past the bounds of its clip.
 pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) -> (u32, Vec<u32>) {
     let [columns, rows] = size.map(|side| side.div_ceil(TILE_SIZE).max(1));
     let tile_count = (columns * rows) as usize;
@@ -39,10 +40,10 @@ pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) ->
     for index in (0..drawing.copies.len()).rev() {
         let copy = &drawing.copies[index];
         let drawable = &drawing.drawables[copy.drawable as usize];
-        let Some(range) = tile_range(copy.screen_bounds, origin, [columns, rows]) else {
+        let Some(range) = tile_range(drawing.shown_bounds(index), origin, [columns, rows]) else {
             continue;
         };
-        let opaque = is_opaque(drawing, copy);
+        let opaque = is_opaque(drawing, index);
         let mut list = |tile: u32, coverage: Coverage| {
             if coverage == Coverage::Nothing || hidden[tile as usize] {
                 return;

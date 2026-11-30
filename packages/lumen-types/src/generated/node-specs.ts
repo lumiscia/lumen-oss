@@ -725,21 +725,23 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "merge_2d",
     name: "Merge 2D",
-    description: "Draws drawings one over another in input order, the first lowest, placing them together by\nits transform. The transform applies to everything inside, strokes and shadows included.",
+    description: "Draws drawings one over another in input order, the first lowest, placing them together by\nits transform. The transform applies to everything inside, strokes and shadows included.\n\nWith a `clip` geometry, everything inside shows only where a fill of that geometry would\ncover, measured in the same pass. The clip is laid out in the merge's own pixels, so the\ntransform moves it with the drawings, and clips of nested merges multiply. A wipe that\nreveals a circle from the bottom up:\n\n```json\n{ \"id\": 1, \"type\": \"shape_2d\", \"params\": { \"geometry_kind\": \"ellipse\", \"width\": 300, \"height\": 300, \"position\": [50, 50] } },\n{ \"id\": 2, \"type\": \"fill_2d\", \"params\": { \"paint\": \"#ffd23f\" }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 3, \"type\": \"shape_2d\", \"params\": { \"width\": 400, \"height\": 400, \"position\": \"=vec2(0, 400 - frame * 6)\" } },\n{ \"id\": 4, \"type\": \"merge_2d\", \"in\": { \"drawings\": [2], \"clip\": 3 } },\n{ \"id\": 5, \"type\": \"render_2d\", \"in\": { \"drawing\": 4 } }\n```\n\nWith `clip_invert` the clip cuts its shape out instead, as a hole through the drawings. A\n`shadow_2d` around a clipped merge casts the clipped drawing, its clip moved and softened\nwith each shadow. A `text_2d` clip of more than 8192 outline points is a render error.",
     category: "vector",
     inputs: [
       { name: "drawings", kind: "drawing", optional: true, variadic: true },
+      { name: "clip", kind: "geometry", optional: true, variadic: false },
     ],
     outputs: [
       { name: "output", kind: "drawing" },
     ],
     params: [
       { id: "anchor", name: "Anchor", kind: "vec2", description: "Pivot for scale and rotation, in pixels relative to `position`.", defaultValue: [0, 0] },
+      { id: "clip_invert", name: "Clip Invert", kind: "bool", description: "Shows the drawings only where a fill of the `clip` geometry would not cover, cutting\nits shape out of them.", defaultValue: false },
       { id: "position", name: "Position", kind: "vec2", description: "Origin in pixels.", defaultValue: [0, 0] },
       { id: "rotation", name: "Rotation", kind: "float", description: "Clockwise rotation in degrees, about the anchor.", defaultValue: 0, constraints: { step: 1 } },
       { id: "scale", name: "Scale", kind: "vec2", description: "Scale multiplier per axis, about the anchor.", defaultValue: [1, 1] },
     ],
-    defaultParams: { anchor: [0, 0], position: [0, 0], rotation: 0, scale: [1, 1] },
+    defaultParams: { anchor: [0, 0], clip_invert: false, position: [0, 0], rotation: 0, scale: [1, 1] },
   },
   {
     kind: "merge_3d",
