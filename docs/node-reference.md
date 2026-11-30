@@ -1492,15 +1492,15 @@ Value: map from names matching `^[\x20-\x7E]+$`, 4 characters to integer, 0 to 4
 
 Fields:
 
-- **`angle`** (number; default `0`; literal only) Start angle of a conic gradient in degrees.
-- **`center`** ([number, number]; default `[0.5,0.5]`; literal as a whole) Center of a radial or conic gradient.
-- **`end`** ([number, number]; default `[1,0]`; literal as a whole) End point of a linear gradient.
-- **`focal`** ([number, number]; literal as a whole) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
+- **`angle`** (number; default `0`) Start angle of a conic gradient in degrees.
+- **`center`** ([number, number]; default `[0.5,0.5]`) Center of a radial or conic gradient.
+- **`end`** ([number, number]; default `[1,0]`) End point of a linear gradient.
+- **`focal`** ([number, number]) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
 - **`interpolation`** (`"srgb"` | `"linear_srgb"` | `"linear"`; default `"srgb"`; literal only) Color space the stops blend in: `srgb` blends the sRGB-encoded stops, `linear_srgb` blends them in linear light.
-- **`radius`** (number | [number, number]; default `[0.5,0.5]`; literal as a whole) Horizontal and vertical radius of a radial gradient. A number sets both.
+- **`radius`** (number | [number, number]; default `[0.5,0.5]`) Horizontal and vertical radius of a radial gradient. A number, or an expression that gives one, sets both.
 - **`spread`** (`"pad"` | `"repeat"` | `"reflect"`; default `"pad"`; literal only) How the gradient continues past its first and last stops.
-- **`start`** ([number, number]; default `[0,0]`; literal as a whole) Start point of a linear gradient.
-- **`stops`** (required; array of [gradientStop](#type-gradientstop), at least 1, at most 8 items; literal as a whole) Colors along the gradient. Required, with one to eight stops.
+- **`start`** ([number, number]; default `[0,0]`) Start point of a linear gradient.
+- **`stops`** (required; array of [gradientStop](#type-gradientstop), at least 1, at most 8 items; literal as a whole) Colors along the gradient, sorted by offset. Required, with one to eight stops.
 - **`type`** (required; `"linear_gradient"` | `"radial_gradient"` | `"conic_gradient"` | `"linear"` | `"radial"` | `"conic"`; literal only) Gradient shape. Required.
 - **`units`** (`"object_bounding_box"` | `"user_space"` | `"userSpaceOnUse"`; default `"object_bounding_box"`; literal only) Whether points and radii are fractions of the shape's bounding box or pixels.
 
@@ -1508,9 +1508,9 @@ No other fields.
 
 ### Type `gradientStop`
 
-A color at a point along a gradient: `{ offset, color }` or `[offset, color]`.
+A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. The offset and color each take a literal or an expression.
 
-Value: { color: [color](#type-color); offset: number } | [number, [color](#type-color)].
+Value: { color: [color](#type-color) | expression; offset: number | expression } | [number | expression, [color](#type-color) | expression].
 
 ### Type `instance2dCopies`
 

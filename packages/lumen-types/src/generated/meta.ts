@@ -1524,30 +1524,33 @@ export type GlowEdge = EdgeMode;
 export type GradientInterpolation = "srgb" | "linear_srgb" | "linear";
 export type GradientPaint = {
   /** Start angle of a conic gradient in degrees. */
-  readonly angle?: number;
+  readonly angle?: ExpressionValue<number>;
   /** Center of a radial or conic gradient. */
-  readonly center?: Vec2;
+  readonly center?: ExpressionValue<Vec2>;
   /** End point of a linear gradient. */
-  readonly end?: Vec2;
+  readonly end?: ExpressionValue<Vec2>;
   /**
    * Focal point of a radial gradient, where the first stop's color sits. The gradient widens
    * from it to the circle at `center` and `radius`, which gives an off-centre highlight.
    * Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it
    * from `center`, along the same direction.
    */
-  readonly focal?: Vec2;
+  readonly focal?: ExpressionValue<Vec2>;
   /**
    * Color space the stops blend in: `srgb` blends the sRGB-encoded stops, `linear_srgb` blends
    * them in linear light.
    */
   readonly interpolation?: GradientInterpolation;
-  /** Horizontal and vertical radius of a radial gradient. A number sets both. */
-  readonly radius?: number | Vec2;
+  /**
+   * Horizontal and vertical radius of a radial gradient. A number, or an expression that
+   * gives one, sets both.
+   */
+  readonly radius?: ExpressionValue<number | Vec2>;
   /** How the gradient continues past its first and last stops. */
   readonly spread?: GradientSpread;
   /** Start point of a linear gradient. */
-  readonly start?: Vec2;
-  /** Colors along the gradient. Required, with one to eight stops. */
+  readonly start?: ExpressionValue<Vec2>;
+  /** Colors along the gradient, sorted by offset. Required, with one to eight stops. */
   readonly stops: readonly GradientStop[];
   /** Gradient shape. Required. */
   readonly type: PaintKind;
@@ -1555,13 +1558,13 @@ export type GradientPaint = {
   readonly units?: GradientUnits;
 };
 export type GradientSpread = "pad" | "repeat" | "reflect";
-/** A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. */
+/** A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. The offset and color each take a literal or an expression. */
 export type GradientStop = {
   /** Color at the offset. */
-  readonly color: Color;
+  readonly color: ExpressionValue<Color>;
   /** Position along the gradient from 0 to 1. Values outside that range are clamped. */
-  readonly offset: number;
-} | readonly [number, Color];
+  readonly offset: ExpressionValue<number>;
+} | readonly [ExpressionValue<number>, ExpressionValue<Color>];
 export type GradientUnits = "object_bounding_box" | "user_space" | "userSpaceOnUse";
 export type HalftoneShape = "round" | "line";
 export type ImagePlane3dSampling = RasterSampling;

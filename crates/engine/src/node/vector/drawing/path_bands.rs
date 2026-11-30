@@ -31,8 +31,6 @@ pub(super) fn band_capacity(point_capacity: usize) -> usize {
 /// the grid by. Lengths are in untransformed pixels.
 #[derive(Debug, Default)]
 pub(super) struct PathGrid {
-    /// Where the path's points are laid out from.
-    pub(super) position: [f32; 2],
     /// The style bits of what the grid is read for.
     pub(super) flags: u32,
     pub(super) stroke_width: f32,
@@ -40,14 +38,15 @@ pub(super) struct PathGrid {
     pub(super) fill_offset: f32,
     /// Width the fill's edge fades over.
     pub(super) fill_feather: f32,
-    /// `y`, relative to `position`, where the first band starts.
+    /// `y`, relative to where the path's points are laid out from, where the first band starts.
     pub(super) band_origin: f32,
     /// Bands per untransformed pixel.
     pub(super) band_scale: f32,
     pub(super) band_count: u32,
     /// Distance beyond which a segment cannot cover a pixel.
     pub(super) reach: f32,
-    /// Point, relative to `position`, where the grid's first cell starts.
+    /// Point, relative to where the path's points are laid out from, where the grid's first cell
+    /// starts.
     pub(super) grid_origin: [f32; 2],
     /// Cells per untransformed pixel along each axis.
     pub(super) grid_scale: [f32; 2],
@@ -227,10 +226,27 @@ impl PathBins {
         2 * self.bands.count
     }
 
-    /// Bins the grid `reach` measures over the bands, and fills in the band and grid fields of
-    /// `uniforms`. Returns the grid's side lengths in cells and its buffer: a pair per cell, its
-    /// starts counted from index `start` of the buffer the bands begin, then each cell's list.
-    /// `None` when nothing is drawn.
+    /// Where the grid `reach` measures may lie, or `None` when the path has no segments.
+    pub(super) fn area(&self, reach: &GridReach) -> Option<GridArea> {
+        if self.segments.is_empty() {
+            return None;
+        }
+        let margin = margin(self.largest, reach.reach);
+        let pad = reach.reach + margin;
+        let (min, max) = self.bounds;
+        Some(GridArea {
+            whole: Rect {
+                min: [min[0] - pad, min[1] - pad],
+                max: [max[0] + pad, max[1] + pad],
+            },
+            margin,
+        })
+    }
+
+    /// Bins the grid `reach` measures over the bands within `rect`, part of its
+    /// [`area`](Self::area), and fills in the band and grid fields of `uniforms`. Returns the
+    /// grid's side lengths in cells and its buffer: a pair per cell, its starts counted from
+    /// index `start` of the buffer the bands begin, then each cell's list.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn grid(
         &self,
@@ -238,13 +254,10 @@ impl PathBins {
         reach: &GridReach,
         points: &[PathPoint],
         drawn: &Drawn<'_>,
-        canvas: [f32; 2],
+        grid: Rect,
         start: usize,
         capacity: usize,
-    ) -> Option<([u32; 2], Vec<u32>)> {
-        if self.segments.is_empty() {
-            return None;
-        }
+    ) -> ([u32; 2], Vec<u32>) {
         let GridReach {
             pixel,
             fill,
@@ -288,28 +301,6 @@ impl PathBins {
                 f64::NEG_INFINITY
             },
         };
-        let pad = reach + margin;
-        let (min, max) = self.bounds;
-        let mut grid = Rect {
-            min: [min[0] - pad, min[1] - pad],
-            max: [max[0] + pad, max[1] + pad],
-        };
-        // Every pixel the shader draws lies on the canvas.
-        if let Some((low, high)) = drawn.local_bounds(canvas) {
-            let largest = low
-                .iter()
-                .chain(&high)
-                .fold(0.0, |largest: f64, value| largest.max(value.abs()));
-            let slack = margin + 1e-4 * largest;
-            let position = uniforms.position.map(f64::from);
-            for axis in 0..2 {
-                grid.min[axis] = grid.min[axis].max(low[axis] - position[axis] - slack);
-                grid.max[axis] = grid.max[axis].min(high[axis] - position[axis] + slack);
-            }
-            if grid.min[0] >= grid.max[0] || grid.min[1] >= grid.max[1] {
-                return None;
-            }
-        }
         let budget = capacity.saturating_sub(start);
         let (size, cells) = measure.grid(&grid, pixel, start, budget);
         let bands = &self.bands;
@@ -326,7 +317,45 @@ impl PathBins {
         uniforms.grid_size = size;
         uniforms.grid_start = start as u32;
         uniforms.reach = reach as f32;
-        Some((size, cells))
+        (size, cells)
+    }
+}
+
+/// The box a path's grid covers before it is cut to the canvas, in untransformed pixels from
+/// where the path's points are laid out.
+#[derive(Clone, Copy)]
+pub(super) struct GridArea {
+    whole: Rect,
+    margin: f64,
+}
+
+impl GridArea {
+    /// The part of the area that pixels of a canvas `canvas` pixels across map back to, with
+    /// the path `drawn` and its points laid out from `position`, or `None` when none do. Every
+    /// pixel the shader draws lies on the canvas.
+    pub(super) fn on_canvas(
+        &self,
+        drawn: &Drawn<'_>,
+        canvas: [f32; 2],
+        position: [f32; 2],
+    ) -> Option<Rect> {
+        let mut grid = self.whole;
+        if let Some((low, high)) = drawn.local_bounds(canvas) {
+            let largest = low
+                .iter()
+                .chain(&high)
+                .fold(0.0, |largest: f64, value| largest.max(value.abs()));
+            let slack = self.margin + 1e-4 * largest;
+            let position = position.map(f64::from);
+            for axis in 0..2 {
+                grid.min[axis] = grid.min[axis].max(low[axis] - position[axis] - slack);
+                grid.max[axis] = grid.max[axis].min(high[axis] - position[axis] + slack);
+            }
+            if grid.min[0] >= grid.max[0] || grid.min[1] >= grid.max[1] {
+                return None;
+            }
+        }
+        Some(grid)
     }
 }
 
@@ -438,8 +467,8 @@ fn next_point(points: &[PathPoint], index: usize) -> usize {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Rect {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Rect {
     min: [f64; 2],
     max: [f64; 2],
 }
@@ -931,10 +960,13 @@ mod tests {
             capacity,
         );
         let start = bins.data.len();
-        let Some((_, cells)) = bins.grid(uniforms, &reach, points, drawn, canvas, start, capacity)
+        let Some(grid) = bins
+            .area(&reach)
+            .and_then(|area| area.on_canvas(drawn, canvas, [0.0, 0.0]))
         else {
             return Vec::new();
         };
+        let (_, cells) = bins.grid(uniforms, &reach, points, drawn, grid, start, capacity);
         let mut data = bins.data;
         data.extend(cells);
         data
