@@ -113,6 +113,7 @@ export class Composition {
   readonly #values = new WeakMap<object, CompositionNode>();
   #nextNodeId = 0;
   #audio: LumenComposition["audio"];
+  #blendSpace: LumenComposition["blend_space"];
   #metadata: LumenComposition["metadata"] | undefined;
   #renderSettings: LumenComposition["render_settings"];
   #timeline: LumenComposition["timeline"];
@@ -131,6 +132,7 @@ export class Composition {
       clips: options.audio.clips.map((clip) => ({ ...clip })),
       tracks: options.audio.tracks.map((track) => ({ ...track })),
     };
+    this.#blendSpace = options.blendSpace;
     this.#metadata = options.metadata;
     this.#renderSettings = renderSettings(options.renderSettings);
     this.#timeline = timeline(options.timeline);
@@ -508,6 +510,7 @@ export class Composition {
         : {}),
       nodes: [...this.#nodes],
       render_settings: this.#renderSettings,
+      ...(this.#blendSpace !== undefined ? { blend_space: this.#blendSpace } : {}),
       ...(this.#shaders.size > 0 ? { shaders: Object.fromEntries(this.#shaders) } : {}),
       timeline: this.#timeline,
       ...(this.#audio !== undefined ? { audio: this.#audio } : {}),

@@ -1,4 +1,5 @@
 import type {
+  BlendSpace,
   Color,
   CompositionNodeInput,
   CompositionPropDeclaration,
@@ -27,6 +28,11 @@ import type { Expr, Vec3Value } from "./expression.js";
 
 export interface CompositionOptions {
   readonly audio?: LumenComposition["audio"];
+  /**
+   * The space every blend, fade, blur and shadow works in: `linear` light, the default, or `srgb`
+   * to match browsers and After Effects' default projects.
+   */
+  readonly blendSpace?: BlendSpace;
   readonly metadata?: LumenComposition["metadata"];
   readonly renderSettings?: RenderSettingsInput;
   readonly timeline?: TimelineInput;

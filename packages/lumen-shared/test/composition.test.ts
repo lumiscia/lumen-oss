@@ -466,4 +466,9 @@ describe("Composition render settings", () => {
 
     expect(composition.toJSON().render_settings).toEqual({ height: 1080, width: 1280 });
   });
+
+  test("writes a blend space only when one is chosen", () => {
+    expect(new Composition().toJSON()).not.toHaveProperty("blend_space");
+    expect(new Composition({ blendSpace: "srgb" }).toJSON().blend_space).toBe("srgb");
+  });
 });
