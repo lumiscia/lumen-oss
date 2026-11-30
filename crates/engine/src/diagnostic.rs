@@ -296,6 +296,11 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         meaning: "A `model_3d`'s model has points, lines, or triangle strips or fans, which aren't drawn.",
     },
     CodeDoc {
+        code: "scene.model_variant_unknown",
+        found_by: FoundBy::Render,
+        meaning: "A `model_3d`'s `variant` names a material variant its model lacks, so it shows its default materials.",
+    },
+    CodeDoc {
         code: "media.color_unsupported",
         found_by: FoundBy::Render,
         meaning: "A video's colour tags name a transfer or primaries the engine doesn't convert, so it renders as SDR or BT.709 in their place, or an image's ICC profile can't be honoured, so it renders as sRGB.",

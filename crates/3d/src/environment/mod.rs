@@ -22,7 +22,8 @@ use std::fmt;
 use glam::{Vec2, Vec3};
 
 pub use prefilter::{
-    BRDF_TABLE_SIZE, Prefiltered, SPECULAR_LEVELS, SPECULAR_SIDE, brdf_table, prefilter,
+    BRDF_TABLE_SIZE, MIN_SHEEN_ROUGHNESS, Prefiltered, SPECULAR_LEVELS, SPECULAR_SIDE, brdf_table,
+    prefilter, sheen_albedo,
 };
 
 /// The largest file read.

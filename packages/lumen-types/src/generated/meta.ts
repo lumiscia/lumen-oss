@@ -3087,9 +3087,10 @@ export interface Merge3dNode extends CompositionNodeBase<"merge_3d"> {
 }
 
 /**
- * A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex
- * colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets
- * and animation clips. A raster wired into `texture` shows on the surfaces of the material
+ * A glTF model: the default scene of a `.glb`, with its metallic-roughness materials and their
+ * `KHR_materials_sheen` layers, vertex colours, two sets of texture coordinates with
+ * `KHR_texture_transform`, skins, morph targets and animation clips. `variant` picks a
+ * `KHR_materials_variants` variant's materials. A raster wired into `texture` shows on the surfaces of the material
  * `texture_material` names, such as a screen. With a scene wired into `projector` as well, the
  * texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s
  * `projector` projects its texture, where faces turned away and points out of view show white;
@@ -3181,6 +3182,13 @@ export interface Model3dNode extends CompositionNodeBase<"model_3d"> {
      * uploads, and by `modelInfo` in the browser bindings.
      */
     readonly texture_material?: ExpressionValue<string>;
+    /**
+     * The `KHR_materials_variants` variant, by name, whose materials its primitives take, such
+     * as another fabric for the same chair; empty takes the file's default materials. A name the
+     * model lacks draws those too, with a `scene.model_variant_unknown` warning listing the
+     * variants it has.
+     */
+    readonly variant?: ExpressionValue<string>;
   };
 }
 
@@ -5333,9 +5341,10 @@ export const nodeInputPorts = {
   /** Groups scenes into one, placed together by its transform. */
   "merge_3d": { "objects": { kind: "scene", variadic: true } },
   /**
-   * A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex
-   * colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets
-   * and animation clips. A raster wired into `texture` shows on the surfaces of the material
+   * A glTF model: the default scene of a `.glb`, with its metallic-roughness materials and their
+   * `KHR_materials_sheen` layers, vertex colours, two sets of texture coordinates with
+   * `KHR_texture_transform`, skins, morph targets and animation clips. `variant` picks a
+   * `KHR_materials_variants` variant's materials. A raster wired into `texture` shows on the surfaces of the material
    * `texture_material` names, such as a screen. With a scene wired into `projector` as well, the
    * texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s
    * `projector` projects its texture, where faces turned away and points out of view show white;

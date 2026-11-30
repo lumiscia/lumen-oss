@@ -24,6 +24,8 @@ pub struct DrawKey<M, T> {
     pub texture: Option<T>,
     pub nearest: bool,
     pub maps: Maps<T>,
+    /// Drawn by a program with the sheen's shading, which other surfaces skip.
+    pub sheen: bool,
 }
 
 impl<M: Copy, T: Copy> DrawKey<M, T> {
@@ -39,6 +41,7 @@ impl<M: Copy, T: Copy> DrawKey<M, T> {
             texture: object.surface.texture,
             nearest: object.surface.nearest,
             maps: object.surface.maps,
+            sheen: object.surface.has_sheen(),
         }
     }
 }

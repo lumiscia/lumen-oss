@@ -475,6 +475,12 @@ pub struct Model3dParams {
     /// a multiple of each base colour. Off, the wired material's colour replaces them.
     #[meta()]
     pub material_keep_color: bool,
+    /// The `KHR_materials_variants` variant, by name, whose materials its primitives take, such
+    /// as another fabric for the same chair; empty takes the file's default materials. A name the
+    /// model lacks draws those too, with a `scene.model_variant_unknown` warning listing the
+    /// variants it has.
+    #[meta()]
+    pub variant: String,
     /// Blocks light from lights that cast shadows, in the posed shape and where masked or blended
     /// materials' alpha reaches their cutoff, or half for blended ones. Unlit and glowing
     /// materials block it too, so a model of a lamp around a light needs this off.
@@ -521,6 +527,7 @@ impl Default for Model3dParams {
             animation_loop: true,
             texture_material: String::new(),
             material_keep_color: false,
+            variant: String::new(),
             cast_shadows: true,
             receive_shadows: true,
             lights: false,
@@ -532,9 +539,10 @@ impl Default for Model3dParams {
     }
 }
 
-/// A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex
-/// colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets
-/// and animation clips. A raster wired into `texture` shows on the surfaces of the material
+/// A glTF model: the default scene of a `.glb`, with its metallic-roughness materials and their
+/// `KHR_materials_sheen` layers, vertex colours, two sets of texture coordinates with
+/// `KHR_texture_transform`, skins, morph targets and animation clips. `variant` picks a
+/// `KHR_materials_variants` variant's materials. A raster wired into `texture` shows on the surfaces of the material
 /// `texture_material` names, such as a screen. With a scene wired into `projector` as well, the
 /// texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s
 /// `projector` projects its texture, where faces turned away and points out of view show white;

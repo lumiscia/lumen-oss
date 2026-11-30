@@ -1139,6 +1139,15 @@ pub enum WarningKind {
         model: String,
         count: usize,
     },
+    /// A `model_3d` names a material variant its model lacks, so it shows its default materials.
+    #[code("scene.model_variant_unknown")]
+    #[error("model `{model}`: {details}, so it shows its default materials")]
+    ModelVariantUnknown {
+        /// The model's source.
+        model: String,
+        /// The variant named and those the model has.
+        details: String,
+    },
     /// An image is larger on a side than the textures the device makes, or than the host lets
     /// images be decoded at, so it is shown from a copy reduced to fit.
     #[code("media.image_reduced")]
@@ -1164,7 +1173,9 @@ impl WarningKind {
             Self::NoOutlines { .. } => None,
             Self::ShadowLimit { .. } | Self::MatteUnused { .. } => Some("render_3d"),
             Self::UnsupportedColor { .. } | Self::ImageReduced { .. } => Some("media_in"),
-            Self::ModelPrimitivesSkipped { .. } => Some("model_3d"),
+            Self::ModelPrimitivesSkipped { .. } | Self::ModelVariantUnknown { .. } => {
+                Some("model_3d")
+            }
         }
     }
 
@@ -1177,7 +1188,8 @@ impl WarningKind {
             Self::MatteUnused { name } => Some(name),
             Self::NoOutlines { .. }
             | Self::ShadowLimit { .. }
-            | Self::ModelPrimitivesSkipped { .. } => None,
+            | Self::ModelPrimitivesSkipped { .. }
+            | Self::ModelVariantUnknown { .. } => None,
         }
     }
 }

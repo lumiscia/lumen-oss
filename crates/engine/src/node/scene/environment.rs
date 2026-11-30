@@ -104,7 +104,7 @@ impl EnvironmentCache {
         Ok(environment)
     }
 
-    /// The split-sum table of `lumen_3d::environment::brdf_table`, made once.
+    /// The BRDF table of `lumen_3d::environment::brdf_table`, made once.
     pub(super) fn brdf(&mut self, rec: &mut Recorder) -> BufRef {
         *self.brdf.get_or_insert_with(|| {
             let table = environment::brdf_table();
