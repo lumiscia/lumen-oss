@@ -801,6 +801,12 @@ impl FrameGraph {
         self.state.drawings.texts.shaped
     }
 
+    /// How many paths `render_2d` nodes have built from path and text outlines.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn paths_built(&self) -> usize {
+        self.state.drawings.built
+    }
+
     /// The domain `node` of the root graph had in the frame last recorded.
     #[cfg(feature = "test-hooks")]
     pub(crate) fn node_domain(

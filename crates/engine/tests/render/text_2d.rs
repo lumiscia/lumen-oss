@@ -123,6 +123,77 @@ fn one_text_feeds_several_styles_and_is_shaped_once() {
 }
 
 #[test]
+fn moving_text_is_shaped_and_built_once() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let filled_text = |position: Value| {
+        json!([
+            { "id": 1, "type": "text_2d", "params": { "content": "Moving", "font_size": 48, "position": position } },
+            { "id": 2, "type": "fill_2d", "params": { "paint": [255, 255, 255, 255] }, "in": { "geometry": 1 } },
+        ])
+    };
+    let mut by_position = filled_text(json!("=vec2(12 + 9 * frame, 20)"));
+    by_position
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": 3, "type": "render_2d", "in": { "drawing": 2 } }));
+    let mut by_merge = filled_text(json!([12, 20]));
+    by_merge.as_array_mut().unwrap().extend([
+        json!({ "id": 4, "type": "merge_2d", "params": { "position": "=vec2(9 * frame, 3 * frame)" }, "in": { "drawings": [2] } }),
+        json!({ "id": 3, "type": "render_2d", "in": { "drawing": 4 } }),
+    ]);
+    let mut renderer = gpu.renderer();
+    for nodes in [by_position, by_merge] {
+        let composition: Composition = scene(SIZE, nodes).frames(4).into();
+        render(&mut renderer, &composition, 0.0, &media);
+        let (shaped, built) = (renderer.text_2d_shapes(), renderer.render_2d_paths_built());
+        let frames: Vec<Frame> = [1.0, 2.0, 3.0]
+            .map(|at| render(&mut renderer, &composition, at, &media))
+            .into();
+        assert_eq!(renderer.text_2d_shapes(), shaped, "the text is shaped once");
+        assert_eq!(
+            renderer.render_2d_paths_built(),
+            built,
+            "moving the text keeps its paths"
+        );
+        assert_ne!(frames[0].rgba, frames[2].rgba, "the text moves");
+        for frame in [&frames[0], &frames[2]] {
+            let fresh = render(&mut gpu.renderer(), &composition, frame.at, &media);
+            assert!(
+                frame.rgba == fresh.rgba,
+                "frame {} differs from a fresh render of it",
+                frame.at
+            );
+        }
+    }
+}
+
+#[test]
+fn turning_text_under_a_stretch_matches_a_fresh_render() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let composition: Composition = scene(
+        (800, 400),
+        json!([
+            { "id": 1, "type": "text_2d", "params": { "content": "Moving", "font_size": 48, "position": [180, 130], "rotation": "=1 + frame" } },
+            { "id": 2, "type": "fill_2d", "params": { "paint": [255, 255, 255, 255] }, "in": { "geometry": 1 } },
+            { "id": 4, "type": "merge_2d", "params": { "scale": [2, 1] }, "in": { "drawings": [2] } },
+            { "id": 3, "type": "render_2d", "in": { "drawing": 4 } },
+        ]),
+    )
+    .frames(2)
+    .into();
+    let mut renderer = gpu.renderer();
+    render(&mut renderer, &composition, 0.0, &media);
+    let frame = render(&mut renderer, &composition, 1.0, &media);
+    let fresh = render(&mut gpu.renderer(), &composition, 1.0, &media);
+    assert!(
+        frame.rgba == fresh.rgba,
+        "the turned outline is built again"
+    );
+}
+
+#[test]
 fn text_past_its_limits_is_a_render_error() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
