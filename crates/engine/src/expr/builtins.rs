@@ -12,8 +12,11 @@ use crate::{
         spec::{BuiltinArg, BuiltinSpec, NamedEasing, ValueKind, easing_builtins},
     },
     node::{
-        DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
-        source::{text::TextLayoutParams, text_content::TextContent},
+        DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind, ParamValue,
+        source::{
+            text::{TextFontStyle, TextLayoutParams},
+            text_content::TextContent,
+        },
     },
 };
 
@@ -123,14 +126,27 @@ pub fn evaluate_builtin(
             let (start, end, t) = (number(0)?, number(1)?, number(2)?);
             Ok(ExpressionValue::Number(if t >= 1.0 { end } else { start }))
         }
-        BuiltinFn::TextHeight | BuiltinFn::TextWidth => measure_text(
-            builtin,
-            args[0].as_string(),
-            optional(1, 16.0)?,
-            optional(2, 0.0)?,
-            args.get(3).map(ExpressionValue::as_string),
-            ctx,
-        ),
+        BuiltinFn::TextHeight | BuiltinFn::TextWidth => {
+            let defaults = TextLayoutParams::default();
+            let font_style = match args.get(5) {
+                Some(style) => font_style(style).ok_or_else(|| named(FONT_STYLES.to_string()))?,
+                None => defaults.font_style,
+            };
+            let layout = TextLayoutParams {
+                content: TextContent::plain(args[0].as_string()),
+                font_size: optional(1, defaults.font_size)?,
+                max_width: optional(2, defaults.max_width)?,
+                font_family: args
+                    .get(3)
+                    .map_or_else(|| defaults.font_family.clone(), ExpressionValue::as_string),
+                font_weight: optional(4, defaults.font_weight as f64)? as i64,
+                font_style,
+                letter_spacing: optional(6, defaults.letter_spacing)?,
+                ..defaults
+            };
+            let measurement = measure_text_value(ctx, layout.request(&[]))?;
+            Ok(measured(builtin, measurement))
+        }
         BuiltinFn::Uppercase => Ok(ExpressionValue::String(
             args[0].as_string().to_uppercase().into(),
         )),
@@ -703,23 +719,11 @@ fn measured(builtin: BuiltinFn, measurement: lumen_text::TextMeasurement) -> Exp
     }))
 }
 
-fn measure_text(
-    builtin: BuiltinFn,
-    text: String,
-    font_size: f64,
-    max_width: f64,
-    font_family: Option<String>,
-    ctx: &ExpressionContext<'_>,
-) -> crate::Result<ExpressionValue> {
-    let layout = TextLayoutParams {
-        content: TextContent::plain(text),
-        font_family: font_family.unwrap_or_else(|| lumen_text::DEFAULT_FONT_FAMILY.to_string()),
-        font_size,
-        max_width,
-        ..TextLayoutParams::default()
-    };
-    let measurement = measure_text_value(ctx, layout.request(&[]))?;
-    Ok(measured(builtin, measurement))
+pub(crate) const FONT_STYLES: &str = "`font_style` must be 'normal', 'italic' or 'oblique'";
+
+/// The font style a measuring builtin's `font_style` names, as a `text` node's would read it.
+pub(crate) fn font_style(value: &ExpressionValue) -> Option<TextFontStyle> {
+    TextFontStyle::from_expression(value.clone()).ok()
 }
 
 /// `text_width(node(id))` or `text_height(node(id))`.

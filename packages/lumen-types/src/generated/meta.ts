@@ -344,10 +344,22 @@ export const expressionBuiltins = [
       {
         "kind": "string",
         "name": "font_family"
+      },
+      {
+        "kind": "number",
+        "name": "font_weight"
+      },
+      {
+        "kind": "string",
+        "name": "font_style"
+      },
+      {
+        "kind": "number",
+        "name": "letter_spacing"
       }
     ],
-    "doc": "Laid-out height of a string, or of `node(id)` for a text node.",
-    "maxArgs": 4,
+    "doc": "Laid-out height of a string as a `text` node with these params draws it, e.g. `text_height('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_height(node(id))` measures a text node with all its params, its spans and `font_features` included.",
+    "maxArgs": 7,
     "minArgs": 1,
     "name": "text_height",
     "returns": "number"
@@ -369,10 +381,22 @@ export const expressionBuiltins = [
       {
         "kind": "string",
         "name": "font_family"
+      },
+      {
+        "kind": "number",
+        "name": "font_weight"
+      },
+      {
+        "kind": "string",
+        "name": "font_style"
+      },
+      {
+        "kind": "number",
+        "name": "letter_spacing"
       }
     ],
-    "doc": "Laid-out width of a string, or of `node(id)` for a text node.",
-    "maxArgs": 4,
+    "doc": "Laid-out width of a string as a `text` node with these params draws it, e.g. `text_width('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_width(node(id))` measures a text node with all its params, its spans and `font_features` included.",
+    "maxArgs": 7,
     "minArgs": 1,
     "name": "text_width",
     "returns": "number"
