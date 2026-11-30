@@ -110,6 +110,12 @@ pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) ->
             continue;
         };
         let [x0, y0, x1, y1] = range;
+        let cover = ShapeCover::new(drawable, copy, ellipse);
+        let shape_coverage = |min, max| {
+            cover
+                .as_ref()
+                .map_or(Coverage::Part, |cover| cover.of(copy, min, max))
+        };
         // Blocks of tiles are measured first, so that tiles the shape misses or covers together
         // are decided at once.
         for by in (y0..=y1).step_by(BLOCK_TILES as usize) {
@@ -120,7 +126,7 @@ pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) ->
                 ];
                 let (min, _) = tile_box(origin, columns, by * columns + bx);
                 let (_, max) = tile_box(origin, columns, last[1] * columns + last[0]);
-                let block = shape_coverage((drawable, copy), ellipse, min, max);
+                let block = shape_coverage(min, max);
                 if block == Coverage::Nothing {
                     continue;
                 }
@@ -131,7 +137,7 @@ pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) ->
                             block
                         } else {
                             let (min, max) = tile_box(origin, columns, tile);
-                            shape_coverage((drawable, copy), ellipse, min, max)
+                            shape_coverage(min, max)
                         };
                         list(tile, coverage);
                     }
@@ -324,49 +330,62 @@ fn path_coverage(
     }
 }
 
-/// A shape's fill covers the tile where all of the tile lies within it, clear of its rounded
-/// corners, any shrinking offset and a pixel of antialiasing; anything else drawn of a shape
-/// covers part of it. Its bounds already left out tiles it misses.
-fn shape_coverage(
-    (drawable, copy): (&GpuVectorDrawable, &GpuVectorCopy),
+/// The part of a copy of a shape whose fill covers every pixel fully: within it, clear of its
+/// rounded corners, any shrinking offset and a pixel of antialiasing, in untransformed pixels.
+struct ShapeCover {
     ellipse: bool,
-    min: [f32; 2],
-    max: [f32; 2],
-) -> Coverage {
-    if drawable.flags & STYLE_FILL_ENABLED == 0 || drawable.flags & STYLE_SHADOW != 0 {
-        return Coverage::Part;
-    }
-    let half = drawable.size.map(|side| side.max(1.0) * 0.5);
-    let centre = [
-        drawable.position[0] + half[0],
-        drawable.position[1] + half[1],
-    ];
-    let smallest = scales(&copy.transform)[0].max(1e-12) as f32;
-    let radius = if ellipse {
-        0.0
-    } else {
-        drawable.border_radius.min(half[0].min(half[1]))
-    };
-    let inset = radius + (-drawable.fill_offset).max(0.0) + 1.0 / smallest;
-    let inner = [half[0] - inset, half[1] - inset];
-    if inner[0] <= 0.0 || inner[1] <= 0.0 {
-        return Coverage::Part;
-    }
-    let inside = |corner: [f32; 2]| {
-        let local = copy.transform.to_local(corner);
-        let p = [local[0] - centre[0], local[1] - centre[1]];
-        if ellipse {
-            (p[0] / inner[0]).powi(2) + (p[1] / inner[1]).powi(2) <= 1.0
-        } else {
-            p[0].abs() <= inner[0] && p[1].abs() <= inner[1]
+    centre: [f32; 2],
+    /// Half its width and height.
+    inner: [f32; 2],
+}
+
+impl ShapeCover {
+    /// The part of `copy` of shape `drawable` that covers fully, or `None` when it covers no
+    /// pixel fully, as anything drawn of a shape but its fill does.
+    fn new(drawable: &GpuVectorDrawable, copy: &GpuVectorCopy, ellipse: bool) -> Option<Self> {
+        if drawable.flags & STYLE_FILL_ENABLED == 0 || drawable.flags & STYLE_SHADOW != 0 {
+            return None;
         }
-    };
-    if [min, [max[0], min[1]], [min[0], max[1]], max]
-        .into_iter()
-        .all(inside)
-    {
-        Coverage::All
-    } else {
-        Coverage::Part
+        let half = drawable.size.map(|side| side.max(1.0) * 0.5);
+        let centre = [
+            drawable.position[0] + half[0],
+            drawable.position[1] + half[1],
+        ];
+        let smallest = scales(&copy.transform)[0].max(1e-12) as f32;
+        let radius = if ellipse {
+            0.0
+        } else {
+            drawable.border_radius.min(half[0].min(half[1]))
+        };
+        let inset = radius + (-drawable.fill_offset).max(0.0) + 1.0 / smallest;
+        let inner = [half[0] - inset, half[1] - inset];
+        (inner[0] > 0.0 && inner[1] > 0.0).then_some(Self {
+            ellipse,
+            centre,
+            inner,
+        })
+    }
+
+    /// How much of the canvas box from `min` to `max` `copy` covers: all of it where the box lies
+    /// within this part, and part of it otherwise, as its bounds already left out tiles it misses.
+    fn of(&self, copy: &GpuVectorCopy, min: [f32; 2], max: [f32; 2]) -> Coverage {
+        let [inner, centre] = [self.inner, self.centre];
+        let inside = |corner: [f32; 2]| {
+            let local = copy.transform.to_local(corner);
+            let p = [local[0] - centre[0], local[1] - centre[1]];
+            if self.ellipse {
+                (p[0] / inner[0]).powi(2) + (p[1] / inner[1]).powi(2) <= 1.0
+            } else {
+                p[0].abs() <= inner[0] && p[1].abs() <= inner[1]
+            }
+        };
+        if [min, [max[0], min[1]], [min[0], max[1]], max]
+            .into_iter()
+            .all(inside)
+        {
+            Coverage::All
+        } else {
+            Coverage::Part
+        }
     }
 }

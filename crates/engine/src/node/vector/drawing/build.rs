@@ -1114,7 +1114,8 @@ pub(super) fn build<'t>(
 
     // The drawables made so far, and those each key draws.
     let mut shared: Vec<Shared> = Vec::new();
-    let mut sharing: HashMap<SharedKey, Range<usize>> = HashMap::default();
+    let mut sharing: HashMap<SharedKey, Range<usize>> =
+        HashMap::with_capacity_and_hasher(record.uses.len(), Default::default());
     // The clip each of the record's clips shows through, `NO_CLIP` for none, or `None` when
     // nothing shows through it.
     let mut clips: Vec<Option<u32>> = Vec::with_capacity(record.clips.len());
