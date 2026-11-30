@@ -485,7 +485,7 @@ fn wrong_kind_hint(expected: PortKind, actual: PortKind) -> &'static str {
         (Geometry, Drawing) => "wire in the geometry the drawing's fill_2d or stroke_2d styles",
         (Geometry, _) => "build the outline from path_2d, shape_2d, text_2d and offset_2d nodes",
         (Drawing, _) => {
-            "build the drawing from fill_2d, stroke_2d, shadow_2d, merge_2d and instance_2d nodes"
+            "build the drawing from fill_2d, stroke_2d, shadow_2d, merge_2d, switch_2d and instance_2d nodes"
         }
     }
 }

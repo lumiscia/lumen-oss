@@ -208,6 +208,16 @@ pub fn route<'a>(
                 .map(|&layer| vec![Routed::same(scope, layer, frame)])
                 .unwrap_or_default()
         }
+        NodeKind::Switch2d(node) => {
+            let ctx = scope.expr_context(frame, media);
+            crate::node::compositing::switch::selected_layer(
+                &node.params,
+                &crate::node::DelegateEvalContext::new(node.id, &ctx),
+            )?
+            .and_then(|index| node.drawings.get(index))
+            .map(|&drawing| vec![Routed::same(scope, drawing, frame)])
+            .unwrap_or_default()
+        }
         NodeKind::Clip(node) => node.route(scope, frame, media)?.into_iter().collect(),
         #[cfg(feature = "3d")]
         NodeKind::Merge3d(node) if !node.visible(&scope.expr_context(frame, media))? => Vec::new(),

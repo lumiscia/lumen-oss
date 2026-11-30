@@ -10184,6 +10184,61 @@
           },
           {
             "additionalProperties": false,
+            "description": "Draws only the input drawing at index `selected_layer`, and nothing when the index is out of\nrange. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one\n`render_2d`, and the inputs that aren't selected cost nothing. It takes drawings, so to\nswitch geometry, switch the `fill_2d` or `stroke_2d` nodes that style each variant. Three\noutlines cycling every 4 frames:\n\n```json\n{ \"id\": 1, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 100 L 500 140 L 900 100\" } },\n{ \"id\": 2, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 108 L 500 128 L 900 112\" } },\n{ \"id\": 3, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 94 L 500 148 L 900 98\" } },\n{ \"id\": 4, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 5, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 2 } },\n{ \"id\": 6, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 3 } },\n{ \"id\": 7, \"type\": \"switch_2d\", \"params\": { \"selected_layer\": \"=mod(floor(frame / 4), 3)\" }, \"in\": { \"drawings\": [4, 5, 6] } },\n{ \"id\": 8, \"type\": \"merge_2d\", \"in\": { \"drawings\": [7] } },\n{ \"id\": 9, \"type\": \"render_2d\", \"in\": { \"drawing\": 8 } }\n```",
+            "properties": {
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "params": {
+                "additionalProperties": false,
+                "properties": {
+                  "selected_layer": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": 0,
+                    "description": "Zero-based input index to route to the output.",
+                    "title": "Selected layer",
+                    "x-lumen-constraints": {
+                      "min": 0.0,
+                      "step": 1.0
+                    },
+                    "x-lumen-kind": "int"
+                  }
+                },
+                "type": "object"
+              },
+              "type": {
+                "const": "switch_2d"
+              }
+            },
+            "required": ["id", "type"],
+            "title": "Switch 2D",
+            "type": "object",
+            "x-lumen-category": "vector",
+            "x-lumen-inputs": [
+              {
+                "kind": "drawing",
+                "name": "drawings",
+                "optional": true,
+                "variadic": true
+              }
+            ],
+            "x-lumen-outputs": [
+              {
+                "kind": "drawing",
+                "name": "output"
+              }
+            ]
+          },
+          {
+            "additionalProperties": false,
             "description": "Produces a text source.",
             "properties": {
               "id": {

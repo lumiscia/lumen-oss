@@ -24,7 +24,15 @@ pub fn selected_layer_for_frame(
     node: &Switch,
     ctx: &crate::expr::ExpressionContext<'_>,
 ) -> crate::Result<Option<usize>> {
-    let params = node.params.eval(&DelegateEvalContext::new(node.id, ctx))?;
+    selected_layer(&node.params, &DelegateEvalContext::new(node.id, ctx))
+}
+
+/// The input index `params` select, if it isn't negative.
+pub(crate) fn selected_layer(
+    params: &SwitchParamsDelegate,
+    ctx: &DelegateEvalContext<'_>,
+) -> crate::Result<Option<usize>> {
+    let params = params.eval(ctx)?;
     Ok((params.selected_layer >= 0).then_some(params.selected_layer as usize))
 }
 

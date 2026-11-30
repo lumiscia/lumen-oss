@@ -6,7 +6,7 @@ import type { Color, ExpressionValue, HexColor, Vec2, Vec3 } from "../values.js"
 export type NodeCategory = "compositing" | "output" | "processing" | "scene" | "source" | "vector";
 export type NodePortKind = "drawing" | "geometry" | "material" | "raster" | "scene";
 export type NodeParamKind = "bool" | "clip_props" | "color" | "color_curves" | "dash_pattern" | "enum" | "float" | "font_features" | "instance_2d_copies" | "instance_copies" | "int" | "matte_names" | "paint" | "palette" | "region" | "shader_uniforms" | "shadows" | "string" | "text_content" | "text_highlight" | "text_line" | "text_stroke" | "vec2" | "vec3";
-export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "raster_multimerge" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
+export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "raster_multimerge" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "switch_2d" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
 /** A kind of media a source can hold. */
 export type MediaSourceKind = "audio" | "environment" | "image" | "lut" | "model" | "video";
 
@@ -3698,6 +3698,32 @@ export interface SwitchNode extends CompositionNodeBase<"switch"> {
   };
 }
 
+/**
+ * Draws only the input drawing at index `selected_layer`, and nothing when the index is out of
+ * range. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one
+ * `render_2d`, and the inputs that aren't selected cost nothing. It takes drawings, so to
+ * switch geometry, switch the `fill_2d` or `stroke_2d` nodes that style each variant. Three
+ * outlines cycling every 4 frames:
+ * 
+ * ```json
+ * { "id": 1, "type": "path_2d", "params": { "data": "M 100 100 L 500 140 L 900 100" } },
+ * { "id": 2, "type": "path_2d", "params": { "data": "M 100 108 L 500 128 L 900 112" } },
+ * { "id": 3, "type": "path_2d", "params": { "data": "M 100 94 L 500 148 L 900 98" } },
+ * { "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 1 } },
+ * { "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 2 } },
+ * { "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 3 } },
+ * { "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" }, "in": { "drawings": [4, 5, 6] } },
+ * { "id": 8, "type": "merge_2d", "in": { "drawings": [7] } },
+ * { "id": 9, "type": "render_2d", "in": { "drawing": 8 } }
+ * ```
+ */
+export interface Switch2dNode extends CompositionNodeBase<"switch_2d"> {
+  readonly params?: {
+    /** Zero-based input index to route to the output. */
+    readonly selected_layer?: ExpressionValue<number>;
+  };
+}
+
 /** Produces a text source. */
 export interface TextNode extends CompositionNodeBase<"text"> {
   readonly params?: {
@@ -4165,6 +4191,7 @@ export interface CompositionNodeByKind {
   readonly "sharpen": SharpenNode;
   readonly "stroke_2d": Stroke2dNode;
   readonly "switch": SwitchNode;
+  readonly "switch_2d": Switch2dNode;
   readonly "text": TextNode;
   readonly "text_2d": Text2dNode;
   readonly "text_3d": Text3dNode;
@@ -4346,6 +4373,9 @@ export interface CompositionNodeInputByKind {
   readonly "switch": Omit<SwitchNode, "id"> & {
     readonly id?: number;
   };
+  readonly "switch_2d": Omit<Switch2dNode, "id"> & {
+    readonly id?: number;
+  };
   readonly "text": Omit<TextNode, "id"> & {
     readonly id?: number;
   };
@@ -4427,6 +4457,7 @@ export interface NodeInputPortNameByKind {
   readonly "sharpen": "source";
   readonly "stroke_2d": "geometry";
   readonly "switch": "layers";
+  readonly "switch_2d": "drawings";
   readonly "text": never;
   readonly "text_2d": never;
   readonly "text_3d": "material" | "side_material";
@@ -4494,6 +4525,7 @@ export interface NodeVariadicInputPortNameByKind {
   readonly "sharpen": never;
   readonly "stroke_2d": never;
   readonly "switch": "layers";
+  readonly "switch_2d": "drawings";
   readonly "text": never;
   readonly "text_2d": never;
   readonly "text_3d": never;
@@ -4561,6 +4593,7 @@ export interface NodeOutputKindByKind {
   readonly "sharpen": "raster";
   readonly "stroke_2d": "drawing";
   readonly "switch": "raster";
+  readonly "switch_2d": "drawing";
   readonly "text": "raster";
   readonly "text_2d": "geometry";
   readonly "text_3d": "scene";
@@ -4628,6 +4661,7 @@ export interface NodeInputPortKindByKind {
   readonly "sharpen": { readonly "source": "raster" };
   readonly "stroke_2d": { readonly "geometry": "geometry" };
   readonly "switch": { readonly "layers": "raster" };
+  readonly "switch_2d": { readonly "drawings": "drawing" };
   readonly "text": {};
   readonly "text_2d": {};
   readonly "text_3d": { readonly "material": "material"; readonly "side_material": "material" };
@@ -4695,6 +4729,7 @@ export interface NodeOutputPortKindByKind {
   readonly "sharpen": { readonly "output": "raster" };
   readonly "stroke_2d": { readonly "output": "drawing" };
   readonly "switch": { readonly "output": "raster" };
+  readonly "switch_2d": { readonly "output": "drawing" };
   readonly "text": { readonly "output": "raster" };
   readonly "text_2d": { readonly "output": "geometry" };
   readonly "text_3d": { readonly "output": "scene" };
@@ -5365,6 +5400,26 @@ export const nodeInputPorts = {
   "stroke_2d": { "geometry": { kind: "geometry", variadic: false } },
   /** Selects one raster input according to a controlled layer index. */
   "switch": { "layers": { kind: "raster", variadic: true } },
+  /**
+   * Draws only the input drawing at index `selected_layer`, and nothing when the index is out of
+   * range. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one
+   * `render_2d`, and the inputs that aren't selected cost nothing. It takes drawings, so to
+   * switch geometry, switch the `fill_2d` or `stroke_2d` nodes that style each variant. Three
+   * outlines cycling every 4 frames:
+   * 
+   * ```json
+   * { "id": 1, "type": "path_2d", "params": { "data": "M 100 100 L 500 140 L 900 100" } },
+   * { "id": 2, "type": "path_2d", "params": { "data": "M 100 108 L 500 128 L 900 112" } },
+   * { "id": 3, "type": "path_2d", "params": { "data": "M 100 94 L 500 148 L 900 98" } },
+   * { "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 1 } },
+   * { "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 2 } },
+   * { "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 3 } },
+   * { "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" }, "in": { "drawings": [4, 5, 6] } },
+   * { "id": 8, "type": "merge_2d", "in": { "drawings": [7] } },
+   * { "id": 9, "type": "render_2d", "in": { "drawing": 8 } }
+   * ```
+   */
+  "switch_2d": { "drawings": { kind: "drawing", variadic: true } },
   /** Produces a text source. */
   "text": {},
   /**
@@ -5514,6 +5569,7 @@ export const nodeMediaSources = {
   "sharpen": {},
   "stroke_2d": {},
   "switch": {},
+  "switch_2d": {},
   "text": {},
   "text_2d": {},
   "text_3d": {},

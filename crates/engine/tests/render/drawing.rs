@@ -383,3 +383,41 @@ fn render_2d() {
     cases.push(transparent_fills_cast_no_shadow());
     check(cases);
 }
+
+/// Three filled squares side by side, of which `alone` draws one by itself and otherwise a
+/// `switch_2d` picks one by frame.
+fn squares(alone: Option<u32>) -> Scene {
+    let mut nodes = Vec::new();
+    for index in 0..3u32 {
+        let x = 10.0 + 50.0 * f64::from(index);
+        nodes.push(json!({ "id": 1 + index, "type": "path_2d", "params": { "data": "M 0 0 L 30 0 L 30 30 L 0 30 Z", "position": [x, 30] } }));
+        nodes.push(json!({ "id": 11 + index, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 + index } }));
+    }
+    let drawing = match alone {
+        Some(index) => 11 + index,
+        None => {
+            nodes.push(json!({ "id": 20, "type": "switch_2d", "params": { "selected_layer": "=frame" }, "in": { "drawings": [11, 12, 13] } }));
+            20
+        }
+    };
+    nodes.push(json!({ "id": 21, "type": "merge_2d", "in": { "drawings": [drawing] } }));
+    nodes.push(json!({ "id": 22, "type": "render_2d", "in": { "drawing": 21 } }));
+    scene(SIZE, json!(nodes)).frames(4)
+}
+
+#[test]
+fn switch_2d_draws_only_the_selected_drawing() {
+    check(vec![
+        Case::new(
+            "frames 0 to 2 pick each square and frame 3 is out of range",
+            squares(None),
+            Expect::PerFrame(vec![
+                Expect::Matches(squares(Some(0)).into()),
+                Expect::Matches(squares(Some(1)).into()),
+                Expect::Matches(squares(Some(2)).into()),
+                Expect::Uniform(CLEAR),
+            ]),
+        )
+        .frames([0.0, 1.0, 2.0, 3.0]),
+    ]);
+}

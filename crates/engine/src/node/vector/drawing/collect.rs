@@ -400,6 +400,15 @@ impl<'e> Collector<'_, 'e> {
                         .map(|input| Step::Draw(input.node, world, nesting)),
                 );
             }
+            NodeKind::Switch2d(switch) => {
+                let selected = crate::node::compositing::switch::selected_layer(
+                    &switch.params,
+                    &DelegateEvalContext::new(node_id, &self.expr),
+                )?;
+                if let Some(input) = selected.and_then(|index| switch.drawings.get(index)) {
+                    pending.push(Step::Draw(input.node, parent, nesting));
+                }
+            }
             NodeKind::Shadow2d(shadow) => {
                 let input = crate::node::required_input(node_id, "drawing", shadow.drawing)?;
                 pending.push(Step::Cast {
@@ -438,7 +447,7 @@ impl<'e> Collector<'_, 'e> {
             _ => {
                 return Err(RenderError::evaluating::<Render2d>(
                     node_id,
-                    "a drawing input takes fill_2d, stroke_2d, shadow_2d, merge_2d and instance_2d nodes",
+                    "a drawing input takes fill_2d, stroke_2d, shadow_2d, merge_2d, switch_2d and instance_2d nodes",
                 )
                 .into());
             }
