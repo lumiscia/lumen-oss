@@ -48,6 +48,10 @@ export interface RenderOptions extends CommandOptions {
   readonly preset?: string | number;
   /** 1 to 100, for a `.jpg` output. */
   readonly jpegQuality?: number;
+  /** Renders at this fraction of the composition's size, such as 0.5 for half. */
+  readonly scale?: number;
+  /** Prints each node's own bind time per frame, slowest first, after the summary. */
+  readonly profileNodes?: boolean;
 }
 
 export type CheckOptions = CommandOptions;

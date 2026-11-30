@@ -16,6 +16,10 @@ function flagArgs<Command extends Subcommand>(pairs: Flags<Command>): string[] {
   return pairs.flatMap(([flag, value]) => (value === undefined ? [] : [`${flag}=${value}`]));
 }
 
+function switchFlag<Command extends Subcommand>(flag: Flags<Command>[number][0]): string {
+  return flag;
+}
+
 function framesArg(frames: FrameRange | undefined): string | undefined {
   if (frames === undefined || (frames.start === undefined && frames.end === undefined)) {
     return undefined;
@@ -45,7 +49,10 @@ export function renderArgs(options: RenderOptions): string[] {
       ["--preset", options.preset],
       ["--jpeg-quality", options.jpegQuality],
       ["--alpha", options.alpha],
+      ["--scale", options.scale],
     ]),
+    // A switch that takes no value.
+    ...(options.profileNodes === true ? [switchFlag<"render">("--profile-nodes")] : []),
   ];
 }
 
