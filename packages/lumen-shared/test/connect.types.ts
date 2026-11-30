@@ -78,8 +78,8 @@ composition.addNode({ type: "model_3d", inputs: { texture: group } });
 composition.addNode({ type: "merge", inputs: { base: render.out.color, mask: render.out.depth } });
 composition.addNode({ type: "opacity", inputs: { source: nodes.render_3d().out.normal } });
 composition.connect(render.out.depth, output, { toPort: "source" });
-// @ts-expect-error render_3d has no `albedo` output
-void render.out.albedo;
+// @ts-expect-error render_3d has no `roughness` output
+void render.out.roughness;
 // @ts-expect-error `out` holds the outputs beside the default `output`
 void render.out.output;
 // @ts-expect-error background names no outputs beside `output`
