@@ -78,7 +78,7 @@
     "hypot": { "expression": "=hypot(3, 4)", "expected": 5 },
     "remap": { "expression": "=remap(frame, 0, 90, 100, 200)", "expected": 150 },
     "text_height": { "expression": "=text_height('Hello')" },
-    "text_width": { "expression": "=text_width('Hello', 32, 300, 'Roboto')" },
+    "text_width": { "expression": "=text_width('Hello', 32, 300, 'Roboto', 700, 'italic', 1)" },
     "uppercase": { "expression": "=uppercase('it\\'s a\\\\b\\n')", "expected": "IT'S A\\B\n" },
     "lowercase": { "expression": "=lowercase('ABC')", "expected": "abc" },
     "format": { "expression": "=format((frame / 7), 2, 8, '0')", "expected": "00006.43" },

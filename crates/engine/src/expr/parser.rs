@@ -8,9 +8,9 @@ use crate::{
             parse_hex_color,
         },
         builtins::{
-            FROM_TO, SMOOTH_NEEDS_KEYS, handle_x_error, is_key_value, key_morph_error, key_name,
-            key_order_error, key_value_error, kind_error, mixed_keys_error, param, range_error,
-            unknown_easing, unusable_result,
+            FONT_STYLES, FROM_TO, SMOOTH_NEEDS_KEYS, font_style, handle_x_error, is_key_value,
+            key_morph_error, key_name, key_order_error, key_value_error, kind_error,
+            mixed_keys_error, param, range_error, unknown_easing, unusable_result,
         },
         functions,
         path::morph,
@@ -747,6 +747,13 @@ fn validate_builtin_call(spec: &BuiltinSpec, args: &[ExprNode]) -> Result<(), Ex
         }
     }
     match spec.builtin {
+        BuiltinFn::TextHeight | BuiltinFn::TextWidth => {
+            if let Some(ExprNode::Literal(style)) = args.get(5)
+                && font_style(style).is_none()
+            {
+                return Err(error(FONT_STYLES.to_string()));
+            }
+        }
         BuiltinFn::Format => {
             if let Some(fill) = args.get(3)
                 && (static_kind(fill).is_some_and(|kind| kind != ValueKind::String)

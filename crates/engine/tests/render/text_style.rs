@@ -444,6 +444,45 @@ fn text_fit() {
     ]);
 }
 
+/// The ink columns of weight-900 `HHHH` followed by an `H` placed at the string's `text_width`
+/// in `weight`.
+fn measured_fifth_h(gpu: &Gpu, weight: u32) -> Vec<std::ops::Range<usize>> {
+    let heavy = |id: u32, content: &str, position: Value| {
+        json!({ "id": id, "type": "text", "params": inter_text(
+            json!(content),
+            json!({ "font_weight": 900, "position": position }),
+        ) })
+    };
+    let x = format!("=vec2(8 + text_width('HHHH', 32, 0, 'Inter', {weight}), 20)");
+    let nodes = json!([
+        heavy(1, "HHHH", json!([8, 20])),
+        heavy(2, "H", json!(x)),
+        { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 } },
+    ]);
+    ink_columns(&frame_of(gpu, scene((256, 64), nodes), &media()))
+}
+
+#[test]
+fn text_width_measures_the_weight_drawn() {
+    run_scenarios(vec![(
+        "a string measured at the weight drawn ends where the text's next glyph starts",
+        |gpu| {
+            let drawn = ink_columns(&frame_of(
+                gpu,
+                text_scene(
+                    (256, 64),
+                    inter_text(json!("HHHHH"), json!({ "font_weight": 900 })),
+                    json!({}),
+                ),
+                &media(),
+            ));
+            assert_eq!(drawn.len(), 5, "{drawn:?}");
+            assert_eq!(measured_fifth_h(gpu, 900), drawn);
+            assert_ne!(measured_fifth_h(gpu, 400), drawn);
+        },
+    )]);
+}
+
 #[test]
 fn typography_params_move_ink() {
     run_scenarios(vec![
