@@ -231,9 +231,31 @@ pub fn brdf_table() -> Vec<[f32; 4]> {
             let roughness = (index / n) as f32 / (n - 1) as f32;
             let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
             let [scale, bias] = split_sum(n_dot_v, roughness);
-            [scale, bias, sheen_albedo(n_dot_v, roughness), 0.0]
+            [scale, bias, SHEEN_ALBEDO[index], 0.0]
         })
         .collect()
+}
+
+/// The [`sheen_albedo`] of every cell of [`brdf_table`], integrated ahead of time as that costs
+/// far more than the rest of the table.
+const SHEEN_ALBEDO: [f32; BRDF_TABLE_SIZE * BRDF_TABLE_SIZE] =
+    sheen_albedo_table(include_bytes!("sheen_albedo.bin"));
+
+/// The little-endian `f32`s of `bytes`, which must hold exactly one per cell of [`brdf_table`].
+const fn sheen_albedo_table(bytes: &[u8]) -> [f32; BRDF_TABLE_SIZE * BRDF_TABLE_SIZE] {
+    assert!(bytes.len() == BRDF_TABLE_SIZE * BRDF_TABLE_SIZE * 4);
+    let mut table = [0.0; BRDF_TABLE_SIZE * BRDF_TABLE_SIZE];
+    let mut index = 0;
+    while index < table.len() {
+        table[index] = f32::from_le_bytes([
+            bytes[index * 4],
+            bytes[index * 4 + 1],
+            bytes[index * 4 + 2],
+            bytes[index * 4 + 3],
+        ]);
+        index += 1;
+    }
+    table
 }
 
 /// The least sheen roughness shaded, below which the Charlie distribution has no finite peak;
@@ -265,10 +287,10 @@ fn sheen_lambda(cos: f32, alpha: f32) -> f32 {
 }
 
 /// The visibility term of a sheen of `roughness` between a view at `n·v` and light at `n·l`.
-fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+pub(super) fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
     let alpha = roughness * roughness;
     let shadowing = 1.0 + sheen_lambda(n_dot_v, alpha) + sheen_lambda(n_dot_l, alpha);
-    (1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l)).clamp(0.0, 1.0)
+    1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l)
 }
 
 /// The fraction of light from all around that a white sheen of `roughness` reflects towards a

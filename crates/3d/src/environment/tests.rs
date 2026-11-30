@@ -405,3 +405,44 @@ mod exr_files {
         ));
     }
 }
+
+#[test]
+fn a_sheens_visibility_is_not_capped_at_one_at_grazing_angles() {
+    let visibility = prefilter::sheen_visibility(0.05, 0.05, 0.5);
+    assert!((visibility - 2.352).abs() < 0.01, "{visibility}");
+}
+
+/// Writes `sheen_albedo.bin`. Run `cargo test -p lumen-engine-3d regenerate_sheen_albedo --
+/// --ignored` after changing the sheen's BRDF.
+#[test]
+#[ignore = "writes the committed sheen albedo table"]
+fn regenerate_sheen_albedo() {
+    let n = BRDF_TABLE_SIZE;
+    let bytes: Vec<u8> = (0..n * n)
+        .flat_map(|index| {
+            let roughness = (index / n) as f32 / (n - 1) as f32;
+            let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
+            sheen_albedo(n_dot_v, roughness).to_le_bytes()
+        })
+        .collect();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/environment/sheen_albedo.bin"
+    );
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn the_brdf_tables_sheen_channel_is_the_integrated_sheen_albedo() {
+    let n = BRDF_TABLE_SIZE;
+    for (index, cell) in brdf_table().iter().enumerate() {
+        let roughness = (index / n) as f32 / (n - 1) as f32;
+        let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
+        let expected = sheen_albedo(n_dot_v, roughness);
+        assert!(
+            (cell[2] - expected).abs() < 1e-4,
+            "cell {index}: {} vs {expected}",
+            cell[2]
+        );
+    }
+}

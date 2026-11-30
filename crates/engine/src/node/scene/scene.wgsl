@@ -719,7 +719,7 @@ fn sheen_lambda(cos_theta: f32, alpha: f32) -> f32 {
 fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
     let alpha = roughness * roughness;
     let shadowing = 1.0 + sheen_lambda(n_dot_v, alpha) + sheen_lambda(n_dot_l, alpha);
-    return clamp(1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l), 0.0, 1.0);
+    return 1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l);
 }
 
 // How much of the light a white sheen of `roughness` reflects towards `n_dot_v`, at most 1.
