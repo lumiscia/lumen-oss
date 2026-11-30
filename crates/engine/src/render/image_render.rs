@@ -1,4 +1,9 @@
-use std::{ops::Range, time::Instant};
+use std::{
+    ops::Range,
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread::{self, Scope},
+    time::{Duration, Instant},
+};
 
 use crate::{
     composition::Composition,
@@ -16,10 +21,11 @@ use super::{
     RenderTiming,
     device_budget::{DeviceReservation, reserve_devices},
     encode_target::{
-        checked_size, gpu_renderer_failed, poll, readback_failed, render_raster, timed,
+        checked_size, gpu_renderer_failed, poll, read_back, readback_failed, render_raster,
     },
     gpu::{create_gpu_renderer, prefetch_media_frames},
     media::LocalMediaStore,
+    readback::{ReadbackRing, ReadbackSource, texture_bytes, unpad_rows},
 };
 
 /// One finished frame of an image render.
@@ -32,8 +38,9 @@ pub struct EncodedImage {
 }
 
 /// A render of a still or an image sequence with its composition compiled, ready to hand frames to
-/// a caller one at a time. A frame is read back, encoded and handed over before the next one is
-/// rendered, so memory holds one frame whatever the length of the range.
+/// a caller one at a time. Frames are read back and encoded while later ones render, so memory
+/// holds a few frames, as many as worker threads plus the readback ring, whatever the length of the
+/// range.
 pub struct ImageRender<'a> {
     composition: &'a Composition,
     media_store: LocalMediaStore,
@@ -128,9 +135,13 @@ impl<'a> ImageRender<'a> {
         Ok(())
     }
 
-    /// Renders each frame in order and passes it to `on_image`. An error from it ends
-    /// the render: a [`Error`] as it is, and any other as [`ErrorCode::OutputIo`].
+    /// Renders each frame in order and passes it to `on_image`, on the calling thread. An error
+    /// from it ends the render: a [`Error`] as it is, and any other as [`ErrorCode::OutputIo`].
     /// Cancelling stops it before the next frame.
+    ///
+    /// Frames flow through a pipeline: the GPU renders a frame and copies it to a readback slot,
+    /// the oldest slot's pixels go to the next encoder thread in turn, and the encoded frames are
+    /// collected in the same order, so the images reach `on_image` in frame order.
     pub fn run(
         mut self,
         on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
@@ -143,59 +154,73 @@ impl<'a> ImageRender<'a> {
         };
         let total_frames = frames.len() as u32;
         let mut timing = RenderTiming::default();
-        for (index, frame) in frames.enumerate() {
-            self.cancel.check()?;
-            prefetch_media_frames(self.composition, &self.media_store, frame);
-            let rendered = render_raster(
-                &mut self.renderer,
-                self.composition,
-                &self.media_store,
-                frame,
-                &mut timing,
-            )?;
-            let raster = &rendered.raster;
-            let size = checked_size(self.renderer.output_size(self.composition), raster, frame)?;
-            poll(
-                &self.renderer,
-                frame,
-                &mut timing,
-                Some(rendered.submission.clone()),
-            )?;
-            let pixels = timed(&mut timing.readback, || {
-                self.renderer
-                    .gpu_renderer()
-                    .read_texture_rgba8(&raster.texture, size)
-            })
-            .map_err(readback_failed)?;
-            let bytes = timed(&mut timing.encode_send, || {
-                encode_image(pixels, size, self.format, self.jpeg_quality)
-            })
-            .map_err(|err| {
-                Error::new(
-                    ErrorCode::EncodeFailed,
-                    format!("failed to encode frame {frame}"),
-                    false,
-                )
-                .caused_by(err)
-            })?;
-            on_image(EncodedImage { frame, bytes }).map_err(|error| {
-                error.downcast::<Error>().unwrap_or_else(|error| {
-                    Error::new(
-                        ErrorCode::OutputIo,
-                        format!("failed to write frame {frame}"),
-                        true,
+        let mut ring = ReadbackRing::new(
+            &self.renderer.gpu_renderer().device,
+            texture_bytes(self.renderer.output_size(self.composition)),
+        );
+        let (format, jpeg_quality) = (self.format, self.jpeg_quality);
+        thread::scope(|scope| -> Result<(), Error> {
+            let mut pool = EncodePool::start(scope, encode_workers(), format, jpeg_quality);
+            let mut deliver = |pool: &mut EncodePool, timing: &mut RenderTiming| {
+                let image = pool.collect(timing)?;
+                deliver_image(image, on_image)?;
+                let completed = pool.collected as u32;
+                on_progress(RenderProgress {
+                    stage: "rendering",
+                    frame: completed,
+                    total_frames,
+                    ratio: (completed as f32 / total_frames as f32).clamp(0.0, 1.0),
+                });
+                Ok::<(), Error>(())
+            };
+            for frame in frames {
+                self.cancel.check()?;
+                prefetch_media_frames(self.composition, &self.media_store, frame);
+                let rendered = render_raster(
+                    &mut self.renderer,
+                    self.composition,
+                    &self.media_store,
+                    frame,
+                    &mut timing,
+                )?;
+                let size = checked_size(
+                    self.renderer.output_size(self.composition),
+                    &rendered.raster,
+                    frame,
+                )?;
+                poll(&self.renderer, frame, &mut timing, None)?;
+                let read = read_back(&mut ring, &mut timing, |ring| {
+                    ring.push(
+                        self.renderer.gpu_renderer(),
+                        ReadbackSource::Texture(&rendered.raster.texture, size),
+                        frame,
                     )
-                    .caused_by(error)
                 })
-            })?;
-            let completed = index as u32 + 1;
-            on_progress(RenderProgress {
-                stage: "rendering",
-                frame: completed,
-                total_frames,
-                ratio: (completed as f32 / total_frames as f32).clamp(0.0, 1.0),
-            });
-        }
+                .map_err(readback_failed)?;
+                if let Some((frame, pixels)) = read {
+                    pool.send(frame, pixels, size)?;
+                    if pool.outstanding() > pool.workers() {
+                        deliver(&mut pool, &mut timing)?;
+                    }
+                }
+            }
+            let size = self.renderer.output_size(self.composition);
+            while let Some((frame, pixels)) = read_back(&mut ring, &mut timing, |ring| {
+                ring.pop(self.renderer.gpu_renderer())
+            })
+            .map_err(readback_failed)?
+            {
+                self.cancel.check()?;
+                pool.send(frame, pixels, size)?;
+                if pool.outstanding() > pool.workers() {
+                    deliver(&mut pool, &mut timing)?;
+                }
+            }
+            while pool.outstanding() > 0 {
+                deliver(&mut pool, &mut timing)?;
+            }
+            Ok(())
+        })?;
         timing.total = started.elapsed();
         Ok(RenderReport {
             frames: total_frames,
@@ -207,6 +232,147 @@ impl<'a> ImageRender<'a> {
             node_timing: self.renderer.take_node_timing(),
         })
     }
+}
+
+/// Hands one finished frame to `on_image`.
+fn deliver_image(
+    image: EncodedImage,
+    on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
+) -> Result<(), Error> {
+    let frame = image.frame;
+    on_image(image).map_err(|error| {
+        error.downcast::<Error>().unwrap_or_else(|error| {
+            Error::new(
+                ErrorCode::OutputIo,
+                format!("failed to write frame {frame}"),
+                true,
+            )
+            .caused_by(error)
+        })
+    })
+}
+
+/// The encoder threads one render starts: every core but the render thread's, up to 8.
+fn encode_workers() -> usize {
+    thread::available_parallelism()
+        .map_or(1, |cores| cores.get() - 1)
+        .clamp(1, 8)
+}
+
+struct EncodeJob {
+    frame: u32,
+    /// Rows padded as the readback ring leaves them.
+    pixels: Vec<u8>,
+    size: Size,
+}
+
+struct Encoded {
+    frame: u32,
+    bytes: anyhow::Result<Vec<u8>>,
+    took: Duration,
+}
+
+struct EncodeWorker {
+    jobs: SyncSender<EncodeJob>,
+    results: Receiver<Encoded>,
+}
+
+/// Encoder threads that take frames in turn and give them back in the same order. Each thread
+/// holds at most one queued frame and one finished one, which bounds the frames in memory.
+struct EncodePool {
+    workers: Vec<EncodeWorker>,
+    sent: usize,
+    collected: usize,
+}
+
+impl EncodePool {
+    /// Starts `count` threads in `scope`. They end when the pool is dropped.
+    fn start<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        count: usize,
+        format: OutputFormat,
+        jpeg_quality: u8,
+    ) -> Self {
+        let workers = (0..count)
+            .map(|_| {
+                let (jobs, queued) = mpsc::sync_channel::<EncodeJob>(1);
+                let (done, results) = mpsc::channel();
+                scope.spawn(move || {
+                    for EncodeJob {
+                        frame,
+                        mut pixels,
+                        size,
+                    } in queued
+                    {
+                        let started = Instant::now();
+                        unpad_rows(&mut pixels, size);
+                        let bytes = encode_image(pixels, size, format, jpeg_quality);
+                        let took = started.elapsed();
+                        if done.send(Encoded { frame, bytes, took }).is_err() {
+                            break;
+                        }
+                    }
+                });
+                EncodeWorker { jobs, results }
+            })
+            .collect();
+        Self {
+            workers,
+            sent: 0,
+            collected: 0,
+        }
+    }
+
+    fn workers(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Frames sent and not yet collected.
+    fn outstanding(&self) -> usize {
+        self.sent - self.collected
+    }
+
+    /// Queues `pixels` for the next thread in turn, waiting if its queue is full.
+    fn send(&mut self, frame: u32, pixels: Vec<u8>, size: Size) -> Result<(), Error> {
+        let worker = &self.workers[self.sent % self.workers.len()];
+        worker
+            .jobs
+            .send(EncodeJob {
+                frame,
+                pixels,
+                size,
+            })
+            .map_err(|_| encoder_stopped())?;
+        self.sent += 1;
+        Ok(())
+    }
+
+    /// Waits for the oldest frame sent, adding the time its thread spent encoding it to
+    /// `timing.encode_send`, which several threads make exceed the render's wall time.
+    fn collect(&mut self, timing: &mut RenderTiming) -> Result<EncodedImage, Error> {
+        let worker = &self.workers[self.collected % self.workers.len()];
+        let Encoded { frame, bytes, took } =
+            worker.results.recv().map_err(|_| encoder_stopped())?;
+        self.collected += 1;
+        timing.encode_send += took;
+        let bytes = bytes.map_err(|err| {
+            Error::new(
+                ErrorCode::EncodeFailed,
+                format!("failed to encode frame {frame}"),
+                false,
+            )
+            .caused_by(err)
+        })?;
+        Ok(EncodedImage { frame, bytes })
+    }
+}
+
+fn encoder_stopped() -> Error {
+    Error::new(
+        ErrorCode::EncodeFailed,
+        "an image encoder thread stopped",
+        false,
+    )
 }
 
 /// RGBA pixels as a PNG, or their colour as a JPEG.

@@ -5,12 +5,48 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use lumen_gpu::wgpu::{self, Buffer, BufferAsyncError, MapMode, PollType, SubmissionIndex};
+use lumen_gpu::{
+    Size,
+    wgpu::{self, Buffer, BufferAsyncError, MapMode, PollType, SubmissionIndex, Texture},
+};
 
 /// Frames whose bytes can be on their way to the CPU at once. Each holds a frame-sized buffer.
 const RING_SLOTS: usize = 3;
 
 type MapResult = Result<(), BufferAsyncError>;
+
+/// What a frame is copied from.
+#[derive(Clone, Copy)]
+pub(super) enum ReadbackSource<'a> {
+    /// A buffer holding exactly the ring's frame size.
+    Buffer(&'a Buffer),
+    /// The `Rgba8` texels at the origin of a texture, which come out with each row padded to
+    /// [`padded_row`]. Rings for these have [`texture_bytes`] slots.
+    Texture(&'a Texture, Size),
+}
+
+/// The bytes of one `Rgba8` row of `width` texels once padded to a texture copy's row alignment.
+fn padded_row(width: u32) -> usize {
+    (width as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
+}
+
+/// The ring frame size for an `Rgba8` texture of `size`.
+pub(super) fn texture_bytes(size: Size) -> u64 {
+    (padded_row(size.width) * size.height as usize) as u64
+}
+
+/// Packs the rows of `bytes`, which a [`ReadbackSource::Texture`] of `size` padded, to a tight
+/// `Rgba8` image in place.
+pub(super) fn unpad_rows(bytes: &mut Vec<u8>, size: Size) {
+    let (row, padded) = (size.width as usize * 4, padded_row(size.width));
+    if row == padded {
+        return;
+    }
+    for y in 1..size.height as usize {
+        bytes.copy_within(y * padded..y * padded + row, y * row);
+    }
+    bytes.truncate(row * size.height as usize);
+}
 
 struct Pending {
     frame: u32,
@@ -62,7 +98,7 @@ impl ReadbackRing {
     pub(super) fn push(
         &mut self,
         renderer: &lumen_gpu::Renderer,
-        source: &Buffer,
+        source: ReadbackSource<'_>,
         frame: u32,
     ) -> anyhow::Result<Option<(u32, Vec<u8>)>> {
         let oldest = if self.free.is_empty() {
@@ -76,7 +112,23 @@ impl ReadbackRing {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("lumen readback ring encoder"),
             });
-        encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, self.size);
+        match source {
+            ReadbackSource::Buffer(source) => {
+                encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, self.size);
+            }
+            ReadbackSource::Texture(texture, size) => encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_row(size.width) as u32),
+                        rows_per_image: Some(size.height),
+                    },
+                },
+                size.as_extent(),
+            ),
+        }
         let submission = renderer.queue.submit([encoder.finish()]);
         let (sender, mapped) = mpsc::channel();
         buffer.slice(..).map_async(MapMode::Read, move |result| {
@@ -169,7 +221,10 @@ mod tests {
             renderer
                 .queue
                 .write_buffer(&source, 0, &pattern(frame, size));
-            read.extend(ring.push(&renderer, &source, frame).unwrap());
+            read.extend(
+                ring.push(&renderer, ReadbackSource::Buffer(&source), frame)
+                    .unwrap(),
+            );
             assert!(ring.pending.len() <= RING_SLOTS);
         }
         while let Some(next) = ring.pop(&renderer).unwrap() {
@@ -182,5 +237,56 @@ mod tests {
             assert_eq!(bytes, pattern(frame, size), "frame {frame}");
         }
         assert_eq!(ring.free.len(), RING_SLOTS);
+    }
+
+    #[test]
+    fn texture_rows_come_back_unpadded_and_in_order() {
+        let _gpu = crate::render::gpu_test_guard();
+        let Ok(renderer) = pollster::block_on(lumen_gpu::Renderer::new()) else {
+            eprintln!("skipping readback ring test: no GPU adapter");
+            return;
+        };
+        let size = Size::new(37, 5);
+        let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: size.as_extent(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut ring = ReadbackRing::new(&renderer.device, texture_bytes(size));
+        let tight = size.width as u64 * 4 * size.height as u64;
+        let frames = 2 * RING_SLOTS as u32 + 1;
+
+        let mut read = Vec::new();
+        for frame in 0..frames {
+            renderer.queue.write_texture(
+                texture.as_image_copy(),
+                &pattern(frame, tight),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.width * 4),
+                    rows_per_image: Some(size.height),
+                },
+                size.as_extent(),
+            );
+            read.extend(
+                ring.push(&renderer, ReadbackSource::Texture(&texture, size), frame)
+                    .unwrap(),
+            );
+        }
+        while let Some(next) = ring.pop(&renderer).unwrap() {
+            read.push(next);
+        }
+
+        assert_eq!(read.len(), frames as usize);
+        for (index, (frame, mut bytes)) in read.into_iter().enumerate() {
+            assert_eq!(frame, index as u32);
+            unpad_rows(&mut bytes, size);
+            assert_eq!(bytes, pattern(frame, tight), "frame {frame}");
+        }
     }
 }

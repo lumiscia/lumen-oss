@@ -23,7 +23,7 @@ use super::{
     encoder::{AudioCancelled, EncoderSink, has_audio, write_composited_audio},
     gpu::{RenderTiming, create_gpu_renderer},
     media::LocalMediaStore,
-    readback::ReadbackRing,
+    readback::{ReadbackRing, ReadbackSource},
 };
 
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
@@ -295,7 +295,11 @@ impl EncodeTarget {
                     converter.submit(renderer.gpu_renderer(), &raster.texture)
                 });
                 let read = read_back(ring, timing, |ring| {
-                    ring.push(renderer.gpu_renderer(), converter.buffer(), pts)
+                    ring.push(
+                        renderer.gpu_renderer(),
+                        ReadbackSource::Buffer(converter.buffer()),
+                        pts,
+                    )
                 })
                 .map_err(readback_failed)?;
                 send_read(sink, converter.layout(), read, timing)
@@ -416,7 +420,7 @@ pub(super) fn timed<T>(total: &mut Duration, work: impl FnOnce() -> T) -> T {
 
 /// Runs `work` on `ring`, counting the time it spent waiting for the GPU as `gpu` and the rest as
 /// `readback`.
-fn read_back<T>(
+pub(super) fn read_back<T>(
     ring: &mut ReadbackRing,
     timing: &mut RenderTiming,
     work: impl FnOnce(&mut ReadbackRing) -> T,
