@@ -19,7 +19,7 @@ JSON composition parsing is always available. In JSON params, a string starting 
 
 ## Document format
 
-A composition may declare `"lumenSchemaVersion": "0.6"`. It equals the Lumen `major.minor` the
+A composition may declare `"lumenSchemaVersion": "0.7"`. It equals the Lumen `major.minor` the
 document was written for, and an engine reads only its own line: `lumen_engine::SCHEMA_VERSION`
 is that value, and a full `major.minor.patch` of the same line is read too. A document from
 another line fails with `document.schema_version`, naming both versions. 0.x minor releases are

@@ -1,5 +1,89 @@
 # @lumiscia/lumen-svelte
 
+## 0.7.0-beta.0
+
+### Minor Changes
+
+- b56828a: The browser preview is one package. `@lumiscia/lumen-bindings` is gone, and `@lumiscia/lumen-preview` now ships the wasm renderer in both builds, its worker, the audio worker and worklet, and the runtime manifests. Each import keeps its subpath, so only the package name changes, and `@lumiscia/lumen-react` and `@lumiscia/lumen-svelte` no longer depend on a second package. With Vite 6 or 7, exclude only `@lumiscia/lumen-preview` from `optimizeDeps`. `@lumiscia/lumen-preview/worker-host` is no longer exported.
+
+  | Before                                                                                                  | After                                               |
+  | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+  | `@lumiscia/lumen-bindings`                                                                              | `@lumiscia/lumen-preview/bindings`                  |
+  | `@lumiscia/lumen-bindings/node`, `/urls`, `/urls-2d`                                                    | `@lumiscia/lumen-preview/node`, `/urls`, `/urls-2d` |
+  | `@lumiscia/lumen-bindings/wasm`, `/wasm-2d`, `/worker`, `/worker-2d`, `/audio-worker`, `/audio-worklet` | the same subpaths of `@lumiscia/lumen-preview`      |
+
+- e48fb98: `range: { in, out }` is now `range: { start, end }`: a preview's playback range, and the `range` prop of the React and Svelte players, name their frames `start` and `end`, so the fields no longer use a JavaScript keyword. The meaning is unchanged: frames, with `end` exclusive, so `{ start: 30, end: 90 }` plays frames 30 to 89. The errors and warnings for a range that can't be used name `range.start` and `range.end`.
+
+### Patch Changes
+
+- Updated dependencies [035f777]
+- Updated dependencies [200c27c]
+- Updated dependencies [693de4b]
+- Updated dependencies [6c0fa5d]
+- Updated dependencies [bd3fc4a]
+- Updated dependencies [5e2f0fd]
+- Updated dependencies [58f9222]
+- Updated dependencies [791d61e]
+- Updated dependencies [15936cc]
+- Updated dependencies [2cd2491]
+- Updated dependencies [58d242d]
+- Updated dependencies [784a824]
+- Updated dependencies [02a5dda]
+- Updated dependencies [14494e2]
+- Updated dependencies [232a3b5]
+- Updated dependencies [779c891]
+- Updated dependencies [50aad09]
+- Updated dependencies [6f4e5c0]
+- Updated dependencies [ebe14d9]
+- Updated dependencies [571d0d7]
+- Updated dependencies [87d094e]
+- Updated dependencies [ee4c6bf]
+- Updated dependencies [ec9bd41]
+- Updated dependencies [85de8f3]
+- Updated dependencies [ba22c38]
+- Updated dependencies [7c97d81]
+- Updated dependencies [be3e0b9]
+- Updated dependencies [3243c24]
+- Updated dependencies [fa4b15f]
+- Updated dependencies [3874e04]
+- Updated dependencies [e9f47de]
+- Updated dependencies [9ef7811]
+- Updated dependencies [1a09a14]
+- Updated dependencies [a44f0bb]
+- Updated dependencies [b56828a]
+- Updated dependencies [d8bd61e]
+- Updated dependencies [91c6360]
+- Updated dependencies [bc11d52]
+- Updated dependencies [67fa768]
+- Updated dependencies [e48fb98]
+- Updated dependencies [164699b]
+- Updated dependencies [5f6f2bb]
+- Updated dependencies [67e6620]
+- Updated dependencies [264dd8b]
+- Updated dependencies [0b72127]
+- Updated dependencies [0b909ab]
+- Updated dependencies [eb1392a]
+- Updated dependencies [168c761]
+- Updated dependencies [f460ae4]
+- Updated dependencies [ba62889]
+- Updated dependencies [65259e0]
+- Updated dependencies [da68259]
+- Updated dependencies [19a823a]
+- Updated dependencies [161c574]
+- Updated dependencies [cdf0fd2]
+- Updated dependencies [fbab827]
+- Updated dependencies [c3eff25]
+- Updated dependencies [2a39ffe]
+- Updated dependencies [6894dfc]
+- Updated dependencies [45686b7]
+- Updated dependencies [64b5433]
+- Updated dependencies [11560da]
+- Updated dependencies [d075521]
+- Updated dependencies [287adbd]
+- Updated dependencies [925df03]
+- Updated dependencies [5278620]
+  - @lumiscia/lumen-preview@0.7.0-beta.0
+
 ## 0.6.0
 
 ### Minor Changes

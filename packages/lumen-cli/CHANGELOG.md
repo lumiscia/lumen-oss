@@ -1,5 +1,57 @@
 # @lumiscia/lumen-cli
 
+## 0.7.0-beta.0
+
+### Minor Changes
+
+- 175f5bf: `render()` takes `scale` and `profileNodes`, the last two `lumen render` flags it couldn't pass. A test now checks that every render flag is reachable from `RenderOptions`.
+
+### Patch Changes
+
+- Updated dependencies [200c27c]
+- Updated dependencies [693de4b]
+- Updated dependencies [6c0fa5d]
+- Updated dependencies [bd3fc4a]
+- Updated dependencies [58f9222]
+- Updated dependencies [791d61e]
+- Updated dependencies [15936cc]
+- Updated dependencies [2cd2491]
+- Updated dependencies [784a824]
+- Updated dependencies [232a3b5]
+- Updated dependencies [779c891]
+- Updated dependencies [50aad09]
+- Updated dependencies [6f4e5c0]
+- Updated dependencies [571d0d7]
+- Updated dependencies [87d094e]
+- Updated dependencies [ee4c6bf]
+- Updated dependencies [85de8f3]
+- Updated dependencies [ba22c38]
+- Updated dependencies [7c97d81]
+- Updated dependencies [be3e0b9]
+- Updated dependencies [3243c24]
+- Updated dependencies [fa4b15f]
+- Updated dependencies [3874e04]
+- Updated dependencies [9ef7811]
+- Updated dependencies [1a09a14]
+- Updated dependencies [d8bd61e]
+- Updated dependencies [91c6360]
+- Updated dependencies [164699b]
+- Updated dependencies [67e6620]
+- Updated dependencies [264dd8b]
+- Updated dependencies [0b72127]
+- Updated dependencies [168c761]
+- Updated dependencies [d38dccb]
+- Updated dependencies [ba62889]
+- Updated dependencies [65259e0]
+- Updated dependencies [da68259]
+- Updated dependencies [19a823a]
+- Updated dependencies [161c574]
+- Updated dependencies [cdf0fd2]
+- Updated dependencies [fbab827]
+- Updated dependencies [925df03]
+- Updated dependencies [5278620]
+  - @lumiscia/lumen-types@0.7.0-beta.0
+
 ## 0.6.0
 
 ### Minor Changes
