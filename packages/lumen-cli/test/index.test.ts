@@ -7,6 +7,7 @@ import type { LumenComposition } from "@lumiscia/lumen-types";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { checkArgs, previewArgs, renderArgs } from "../src/args.js";
+import { flags } from "../src/flags.js";
 import { LumenCliError, check, preview, render } from "../src/index.js";
 
 const stub = fileURLToPath(new URL("./stub.mjs", import.meta.url));
@@ -49,6 +50,39 @@ describe("argument mapping", () => {
       "--bitrate=14M",
       "--preset=slow",
       "--alpha=false",
+    ]);
+  });
+
+  test("render reaches every flag the CLI takes", () => {
+    const args = renderArgs({
+      output: "out.mp4",
+      frames: { start: 0, end: 10 },
+      frame: 0,
+      mediaRoot: "media",
+      fontDir: "fonts",
+      maxTextGlyphs: 1000,
+      codec: "hevc",
+      quality: "high",
+      qualityConfig: "quality.json",
+      bitDepth: 10,
+      alpha: true,
+      encoder: "libx265",
+      bitrate: "14M",
+      crf: 20,
+      qp: 20,
+      preset: "slow",
+      jpegQuality: 90,
+      scale: 0.5,
+      profileNodes: true,
+    });
+    const reached = args.slice(2).map((arg) => arg.replace(/^--/, "").split("=")[0]);
+    expect([...reached].sort()).toEqual([...flags.render].sort());
+    expect(args).toContain("--scale=0.5");
+    expect(args).toContain("--profile-nodes");
+    expect(renderArgs({ output: "a.png", profileNodes: false })).toEqual([
+      "render",
+      "-",
+      "--output=a.png",
     ]);
   });
 
