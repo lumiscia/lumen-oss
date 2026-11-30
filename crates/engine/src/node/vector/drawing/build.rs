@@ -414,6 +414,8 @@ struct PathKey {
     text: u64,
     /// The linear part every placement of the instance shares.
     linear: [u32; 8],
+    /// The turn applied to the outline's points before that linear part, when it shears.
+    turn: Option<[u64; 4]>,
     needs: Vec<PathNeed>,
     dash: Option<(u64, u64)>,
     canvas: [f32; 2],
@@ -1075,6 +1077,10 @@ fn path_key(record: &Record, instance: &Instance, canvas: [f32; 2], text: u64) -
     PathKey {
         text,
         linear: linear_key(&instance.measured.transform),
+        turn: instance
+            .measured
+            .turn
+            .map(|[a, b]| [a[0], a[1], b[0], b[1]].map(f64::to_bits)),
         needs: uses
             .filter_map(|drawable| path_need(drawable, geometry.offset, instance.scales))
             .collect(),

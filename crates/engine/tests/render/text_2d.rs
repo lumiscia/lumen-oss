@@ -169,6 +169,31 @@ fn moving_text_is_shaped_and_built_once() {
 }
 
 #[test]
+fn turning_text_under_a_stretch_matches_a_fresh_render() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let composition: Composition = scene(
+        (800, 400),
+        json!([
+            { "id": 1, "type": "text_2d", "params": { "content": "Moving", "font_size": 48, "position": [180, 130], "rotation": "=1 + frame" } },
+            { "id": 2, "type": "fill_2d", "params": { "paint": [255, 255, 255, 255] }, "in": { "geometry": 1 } },
+            { "id": 4, "type": "merge_2d", "params": { "scale": [2, 1] }, "in": { "drawings": [2] } },
+            { "id": 3, "type": "render_2d", "in": { "drawing": 4 } },
+        ]),
+    )
+    .frames(2)
+    .into();
+    let mut renderer = gpu.renderer();
+    render(&mut renderer, &composition, 0.0, &media);
+    let frame = render(&mut renderer, &composition, 1.0, &media);
+    let fresh = render(&mut gpu.renderer(), &composition, 1.0, &media);
+    assert!(
+        frame.rgba == fresh.rgba,
+        "the turned outline is built again"
+    );
+}
+
+#[test]
 fn text_past_its_limits_is_a_render_error() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
