@@ -1053,7 +1053,7 @@
   "info": {
     "description": "The HTTP API of lumen-server, which other hosts of Lumen implement too. A host can leave routes out and add values of its own where a schema is marked `x-lumen-open`.",
     "title": "Lumen API",
-    "version": "0.6"
+    "version": "0.7"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -13,7 +13,7 @@ export type MediaSourceKind = "audio" | "environment" | "image" | "lut" | "model
 export const schemaVersion = 1 as const;
 
 /** The Lumen major.minor compositions are written for; an engine reads only its own. */
-export const lumenSchemaVersion = "0.6" as const;
+export const lumenSchemaVersion = "0.7" as const;
 
 export const expressionBuiltins = [
   {

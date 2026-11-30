@@ -1661,8 +1661,8 @@
       "x-lumen-keyType": "`${string}(${string})`"
     },
     "lumenSchemaVersion": {
-      "description": "The Lumen major.minor the composition was written for, such as `0.6`; an engine reads only its own line. Absent means the engine's own version.",
-      "pattern": "^0\\.6(\\.[0-9]+)?$",
+      "description": "The Lumen major.minor the composition was written for, such as `0.7`; an engine reads only its own line. Absent means the engine's own version.",
+      "pattern": "^0\\.7(\\.[0-9]+)?$",
       "type": "string"
     },
     "metadata": {
@@ -13852,7 +13852,7 @@
       "instance_count"
     ]
   },
-  "x-lumen-lumenSchemaVersion": "0.6",
+  "x-lumen-lumenSchemaVersion": "0.7",
   "x-lumen-portKinds": ["raster", "scene", "geometry", "drawing", "material"],
   "x-lumen-schemaVersion": 1
 }
