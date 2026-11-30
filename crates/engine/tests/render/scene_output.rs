@@ -646,6 +646,38 @@ fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing
 }
 
 #[test]
+fn light_is_shadowed_under_an_unlit_occluder_on_an_unlit_ground() {
+    let view = GroundView::WHOLE;
+    let objects = vec![
+        material(61, json!({ "unlit": true })),
+        with_material(
+            json!({ "id": 1, "type": "shape_3d", "params": {
+                "shape": "sphere", "position": [0, 0.5, 0] } }),
+            61,
+        ),
+        light(
+            60,
+            json!({ "intensity": 3, "rotation": [-45, -90, 0], "cast_shadows": true }),
+        ),
+    ];
+    let mut nodes = view.nodes(objects, json!({ "output": "light" }));
+    nodes[0]["params"]["unlit"] = json!(true);
+    nodes[2]["params"]["near"] = json!(1);
+    let texels = render_working_space(
+        &mut gpu().renderer(),
+        &scene(SIZE, json!(nodes)).into(),
+        0.0,
+        &TestMedia::default(),
+    );
+    let (x, y) = view.pixel(0.9, 0.0);
+    let shadowed = texels[(y * SIZE.0 + x) as usize];
+    assert!(
+        shadowed[..3].iter().all(|&channel| channel < 0.01),
+        "in the unlit sphere's shadow on the unlit ground: {shadowed:?}"
+    );
+}
+
+#[test]
 fn light_is_the_direct_light_after_shadows_and_albedo_the_base_colour() {
     let view = GroundView::WHOLE;
     // A sphere resting on the ground, lit from 45° above -X, so its shadow falls towards +X.

@@ -916,7 +916,8 @@ fn gpu_shadow_views(atlas: &ShadowAtlas) -> Vec<GpuShadowView> {
 }
 
 /// The shadow views of `lights` and `projectors` over the objects `draws` draws, when any of them
-/// casts shadows.
+/// casts shadows. Unlit surfaces that take no shadows of their own receive them when
+/// `unlit_receive`, as in the light output, which shades every surface.
 fn shadow_atlas(
     objects: &[Object<GpuMesh, TexRef>],
     draws: &Draws<GpuMesh, TexRef>,
@@ -925,6 +926,7 @@ fn shadow_atlas(
     camera: &Camera,
     aspect: f32,
     max_side: u32,
+    unlit_receive: bool,
 ) -> Option<ShadowAtlas> {
     if !draws.runs.iter().any(|run| run.key.cast_shadows) {
         return None;
@@ -935,7 +937,8 @@ fn shadow_atlas(
         if surface.cast_shadows && !surface.shadow_catcher {
             casters = casters.union(object.bounds);
         }
-        if (surface.receive_shadows && (!surface.unlit || surface.unlit_shadows > 0.0))
+        if (surface.receive_shadows
+            && (!surface.unlit || unlit_receive || surface.unlit_shadows > 0.0))
             || surface.shadow_catcher
         {
             receivers = receivers.union(object.bounds);
@@ -1078,6 +1081,7 @@ impl Render3d {
                 &projectors,
                 &camera,
                 aspect,
+                data == Render3dOutput::Light,
             )
         });
         let light_count = direct.as_ref().map_or(0, |direct| direct.count);
@@ -1191,7 +1195,8 @@ impl Render3d {
 
     /// The direct lights of `lighting`, and the atlas their shadows and those of `projectors`
     /// that hide what they can't see go into, fitted to what `camera` sees of `draws` at
-    /// `aspect`. Warns of the lights the atlas has no room for.
+    /// `aspect`, with unlit surfaces receiving them when `unlit_receive`. Warns of the lights the
+    /// atlas has no room for.
     #[allow(clippy::too_many_arguments, reason = "what the atlas is fitted to")]
     fn direct_lights(
         &self,
@@ -1202,6 +1207,7 @@ impl Render3d {
         projectors: &[Projector],
         camera: &Camera,
         aspect: f32,
+        unlit_receive: bool,
     ) -> DirectLights {
         let max = cx.rec.device().limits().max_texture_dimension_2d;
         let atlas = shadow_atlas(
@@ -1212,6 +1218,7 @@ impl Render3d {
             camera,
             aspect,
             max.min(lumen_3d::atlas_side(cx.pixel_scale())),
+            unlit_receive,
         );
         if let Some(atlas) = &atlas
             && !atlas.dropped.is_empty()
@@ -1467,6 +1474,7 @@ impl Render3d {
             &projectors,
             &camera,
             aspect,
+            false,
         );
         let centre = globals(
             &camera,
