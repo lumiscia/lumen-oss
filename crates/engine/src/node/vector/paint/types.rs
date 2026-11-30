@@ -94,27 +94,29 @@ pub enum GradientInterpolation {
     LinearSrgb,
 }
 
-/// A color at a point along a gradient. Gradient fields take literals only.
-#[derive(
-    Debug, Clone, Default, PartialEq, lumen_macros::Delegate, serde::Serialize, serde::Deserialize,
-)]
+/// A color at a point along a gradient. Its offset and color take literals or expressions.
+#[derive(Debug, Clone, Default, PartialEq, lumen_macros::Delegate)]
 pub struct GradientStop {
     /// Position along the gradient from 0 to 1. Values outside that range are clamped.
-    #[meta(step = 0.01, constant, required)]
+    #[meta(step = 0.01, required)]
     pub offset: f32,
     /// Color at the offset.
-    #[meta(constant, required)]
+    #[meta(required)]
     pub color: [u8; 4],
 }
 
-/// A linear, radial or conic gradient. Gradient fields take literals only.
-#[derive(Debug, Clone, PartialEq, lumen_macros::Delegate, serde::Serialize, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// A radius per axis, `[x, y]`, which a number sets both of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, lumen_macros::StructuralHash)]
+pub struct GradientRadius(pub [f32; 2]);
+
+/// A linear, radial or conic gradient. Its points, radius, angle and each stop's offset and
+/// color take literals or expressions. Its type, units, spread and interpolation, and how many
+/// stops it has, take literals only.
+#[derive(Debug, Clone, PartialEq, lumen_macros::Delegate)]
 #[delegate(pixels)]
 pub struct GradientPaint {
     /// Gradient shape. Required.
     #[meta(id = "type", name = "Type", required)]
-    #[serde(rename = "type")]
     pub kind: PaintKind,
     /// Whether points and radii are fractions of the shape's bounding box or pixels.
     #[meta()]
@@ -127,36 +129,35 @@ pub struct GradientPaint {
     #[meta()]
     pub interpolation: GradientInterpolation,
     /// Start point of a linear gradient.
-    #[meta(constant)]
+    #[meta()]
     pub start: [f32; 2],
     /// End point of a linear gradient.
-    #[meta(constant)]
+    #[meta()]
     pub end: [f32; 2],
     /// Center of a radial or conic gradient.
-    #[meta(constant)]
+    #[meta()]
     pub center: [f32; 2],
-    /// Horizontal and vertical radius of a radial gradient. A number sets both.
-    #[meta(constant)]
-    #[serde(deserialize_with = "super::json::deserialize_radius")]
-    pub radius: [f32; 2],
+    /// Horizontal and vertical radius of a radial gradient. A number, or an expression that
+    /// gives one, sets both.
+    #[meta()]
+    pub radius: GradientRadius,
     /// Focal point of a radial gradient, where the first stop's color sits. The gradient widens
     /// from it to the circle at `center` and `radius`, which gives an off-centre highlight.
     /// Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it
     /// from `center`, along the same direction.
-    #[meta(constant)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[meta()]
     pub focal: Option<[f32; 2]>,
     /// Start angle of a conic gradient in degrees.
-    #[meta(step = 1, constant)]
+    #[meta(step = 1)]
     pub angle: f32,
-    /// Colors along the gradient. Required, with one to eight stops.
+    /// Colors along the gradient, sorted by offset. Required, with one to eight stops.
     #[meta(required)]
-    #[serde(deserialize_with = "super::json::deserialize_stops")]
     pub stops: Vec<GradientStop>,
 }
 
-#[derive(Debug, Clone, PartialEq, lumen_macros::Delegate)]
-#[delegate(expressions)]
+/// A solid color or a gradient. A whole paint may also be an expression, which gives a solid
+/// color.
+#[derive(Debug, Clone, PartialEq, lumen_macros::StructuralHash)]
 pub enum Paint {
     SolidColor(u8, u8, u8, u8),
     Gradient(GradientPaint),
@@ -185,7 +186,7 @@ impl crate::node::PixelScale for GradientPaint {
             start: self.start.scale_pixels(scale),
             end: self.end.scale_pixels(scale),
             center: self.center.scale_pixels(scale),
-            radius: self.radius.scale_pixels(scale),
+            radius: GradientRadius(self.radius.0.scale_pixels(scale)),
             focal: self.focal.scale_pixels(scale),
             ..self
         }
@@ -202,7 +203,7 @@ impl Default for GradientPaint {
             start: [0.0, 0.0],
             end: [1.0, 0.0],
             center: [0.5, 0.5],
-            radius: [0.5, 0.5],
+            radius: GradientRadius([0.5, 0.5]),
             focal: None,
             angle: 0.0,
             stops: Vec::new(),

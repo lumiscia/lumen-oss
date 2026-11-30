@@ -229,3 +229,52 @@ fn a_focal_point_moves_the_start_of_a_radial_gradient() {
         .tolerance(2),
     ]);
 }
+
+#[test]
+fn a_gradient_point_from_an_expression_matches_its_literal_at_each_frame() {
+    let fill = |end: Value| {
+        scene(
+            (40, 4),
+            json!(crate::support::filled_shape(
+                1,
+                json!({ "position": [20, 2], "width": 80, "height": 8 }),
+                json!({ "paint": {
+                    "type": "linear", "units": "user_space", "start": [0, 0], "end": end,
+                    "stops": [[0, [0, 0, 0]], [1, [255, 255, 255]]]
+                } }),
+            )),
+        )
+        .frames(4)
+    };
+    check(vec![
+        Case::new(
+            "end at vec2(frame * 10, 0)",
+            fill(json!("=vec2(frame * 10, 0)")),
+            Expect::PerFrame(vec![
+                Expect::Matches(fill(json!([10, 0])).into()),
+                Expect::Matches(fill(json!([30, 0])).into()),
+            ]),
+        )
+        .frames([1.0, 3.0]),
+    ]);
+}
+
+#[test]
+fn a_stop_color_from_an_expression_matches_its_literal() {
+    let ramp_from = |color: Value| {
+        background(
+            16,
+            1,
+            json!({ "type": "linear", "stops": [[0, color], [1, [255, 255, 255]]] }),
+        )
+        .frames(4)
+    };
+    check(vec![
+        Case::new(
+            "rgb(frame * 50, 0, 255) at frame 2",
+            ramp_from(json!("=rgb(frame * 50, 0, 255)")),
+            Expect::Matches(ramp_from(json!([100, 0, 255])).into()),
+        )
+        .frames([2.0]),
+    ]);
+}

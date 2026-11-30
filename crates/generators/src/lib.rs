@@ -186,12 +186,15 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
         &mut defs,
         "GradientStop",
         json!({
-            "description": "A color at a point along a gradient: `{ offset, color }` or `[offset, color]`.",
+            "description": "A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. The offset and color each take a literal or an expression.",
             "oneOf": [
                 stop,
                 {
                     "type": "array",
-                    "prefixItems": [{ "type": "number" }, { "$ref": "#/$defs/color" }],
+                    "prefixItems": [
+                        { "anyOf": [{ "type": "number" }, { "$ref": "#/$defs/expression" }] },
+                        { "anyOf": [{ "$ref": "#/$defs/color" }, { "$ref": "#/$defs/expression" }] }
+                    ],
                     "minItems": 2,
                     "maxItems": 2
                 }

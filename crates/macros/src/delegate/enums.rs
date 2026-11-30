@@ -226,7 +226,7 @@ pub(crate) fn expand_enum_delegate(
                     <Self as ::lumen_engine::node::NodeEnum>::enum_def()
                         .options
                         .iter()
-                        .find(|option| option.name == name)
+                        .find(|option| option.name == name || option.aliases.contains(&name))
                         .and_then(|option| Self::from_i64(option.value))
                         .ok_or_else(|| ::std::format!("`{path}` unknown enum value `{name}`"))
                 }

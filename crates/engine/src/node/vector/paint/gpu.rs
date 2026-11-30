@@ -48,7 +48,7 @@ pub(crate) fn gradient_to_gpu(gradient: &GradientPaint) -> GpuPaint {
     paint.start = gradient.start;
     paint.end = gradient.end;
     paint.center = gradient.center;
-    paint.radius = gradient.radius;
+    paint.radius = gradient.radius.0;
     paint.focal_offset = focal_offset(gradient);
     paint.angle = gradient.angle;
     for (index, stop) in gradient.stops.iter().take(MAX_GRADIENT_STOPS).enumerate() {
@@ -66,7 +66,7 @@ fn focal_offset(gradient: &GradientPaint) -> [f32; 2] {
     let Some(focal) = gradient.focal else {
         return [0.0, 0.0];
     };
-    let radius = gradient.radius.map(|axis| axis.max(0.00001));
+    let radius = gradient.radius.0.map(|axis| axis.max(0.00001));
     let offset = [
         (focal[0] - gradient.center[0]) / radius[0],
         (focal[1] - gradient.center[1]) / radius[1],
