@@ -1338,6 +1338,42 @@ fn a_measured_string_takes_the_defaults_of_a_text_node() {
 }
 
 #[test]
+fn text_height_measures_a_text_2d_and_takes_a_line_height() {
+    use crate::node::vector::drawing::{Text2d, Text2dParamsDelegate};
+
+    let mut graph = Graph::new();
+    graph.nodes.insert(
+        NodeId::new(8),
+        NodeKind::Text2d(Text2d {
+            id: NodeId::new(8),
+            params: Text2dParamsDelegate {
+                content: crate::node::Deferred::value("A\nB".to_string()),
+                font_size: crate::node::Deferred::value(40.0),
+                line_height: crate::node::Deferred::value(60.0),
+                ..Default::default()
+            },
+        }),
+    );
+    let ctx = ExpressionContext {
+        graph: Some(&graph),
+        ..test_context()
+    };
+    let measure = |source: &str| match Expression::parse(source).unwrap().evaluate(&ctx) {
+        Ok(ExpressionValue::Number(value)) => value,
+        other => panic!("{source}: {other:?}"),
+    };
+    let family = lumen_text::DEFAULT_FONT_FAMILY;
+    let with_line_height = measure(&format!(
+        "text_height('A\nB', 40, 0, '{family}', 400, 'normal', 0, 60)"
+    ));
+    let without = measure("text_height('A\nB', 40)");
+
+    assert_eq!(with_line_height, measure("text_height(node(8))"));
+    assert_eq!(with_line_height, 120.0);
+    assert_ne!(with_line_height, without);
+}
+
+#[test]
 fn span_colors_may_read_the_measurement_of_their_text() {
     let text_id = NodeId::new(8);
     let content = crate::node::source::text_content::TextContentDelegate::from_json_value(

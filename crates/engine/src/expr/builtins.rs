@@ -139,6 +139,7 @@ pub fn evaluate_builtin(
                 font_weight: optional(4, defaults.font_weight as f64)? as i64,
                 font_style,
                 letter_spacing: optional(6, defaults.letter_spacing)?,
+                line_height: optional(7, defaults.line_height)?,
                 ..defaults
             };
             let measurement = measure_text_value(ctx, layout.request(&[]))?;
@@ -747,17 +748,22 @@ fn measure_text_node(
         .nodes
         .get(&node_id)
         .ok_or_else(|| LumenError::evaluate(format!("text node `{}` not found", node_id.0)))?;
-    let NodeKind::Text(text) = node else {
-        return Err(LumenError::evaluate(format!(
-            "node `{}` is not a text node",
-            node_id.0
-        )));
+    let layout = match node {
+        NodeKind::Text(text) => text
+            .params
+            .layout
+            .eval(&DelegateEvalContext::new(node_id, ctx))?,
+        NodeKind::Text2d(text) => text
+            .params
+            .eval(&DelegateEvalContext::new(node_id, ctx))?
+            .layout(),
+        _ => {
+            return Err(LumenError::evaluate(format!(
+                "node `{}` is not a text or text_2d node",
+                node_id.0
+            )));
+        }
     };
-
-    let layout = text
-        .params
-        .layout
-        .eval(&DelegateEvalContext::new(node_id, ctx))?;
     measure_text_value(ctx, layout.request(&[]))
 }
 

@@ -87,7 +87,7 @@ impl Text2dParams {
     }
 
     /// The layout a `text` node with these params shapes with.
-    fn layout(&self) -> TextLayoutParams {
+    pub(crate) fn layout(&self) -> TextLayoutParams {
         TextLayoutParams {
             content: TextContent::plain(self.content.clone()),
             font_family: self.font_family.clone(),
