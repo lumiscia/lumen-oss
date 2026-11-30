@@ -35,6 +35,12 @@
 //! with WGSL's uniform rules, and set by name through `uniforms`. Unset fields are zero. Colour
 //! values (`#rrggbb`, `rgb(...)`) arrive as linear light, premultiplied by their alpha; numbers
 //! and vectors arrive as written.
+//!
+//! A field may be a fixed-size array, `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (of any
+//! scalar), with `N` an integer literal of 1 or more. WGSL's uniform layout gives array elements a
+//! 16-byte stride, so only `vec3` and `vec4` elements are accepted; pack scalars into a `vec4`.
+//! Its value is a list of at most `N` element values, each anything the element type takes: a list
+//! of components, a `#rrggbb` colour or an `=expression`. Elements left out are zero.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -47,7 +53,7 @@ use std::{
 use crate::{
     composition::CompositionBuilder,
     error::{At, DocumentError, LumenError, RenderError},
-    expr::{ExpressionContext, ExpressionValue},
+    expr::{Expression, ExpressionContext, ExpressionValue},
     node::{
         Deferred, DelegateEvalContext, NodeId, NodeKind, NodeParams, OutputRef, ShaderUniformValue,
         ShaderUniforms,
@@ -140,7 +146,10 @@ pub struct WgslShaderParams {
         recommended_rows = 10
     )]
     pub shader: String,
-    /// Uniform struct field values by name; unset fields are zero.
+    /// Uniform struct field values by name; unset fields are zero. A field of type
+    /// `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element
+    /// stride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the
+    /// element type takes; elements left out are zero.
     #[meta(name = "Shader uniforms")]
     pub uniforms: ShaderUniforms,
 }
@@ -260,6 +269,7 @@ pub(crate) fn resolve_shaders(
             if let Some(name) = literal.strip_prefix(SHADER_PREFIX) {
                 if let Some(shared) = table.get(name) {
                     node.shared = Some(shared.clone());
+                    check_literal_uniforms(node, template, &mut errors);
                 } else if let Some((_, users)) = broken.get_mut(name) {
                     users.push(at);
                 } else {
@@ -279,13 +289,17 @@ pub(crate) fn resolve_shaders(
                 literal.as_str()
             };
             match inline.get(source) {
-                Some(Ok(shared)) => node.shared = Some(shared.clone()),
+                Some(Ok(shared)) => {
+                    node.shared = Some(shared.clone());
+                    check_literal_uniforms(node, template, &mut errors);
+                }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
                 None => match ShaderInterface::parse(source) {
                     Ok(interface) => {
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
                         node.shared = Some(shared);
+                        check_literal_uniforms(node, template, &mut errors);
                     }
                     Err(details) => {
                         inline.insert(source.into(), Err(broken_inline.len()));
@@ -332,6 +346,29 @@ pub(crate) fn resolve_shaders(
         Ok((table, sources))
     } else {
         Err(errors)
+    }
+}
+
+/// Checks the uniform values of a node whose shader is known against the shader's struct, each
+/// failure located at its `uniforms.<field>`.
+fn check_literal_uniforms(node: &WgslShader, template: Option<&str>, errors: &mut Vec<LumenError>) {
+    let (Some(shared), Deferred::Value(uniforms)) = (&node.shared, &node.params.uniforms) else {
+        return;
+    };
+    for (name, value) in &uniforms.0 {
+        if let Err(error) = shared.interface.check_uniform(node.id, name, value) {
+            let details = match error {
+                LumenError::Render(RenderError::NodeEvaluation { details, .. }) => details,
+                error => error.to_string(),
+            };
+            errors.push(
+                DocumentError::InvalidParam {
+                    at: At::param(node.id, format!("uniforms.{name}")).in_template(template),
+                    details,
+                }
+                .into(),
+            );
+        }
     }
 }
 
@@ -417,13 +454,21 @@ enum Scalar {
 #[derive(Debug, Clone)]
 struct UniformField {
     name: String,
+    /// The scalar of the field, or of an array field's elements.
     scalar: Scalar,
+    /// The components of the field, or of an array field's elements.
     lanes: usize,
+    /// The length of an array field.
+    count: Option<usize>,
     offset: usize,
 }
 
+/// The stride of an array's elements in the uniform address space.
+const ARRAY_STRIDE: usize = 16;
+
 impl UniformField {
-    fn wgsl_type(&self) -> String {
+    /// The field's type, or an array field's element type.
+    fn element_type(&self) -> String {
         let scalar = match self.scalar {
             Scalar::F32 => "f32",
             Scalar::I32 => "i32",
@@ -432,6 +477,13 @@ impl UniformField {
         match self.lanes {
             1 => scalar.to_string(),
             lanes => format!("vec{lanes}<{scalar}>"),
+        }
+    }
+
+    fn wgsl_type(&self) -> String {
+        match self.count {
+            Some(count) => format!("array<{}, {count}>", self.element_type()),
+            None => self.element_type(),
         }
     }
 }
@@ -501,7 +553,7 @@ impl ShaderInterface {
             )
         })?;
 
-        let mut end = 0;
+        let mut end = 0usize;
         for member in split_members(body) {
             let (name, ty) = match member {
                 ["@", attribute, ..] => {
@@ -512,27 +564,29 @@ impl ShaderInterface {
                 [name, ":", ty @ ..] if !ty.is_empty() => (*name, ty.concat()),
                 _ => return Err(format!("malformed uniform field `{}`", member.join(" "))),
             };
-            let (scalar, lanes) = parse_type(&ty).ok_or_else(|| {
-                format!(
-                    "uniform field `{name}` has unsupported type `{ty}`; use f32, i32, u32 or \
-                     vec2/vec3/vec4 of them"
-                )
-            })?;
-            let align = match lanes {
-                1 => 4,
-                2 => 8,
-                _ => 16,
+            let (scalar, lanes, count) = parse_field_type(name, &ty)?;
+            let (align, size) = match count {
+                Some(count) => (ARRAY_STRIDE, count.saturating_mul(ARRAY_STRIDE)),
+                None => (
+                    match lanes {
+                        1 => 4,
+                        2 => 8,
+                        _ => 16,
+                    },
+                    4 * lanes,
+                ),
             };
-            let offset = usize::next_multiple_of(end, align);
-            end = offset + 4 * lanes;
+            let offset = end.div_ceil(align).saturating_mul(align);
+            end = offset.saturating_add(size);
             interface.fields.push(UniformField {
                 name: name.to_string(),
                 scalar,
                 lanes,
+                count,
                 offset,
             });
         }
-        interface.uniform_size = end.next_multiple_of(16).max(16);
+        interface.uniform_size = end.div_ceil(16).saturating_mul(16).max(16);
         interface.struct_name = Some(struct_name);
         Ok(interface)
     }
@@ -592,13 +646,15 @@ impl ShaderInterface {
         Ok(bytes)
     }
 
-    /// Checks what `uniforms` fixes whatever the frame: that each names a field, and that what isn't
-    /// an expression fits it.
-    fn check_uniforms(&self, node_id: NodeId, uniforms: &ShaderUniforms) -> crate::Result<()> {
-        for (name, value) in &uniforms.0 {
-            uniform_components(node_id, self.field(node_id, name)?, value, None)?;
-        }
-        Ok(())
+    /// Checks what uniform `name`'s value fixes whatever the frame: that it names a field, and that
+    /// what isn't an expression fits it.
+    fn check_uniform(
+        &self,
+        node_id: NodeId,
+        name: &str,
+        value: &ShaderUniformValue,
+    ) -> crate::Result<()> {
+        uniform_components(node_id, self.field(node_id, name)?, value, None).map(drop)
     }
 
     fn field(&self, node_id: NodeId, name: &str) -> crate::Result<&UniformField> {
@@ -622,113 +678,223 @@ impl ShaderInterface {
     }
 }
 
-/// Resolves one uniform value into exactly `field.lanes` components that fit `field.scalar`.
-/// Without `ctx` no expression is evaluated: a whole-value expression is left unchecked and has no
-/// components, and a vector's expression components count as zero, which fits every field.
+/// Resolves one uniform value into the components that fit `field`: exactly `field.lanes` of
+/// `field.scalar`, or for an array field, `ARRAY_STRIDE / 4` for each element given. Without `ctx`
+/// no expression is evaluated: a whole-value expression is left unchecked and has no components,
+/// and a vector's expression components count as zero, which fits every field.
 fn uniform_components(
     node_id: NodeId,
     field: &UniformField,
     value: &ShaderUniformValue,
     ctx: Option<&ExpressionContext<'_>>,
 ) -> crate::Result<Vec<f64>> {
-    let invalid =
-        |details: String| shader_error(node_id, format!("uniforms.{}: {details}", field.name));
-    let located = |error: crate::error::LumenError| {
-        error.located(node_id, &format!("uniforms.{}", field.name))
+    let Some(count) = field.count else {
+        return Slot::new(node_id, field, None).components(value, ctx);
     };
-    let number = |value: ExpressionValue| {
+    let whole = Slot::new(node_id, field, None);
+    let slot = |index| Slot::new(node_id, field, Some(index));
+    let given = match value {
+        ShaderUniformValue::List(items) => items.len(),
+        ShaderUniformValue::Vector(components) => components.len(),
+        _ => {
+            return Err(whole.invalid(format!(
+                "{} takes a list of at most {count} elements",
+                field.wgsl_type()
+            )));
+        }
+    };
+    if given > count {
+        return Err(whole.invalid(format!(
+            "{} takes at most {count} elements, got {given}",
+            field.wgsl_type()
+        )));
+    }
+    let elements = match value {
+        ShaderUniformValue::List(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| slot(index).components(item, ctx))
+            .collect::<crate::Result<Vec<_>>>()?,
+        ShaderUniformValue::Vector(components) => components
+            .iter()
+            .enumerate()
+            .map(|(index, component)| match (component, ctx) {
+                (Deferred::Value(value), _) => slot(index).fit(vec![*value]),
+                (Deferred::Expr(expr), Some(ctx)) => {
+                    let slot = slot(index);
+                    slot.fit(slot.expression(expr, ctx)?)
+                }
+                (Deferred::Expr(_), None) => Ok(Vec::new()),
+            })
+            .collect::<crate::Result<Vec<_>>>()?,
+        _ => unreachable!("only lists give elements"),
+    };
+    Ok(elements
+        .into_iter()
+        .flat_map(|mut element| {
+            element.resize(ARRAY_STRIDE / 4, 0.0);
+            element
+        })
+        .collect())
+}
+
+/// A field, or one element of an array field, that a value is resolved for.
+struct Slot<'a> {
+    node_id: NodeId,
+    field: &'a UniformField,
+    index: Option<usize>,
+}
+
+impl<'a> Slot<'a> {
+    fn new(node_id: NodeId, field: &'a UniformField, index: Option<usize>) -> Self {
+        Self {
+            node_id,
+            field,
+            index,
+        }
+    }
+
+    fn path(&self) -> String {
+        match self.index {
+            Some(index) => format!("uniforms.{}[{index}]", self.field.name),
+            None => format!("uniforms.{}", self.field.name),
+        }
+    }
+
+    fn invalid(&self, details: String) -> LumenError {
+        shader_error(self.node_id, format!("{}: {details}", self.path()))
+    }
+
+    fn colour_field(&self) -> crate::Result<()> {
+        let field = self.field;
+        if field.scalar != Scalar::F32 || field.lanes < 3 {
+            return Err(self.invalid(format!(
+                "colours need a vec3<f32> or vec4<f32> field, not {}",
+                field.element_type()
+            )));
+        }
+        Ok(())
+    }
+
+    fn number(&self, value: ExpressionValue) -> crate::Result<f64> {
         value.as_f64().ok_or_else(|| {
-            invalid(format!(
+            self.invalid(format!(
                 "expression returned a {}, expected a number",
                 value.type_name()
             ))
         })
-    };
-    let color_field = || {
-        if field.scalar != Scalar::F32 || field.lanes < 3 {
-            return Err(invalid(format!(
-                "colours need a vec3<f32> or vec4<f32> field, not {}",
-                field.wgsl_type()
-            )));
-        }
-        Ok(())
-    };
+    }
 
-    let mut values = match value {
-        ShaderUniformValue::Number(value) => vec![*value],
-        ShaderUniformValue::Expr(expr) => {
-            let Some(ctx) = ctx else {
-                return Ok(Vec::new());
-            };
-            match expr.evaluate(ctx).map_err(located)? {
+    fn expression(
+        &self,
+        expr: &Expression,
+        ctx: &ExpressionContext<'_>,
+    ) -> crate::Result<Vec<f64>> {
+        let lanes = self.field.lanes;
+        Ok(
+            match expr
+                .evaluate(ctx)
+                .map_err(|error| error.located(self.node_id, &self.path()))?
+            {
                 ExpressionValue::Vec2((x, y)) => vec![x, y],
                 ExpressionValue::Vec3(vector) => vector.to_vec(),
                 ExpressionValue::Color(rgba) => {
-                    color_field()?;
-                    if field.lanes == 3 && rgba[3] != 1.0 {
-                        return Err(invalid("vec3<f32> colours must be opaque".to_string()));
+                    self.colour_field()?;
+                    if lanes == 3 && rgba[3] != 1.0 {
+                        return Err(self.invalid("vec3<f32> colours must be opaque".to_string()));
                     }
-                    linear_color(rgba, field.lanes)
+                    linear_color(rgba, lanes)
                 }
-                value => vec![number(value)?],
-            }
-        }
-        ShaderUniformValue::Vector(components) => components
-            .iter()
-            .map(|component| match component {
-                Deferred::Value(value) => Ok(*value),
-                Deferred::Expr(expr) => match ctx {
-                    Some(ctx) => number(expr.evaluate(ctx).map_err(located)?),
-                    None => Ok(0.0),
-                },
-            })
-            .collect::<crate::Result<_>>()?,
-        ShaderUniformValue::Color { rgb, alpha } => {
-            color_field()?;
-            if alpha.is_some() && field.lanes == 3 {
-                return Err(invalid(
-                    "vec3<f32> colours take `#rrggbb`, without alpha".to_string(),
-                ));
-            }
-            let [r, g, b] = rgb.map(|channel| f64::from(channel) / 255.0);
-            let a = alpha.map_or(1.0, |alpha| f64::from(alpha) / 255.0);
-            linear_color([r, g, b, a], field.lanes)
-        }
-    };
-
-    if values.len() != field.lanes {
-        return Err(invalid(format!(
-            "{} needs {} components, got {}",
-            field.wgsl_type(),
-            field.lanes,
-            values.len()
-        )));
+                value => vec![self.number(value)?],
+            },
+        )
     }
-    for value in &mut values {
-        // Integer fields take the nearest whole number, so arithmetic such as `3 - 1e-16` that
-        // misses one by a rounding error still counts.
-        if field.scalar != Scalar::F32 {
-            let whole = value.round();
-            if (*value - whole).abs() <= INTEGER_TOLERANCE * whole.abs().max(1.0) {
-                *value = whole;
+
+    fn components(
+        &self,
+        value: &ShaderUniformValue,
+        ctx: Option<&ExpressionContext<'_>>,
+    ) -> crate::Result<Vec<f64>> {
+        let values = match value {
+            ShaderUniformValue::Number(value) => vec![*value],
+            ShaderUniformValue::Expr(expr) => {
+                let Some(ctx) = ctx else {
+                    return Ok(Vec::new());
+                };
+                self.expression(expr, ctx)?
             }
-        }
-        let value = *value;
-        let fits = match field.scalar {
-            Scalar::F32 => (value as f32).is_finite(),
-            Scalar::I32 => {
-                value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value)
+            ShaderUniformValue::Vector(components) => components
+                .iter()
+                .map(|component| match component {
+                    Deferred::Value(value) => Ok(*value),
+                    Deferred::Expr(expr) => match ctx {
+                        Some(ctx) => self.number(
+                            expr.evaluate(ctx)
+                                .map_err(|error| error.located(self.node_id, &self.path()))?,
+                        ),
+                        None => Ok(0.0),
+                    },
+                })
+                .collect::<crate::Result<_>>()?,
+            ShaderUniformValue::Color { rgb, alpha } => {
+                self.colour_field()?;
+                if alpha.is_some() && self.field.lanes == 3 {
+                    return Err(
+                        self.invalid("vec3<f32> colours take `#rrggbb`, without alpha".to_string())
+                    );
+                }
+                let [r, g, b] = rgb.map(|channel| f64::from(channel) / 255.0);
+                let a = alpha.map_or(1.0, |alpha| f64::from(alpha) / 255.0);
+                linear_color([r, g, b, a], self.field.lanes)
             }
-            Scalar::U32 => value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value),
+            ShaderUniformValue::List(_) => {
+                return Err(self.invalid(format!(
+                    "{} takes components, not a list of values; only array fields take those",
+                    self.field.element_type()
+                )));
+            }
         };
-        if !fits {
-            return Err(invalid(format!(
-                "{value} is not a valid {} component",
-                field.wgsl_type()
+        self.fit(values)
+    }
+
+    /// `values` if they are exactly the field's components and fit its scalar.
+    fn fit(&self, mut values: Vec<f64>) -> crate::Result<Vec<f64>> {
+        let field = self.field;
+        if values.len() != field.lanes {
+            return Err(self.invalid(format!(
+                "{} needs {} components, got {}",
+                field.element_type(),
+                field.lanes,
+                values.len()
             )));
         }
+        for value in &mut values {
+            // Integer fields take the nearest whole number, so arithmetic such as `3 - 1e-16` that
+            // misses one by a rounding error still counts.
+            if field.scalar != Scalar::F32 {
+                let whole = value.round();
+                if (*value - whole).abs() <= INTEGER_TOLERANCE * whole.abs().max(1.0) {
+                    *value = whole;
+                }
+            }
+            let value = *value;
+            let fits = match field.scalar {
+                Scalar::F32 => (value as f32).is_finite(),
+                Scalar::I32 => {
+                    value.fract() == 0.0
+                        && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value)
+                }
+                Scalar::U32 => value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value),
+            };
+            if !fits {
+                return Err(self.invalid(format!(
+                    "{value} is not a valid {} component",
+                    field.element_type()
+                )));
+            }
+        }
+        Ok(values)
     }
-    Ok(values)
 }
 
 /// A straight sRGB-encoded colour as `lanes` components of linear light, premultiplied by its alpha.
@@ -742,6 +908,40 @@ fn linear_color(rgba: [f64; 4], lanes: usize) -> Vec<f64> {
         values.push(alpha);
     }
     values
+}
+
+/// The scalar, lanes and array length of a uniform field's `ty`, which has no whitespace.
+fn parse_field_type(name: &str, ty: &str) -> Result<(Scalar, usize, Option<usize>), String> {
+    let unsupported = || {
+        format!(
+            "uniform field `{name}` has unsupported type `{ty}`; use f32, i32, u32, vec2/vec3/vec4 \
+             of them, or an array of vec3 or vec4"
+        )
+    };
+    let Some(inner) = ty
+        .strip_prefix("array<")
+        .and_then(|rest| rest.strip_suffix('>'))
+    else {
+        return parse_type(ty)
+            .map(|(scalar, lanes)| (scalar, lanes, None))
+            .ok_or_else(unsupported);
+    };
+    let (element, count) = inner.rsplit_once(',').ok_or_else(unsupported)?;
+    let (scalar, lanes) = parse_type(element).ok_or_else(unsupported)?;
+    let count = integer_literal(count)
+        .filter(|&count| count > 0)
+        .ok_or_else(|| {
+            format!(
+                "uniform field `{name}`: an array length must be an integer literal of 1 or more"
+            )
+        })?;
+    if lanes < 3 {
+        return Err(format!(
+            "uniform field `{name}`: uniform arrays need vec3 or vec4 elements in WGSL's uniform \
+             layout; pack scalars into vec4"
+        ));
+    }
+    Ok((scalar, lanes, Some(count as usize)))
 }
 
 fn parse_type(ty: &str) -> Option<(Scalar, usize)> {
@@ -1070,8 +1270,7 @@ impl Default for CameraGlobals {
 }
 
 impl crate::gpu::frame_graph::RecordNode for WgslShader {
-    /// A source that an expression picks builds, and checks its uniforms, when a frame first
-    /// picks it.
+    /// A source that an expression picks builds when a frame first picks it.
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         let inputs = self.sources.len().max(1);
         self.check_input_count()?;
@@ -1081,18 +1280,11 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
         };
         let max_uniform_size = programs.limits().max_uniform_buffer_binding_size;
         let key = ShaderKey::Shared(shared.id, &shared.source);
-        let shader = programs.dynamic(self.id, &self.label(), key, inputs, || {
+        programs.dynamic(self.id, &self.label(), key, inputs, || {
             let interface = shared.interface.clone();
             record_parts(self.id, interface, &shared.source, inputs, max_uniform_size)
         })?;
-        let Deferred::Value(uniforms) = &self.params.uniforms else {
-            return Ok(());
-        };
-        shader
-            .interface
-            .downcast_ref::<ShaderInterface>()
-            .expect("shader interface")
-            .check_uniforms(self.id, uniforms)
+        Ok(())
     }
 
     fn record(
@@ -1237,6 +1429,72 @@ mod tests {
         );
         assert_eq!(interface.uniform_size, 48);
         assert!(!interface.declares_input0 && !interface.declares_output);
+    }
+
+    #[test]
+    fn uniform_arrays_have_a_16_byte_stride() {
+        let interface = ShaderInterface::parse(
+            "struct P { amount: f32, points: array<vec3<f32>, 3>, offset: vec2<f32> }
+             @group(0) @binding(1) var<uniform> p: P;",
+        )
+        .unwrap();
+        let offsets: Vec<_> = interface
+            .fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.offset))
+            .collect();
+        assert_eq!(offsets, [("amount", 0), ("points", 16), ("offset", 64)]);
+        assert_eq!(interface.uniform_size, 80);
+
+        let bytes = interface
+            .uniform_bytes(
+                NodeId::new(1),
+                &uniforms(json!({ "points": [[1, 2, 3], "=vec3(4, 5, 6)"] })),
+                &context(),
+            )
+            .unwrap();
+        let floats: &[f32] = bytemuck::cast_slice(&bytes);
+        assert_eq!(&floats[4..12], [1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0]);
+        assert_eq!(&floats[12..16], [0.0; 4], "elements left out are zero");
+
+        for (value, expected) in [
+            (
+                json!({ "points": [[1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3]] }),
+                "array<vec3<f32>, 3> takes at most 3 elements, got 4",
+            ),
+            (
+                json!({ "points": [[1, 2, 3], [1, 2]] }),
+                "uniforms.points[1]: vec3<f32> needs 3 components, got 2",
+            ),
+            (
+                json!({ "points": [1, 2, 3] }),
+                "uniforms.points[0]: vec3<f32> needs 3 components, got 1",
+            ),
+            (json!({ "points": 1 }), "takes a list of at most 3 elements"),
+        ] {
+            let error = interface
+                .uniform_bytes(NodeId::new(1), &uniforms(value.clone()), &context())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn uniform_arrays_need_vec3_or_vec4_elements() {
+        for (ty, expected) in [
+            ("array<f32, 4>", "pack scalars into vec4"),
+            ("array<vec2<f32>, 4>", "pack scalars into vec4"),
+            ("array<array<vec4<f32>, 2>, 2>", "unsupported type"),
+            ("array<vec4<f32>, 0>", "integer literal of 1 or more"),
+            ("array<vec4<f32>>", "unsupported type"),
+        ] {
+            let error = ShaderInterface::parse(&format!(
+                "struct P {{ a: {ty} }} @group(0) @binding(1) var<uniform> p: P;"
+            ))
+            .unwrap_err();
+            assert!(error.contains(expected), "{ty}: {error}");
+        }
     }
 
     #[test]

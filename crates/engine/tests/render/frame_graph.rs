@@ -175,7 +175,7 @@ fn a_bad_shader_the_output_never_reaches_still_compiles() {
 }
 
 #[test]
-fn compiling_checks_a_shaders_literal_uniforms() {
+fn building_checks_a_shaders_literal_uniforms() {
     let shader = "struct Params { tint: vec3<f32> }\n\
         @group(0) @binding(1) var<uniform> params: Params;\n\
         @compute @workgroup_size(8, 8, 1)\n\
@@ -189,22 +189,22 @@ fn compiling_checks_a_shaders_literal_uniforms() {
         (json!({ "tint": [1, "=frame"] }), Some("needs 3 components")),
         (json!({ "tint": "=frame" }), None),
     ] {
-        let composition = scene(
+        let scene = scene(
             CANVAS,
             json!([
                 { "id": 1, "type": "background", "params": { "paint": [40, 40, 200, 255] } },
                 { "id": 2, "type": "wgsl_shader", "in": { "source": 1 },
                   "params": { "shader": shader, "uniforms": uniforms } },
             ]),
-        )
-        .into();
-        let result = compile(&mut gpu.renderer(), &composition);
+        );
         match expected {
             Some(expected) => {
-                let error = result.unwrap_err();
+                let error = lumen_engine::json::parse_value(&scene.0)
+                    .expect_err(expected)
+                    .to_string();
                 assert!(error.contains(expected), "{uniforms}: {error}");
             }
-            None => result.unwrap(),
+            None => compile(&mut gpu.renderer(), &Composition::from(scene)).unwrap(),
         }
     }
 }

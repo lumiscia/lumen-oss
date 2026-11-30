@@ -1386,7 +1386,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
     ],
     params: [
       { id: "shader", name: "Shader source", kind: "string", description: "WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name;\nthe prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds\n`resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`,\n`projection` and `camera_position`.", defaultValue: "", constraints: { format: "wgsl", multiline: true, recommendedRows: 10 } },
-      { id: "uniforms", name: "Shader uniforms", kind: "shader_uniforms", description: "Uniform struct field values by name; unset fields are zero.", defaultValue: {} },
+      { id: "uniforms", name: "Shader uniforms", kind: "shader_uniforms", description: "Uniform struct field values by name; unset fields are zero. A field of type\n`array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element\nstride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the\nelement type takes; elements left out are zero.", defaultValue: {} },
     ],
     defaultParams: { shader: "", uniforms: {} },
   },

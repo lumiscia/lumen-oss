@@ -456,14 +456,22 @@ impl ParamValue for ShaderUniforms {
     const ACCEPTS_EXPRESSIONS: bool = false;
 
     fn for_each_expression(&self, f: &mut dyn FnMut(&Expression)) {
-        for value in self.0.values() {
+        fn visit(value: &super::ShaderUniformValue, f: &mut dyn FnMut(&Expression)) {
             match value {
                 super::ShaderUniformValue::Expr(expr) => f(expr),
                 super::ShaderUniformValue::Vector(components) => {
                     components.for_each_expression(f);
                 }
+                super::ShaderUniformValue::List(items) => {
+                    for item in items {
+                        visit(item, f);
+                    }
+                }
                 super::ShaderUniformValue::Number(_) | super::ShaderUniformValue::Color { .. } => {}
             }
+        }
+        for value in self.0.values() {
+            visit(value, f);
         }
     }
 

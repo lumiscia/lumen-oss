@@ -49,14 +49,28 @@ struct Uniforms {
 
   test("lowers expression values and components", () => {
     const ripple = wgslShader({
-      uniforms: { strength: "f32", center: "vec2<f32>", tint: "vec3<f32>" },
+      uniforms: {
+        strength: "f32",
+        center: "vec2<f32>",
+        tint: "vec3<f32>",
+        boxes: "array<vec4<f32>, 2>",
+      },
       shader: body,
     });
 
     expect(
-      ripple.node({ strength: time.mul(2), center: [960, frame], tint: rgb(255, 0, 51) }).params
-        ?.uniforms,
-    ).toEqual({ strength: "=(time * 2)", center: [960, "=frame"], tint: "=rgb(255, 0, 51)" });
+      ripple.node({
+        strength: time.mul(2),
+        center: [960, frame],
+        tint: rgb(255, 0, 51),
+        boxes: [[frame, 0, 0, 1], "#00ff00"],
+      }).params?.uniforms,
+    ).toEqual({
+      strength: "=(time * 2)",
+      center: [960, "=frame"],
+      tint: "=rgb(255, 0, 51)",
+      boxes: [["=frame", 0, 0, 1], "#00ff00"],
+    });
   });
 
   test("leaves shaders without uniforms untouched", () => {

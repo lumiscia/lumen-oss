@@ -35,6 +35,7 @@ export type {
   TemplateOutput,
   TimelineInput,
   TypedNode,
+  WgslArrayElement,
   WgslShader,
   WgslShaderOptions,
   WgslUniformType,

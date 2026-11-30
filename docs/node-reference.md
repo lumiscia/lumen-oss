@@ -975,7 +975,7 @@ Inputs:
 Params:
 
 - **`shader`** (string; default `""`) WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name; the prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and `camera_position`.
-- **`uniforms`** ([shaderUniforms](#type-shaderuniforms); default `{}`; literal as a whole) Uniform struct field values by name; unset fields are zero.
+- **`uniforms`** ([shaderUniforms](#type-shaderuniforms); default `{}`; literal as a whole) Uniform struct field values by name; unset fields are zero. A field of type `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element stride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the element type takes; elements left out are zero.
 
 ## `zoom_blur`
 
@@ -1608,9 +1608,9 @@ Value: map from names to [shaderUniformValue](#type-shaderuniformvalue).
 
 ### Type `shaderUniformValue`
 
-A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields.
+A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element.
 
-Value: number | array of [shaderUniformComponent](#type-shaderuniformcomponent), at least 2, at most 4 items | string hex colour, `#rrggbb` or `#rrggbbaa` | expression.
+Value: number | array of [shaderUniformComponent](#type-shaderuniformcomponent), at least 2, at most 4 items | array of ([shaderUniformComponent](#type-shaderuniformcomponent) | string hex colour, `#rrggbb` or `#rrggbbaa` | array of [shaderUniformComponent](#type-shaderuniformcomponent)) | string hex colour, `#rrggbb` or `#rrggbbaa` | expression.
 
 ### Type `shadows`
 

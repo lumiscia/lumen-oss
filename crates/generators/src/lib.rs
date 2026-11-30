@@ -396,7 +396,7 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
         &mut defs,
         "ShaderUniformValue",
         json!({
-            "description": "A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields.",
+            "description": "A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element.",
             "anyOf": [
                 { "type": "number" },
                 {
@@ -404,6 +404,19 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
                     "minItems": 2,
                     "maxItems": 4,
                     "items": { "$ref": "#/$defs/shaderUniformComponent" }
+                },
+                {
+                    "type": "array",
+                    "items": {
+                        "anyOf": [
+                            { "$ref": "#/$defs/shaderUniformComponent" },
+                            { "type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$" },
+                            {
+                                "type": "array",
+                                "items": { "$ref": "#/$defs/shaderUniformComponent" }
+                            }
+                        ]
+                    }
                 },
                 { "$ref": "#/$defs/expression" },
                 { "type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$" }

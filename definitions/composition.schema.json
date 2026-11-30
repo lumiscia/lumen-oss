@@ -991,6 +991,26 @@
           "type": "array"
         },
         {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/shaderUniformComponent"
+              },
+              {
+                "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/$defs/shaderUniformComponent"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        {
           "$ref": "#/$defs/expression"
         },
         {
@@ -998,7 +1018,7 @@
           "type": "string"
         }
       ],
-      "description": "A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields.",
+      "description": "A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element.",
       "x-lumen-type": "ShaderUniformValue"
     },
     "shaderUniforms": {
@@ -12161,7 +12181,7 @@
                   "uniforms": {
                     "$ref": "#/$defs/shaderUniforms",
                     "default": {},
-                    "description": "Uniform struct field values by name; unset fields are zero.",
+                    "description": "Uniform struct field values by name; unset fields are zero. A field of type\n`array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element\nstride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the\nelement type takes; elements left out are zero.",
                     "title": "Shader uniforms",
                     "x-lumen-kind": "shader_uniforms"
                   }

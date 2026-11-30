@@ -203,6 +203,45 @@ fn shader_abi() {
     ]);
 }
 
+/// Writes `uniforms.boxes[i]` into the i-th quarter of the width.
+const BOXES_SHADER: &str = "
+struct Uniforms { boxes: array<vec4<f32>, 4> }
+@group(0) @binding(1) var<uniform> uniforms: Uniforms;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let quarter = min(id.x / 2u, 3u);
+    textureStore(output, vec2<i32>(id.xy), uniforms.boxes[quarter]);
+}
+";
+
+#[test]
+fn shader_uniform_arrays_fill_one_element_each() {
+    check(vec![
+        Case::new(
+            "each array element reaches its quarter, one by an expression",
+            shader_scene(
+                BOXES_SHADER,
+                json!({ "boxes": [
+                    [1, 0, 0, 1],
+                    "#00ff00",
+                    ["=frame / 10", 0, 1, 1],
+                    "#ffffff"
+                ] }),
+                &[BLACK],
+            )
+            .frames(12),
+            Expect::Probes(vec![
+                (0, 0, [255, 0, 0, 255]),
+                (2, 3, [0, 255, 0, 255]),
+                (4, 0, [srgb8(0.5), 0, 255, 255]),
+                (7, 3, [255, 255, 255, 255]),
+            ]),
+        )
+        .frames([5.0]),
+    ]);
+}
+
 #[test]
 fn shader_errors_name_the_problem_and_leave_the_renderer_usable() {
     let gpu = gpu();
@@ -214,39 +253,45 @@ fn shader_errors_name_the_problem_and_leave_the_renderer_usable() {
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(input_tex, vec2<i32>(id.xy), vec4<f32>(1.0));
 }
-";
+"
+    .to_string();
     // What the shader declares is checked when the composition is built.
     let matrix = "struct P { m: mat4x4<f32> }\n@group(0) @binding(1) var<uniform> p: P;";
-    for (shader, expected) in [
-        (matrix.to_string(), "unsupported type `mat4x4<f32>`"),
+    for (shader, uniforms, expected) in [
+        (
+            matrix.to_string(),
+            json!({}),
+            "unsupported type `mat4x4<f32>`",
+        ),
         (
             DECLARED_SHADER.replace("rgba16float", "rgba8unorm"),
+            json!({}),
             "`texture_storage_2d<rgba8unorm, ...>` is not supported; declare \
              `texture_storage_2d<rgba16float, write>`",
         ),
+        (
+            DECLARED_SHADER.to_string(),
+            json!({ "tint": [1, 0, 0, 0] }),
+            "uniforms.tint: `ShaderParams` has no such field",
+        ),
+        (
+            DECLARED_SHADER.to_string(),
+            json!({ "values": [1, 0, 0] }),
+            "uniforms.values: vec4<f32> needs 4 components",
+        ),
     ] {
-        let error = lumen_engine::json::parse_value(&shader_scene(&shader, json!({}), &[BLACK]).0)
+        let error = lumen_engine::json::parse_value(&shader_scene(&shader, uniforms, &[BLACK]).0)
             .expect_err(expected)
             .to_string();
         assert!(error.contains(expected), "{expected}: {error}");
     }
     let rows = [
         (
-            DECLARED_SHADER,
-            json!({ "tint": [1, 0, 0, 0] }),
-            "uniforms.tint: `ShaderParams` has no such field",
-        ),
-        (
-            DECLARED_SHADER,
-            json!({ "values": [1, 0, 0] }),
-            "uniforms.values: vec4<f32> needs 4 components",
-        ),
-        (
             &fill_shader("vec4<f32>(1.0"),
             json!({}),
             "GPU validation failed",
         ),
-        (write_only_input, json!({}), "GPU validation failed"),
+        (&write_only_input, json!({}), "GPU validation failed"),
     ];
     for (shader, uniforms, expected) in rows {
         let composition = Composition::from(shader_scene(shader, uniforms, &[BLACK]));
