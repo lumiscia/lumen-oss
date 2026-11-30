@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { Composition } from "../src/composition.js";
 import { frame, rgb, time } from "../src/expression.js";
+import { nodes as n } from "../src/nodes.js";
 import { wgslShader } from "../src/shader.js";
 import { defineComposition } from "../src/template.js";
 
@@ -102,6 +103,25 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
       "Shader `ripple` already exists with another source.",
     );
     expect(() => wgslShader({ name: "2d", shader: body })).toThrow("Shader name `2d`");
+  });
+
+  test("a named shader's node takes its inputs and keeps its registration", () => {
+    const tint = wgslShader({ name: "tint", uniforms: { amount: "f32" }, shader: body });
+    const background = n.background({ paint: "#ff0000" });
+    const json = new Composition({
+      timeline: { durationFrames: 1 },
+      renderSettings: { width: 64, height: 64 },
+    })
+      .addOutput(tint.node({ amount: 0.5 }, { source: background }))
+      .toJSON();
+
+    expect(json.shaders).toEqual({ tint: tint.source });
+    const shader = json.nodes.find((node) => node.type === "wgsl_shader");
+    expect(json.connections).toContainEqual({
+      from_node: json.nodes.find((node) => node.type === "background")?.id,
+      to_node: shader?.id,
+      to_port: "source",
+    });
   });
 
   test("a shader reference no node defines throws when the composition is serialised", () => {

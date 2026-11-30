@@ -369,7 +369,16 @@ export interface WgslShaderOptions<TUniforms extends WgslUniforms> {
 export interface WgslShader<TUniforms extends WgslUniforms> {
   /** The full shader source: `shader`, then the generated `Uniforms` struct and binding. */
   readonly source: string;
-  readonly node: (values?: WgslUniformValues<TUniforms>) => NodeInput<"wgsl_shader">;
+  /**
+   * The `wgsl_shader` node running this shader, with `values` as its uniforms and `inputs` as the
+   * nodes feeding its `source` and `camera` ports. Pass `inputs` here, not by spreading `params`
+   * into `n.wgsl_shader`, which drops the registration of a named shader. With no `source` the
+   * shader runs over the composition's canvas.
+   */
+  readonly node: (
+    values?: WgslUniformValues<TUniforms>,
+    inputs?: NodeInput<"wgsl_shader">["inputs"],
+  ) => NodeInput<"wgsl_shader">;
 }
 
 /** The value types a template prop can declare. */
