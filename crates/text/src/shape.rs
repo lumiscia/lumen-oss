@@ -259,8 +259,8 @@ impl TextSystem {
         let mut lines = 0;
         let mut width: f32 = 0.0;
         let mut height: f32 = 0.0;
-        let mut x_min = f32::INFINITY;
-        let mut x_max = f32::NEG_INFINITY;
+        // Each shown line's ink width, which places it in the alignment box.
+        let mut line_widths = Vec::new();
         // The vertical extent of the line boxes, which spans with a baseline shift move.
         let mut y_min: f32 = 0.0;
         let mut y_max: f32 = 0.0;
@@ -359,13 +359,10 @@ impl TextSystem {
                     }
                 }
             }
-            let shift = match max_width {
-                Some(max_width) => align_factor * (max_width - ink_width).max(0.0) - aligned,
-                None => 0.0,
-            };
             if !line_glyphs.is_empty() {
                 width = width.max(ink_width);
             }
+            line_widths.push(ink_width);
             // Paragraph spacing pushes each paragraph down by that of the ones before it.
             let paragraph_offset = request.paragraph_spacing * run.line_i as f32;
             let line_y = run.line_y + paragraph_offset;
@@ -376,10 +373,8 @@ impl TextSystem {
             let paragraph_start = paragraphs[run.line_i].start;
             let first = glyphs.len();
             for (index, mut glyph) in line_glyphs.into_iter().enumerate() {
-                glyph.x += shift;
+                glyph.x -= aligned;
                 let span = glyph.metadata;
-                x_min = x_min.min(glyph.x);
-                x_max = x_max.max(glyph.x + glyph.w - spacing(&glyph));
                 clusters.push((
                     run.line_i,
                     if ellipsis.contains(&index) {
@@ -482,6 +477,31 @@ impl TextSystem {
             }
             lines += 1;
         }
+        // Lines align within `max_width`, or else within the widest line.
+        let align_width = max_width.unwrap_or(width);
+        let line_shift =
+            |line: u32| align_factor * (align_width - line_widths[line as usize]).max(0.0);
+        if align_factor != 0.0 {
+            for shaped in &mut glyphs {
+                let shift = line_shift(shaped.item.line);
+                shaped.glyph.x += shift;
+                shaped.pivot[0] += shift;
+            }
+            for segment in &mut segments {
+                let shift = line_shift(segment.line);
+                segment.x = segment.x.map(|x| x + shift);
+            }
+        }
+        let (x_min, x_max) =
+            glyphs
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), shaped| {
+                    let glyph = &shaped.glyph;
+                    (
+                        min.min(glyph.x),
+                        max.max(glyph.x + glyph.w - spacing(glyph)),
+                    )
+                });
         // Wrapping drops the whitespace it breaks at from the runs, so clusters are taken from
         // the unwrapped shaping too, which keeps numbering independent of the wrap width.
         let mut ordered = clusters.clone();

@@ -19,7 +19,7 @@ use crate::error::{LumenError, RenderError};
 use crate::gpu::frame_graph::FrameCx;
 use crate::media::MediaStore;
 use crate::node::NodeId;
-use crate::node::source::text::{TextAlignmentHorizontal, TextAlignmentVertical, TextLayoutParams};
+use crate::node::source::text::{TextAlignmentVertical, TextLayoutParams};
 use crate::node::source::text_content::TextContent;
 use crate::node::source::text_fonts::{load_font_families, text_system, used_font_families};
 
@@ -88,11 +88,7 @@ impl TextKey {
                 bevel: params.bevel_size as f32,
                 bevel_segments: params.bevel_segments.min(MAX_BEVEL_SEGMENTS),
             },
-            anchor_x: match params.alignment_horizontal {
-                TextAlignmentHorizontal::Left | TextAlignmentHorizontal::Justify => 0.0,
-                TextAlignmentHorizontal::Center => 0.5,
-                TextAlignmentHorizontal::Right => 1.0,
-            },
+            anchor_x: params.alignment_horizontal.anchor(),
             alignment_vertical: params.alignment_vertical,
         }
     }
@@ -801,6 +797,7 @@ fn flatten(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::node::source::text::TextAlignmentHorizontal;
 
     /// Inter's variable font, whose contours overlap where strokes join.
     const INTER: &[u8] = include_bytes!("../../../../text/assets/inter/InterVariable-Latin.ttf");

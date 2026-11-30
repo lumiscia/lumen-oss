@@ -81,6 +81,17 @@ text_enum! {
     }
 }
 
+impl TextAlignmentHorizontal {
+    /// The point of the text's box at its `position`, as a fraction of the box's width.
+    pub(crate) fn anchor(self) -> f32 {
+        match self {
+            Self::Left | Self::Justify => 0.0,
+            Self::Center => 0.5,
+            Self::Right => 1.0,
+        }
+    }
+}
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
 )]
@@ -196,7 +207,9 @@ pub struct TextLayoutParams {
     /// Distance between lines in pixels. Use 0 for 1.2 × the font size.
     #[meta(min = 0, step = 1)]
     pub line_height: f64,
-    /// Horizontal text alignment.
+    /// How lines align with each other, and which point of the text's box sits at `position`:
+    /// its left edge, centre or right edge. The box is `max_width` wide, or as wide as the
+    /// widest line when that is 0. Justified lines anchor at the left edge.
     #[meta()]
     pub alignment_horizontal: TextAlignmentHorizontal,
     /// Most lines to show. Unlimited when absent.
@@ -516,6 +529,8 @@ impl TextInstance {
             .placement
             .shutter(&placement, self.node_id, &expr, self.pixel_scale)?;
         let layout = self.layout.get(&fields)?;
+        let anchor_x = layout.alignment_horizontal.anchor();
+        let max_width = layout.max_width;
         let span_styles = self
             .span_styles
             .get(&fields)
@@ -570,8 +585,13 @@ impl TextInstance {
             unreachable!("text was shaped above");
         };
 
+        let box_width = if max_width > 0.0 {
+            (max_width * self.pixel_scale) as f32
+        } else {
+            shaped.measurement.width
+        };
         let origin = [
-            position_x as f32,
+            position_x as f32 - anchor_x * box_width,
             position_y as f32 - draw.alignment_vertical.offset(shaped),
         ];
         let layout = shaped.place(origin);

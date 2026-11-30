@@ -10195,7 +10195,7 @@
                 "properties": {
                   "alignment_horizontal": {
                     "default": "left",
-                    "description": "Horizontal text alignment.",
+                    "description": "How lines align with each other, and which point of the text's box sits at `position`:\nits left edge, centre or right edge. The box is `max_width` wide, or as wide as the\nwidest line when that is 0. Justified lines anchor at the left edge.",
                     "enum": ["left", "center", "right", "justify"],
                     "title": "Alignment Horizontal",
                     "type": "string",

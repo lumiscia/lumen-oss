@@ -61,7 +61,7 @@ Category: source. Output: raster.
 
 Params:
 
-- **`alignment_horizontal`** (`"left"` | `"center"` | `"right"` | `"justify"`; default `"left"`; literal only) Horizontal text alignment.
+- **`alignment_horizontal`** (`"left"` | `"center"` | `"right"` | `"justify"`; default `"left"`; literal only) How lines align with each other, and which point of the text's box sits at `position`: its left edge, centre or right edge. The box is `max_width` wide, or as wide as the widest line when that is 0. Justified lines anchor at the left edge.
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"top"`; literal only) Vertical text alignment: `top`, `middle` and `bottom` put that edge of the text at `position`. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`color`** ([paint](#type-paint); default `[255,255,255,255]`) Text color, and that of spans without their own.

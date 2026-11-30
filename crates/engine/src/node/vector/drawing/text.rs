@@ -19,7 +19,7 @@ use crate::error::{LumenError, RenderError, WarningKind};
 use crate::gpu::frame_graph::FrameCx;
 use crate::media::MediaStore;
 use crate::node::NodeId;
-use crate::node::source::text::{TextAlignmentHorizontal, TextAlignmentVertical, TextLayoutParams};
+use crate::node::source::text::{TextAlignmentVertical, TextLayoutParams};
 use crate::node::source::text_content::TextContent;
 use crate::node::source::text_fonts::{load_font_families, text_system, used_font_families};
 
@@ -101,15 +101,6 @@ impl Text2dParams {
             alignment_horizontal: self.alignment_horizontal,
             text_transform: self.text_transform,
             ..TextLayoutParams::default()
-        }
-    }
-
-    /// The point of the text's box at `position`, as a fraction of its width.
-    fn anchor_x(&self) -> f32 {
-        match self.alignment_horizontal {
-            TextAlignmentHorizontal::Left | TextAlignmentHorizontal::Justify => 0.0,
-            TextAlignmentHorizontal::Center => 0.5,
-            TextAlignmentHorizontal::Right => 1.0,
         }
     }
 }
@@ -272,7 +263,7 @@ pub(crate) fn shape_text(
     let key = TextKey {
         request,
         font_generation,
-        anchor_x: params.anchor_x(),
+        anchor_x: params.alignment_horizontal.anchor(),
         alignment_vertical: params.alignment_vertical,
     };
     let max_glyphs = cx.max_text_glyphs();

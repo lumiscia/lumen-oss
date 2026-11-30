@@ -32,7 +32,7 @@
         "font_size": 120,
         "font_weight": 700,
         "render_mode": "msdf",
-        "position": [40, 140],
+        "position": [640, 140],
         "max_width": 1200,
         "alignment_horizontal": "center",
         "glyph_offset": "=vec2(0, tween(80, 0, 4 + glyph * 2, 18, 'out_expo'))",
@@ -47,7 +47,7 @@
       "params": {
         "content": "Every word on its own beat",
         "font_size": 56,
-        "position": [40, 330],
+        "position": [640, 330],
         "max_width": 1200,
         "alignment_horizontal": "center",
         "glyph_rotation": "=tween(-20, 0, 24 + word * 6, 20, 'out_back')",
