@@ -94,6 +94,40 @@ const DATA_LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(30, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
     LayoutEntry::staged(31, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
 ];
+/// What drawing light or albedo binds: what drawing the lit scene does, but for the environment.
+const SHADED_DATA_LAYOUT: &[LayoutEntry] = &[
+    LayoutEntry::staged(0, VERTEX_FRAGMENT, LayoutKind::Uniform),
+    LayoutEntry::staged(1, VERTEX_FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(2, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(3, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(4, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(5, wgpu::ShaderStages::VERTEX, LayoutKind::Uniform),
+    LayoutEntry::staged(6, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(7, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(8, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(9, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(10, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(11, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(12, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(13, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(14, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(15, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(16, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(17, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(18, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(19, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(20, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(21, wgpu::ShaderStages::FRAGMENT, LayoutKind::DepthTexture),
+    LayoutEntry::staged(
+        22,
+        wgpu::ShaderStages::FRAGMENT,
+        LayoutKind::ComparisonSampler,
+    ),
+    LayoutEntry::staged(28, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(29, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(30, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(31, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+];
 /// What resolving the mattes binds: the first matte target, the params, the output and the second
 /// target.
 const MATTE_LAYOUT: &[LayoutEntry] = &[
@@ -214,6 +248,18 @@ const SCENE_3D_NORMAL: RenderProgram = RenderProgram {
     vertex: "vs_main",
     fragment: "fs_normal",
     layout: DATA_LAYOUT,
+};
+const SCENE_3D_LIGHT: RenderProgram = RenderProgram {
+    label: "scene-3d-light",
+    shader: SHADER,
+    vertex: "vs_main",
+    fragment: "fs_light",
+    layout: SHADED_DATA_LAYOUT,
+};
+const SCENE_3D_ALBEDO: RenderProgram = RenderProgram {
+    label: "scene-3d-albedo",
+    fragment: "fs_albedo",
+    ..SCENE_3D_LIGHT
 };
 const SCENE_3D_DATA: ComputeProgram = ComputeProgram::spatial("scene-3d-data", DATA_SHADER);
 const SCENE_3D_RESOLVE: ComputeProgram =
@@ -548,7 +594,8 @@ fn background_spec() -> RenderTargetSpec {
     )
 }
 
-/// The program drawing depth or normal output, and what the raster holds where nothing is drawn.
+/// The program drawing depth, normal, light or albedo output, and what the raster holds where
+/// nothing is drawn.
 type DataProgram = (&'static RenderProgram, [f32; 4]);
 
 /// How `output` is drawn, unless it is drawn lit, as colour and mattes are.
@@ -557,7 +604,46 @@ fn data_program(output: Render3dOutput) -> Option<DataProgram> {
         Render3dOutput::Color | Render3dOutput::Matte => None,
         Render3dOutput::Depth => Some((&SCENE_3D_DEPTH, [1.0; 4])),
         Render3dOutput::Normal => Some((&SCENE_3D_NORMAL, [0.0; 4])),
+        Render3dOutput::Light => Some((&SCENE_3D_LIGHT, [0.0; 4])),
+        Render3dOutput::Albedo => Some((&SCENE_3D_ALBEDO, [0.0; 4])),
     }
+}
+
+/// What lights `scene`: its lights, or none where an environment map lights a scene without
+/// lights in place of the default ones, as `lit_by_map` says one does.
+fn scene_lighting(scene: &lumen_3d::Scene<GpuMesh, TexRef>, lit_by_map: bool) -> Lighting {
+    if lit_by_map && scene.lights.is_empty() {
+        no_lighting()
+    } else {
+        Lighting::of(&scene.lights)
+    }
+}
+
+fn no_lighting() -> Lighting {
+    Lighting {
+        direct: Vec::new(),
+        ambient: lumen_3d::glam::Vec3::ZERO,
+    }
+}
+
+/// Whether drawing `scene` needs its objects' bounds in the world, which only the shadows of its
+/// lights and projectors need.
+fn needs_bounds(scene: &lumen_3d::Scene<GpuMesh, TexRef>) -> bool {
+    scene.lights.iter().any(|light| light.shadow.is_some())
+        || scene.objects.iter().any(|object| {
+            object
+                .surface
+                .projector
+                .is_some_and(|projector| projector.occlusion)
+        })
+}
+
+/// Direct lights as the shaders read them, with the shadow atlas they cast into.
+struct DirectLights {
+    atlas: Option<ShadowAtlas>,
+    /// One per light, or one unread for none, since a storage binding can't be empty.
+    lights: Res,
+    count: u32,
 }
 
 /// Depth and normals replace what is behind them, whatever the object's blending.
@@ -915,12 +1001,15 @@ impl Render3d {
             Render3dOutputDelegate::Depth => Render3dOutput::Depth,
             Render3dOutputDelegate::Normal => Render3dOutput::Normal,
             Render3dOutputDelegate::Matte => Render3dOutput::Matte,
+            Render3dOutputDelegate::Light => Render3dOutput::Light,
+            Render3dOutputDelegate::Albedo => Render3dOutput::Albedo,
             _ => Render3dOutput::Color,
         }
     }
 
-    /// Draws `data`, depth or normals, of `collected`'s objects at `size` with `program`, from
-    /// [`data_program`].
+    /// Draws `data`, depth, normals, light or albedo, of `collected`'s objects at `size` with
+    /// `program`, from [`data_program`]. Light and albedo are shaded as the lit scene is, light
+    /// with its lights and shadows, and albedo with the occlusion of its projectors.
     fn record_data(
         &self,
         cx: &mut FrameCx<'_>,
@@ -930,6 +1019,16 @@ impl Render3d {
         data: Render3dOutput,
         (data_program, background): DataProgram,
     ) -> crate::Result<Raster> {
+        let shaded = matches!(data, Render3dOutput::Light | Render3dOutput::Albedo);
+        let placed;
+        let collected = if shaded && needs_bounds(&collected.scene) {
+            let mut owned = collected.clone();
+            owned.place_bounds();
+            placed = owned;
+            &placed
+        } else {
+            collected
+        };
         let scene = &collected.scene;
         let camera = scene.camera.unwrap_or_default();
         if data == Render3dOutput::Depth {
@@ -952,7 +1051,7 @@ impl Render3d {
             _pad: [0; 3],
         };
         if draws.runs.is_empty() {
-            if data == Render3dOutput::Normal {
+            if background == [0.0; 4] {
                 return Ok(cx.transparent(size));
             }
             cx.spatial_pass(&SCENE_3D_DATA, unread, &data_params, output, size)?;
@@ -964,16 +1063,47 @@ impl Render3d {
             });
         }
         let aspect = size.width as f32 / size.height.max(1) as f32;
-        let no_lights = Lighting {
-            direct: Vec::new(),
-            ambient: lumen_3d::glam::Vec3::ZERO,
+        let lighting = match data {
+            Render3dOutput::Light => scene_lighting(scene, !params.environment_map.is_empty()),
+            _ => no_lighting(),
         };
-        let globals = cx.rec.uniform(&globals(
-            &camera, aspect, 0, &no_lights, params, [0.0; 4], 1,
-        ));
         let projectors =
             projectors(&scene.objects, &draws).map_err(|details| render_error(self.id, details))?;
-        let tables = Tables::new(cx, collected, &draws, 1, (&projectors, None))?;
+        let direct = shaded.then(|| {
+            self.direct_lights(
+                cx,
+                collected,
+                &draws,
+                &lighting,
+                &projectors,
+                &camera,
+                aspect,
+            )
+        });
+        let light_count = direct.as_ref().map_or(0, |direct| direct.count);
+        let atlas = direct.as_ref().and_then(|direct| direct.atlas.as_ref());
+        let globals = cx.rec.uniform(&globals(
+            &camera,
+            aspect,
+            light_count,
+            &lighting,
+            params,
+            [0.0; 4],
+            1,
+        ));
+        let views = atlas.map_or(1, |atlas| atlas.views.len() as u32);
+        let tables = Tables::new(cx, collected, &draws, views, (&projectors, atlas))?;
+        let clamp = clamp_sampler(cx);
+        let mut lit_bindings = Vec::new();
+        if let Some(direct) = &direct {
+            let shadows = shadow_pass(cx, atlas, &draws, &tables, unread, clamp)?;
+            lit_bindings = vec![
+                (4, direct.lights),
+                (20, shadows.views),
+                (21, Res::Tex(shadows.map)),
+                (22, Res::Sampler(shadows.sampler)),
+            ];
+        }
         let target = cx.rec.acquire(
             size,
             COLOR_FORMAT,
@@ -982,7 +1112,6 @@ impl Render3d {
         let depth = cx
             .rec
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let clamp = clamp_sampler(cx);
         for (drawn, (run, &(rows, instances))) in draws.runs.iter().zip(&tables.runs).enumerate() {
             let program = cx.render_program(data_program, data_spec(cull(&run.key)), 0)?;
             let mut bindings = vec![
@@ -1003,10 +1132,20 @@ impl Render3d {
                 (29, tables.map_uvs),
                 (31, tables.projectors),
             ];
-            for (texture, sampler, map) in [
-                (10, 15, run.key.maps.base_color),
-                (12, 17, run.key.maps.normal),
-            ] {
+            bindings.extend_from_slice(&lit_bindings);
+            let maps = &run.key.maps;
+            let all_maps = [
+                (0, maps.base_color),
+                (1, maps.metallic_roughness),
+                (2, maps.normal),
+                (3, maps.emissive),
+                (4, maps.occlusion),
+            ];
+            // Depth and normals read only the maps that cut surfaces out and tilt their normals.
+            let read_maps = all_maps
+                .into_iter()
+                .filter(|&(slot, _)| shaded || slot == 0 || slot == 2);
+            for (slot, map) in read_maps {
                 let (tex, map_sampler) = match map {
                     Some(Map { texture, sampler }) => (
                         texture,
@@ -1015,8 +1154,8 @@ impl Render3d {
                     ),
                     None => (unread, clamp),
                 };
-                bindings.push((texture, Res::Tex(tex)));
-                bindings.push((sampler, Res::Sampler(map_sampler)));
+                bindings.push((10 + slot, Res::Tex(tex)));
+                bindings.push((15 + slot, Res::Sampler(map_sampler)));
             }
             let load = if drawn == 0 {
                 TargetLoad::Clear
@@ -1048,6 +1187,57 @@ impl Render3d {
         let params = &self.params;
         !matches!(params.environment_background, Deferred::Value(false))
             && !matches!(&params.environment_map, Deferred::Value(map) if map.is_empty())
+    }
+
+    /// The direct lights of `lighting`, and the atlas their shadows and those of `projectors`
+    /// that hide what they can't see go into, fitted to what `camera` sees of `draws` at
+    /// `aspect`. Warns of the lights the atlas has no room for.
+    #[allow(clippy::too_many_arguments, reason = "what the atlas is fitted to")]
+    fn direct_lights(
+        &self,
+        cx: &mut FrameCx<'_>,
+        collected: &Collected,
+        draws: &Draws<GpuMesh, TexRef>,
+        lighting: &Lighting,
+        projectors: &[Projector],
+        camera: &Camera,
+        aspect: f32,
+    ) -> DirectLights {
+        let max = cx.rec.device().limits().max_texture_dimension_2d;
+        let atlas = shadow_atlas(
+            &collected.scene.objects,
+            draws,
+            &lighting.direct,
+            projectors,
+            camera,
+            aspect,
+            max.min(lumen_3d::atlas_side(cx.pixel_scale())),
+        );
+        if let Some(atlas) = &atlas
+            && !atlas.dropped.is_empty()
+        {
+            self.warn_dropped_shadows(cx, collected, atlas);
+        }
+        let mut lights: Vec<GpuLight> = lighting
+            .direct
+            .iter()
+            .enumerate()
+            .map(|(index, light)| {
+                gpu_light(
+                    light,
+                    atlas.as_ref().and_then(|atlas| atlas.first_view[index]),
+                )
+            })
+            .collect();
+        let count = lights.len() as u32;
+        if lights.is_empty() {
+            lights.push(GpuLight::zeroed());
+        }
+        DirectLights {
+            atlas,
+            lights: cx.rec.storage_parts(&[bytemuck::cast_slice(&lights)]),
+            count,
+        }
     }
 
     /// Warns that the shadow atlas had no room for the lights it dropped, naming each light's node
@@ -1232,15 +1422,7 @@ impl Render3d {
         mattes: usize,
     ) -> crate::Result<(Raster, Raster)> {
         let max = cx.rec.device().limits().max_texture_dimension_2d;
-        let scene = &collected.scene;
-        if scene.lights.iter().any(|light| light.shadow.is_some())
-            || scene.objects.iter().any(|object| {
-                object
-                    .surface
-                    .projector
-                    .is_some_and(|projector| projector.occlusion)
-            })
-        {
+        if needs_bounds(&collected.scene) {
             collected.place_bounds();
         }
         let background = params.environment_background && !params.environment_map.is_empty();
@@ -1270,47 +1452,22 @@ impl Render3d {
             return Ok((cx.transparent(size), cx.transparent(size)));
         }
 
-        // An environment map lights a scene without lights in place of the default ones.
-        let lighting = if environment.is_some() && scene.lights.is_empty() {
-            Lighting {
-                direct: Vec::new(),
-                ambient: lumen_3d::glam::Vec3::ZERO,
-            }
-        } else {
-            Lighting::of(&scene.lights)
-        };
+        let lighting = scene_lighting(scene, environment.is_some());
         let projectors =
             projectors(&scene.objects, &draws).map_err(|details| render_error(self.id, details))?;
-        let atlas = shadow_atlas(
-            &scene.objects,
+        let DirectLights {
+            atlas,
+            lights,
+            count: light_count,
+        } = self.direct_lights(
+            cx,
+            &collected,
             &draws,
-            &lighting.direct,
+            &lighting,
             &projectors,
             &camera,
             aspect,
-            max.min(lumen_3d::atlas_side(cx.pixel_scale())),
         );
-        if let Some(atlas) = &atlas
-            && !atlas.dropped.is_empty()
-        {
-            self.warn_dropped_shadows(cx, &collected, atlas);
-        }
-        let mut lights: Vec<GpuLight> = lighting
-            .direct
-            .iter()
-            .enumerate()
-            .map(|(index, light)| {
-                gpu_light(
-                    light,
-                    atlas.as_ref().and_then(|atlas| atlas.first_view[index]),
-                )
-            })
-            .collect();
-        let light_count = lights.len() as u32;
-        // A storage binding can't be empty.
-        if lights.is_empty() {
-            lights.push(GpuLight::zeroed());
-        }
         let centre = globals(
             &camera,
             aspect,
@@ -1321,7 +1478,6 @@ impl Render3d {
             supersample,
         );
         let globals = cx.rec.uniform(&centre);
-        let lights = cx.rec.storage_parts(&[bytemuck::cast_slice(&lights)]);
         let views = atlas.as_ref().map_or(1, |atlas| atlas.views.len() as u32);
         let tables = Tables::new(cx, &collected, &draws, views, (&projectors, atlas.as_ref()))?;
 

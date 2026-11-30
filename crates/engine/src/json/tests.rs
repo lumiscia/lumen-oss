@@ -243,7 +243,8 @@ fn a_connection_names_an_output_its_source_has_or_none() {
         (
             "render_3d",
             "velocity",
-            "its outputs are `output`, `color`, `depth`, `normal` and `matte`",
+            "its outputs are `output`, `color`, `depth`, `normal`, `matte`, `light` and \
+             `albedo`",
         ),
     ];
     for (source, port, outputs) in cases {

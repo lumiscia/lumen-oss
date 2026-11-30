@@ -1332,7 +1332,7 @@ Params:
 
 ## `render_3d`
 
-Draws a 3D scene into a raster, with a transparent background unless it shows its environment map; or, by `output`, its depth or normals, for 2D effects such as fog, or the mattes of its objects. Its `color`, `depth`, `normal` and `matte` outputs read each of them from the one render.
+Draws a 3D scene into a raster, with a transparent background unless it shows its environment map; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its objects, or the light reaching its surfaces and their albedo, for a shader to restyle. Its `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs read each of them from the one render.
 
 A matte selects objects after rendering without drawing the scene again: name the lettering `title` with its `matte` param, list `mattes: ["title"]`, and a `merge` whose `overlay` is the `color` output, whose `base` is a `blur` of it, and whose `mask` is the `matte` output with `mask_mode` `red` keeps the title sharp while the rest blurs. A matte's edges are antialiased with the colour's, by `supersample`, so they line up.
 
@@ -1348,6 +1348,8 @@ Outputs beside `output`, which a connection's `from_port` names:
 - `depth`: raster
 - `normal`: raster
 - `matte`: raster
+- `light`: raster
+- `albedo`: raster
 
 Params:
 
@@ -1364,7 +1366,7 @@ Params:
 - **`fog_density`** (number, at least 0; default `0`) How quickly surfaces fade into the fog: the fraction of their colour left after `d` world units is e^(-density * d). 0 turns fog off.
 - **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
-- **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals or its mattes. The `color`, `depth`, `normal` and `matte` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
+- **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
 - **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
 - **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.

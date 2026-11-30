@@ -1628,7 +1628,7 @@ export type RasterMultimergeBlendMode = BlendMode;
 export type RasterSampling = "nearest" | "linear";
 /** A rectangle of pixels, `[x, y, width, height]`. Each number takes an integer or an expression. */
 export type Region = readonly [ExpressionValue<number>, ExpressionValue<number>, ExpressionValue<number>, ExpressionValue<number>];
-export type Render3dOutput = "color" | "depth" | "normal" | "matte";
+export type Render3dOutput = "color" | "depth" | "normal" | "matte" | "light" | "albedo";
 export type Render3dToneMapping = ToneMapping;
 /** The canvas size in pixels. */
 export type RenderSettings = {
@@ -3499,9 +3499,10 @@ export interface Render2dNode extends CompositionNodeBase<"render_2d"> {
 
 /**
  * Draws a 3D scene into a raster, with a transparent background unless it shows its environment
- * map; or, by `output`, its depth or normals, for 2D effects such as fog, or the mattes of its
- * objects. Its `color`, `depth`, `normal` and `matte` outputs read each of them from the one
- * render.
+ * map; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its
+ * objects, or the light reaching its surfaces and their albedo, for a shader to restyle. Its
+ * `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs read each of them from the
+ * one render.
  * 
  * A matte selects objects after rendering without drawing the scene again: name the lettering
  * `title` with its `matte` param, list `mattes: ["title"]`, and a `merge` whose `overlay` is the
@@ -3573,10 +3574,10 @@ export interface Render3dNode extends CompositionNodeBase<"render_3d"> {
      */
     readonly mattes?: MatteNames;
     /**
-     * What the default `output` holds: the lit scene, its depth, its normals or its mattes. The
-     * `color`, `depth`, `normal` and `matte` outputs each hold one whatever this is, and one
-     * `render_3d` draws all that are read with one walk of the scene, the colour and mattes with
-     * one draw of it.
+     * What the default `output` holds: the lit scene, its depth, its normals, its mattes, the
+     * light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and
+     * `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are
+     * read with one walk of the scene, the colour and mattes with one draw of it.
      */
     readonly output?: Render3dOutput;
     /** Renders this many times wider and taller, then averages down, to antialias edges. */
@@ -4815,7 +4816,7 @@ export interface NodeOutputPortKindByKind {
   readonly "radial_blur": { readonly "output": "raster" };
   readonly "raster_multimerge": { readonly "output": "raster" };
   readonly "render_2d": { readonly "output": "raster" };
-  readonly "render_3d": { readonly "output": "raster"; readonly "color": "raster"; readonly "depth": "raster"; readonly "normal": "raster"; readonly "matte": "raster" };
+  readonly "render_3d": { readonly "output": "raster"; readonly "color": "raster"; readonly "depth": "raster"; readonly "normal": "raster"; readonly "matte": "raster"; readonly "light": "raster"; readonly "albedo": "raster" };
   readonly "resize": { readonly "output": "raster" };
   readonly "shadow": { readonly "output": "raster" };
   readonly "shadow_2d": { readonly "output": "drawing" };
@@ -5459,9 +5460,10 @@ export const nodeInputPorts = {
   "render_2d": { "drawing": { kind: "drawing", variadic: false } },
   /**
    * Draws a 3D scene into a raster, with a transparent background unless it shows its environment
-   * map; or, by `output`, its depth or normals, for 2D effects such as fog, or the mattes of its
-   * objects. Its `color`, `depth`, `normal` and `matte` outputs read each of them from the one
-   * render.
+   * map; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its
+   * objects, or the light reaching its surfaces and their albedo, for a shader to restyle. Its
+   * `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs read each of them from the
+   * one render.
    * 
    * A matte selects objects after rendering without drawing the scene again: name the lettering
    * `title` with its `matte` param, list `mattes: ["title"]`, and a `merge` whose `overlay` is the
@@ -5623,7 +5625,7 @@ type NodeNamedOutputTable = {
  * kinds that name any.
  */
 export const nodeNamedOutputs = {
-  "render_3d": ["color", "depth", "normal", "matte"],
+  "render_3d": ["color", "depth", "normal", "matte", "light", "albedo"],
 } as const satisfies NodeNamedOutputTable;
 
 /** How a param that names media reads it. */
