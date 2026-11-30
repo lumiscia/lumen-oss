@@ -360,6 +360,8 @@ pub(crate) struct EvalPlan {
     /// Whether every step evaluates all its operands before itself, and none reads a node or the
     /// template or measures text, so the steps can be evaluated in order.
     batches: bool,
+    /// Whether a step reads a node or the template or measures text, which can load fonts.
+    pub(super) reads_state: bool,
 }
 
 /// A named list of numbers, one for each copy of an `instance_2d`, that `instance_data('name')` reads.
@@ -646,13 +648,14 @@ impl EvalPlan {
         let kept_slots = count(Slots::Kept);
         let shared_slots = kept_slots + count(Slots::Shared);
         let mut next = [0, kept_slots, shared_slots];
-        let batches = ops.iter().all(|op| {
-            !op.reads_state()
-                && !matches!(
+        let reads_state = ops.iter().any(Op::reads_state);
+        let batches = !reads_state
+            && ops.iter().all(|op| {
+                !matches!(
                     op,
                     Op::Conditional(..) | Op::Binary(_, BinaryOp::And | BinaryOp::Or, _)
                 )
-        });
+            });
         let steps = ops
             .into_iter()
             .zip(&slots)
@@ -677,6 +680,7 @@ impl EvalPlan {
             shared_slots,
             data,
             batches,
+            reads_state,
         }
     }
 

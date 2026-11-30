@@ -133,18 +133,22 @@ impl Retention {
 }
 
 /// The values the params reading the frame take that a node kept while they hold is recorded
-/// with: given, or those [`FrameCx::frame_values`] gives at a frame, evaluated when needed.
+/// with, by [`FrameCx::frame_values`].
 enum FrameValues {
-    Given(Vec<ExpressionValue>),
-    At(FrameTime),
+    /// Evaluated before recording, and in full at any other frame compared, as evaluating them
+    /// can load fonts, which text measured or drawn afterwards may resolve to.
+    Eager(Vec<ExpressionValue>),
+    /// Those at a frame, evaluated only when and as far as a comparison needs them, as evaluating
+    /// them has no effect beyond their values.
+    Lazy(FrameTime),
 }
 
 impl FrameValues {
     /// Whether they are `values`.
     fn same(&self, cx: &FrameCx<'_>, node: NodeId, values: &[ExpressionValue]) -> bool {
         match self {
-            Self::Given(given) => same_values(given, values),
-            Self::At(frame) => cx.same_frame_values(node, *frame, values),
+            Self::Eager(given) => same_values(given, values),
+            Self::Lazy(frame) => cx.same_frame_values(node, *frame, values),
         }
     }
 }
@@ -338,12 +342,19 @@ impl FrameCx<'_> {
         } else {
             Staticness::Never
         };
-        // A node kept while the params reading the frame take the same values evaluates them
-        // only as far as it needs to. A value that fails to evaluate fails recording, which
-        // reports it.
+        // A value that fails to evaluate fails recording, which reports it.
         let values = match staticness {
-            Staticness::WhileEqual => FrameValues::At(self.frame),
-            _ => FrameValues::Given(Vec::new()),
+            Staticness::WhileEqual if self.pure_frame_values(node_id) => {
+                Some(FrameValues::Lazy(self.frame))
+            }
+            Staticness::WhileEqual => self
+                .frame_values(node_id, self.frame)
+                .map(FrameValues::Eager),
+            _ => Some(FrameValues::Eager(Vec::new())),
+        };
+        let (staticness, values) = match values {
+            Some(values) => (staticness, values),
+            None => (Staticness::Never, FrameValues::Eager(Vec::new())),
         };
         let is_static = staticness == Staticness::Always;
         let tracked = matches!(staticness, Staticness::WhileHeld | Staticness::WhileEqual);
@@ -454,18 +465,18 @@ impl FrameCx<'_> {
         let frame = self.frame.value();
         let at_root = self.retention.at_root();
         let mut evaluated = None;
-        let kept = track.keeps(frame, at_root, |other| {
-            let values = match &values {
-                FrameValues::Given(values) => Some(values),
-                FrameValues::At(at) => evaluated
-                    .get_or_insert_with(|| self.frame_values(node, *at))
-                    .as_ref(),
-            };
-            values.is_some_and(|values| self.same_frame_values(node, other.into(), values))
+        let kept = track.keeps(frame, at_root, |other| match &values {
+            FrameValues::Eager(values) => self
+                .frame_values(node, other.into())
+                .is_some_and(|elsewhere| same_values(&elsewhere, values)),
+            FrameValues::Lazy(at) => evaluated
+                .get_or_insert_with(|| self.frame_values(node, *at))
+                .as_ref()
+                .is_some_and(|values| self.same_frame_values(node, other.into(), values)),
         });
         let values = match values {
-            FrameValues::Given(values) => Some(values),
-            FrameValues::At(_) => evaluated.flatten(),
+            FrameValues::Eager(values) => Some(values),
+            FrameValues::Lazy(_) => evaluated.flatten(),
         };
         if kept && let Some(values) = values {
             self.retain(slot_key, raster, passes, track.frames, track.models, values);
@@ -562,56 +573,87 @@ impl FrameCx<'_> {
         frame: FrameTime,
         visit: &mut dyn FnMut(ExpressionValue) -> bool,
     ) -> Option<bool> {
-        let graph = self.scope.id;
-        let mut pending = vec![node];
-        let mut seen = HashSet::default();
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let node = self.scope.node(id)?;
+        self.walk_held(node, |id, node, inputs| {
             #[cfg(feature = "3d")]
             if let NodeKind::Merge3d(merge) = node
                 && !merge.visible(&self.expr_at(frame)).ok()?
             {
                 // A merge that isn't visible reads nothing wired into it, and its own other params
                 // aren't evaluated.
-                if !visit(ExpressionValue::Boolean(false)) {
-                    return Some(false);
-                }
-                continue;
+                return Some(visit(ExpressionValue::Boolean(false)));
             }
             if !self.own_values(id, frame, visit)? {
                 return Some(false);
             }
-            let held = |input: &NodeId| {
-                self.st.statics.get(&(graph, *input)) == Some(&Staticness::WhileEqual)
-            };
             // A switch reads only the input it selects; its own values above hold the selection.
-            let inputs: Vec<NodeId> = match node {
-                NodeKind::Switch(switch) => selected_layer_for_frame(switch, &self.expr_at(frame))
+            match node {
+                NodeKind::Switch(switch) => inputs.extend(
+                    selected_layer_for_frame(switch, &self.expr_at(frame))
+                        .ok()?
+                        .and_then(|index| switch.layers.get(index))
+                        .map(|layer| layer.node),
+                ),
+                NodeKind::Switch2d(switch) => inputs.extend(
+                    selected_layer(
+                        &switch.params,
+                        &DelegateEvalContext::new(id, &self.expr_at(frame)),
+                    )
                     .ok()?
-                    .and_then(|index| switch.layers.get(index))
-                    .map(|layer| layer.node)
-                    .into_iter()
-                    .collect(),
-                NodeKind::Switch2d(switch) => selected_layer(
-                    &switch.params,
-                    &DelegateEvalContext::new(id, &self.expr_at(frame)),
-                )
-                .ok()?
-                .and_then(|index| switch.drawings.get(index))
-                .map(|drawing| drawing.node)
-                .into_iter()
-                .collect(),
-                _ => node
-                    .input_ports()
+                    .and_then(|index| switch.drawings.get(index))
+                    .map(|drawing| drawing.node),
+                ),
+                _ => inputs.extend(
+                    node.input_ports()
+                        .into_iter()
+                        .flatten()
+                        .map(|input| input.node),
+                ),
+            }
+            Some(true)
+        })
+    }
+
+    /// Whether evaluating [`Self::frame_values`] of `node`, at any frame and however far, has no
+    /// effect beyond the values: no param of a node they may be read from, whatever a merge's
+    /// visibility or a switch's selection, can start another evaluation or measure text. Evaluates
+    /// nothing.
+    fn pure_frame_values(&self, node: NodeId) -> bool {
+        let pure = self.walk_held(node, |_, node, inputs| {
+            let mut reads_state = false;
+            node.for_each_expression(&mut |expression| reads_state |= expression.reads_state());
+            inputs.extend(
+                node.input_ports()
                     .into_iter()
                     .flatten()
-                    .map(|input| input.node)
-                    .collect(),
-            };
-            pending.extend(inputs.into_iter().filter(held));
+                    .map(|input| input.node),
+            );
+            Some(!reads_state)
+        });
+        pure == Some(true)
+    }
+
+    /// Walks `node` and the nodes it reads that are kept while their params' values hold, each
+    /// once, depth first: `step` is given each with a list to add the inputs to follow to, of
+    /// which only those kept while their values hold are followed, and says whether to go on.
+    /// Whether the walk went through, or `None` when `step` or finding a node fails first.
+    fn walk_held(
+        &self,
+        node: NodeId,
+        mut step: impl FnMut(NodeId, &NodeKind, &mut Vec<NodeId>) -> Option<bool>,
+    ) -> Option<bool> {
+        let graph = self.scope.id;
+        let (mut pending, mut inputs) = (vec![node], Vec::new());
+        let mut seen = HashSet::default();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if !step(id, self.scope.node(id)?, &mut inputs)? {
+                return Some(false);
+            }
+            pending.extend(inputs.drain(..).filter(|input| {
+                self.st.statics.get(&(graph, *input)) == Some(&Staticness::WhileEqual)
+            }));
         }
         Some(true)
     }
@@ -638,7 +680,7 @@ impl FrameCx<'_> {
         let (mut failed, mut taking) = (false, true);
         for expr in &contexts {
             node.for_each_expression(&mut |expression| {
-                if failed || !taking || !expression.is_frame_dependent() {
+                if !taking || !expression.is_frame_dependent() {
                     return;
                 }
                 match expression.evaluate(expr) {
