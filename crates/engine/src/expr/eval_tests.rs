@@ -1701,7 +1701,7 @@ fn copies_evaluated_together_give_what_each_expression_gives_alone() {
         .collect();
     let graph = chained_text_nodes(1, "32", "");
     for frame in [47.0, 48.0] {
-        let mut together = InstanceEvaluator::new(&expressions);
+        let mut together = InstanceEvaluator::new(&expressions, &[]);
         for index in 0..7 {
             let ctx = ExpressionContext {
                 frame,
@@ -1774,7 +1774,7 @@ fn text_measured_before_a_font_loads_is_not_shared_with_text_measured_after() {
         .map(|source| Expression::parse(source).unwrap())
         .collect();
     let (together_fonts, alone_fonts) = (RobotoWithInter::default(), RobotoWithInter::default());
-    let mut together = InstanceEvaluator::new(&expressions);
+    let mut together = InstanceEvaluator::new(&expressions, &[]);
     for index in 0..2 {
         let ctx = ExpressionContext {
             instance: Some(InstanceScope { index, count: 2 }),
@@ -1811,7 +1811,7 @@ fn node_reads_in_later_copies_count_against_the_evaluation_budget() {
         "vec3(if(instance == 0, 0, sin(node(1, 'font_size'))), sin(node(1, 'font_size')), sin(node(1, 'font_size')))",
     ] {
         let expression = Expression::parse(source).unwrap();
-        let mut together = InstanceEvaluator::new([&expression]);
+        let mut together = InstanceEvaluator::new([&expression], &[]);
         for index in 0..2 {
             let ctx = ExpressionContext {
                 graph: Some(&graph),

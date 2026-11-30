@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 use crate::{
@@ -51,7 +52,8 @@ pub(super) fn usable(value: ExpressionValue) -> crate::Result<ExpressionValue> {
 /// evaluated once per copy, and a step that reads neither `instance` nor `instance_count` is
 /// evaluated once for all copies, by the first copy that reaches it. Every evaluation must be in
 /// the same context but for its instance scope. A step that is not pure, or reads one that is
-/// not, is evaluated for each expression as it would be alone.
+/// not, is evaluated for each expression as it would be alone. `data('name')` reads the list of
+/// `data` with that name, found when the plan is built.
 pub(crate) struct InstanceEvaluator {
     plan: EvalPlan,
     depths: Vec<usize>,
@@ -61,13 +63,16 @@ pub(crate) struct InstanceEvaluator {
 }
 
 impl InstanceEvaluator {
-    pub(crate) fn new<'e>(expressions: impl IntoIterator<Item = &'e Expression>) -> Self {
+    pub(crate) fn new<'e>(
+        expressions: impl IntoIterator<Item = &'e Expression>,
+        data: &[DataList],
+    ) -> Self {
         let expressions: Vec<&Expression> = expressions.into_iter().collect();
         let asts: Vec<&ExprNode> = expressions
             .iter()
             .map(|expression| &expression.ast)
             .collect();
-        let plan = EvalPlan::build(&asts, true);
+        let plan = EvalPlan::build(&asts, true, data);
         Self {
             scratch: Scratch::new(&plan),
             plan,
@@ -215,7 +220,12 @@ pub(crate) struct EvalPlan {
     /// one copy. The slots from here hold steps that are not pure, which an expression reuses
     /// only within its own evaluation.
     shared_slots: usize,
+    /// The lists of `data` that steps read, by index.
+    data: Vec<DataList>,
 }
+
+/// A named list of numbers, one for each copy of an `instance_2d`, that `data('name')` reads.
+pub(crate) type DataList = (String, Arc<[f64]>);
 
 #[derive(Debug)]
 pub(super) struct Step {
@@ -261,6 +271,8 @@ pub(super) enum Op {
     NodeRef(NodeId),
     /// `text_width(node(id))` or `text_height(node(id))`.
     MeasureNode(BuiltinFn, NodeId),
+    /// `data('name')`, by the index of its list in the plan's `data`.
+    Data(usize),
 }
 
 /// A literal compared by its bits, so that `0` and `-0` stay distinct.
@@ -309,10 +321,12 @@ impl Op {
             | Op::Global(_)
             | Op::Unary(..)
             | Op::Binary(..)
-            | Op::Conditional(..) => false,
+            | Op::Conditional(..)
+            | Op::Data(_) => false,
             Op::Builtin(builtin, _) => match builtin {
                 BuiltinFn::TextWidth | BuiltinFn::TextHeight | BuiltinFn::Prop => true,
-                BuiltinFn::Min
+                BuiltinFn::Data
+                | BuiltinFn::Min
                 | BuiltinFn::Max
                 | BuiltinFn::Abs
                 | BuiltinFn::Floor
@@ -409,7 +423,8 @@ impl Op {
             | Op::Global(_)
             | Op::ReadProperty(..)
             | Op::NodeRef(_)
-            | Op::MeasureNode(..) => ([None; 3], &[]),
+            | Op::MeasureNode(..)
+            | Op::Data(_) => ([None; 3], &[]),
         };
         fixed.into_iter().flatten().chain(args.iter().copied())
     }
@@ -425,21 +440,28 @@ enum Slots {
 
 /// Whether `op` is cheaper to evaluate than to remember.
 fn is_leaf(op: &Op) -> bool {
-    matches!(op, Op::Literal(_) | Op::Constant(_) | Op::Global(_))
+    matches!(
+        op,
+        Op::Literal(_) | Op::Constant(_) | Op::Global(_) | Op::Data(_)
+    )
 }
 
 impl EvalPlan {
     pub(crate) fn new(ast: &ExprNode) -> Self {
-        Self::build(&[ast], false)
+        Self::build(&[ast], false, &[])
     }
 
     /// The plan of `asts` together. With `per_copy`, a pure step that reads neither `instance` nor
     /// `instance_count` keeps its value for every copy, in a slot below `kept_slots`, when more
     /// than one step reads it, a step reading the instance scope reads it, or it is one of `asts`.
-    fn build(asts: &[&ExprNode], per_copy: bool) -> Self {
-        let mut builder = PlanBuilder::default();
+    /// `data('name')` with a name in `data` reads that list.
+    fn build(asts: &[&ExprNode], per_copy: bool, data: &[DataList]) -> Self {
+        let mut builder = PlanBuilder {
+            given_data: data,
+            ..PlanBuilder::default()
+        };
         let roots: Vec<usize> = asts.iter().map(|ast| builder.add(ast)).collect();
-        let (ops, constants) = (builder.ops, builder.constants);
+        let (ops, constants, data) = (builder.ops, builder.constants, builder.data);
         let mut reads = vec![0_u32; ops.len()];
         // Whether a step reads the instance scope, whether it reads something that is not pure,
         // and whether a step that reads the instance scope reads it.
@@ -455,7 +477,7 @@ impl EvalPlan {
         for (index, op) in ops.iter().enumerate() {
             copied[index] = matches!(
                 op,
-                Op::Global(GlobalVar::Instance | GlobalVar::InstanceCount)
+                Op::Global(GlobalVar::Instance | GlobalVar::InstanceCount) | Op::Data(_)
             ) || op.operands().any(|operand| copied[operand]);
             impure[index] = op.reads_state() || op.operands().any(|operand| impure[operand]);
             repeatable[index] =
@@ -503,7 +525,31 @@ impl EvalPlan {
             memo_slots: next[Slots::Local as usize],
             kept_slots,
             shared_slots,
+            data,
         }
+    }
+
+    /// The number list `data` of the plan holds for the copy `ctx` is scoped to.
+    pub(super) fn data_value(
+        &self,
+        data: usize,
+        ctx: &ExpressionContext<'_>,
+    ) -> crate::Result<ExpressionValue> {
+        let (name, values) = &self.data[data];
+        let Some(index) = ctx.instance.map(|scope| scope.index as usize) else {
+            return Err(LumenError::evaluate(format!(
+                "`data.{name}` is only read in an `instance_2d`'s per-copy params"
+            )));
+        };
+        values
+            .get(index)
+            .map(|value| ExpressionValue::Number(*value))
+            .ok_or_else(|| {
+                LumenError::evaluate(format!(
+                    "`data.{name}` holds {} numbers, so none for copy {index}",
+                    values.len()
+                ))
+            })
     }
 
     /// Reads every cache line of the plan once. A plan is usually out of cache when an evaluation
@@ -575,6 +621,7 @@ impl EvalPlan {
                 )));
             }
             Op::MeasureNode(builtin, node_id) => measure_node(*builtin, *node_id, ctx)?,
+            Op::Data(data) => self.data_value(*data, ctx)?,
         };
         if let Some(slot) = step.memo {
             scratch.memo[slot] = Some(value.clone());
@@ -584,13 +631,17 @@ impl EvalPlan {
 }
 
 #[derive(Default)]
-struct PlanBuilder {
+struct PlanBuilder<'d> {
     ops: Vec<Op>,
     constants: Vec<ExpressionValue>,
     interned: foldhash::HashMap<Op, usize>,
+    /// The lists `data('name')` may read.
+    given_data: &'d [DataList],
+    /// The lists of `given_data` that steps read.
+    data: Vec<DataList>,
 }
 
-impl PlanBuilder {
+impl PlanBuilder<'_> {
     /// Adds the steps of `node`, returning the step that evaluates it.
     fn add(&mut self, node: &ExprNode) -> usize {
         let op = match node {
@@ -604,6 +655,11 @@ impl PlanBuilder {
             ExprNode::Builtin(builtin, args) => match (builtin, args.as_slice()) {
                 (BuiltinFn::TextHeight | BuiltinFn::TextWidth, [ExprNode::Node(node_id)]) => {
                     Op::MeasureNode(*builtin, *node_id)
+                }
+                (BuiltinFn::Data, [ExprNode::Literal(ExpressionValue::String(name))])
+                    if let Some(data) = self.data_list(name) =>
+                {
+                    Op::Data(data)
                 }
                 _ => Op::Builtin(*builtin, args.iter().map(|arg| self.add(arg)).collect()),
             },
@@ -633,6 +689,16 @@ impl PlanBuilder {
         self.ops.push(folded.unwrap_or_else(|| op.clone()));
         self.interned.insert(op, self.ops.len() - 1);
         self.ops.len() - 1
+    }
+
+    /// The index in the plan's data of the given list named `name`, if one is.
+    fn data_list(&mut self, name: &str) -> Option<usize> {
+        if let Some(index) = self.data.iter().position(|(listed, _)| listed == name) {
+            return Some(index);
+        }
+        let list = self.given_data.iter().find(|(listed, _)| listed == name)?;
+        self.data.push(list.clone());
+        Some(self.data.len() - 1)
     }
 
     /// The value of `op` when it reads nothing but values known now and evaluating it succeeds.

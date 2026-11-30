@@ -22,9 +22,9 @@ pub use ast::{
 };
 pub use cache::HeldValues;
 pub(crate) use cache::{HeldCache, same_value};
-pub(crate) use eval::InstanceEvaluator;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use eval::evaluation_count;
+pub(crate) use eval::{DataList, InstanceEvaluator};
 pub use functions::FunctionScope;
 pub use spec::{
     BUILTINS, BuiltinArg, BuiltinSpec, FORMS, FormSpec, GLOBALS, GlobalSpec, NamedEasing,

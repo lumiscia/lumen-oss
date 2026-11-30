@@ -5,7 +5,7 @@ import type { Color, ExpressionValue, HexColor, Vec2, Vec3 } from "../values.js"
 
 export type NodeCategory = "compositing" | "output" | "processing" | "scene" | "source" | "vector";
 export type NodePortKind = "drawing" | "geometry" | "material" | "raster" | "scene";
-export type NodeParamKind = "bool" | "clip_props" | "color" | "color_curves" | "dash_pattern" | "enum" | "float" | "font_features" | "instance_2d_copies" | "instance_copies" | "int" | "matte_names" | "paint" | "palette" | "region" | "shader_uniforms" | "shadows" | "string" | "text_content" | "text_highlight" | "text_line" | "text_stroke" | "vec2" | "vec3";
+export type NodeParamKind = "bool" | "clip_props" | "color" | "color_curves" | "dash_pattern" | "enum" | "float" | "font_features" | "instance_2d_copies" | "instance_2d_data" | "instance_copies" | "int" | "matte_names" | "paint" | "palette" | "region" | "shader_uniforms" | "shadows" | "string" | "text_content" | "text_highlight" | "text_line" | "text_stroke" | "vec2" | "vec3";
 export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "raster_multimerge" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "switch_2d" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
 /** A kind of media a source can hold. */
 export type MediaSourceKind = "audio" | "environment" | "image" | "lut" | "model" | "video";
@@ -695,6 +695,19 @@ export const expressionBuiltins = [
   {
     "args": [
       {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "The number for the copy being placed in the `instance_2d` list `name`, e.g. `data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "data",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
         "kind": "number",
         "name": "seed"
       },
@@ -1332,6 +1345,7 @@ export const expressionReservedNames = [
   "key",
   "keyframes",
   "prop",
+  "data",
   "noise",
   "random",
   "spring",
@@ -1562,6 +1576,8 @@ export type Instance2dCopy = {
   readonly scale?: Vec2;
   readonly tint?: Color;
 };
+/** Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `data('name')`. Names are identifiers. Every number is a literal. */
+export type Instance2dData = Readonly<Record<string, readonly number[]>>;
 /** Copies an `instance_3d` places, each given literally. The list can't be an expression. */
 export type InstanceCopies = readonly InstanceCopy[];
 /** One copy of an `instance_3d`: where it sits, how it is scaled and turned, and its tint. Fields left out take the defaults of the `instance_3d` params of the same names. Every value is a literal. */
@@ -2452,6 +2468,20 @@ export interface ImagePlane3dNode extends CompositionNodeBase<"image_plane_3d"> 
  * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
  * ```
  * 
+ * Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
+ * listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+ * by their heights, entering one every two frames:
+ * 
+ * ```json
+ * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
+ * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
+ * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+ * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+ * ```
+ * 
+ * with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
+ * so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+ * 
  * A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
  * vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /
  * instance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face
@@ -2460,45 +2490,57 @@ export interface ImagePlane3dNode extends CompositionNodeBase<"image_plane_3d"> 
  * 
  * Copies placed by hand are listed in `copies` instead, as literals: `copies = [{ "position":
  * [0, 0] }, { "position": [80, 0], "rotation": 45, "tint": "#ff8040" }]` places two. `count`,
- * `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set beside a
- * `copies` list that has copies, or `check` fails.
+ * `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set beside
+ * a `copies` list that has copies, or `check` fails.
  * 
  * The input drawing is walked once, and its outlines are flattened and measured once for every
  * copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
  * scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
- * another, which multiplies their counts, up to 8 deep. A drawing holds at most 16384
+ * another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
+ * `data('name')` read the node whose params they are in. A drawing holds at most 16384
  * drawables in all, counting each copy's, and a count that would exceed this fails the render.
  * The node is static when its params don't read the frame and its drawing is static.
  */
 export interface Instance2dNode extends CompositionNodeBase<"instance_2d"> {
   readonly params?: {
-    /** Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance` and `instance_count`. */
+    /** Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. */
     readonly anchor?: ExpressionValue<Vec2>;
     /**
      * Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,
      * tint }` with any field left out taking the default of the param of that name. The list
      * can't hold expressions and holds at most 100000 copies. An empty list places none of its
-     * own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity` and
-     * `tint` must not be set, and `check` fails if they are.
+     * own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,
+     * `tint` and `data` must not be set, and `check` fails if they are.
      */
     readonly copies?: Instance2dCopies;
-    /** Copies to place, from 0 to 100000. 0 draws nothing. Not set together with `copies`. */
+    /**
+     * Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once
+     * per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded
+     * down and clamped to 0..100000. Not set together with `copies`.
+     */
     readonly count?: ExpressionValue<number>;
     /**
-     * Opacity multiplier of each copy. Evaluated for every copy, and can read `instance` and
-     * `instance_count`. Opacities of nested `instance_2d` nodes multiply.
+     * Numbers for each copy, as named lists that the per-copy params read with `data('name')`:
+     * `{ "height": [200, 254.2, 163.9] }` gives copy 1 a `data('height')` of 254.2. Names are
+     * identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a
+     * list it reads fails the render. Not set together with `copies`.
+     */
+    readonly data?: Instance2dData;
+    /**
+     * Opacity multiplier of each copy. Evaluated for every copy, and can read `instance`,
+     * `instance_count` and `data`. Opacities of nested `instance_2d` nodes multiply.
      */
     readonly opacity?: ExpressionValue<number>;
-    /** Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance` and `instance_count`. */
+    /** Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. */
     readonly position?: ExpressionValue<Vec2>;
-    /** Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`. */
+    /** Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. */
     readonly rotation?: ExpressionValue<number>;
-    /** Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`. */
+    /** Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. */
     readonly scale?: ExpressionValue<Vec2>;
     /**
      * Colour that multiplies the paint of every fill and stroke in each copy, gradients
-     * included. White leaves a copy as it is. Evaluated for every copy, and can read `instance`
-     * and `instance_count`. Its alpha is ignored, and shadows keep their own colour. Tints of
+     * included. White leaves a copy as it is. Evaluated for every copy, and can read `instance`,
+     * `instance_count` and `data`. Its alpha is ignored, and shadows keep their own colour. Tints of
      * nested `instance_2d` nodes multiply.
      */
     readonly tint?: ExpressionValue<Color>;
@@ -5007,6 +5049,20 @@ export const nodeInputPorts = {
    * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
    * ```
    * 
+   * Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
+   * listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+   * by their heights, entering one every two frames:
+   * 
+   * ```json
+   * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
+   * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
+   * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+   * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+   * ```
+   * 
+   * with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
+   * so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+   * 
    * A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
    * vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /
    * instance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face
@@ -5015,13 +5071,14 @@ export const nodeInputPorts = {
    * 
    * Copies placed by hand are listed in `copies` instead, as literals: `copies = [{ "position":
    * [0, 0] }, { "position": [80, 0], "rotation": 45, "tint": "#ff8040" }]` places two. `count`,
-   * `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set beside a
-   * `copies` list that has copies, or `check` fails.
+   * `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set beside
+   * a `copies` list that has copies, or `check` fails.
    * 
    * The input drawing is walked once, and its outlines are flattened and measured once for every
    * copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
    * scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
-   * another, which multiplies their counts, up to 8 deep. A drawing holds at most 16384
+   * another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
+   * `data('name')` read the node whose params they are in. A drawing holds at most 16384
    * drawables in all, counting each copy's, and a count that would exceed this fails the render.
    * The node is static when its params don't read the frame and its drawing is static.
    */

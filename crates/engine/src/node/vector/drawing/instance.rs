@@ -1,10 +1,15 @@
 //! `instance_2d`: many placed copies of one drawing.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
 use super::Transform2d;
 use crate::error::{ExpressionError, LumenError};
-use crate::expr::{ExpressionContext, ExpressionValue, InstanceEvaluator, InstanceScope};
+use crate::expr::{
+    BuiltinFn, DataList, ExprNode, Expression, ExpressionContext, ExpressionValue,
+    InstanceEvaluator, InstanceScope,
+};
 use crate::json::{StringParam, classify_string, try_parse_color};
 use crate::node::vector::drawable::DrawableTransform;
 use crate::node::{
@@ -17,36 +22,44 @@ pub(super) const MAX_NESTING: u32 = 8;
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Instance2dParams {
-    /// Copies to place, from 0 to 100000. 0 draws nothing. Not set together with `copies`.
+    /// Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once
+    /// per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded
+    /// down and clamped to 0..100000. Not set together with `copies`.
     #[meta(min = 0, enforced_min, max = 100000, step = 1)]
     pub count: InstanceCount,
     #[meta(
         flatten,
         doc(
-            position = "Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance` and `instance_count`.",
-            scale = "Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.",
-            rotation = "Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.",
-            anchor = "Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance` and `instance_count`."
+            position = "Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
+            scale = "Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
+            rotation = "Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
+            anchor = "Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`."
         )
     )]
     pub transform: Transform2d,
-    /// Opacity multiplier of each copy. Evaluated for every copy, and can read `instance` and
-    /// `instance_count`. Opacities of nested `instance_2d` nodes multiply.
+    /// Opacity multiplier of each copy. Evaluated for every copy, and can read `instance`,
+    /// `instance_count` and `data`. Opacities of nested `instance_2d` nodes multiply.
     #[meta(min = 0, max = 1, step = 0.01)]
     pub opacity: f64,
     /// Colour that multiplies the paint of every fill and stroke in each copy, gradients
-    /// included. White leaves a copy as it is. Evaluated for every copy, and can read `instance`
-    /// and `instance_count`. Its alpha is ignored, and shadows keep their own colour. Tints of
+    /// included. White leaves a copy as it is. Evaluated for every copy, and can read `instance`,
+    /// `instance_count` and `data`. Its alpha is ignored, and shadows keep their own colour. Tints of
     /// nested `instance_2d` nodes multiply.
     #[meta()]
     pub tint: [u8; 4],
     /// Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,
     /// tint }` with any field left out taking the default of the param of that name. The list
     /// can't hold expressions and holds at most 100000 copies. An empty list places none of its
-    /// own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity` and
-    /// `tint` must not be set, and `check` fails if they are.
+    /// own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,
+    /// `tint` and `data` must not be set, and `check` fails if they are.
     #[meta()]
     pub copies: Instance2dCopies,
+    /// Numbers for each copy, as named lists that the per-copy params read with `data('name')`:
+    /// `{ "height": [200, 254.2, 163.9] }` gives copy 1 a `data('height')` of 254.2. Names are
+    /// identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a
+    /// list it reads fails the render. Not set together with `copies`.
+    #[meta()]
+    pub data: Instance2dData,
 }
 
 impl Default for Instance2dParams {
@@ -57,6 +70,7 @@ impl Default for Instance2dParams {
             opacity: 1.0,
             tint: [255; 4],
             copies: Instance2dCopies::default(),
+            data: Instance2dData::default(),
         }
     }
 }
@@ -74,6 +88,20 @@ impl Default for Instance2dParams {
 /// { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
 /// ```
 ///
+/// Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
+/// listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+/// by their heights, entering one every two frames:
+///
+/// ```json
+/// { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
+/// { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
+/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+/// { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+/// ```
+///
+/// with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
+/// so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+///
 /// A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
 /// vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /
 /// instance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face
@@ -82,13 +110,14 @@ impl Default for Instance2dParams {
 ///
 /// Copies placed by hand are listed in `copies` instead, as literals: `copies = [{ "position":
 /// [0, 0] }, { "position": [80, 0], "rotation": 45, "tint": "#ff8040" }]` places two. `count`,
-/// `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set beside a
-/// `copies` list that has copies, or `check` fails.
+/// `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set beside
+/// a `copies` list that has copies, or `check` fails.
 ///
 /// The input drawing is walked once, and its outlines are flattened and measured once for every
 /// copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
 /// scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
-/// another, which multiplies their counts, up to 8 deep. A drawing holds at most 16384
+/// another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
+/// `data('name')` read the node whose params they are in. A drawing holds at most 16384
 /// drawables in all, counting each copy's, and a count that would exceed this fails the render.
 /// The node is static when its params don't read the frame and its drawing is static.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
@@ -107,9 +136,9 @@ pub struct Instance2d {
     pub drawing: Option<OutputRef>,
 }
 
-/// Params a non-empty `copies` list replaces.
-const PER_COPY: [&str; 7] = [
-    "count", "position", "scale", "rotation", "anchor", "opacity", "tint",
+/// Params that can't be set beside a non-empty `copies` list.
+const PER_COPY: [&str; 8] = [
+    "count", "position", "scale", "rotation", "anchor", "opacity", "tint", "data",
 ];
 
 impl Instance2d {
@@ -134,6 +163,63 @@ impl Instance2d {
                 set.join(", ")
             )
         })
+    }
+
+    /// The per-copy param that reads `data` wrongly and what is wrong, if one does: a name that
+    /// isn't a string literal or that `data` doesn't list. `count` can't read `data` at all.
+    pub(crate) fn data_read_problem(&self) -> Option<(&'static str, String)> {
+        let params = &self.params;
+        let transform = &params.transform;
+        let names = self.data();
+        let reads: [(&'static str, Option<&Expression>); 7] = [
+            ("count", expression(&params.count)),
+            ("position", expression(&transform.position)),
+            ("scale", expression(&transform.scale)),
+            ("rotation", expression(&transform.rotation)),
+            ("anchor", expression(&transform.anchor)),
+            ("opacity", expression(&params.opacity)),
+            ("tint", expression(&params.tint)),
+        ];
+        reads.into_iter().find_map(|(param, expression)| {
+            let mut problem = None;
+            crate::expr::functions::visit(expression?.ast(), &mut |node| {
+                let ExprNode::Builtin(BuiltinFn::Data, args) = node else {
+                    return;
+                };
+                problem = problem.take().or_else(|| match args.as_slice() {
+                    _ if param == "count" => Some(
+                        "`count` is evaluated once for all copies, so it can't read `data`"
+                            .to_string(),
+                    ),
+                    [ExprNode::Literal(ExpressionValue::String(name))] => {
+                        (!names.iter().any(|(listed, _)| **listed == **name)).then(|| {
+                            let listed: Vec<String> =
+                                names.iter().map(|(name, _)| format!("`{name}`")).collect();
+                            format!(
+                                "`{param}` reads `data.{name}`, but `data` {}",
+                                if listed.is_empty() {
+                                    "lists nothing".to_string()
+                                } else {
+                                    format!("lists only {}", listed.join(", "))
+                                }
+                            )
+                        })
+                    }
+                    _ => Some(format!(
+                        "`{param}` reads `data` by a name that isn't a string literal"
+                    )),
+                });
+            });
+            problem.map(|problem| (param, problem))
+        })
+    }
+
+    /// The named lists its per-copy params read with `data('name')`.
+    fn data(&self) -> &[DataList] {
+        match &self.params.data {
+            Deferred::Value(data) => &data.0,
+            Deferred::Expr(_) => &[],
+        }
     }
 
     /// The literal list it places its copies from, if it has any copies in it.
@@ -174,6 +260,7 @@ impl Instance2d {
             ]
             .into_iter()
             .flatten(),
+            self.data(),
         );
         let mut copy = PerCopy {
             node_id: self.id,
@@ -410,5 +497,97 @@ impl Delegated for Instance2dCopies {
 impl NodeParamType for Instance2dCopies {
     fn property_kind() -> PropertyKind {
         PropertyKind::Custom(&INSTANCE_2D_COPIES)
+    }
+}
+
+/// Named lists of numbers for the copies of an `instance_2d`, ordered by name.
+#[derive(Debug, Clone, Default, PartialEq, lumen_macros::StructuralHash)]
+pub struct Instance2dData(pub Vec<DataList>);
+
+pub(crate) static INSTANCE_2D_DATA: ParamTypeDef = ParamTypeDef {
+    name: "instance_2d_data",
+    #[cfg(feature = "metadata")]
+    schema: || serde_json::json!({ "$ref": "#/$defs/instance2dData" }),
+};
+
+/// Whether `name` is an identifier: a letter or `_`, then letters, digits and `_`.
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|char| char.is_ascii_alphanumeric() || char == '_')
+}
+
+impl ParamValue for Instance2dData {
+    const ACCEPTS_EXPRESSIONS: bool = false;
+
+    fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
+        let lists = value.as_object().ok_or_else(|| {
+            format!("`{path}` must be an object of named number lists, got {value}")
+        })?;
+        let mut data = lists
+            .iter()
+            .map(|(name, list)| {
+                let at = format!("{path}.{name}");
+                if !is_identifier(name) {
+                    return Err(format!(
+                        "`{at}`: a list's name must be an identifier, letters, digits and `_`"
+                    ));
+                }
+                let items = list
+                    .as_array()
+                    .ok_or_else(|| format!("`{at}` must be an array of numbers, got {list}"))?;
+                if items.len() > MAX_INSTANCES as usize {
+                    return Err(format!(
+                        "`{at}` has {} numbers, more than {MAX_INSTANCES}",
+                        items.len()
+                    ));
+                }
+                let numbers = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        item.as_f64().ok_or_else(|| {
+                            format!("`{at}[{index}]` must be a literal number, got {item}")
+                        })
+                    })
+                    .collect::<Result<Arc<[f64]>, _>>()?;
+                Ok((name.clone(), numbers))
+            })
+            .collect::<Result<Vec<DataList>, String>>()?;
+        data.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(Self(data))
+    }
+
+    fn to_json_value(&self) -> Value {
+        Value::Object(
+            self.0
+                .iter()
+                .map(|(name, numbers)| (name.clone(), Value::from(numbers.to_vec())))
+                .collect(),
+        )
+    }
+
+    fn from_expression(_value: ExpressionValue) -> crate::Result<Self> {
+        Err(LumenError::evaluate("`data` can't be an expression"))
+    }
+
+    fn to_expression(&self) -> Option<ExpressionValue> {
+        None
+    }
+}
+
+impl Delegated for Instance2dData {
+    type Delegate = Deferred<Instance2dData>;
+
+    fn into_delegate(self) -> Self::Delegate {
+        Deferred::value(self)
+    }
+}
+
+impl NodeParamType for Instance2dData {
+    fn property_kind() -> PropertyKind {
+        PropertyKind::Custom(&INSTANCE_2D_DATA)
     }
 }
