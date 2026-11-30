@@ -373,6 +373,13 @@ impl GpuCompositionRenderer {
         self.graph.texts_shaped()
     }
 
+    /// How many paths `render_2d` nodes have built from path and text outlines, counting each
+    /// built again rather than kept from an earlier frame.
+    #[cfg(feature = "test-hooks")]
+    pub fn render_2d_paths_built(&self) -> usize {
+        self.graph.paths_built()
+    }
+
     /// The shared text atlas, once a frame has needed one.
     #[cfg(feature = "test-hooks")]
     pub fn text_atlas_texture(&self) -> Option<Arc<lumen_gpu::wgpu::Texture>> {
