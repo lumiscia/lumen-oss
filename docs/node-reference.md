@@ -1265,7 +1265,7 @@ Params:
 
 ## `model_3d`
 
-A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets and animation clips. A raster wired into `texture` shows on the surfaces of the material `texture_material` names, such as a screen. With a scene wired into `projector` as well, the texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s `projector` projects its texture, where faces turned away and points out of view show white; naming the model's only material projects a plate onto all of it. The model's own lights and a camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't drawn, with a `scene.model_primitives_skipped` warning.
+A glTF model: the default scene of a `.glb`, with its metallic-roughness materials and their `KHR_materials_sheen` layers, vertex colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets and animation clips. `variant` picks a `KHR_materials_variants` variant's materials. A raster wired into `texture` shows on the surfaces of the material `texture_material` names, such as a screen. With a scene wired into `projector` as well, the texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s `projector` projects its texture, where faces turned away and points out of view show white; naming the model's only material projects a plate onto all of it. The model's own lights and a camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't drawn, with a `scene.model_primitives_skipped` warning.
 
 A `material_3d` wired into `material` shades every primitive in place of the file's materials, so one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through the model's first texture coordinates; `material_keep_color` keeps the file's colours under it. The surfaces `texture_material` names still show the `texture` input, and the model's `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
 
@@ -1295,6 +1295,7 @@ Params:
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
 - **`source`** (string; media: model; default `""`) A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media` alias, or `asset:<id>` for a model asset of the host's.
 - **`texture_material`** (string; default `""`) The material, by name, whose surfaces show the `texture` input instead, unlit. A model's materials are listed in the `materials` of its upload's `metadata` on a host that takes uploads, and by `modelInfo` in the browser bindings.
+- **`variant`** (string; default `""`) The `KHR_materials_variants` variant, by name, whose materials its primitives take, such as another fabric for the same chair; empty takes the file's default materials. A name the model lacks draws those too, with a `scene.model_variant_unknown` warning listing the variants it has.
 
 ## `particles_3d`
 

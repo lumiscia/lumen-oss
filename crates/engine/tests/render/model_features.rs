@@ -972,3 +972,97 @@ fn points_and_lines_are_left_out_with_a_warning() {
         warnings[0].message
     );
 }
+
+#[test]
+fn a_sheen_brightens_a_surface_at_grazing_angles() {
+    let velvet = |sheen: bool| {
+        let mut material = json!({ "pbrMetallicRoughness": {
+            "baseColorFactor": [0.2, 0.2, 0.2, 1], "metallicFactor": 0, "roughnessFactor": 1 } });
+        if sheen {
+            material["extensions"] = json!({ "KHR_materials_sheen": {
+                "sheenColorFactor": [1, 1, 1], "sheenRoughnessFactor": 0.5 } });
+        }
+        let mut gltf = square(json!([material]));
+        gltf.json["extensionsUsed"] = json!(["KHR_materials_sheen"]);
+        gltf.glb()
+    };
+    let media = TestMedia::default()
+        .model("plain.glb", velvet(false))
+        .model("velvet.glb", velvet(true));
+    // Seen and lit along -Z, turned `yaw` degrees from facing them.
+    let brightness = |name: &str, yaw: f64| {
+        let model = json!({ "source": name, "rotation": [0, yaw, 0], "scale": [4, 4, 4] });
+        let headlight = light(40, json!({ "rotation": [0, 0, 0], "intensity": 3 }));
+        let scene = view(json!({ "environment": 0 }), &[model], vec![headlight]);
+        let frame = render(&mut gpu().renderer(), &scene.into(), 0.0, &media);
+        frame.pixel(CENTER, CENTER)[0]
+    };
+    let (plain, velvet) = (
+        brightness("plain.glb", 75.0),
+        brightness("velvet.glb", 75.0),
+    );
+    assert!(
+        velvet > plain + 20,
+        "75° from facing, the sheen brightens the surface: {velvet} against {plain}"
+    );
+    let (plain, velvet) = (brightness("plain.glb", 0.0), brightness("velvet.glb", 0.0));
+    assert!(
+        velvet <= plain,
+        "facing, the sheen reflects nothing back and dims what is under it: {velvet} against {plain}"
+    );
+}
+
+/// A square in blue, red in the variant `red` and green in `green`.
+fn variants() -> Vec<u8> {
+    let mut gltf = square(json!([
+        unlit([1.0, 0.0, 0.0, 1.0]),
+        unlit([0.0, 1.0, 0.0, 1.0]),
+        unlit([0.0, 0.0, 1.0, 1.0]),
+    ]));
+    gltf.json["extensionsUsed"] = json!(["KHR_materials_unlit", "KHR_materials_variants"]);
+    gltf.json["extensions"] = json!({ "KHR_materials_variants": {
+        "variants": [{ "name": "red" }, { "name": "green" }] } });
+    gltf.primitive()["material"] = json!(2);
+    gltf.primitive()["extensions"] = json!({ "KHR_materials_variants": { "mappings": [
+        { "material": 0, "variants": [0] }, { "material": 1, "variants": [1] }] } });
+    gltf.glb()
+}
+
+#[test]
+fn a_variant_picks_its_materials_and_an_unknown_one_warns() {
+    let media = TestMedia::default().model("chair.glb", variants());
+    let shown = |variant: &str| {
+        view(
+            json!({}),
+            &[json!({ "source": "chair.glb", "variant": variant })],
+            vec![],
+        )
+    };
+    check(vec![
+        Case::new(
+            "the default materials",
+            shown(""),
+            Expect::Probes(vec![(CENTER, CENTER, BLUE)]),
+        )
+        .media(media.clone()),
+        Case::new(
+            "the variant named",
+            shown("green"),
+            Expect::Probes(vec![(CENTER, CENTER, GREEN)]),
+        )
+        .media(media.clone()),
+    ]);
+    let mut renderer = gpu().renderer();
+    let frame = render(&mut renderer, &shown("plaid").into(), 0.0, &media);
+    assert_eq!(frame.pixel(CENTER, CENTER), BLUE, "the default materials");
+    let warnings = renderer.take_diagnostics();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code, "scene.model_variant_unknown");
+    assert!(
+        warnings[0]
+            .message
+            .contains("the model has no material variant `plaid`; it has `red`, `green`"),
+        "{}",
+        warnings[0].message
+    );
+}

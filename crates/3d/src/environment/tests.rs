@@ -217,7 +217,7 @@ fn the_brdf_table_matches_the_lights_brdf_over_a_uniform_environment() {
     let table = brdf_table();
     let n = BRDF_TABLE_SIZE;
     // A mirror reflects all of the light, split between scale and bias by Fresnel.
-    for (i, [scale, bias]) in table.iter().take(n).enumerate() {
+    for (i, &[scale, bias, ..]) in table.iter().take(n).enumerate() {
         assert!(
             (scale + bias - 1.0).abs() < 0.01,
             "a mirror at cell {i}: {scale} {bias}"
@@ -247,7 +247,7 @@ fn the_brdf_table_matches_the_lights_brdf_over_a_uniform_environment() {
             }
         }
         let expected = expected.map(|sum| sum * 2.0 * PI / (steps * steps) as f32);
-        let [scale, bias] = table[j * n + i];
+        let [scale, bias, ..] = table[j * n + i];
         for f0 in [0.04, 1.0] {
             let error = (f0 * scale + bias) - (f0 * expected[0] + expected[1]);
             assert!(

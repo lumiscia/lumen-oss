@@ -5,8 +5,8 @@
 
 use bytemuck::{Pod, Zeroable};
 use lumen_3d::{
-    Blending, Bounds, Camera, DrawKey, Draws, Filter, LightKind, Lighting, MAX_PROJECTORS, Map,
-    MapUv, Object, Projection, Projector, Row, Sampler, ShadowAtlas, Wrap,
+    Blending, Bounds, Camera, DrawKey, Draws, Filter, LightKind, Lighting, MAP_SLOTS,
+    MAX_PROJECTORS, Map, MapUv, Object, Projection, Projector, Row, Sampler, ShadowAtlas, Wrap,
 };
 use lumen_gpu::{
     DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, RenderTargetSpec, Res, Size, TargetLoad,
@@ -72,6 +72,10 @@ const LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(29, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
     LayoutEntry::staged(30, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
     LayoutEntry::staged(31, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(32, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(33, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(34, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(35, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
 ];
 /// What drawing depth or normals binds: the vertices, what cuts out masked and blended surfaces,
 /// and the normal map.
@@ -221,6 +225,37 @@ const SCENE_3D_MASKED_MATTES: RenderProgram = RenderProgram {
     fragment: "fs_masked_mattes",
     ..SCENE_3D
 };
+/// The lit programs above for surfaces with a sheen, which only they pay for.
+const SCENE_3D_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-sheen",
+    fragment: "fs_sheen",
+    ..SCENE_3D
+};
+const SCENE_3D_MASKED_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-masked-sheen",
+    fragment: "fs_masked_sheen",
+    ..SCENE_3D
+};
+const SCENE_3D_MATTE_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-matte-sheen",
+    fragment: "fs_matte_sheen",
+    ..SCENE_3D
+};
+const SCENE_3D_MATTES_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-mattes-sheen",
+    fragment: "fs_mattes_sheen",
+    ..SCENE_3D
+};
+const SCENE_3D_MASKED_MATTE_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-masked-matte-sheen",
+    fragment: "fs_masked_matte_sheen",
+    ..SCENE_3D
+};
+const SCENE_3D_MASKED_MATTES_SHEEN: RenderProgram = RenderProgram {
+    label: "scene-3d-masked-mattes-sheen",
+    fragment: "fs_masked_mattes_sheen",
+    ..SCENE_3D
+};
 const SCENE_3D_SHADOW: RenderProgram = RenderProgram {
     label: "scene-3d-shadow",
     shader: SHADER,
@@ -328,6 +363,8 @@ pub(crate) const FLAG_MAP_UVS: u32 = 32768;
 pub(crate) const FLAG_PART: u32 = 65536;
 /// The object's raster is projected from its row of the projector table.
 pub(crate) const FLAG_PROJECTED: u32 = 131072;
+pub(crate) const FLAG_SHEEN_COLOR_MAP: u32 = 262144;
+pub(crate) const FLAG_SHEEN_ROUGHNESS_MAP: u32 = 524288;
 pub(crate) const LIGHT_DIRECTIONAL: u32 = 0;
 pub(crate) const LIGHT_POINT: u32 = 1;
 pub(crate) const LIGHT_SPOT: u32 = 2;
@@ -431,7 +468,7 @@ pub(crate) struct GpuObject {
     /// 0 for an object without morph targets.
     pub(crate) morph_targets: u32,
     pub(crate) first_weight: u32,
-    /// Where the object's five rows of the map coordinates table start.
+    /// Where the object's seven rows of the map coordinates table start.
     pub(crate) first_map_uv: u32,
     pub(crate) unlit_shadows: f32,
     /// The channel of the mattes the object's coverage goes to, or [`NO_MATTE`].
@@ -441,6 +478,8 @@ pub(crate) struct GpuObject {
     _pad: [u32; 3],
     /// [`Object::part`]'s edges, or the whole quad's.
     pub(crate) part: [f32; 4],
+    /// The sheen's colour, then its roughness.
+    pub(crate) sheen: [f32; 4],
 }
 
 /// One row of the projector table; keep in sync with `Projector` in `scene.wgsl`.
@@ -567,13 +606,20 @@ fn spec(depth: DepthTest, cull: Option<wgpu::Face>) -> RenderTargetSpec {
     }
 }
 
-/// The programs drawing the lit scene and its masked surfaces with `names` mattes, and the matte
-/// targets they draw them into beside the colour: one for up to three names, two for four.
-fn lit_programs(names: usize) -> (&'static RenderProgram, &'static RenderProgram, u32) {
-    match names {
-        0 => (&SCENE_3D, &SCENE_3D_MASKED, 0),
-        1..=3 => (&SCENE_3D_MATTE, &SCENE_3D_MASKED_MATTE, 1),
-        _ => (&SCENE_3D_MATTES, &SCENE_3D_MASKED_MATTES, 2),
+/// The programs drawing the lit scene and its masked surfaces with `names` mattes, those of
+/// surfaces with a sheen when `sheen` is set, and the matte targets they draw them into beside the
+/// colour: one for up to three names, two for four.
+fn lit_programs(
+    names: usize,
+    sheen: bool,
+) -> (&'static RenderProgram, &'static RenderProgram, u32) {
+    match (names, sheen) {
+        (0, false) => (&SCENE_3D, &SCENE_3D_MASKED, 0),
+        (0, true) => (&SCENE_3D_SHEEN, &SCENE_3D_MASKED_SHEEN, 0),
+        (1..=3, false) => (&SCENE_3D_MATTE, &SCENE_3D_MASKED_MATTE, 1),
+        (1..=3, true) => (&SCENE_3D_MATTE_SHEEN, &SCENE_3D_MASKED_MATTE_SHEEN, 1),
+        (_, false) => (&SCENE_3D_MATTES, &SCENE_3D_MASKED_MATTES, 2),
+        (_, true) => (&SCENE_3D_MATTES_SHEEN, &SCENE_3D_MASKED_MATTES_SHEEN, 2),
     }
 }
 
@@ -704,7 +750,7 @@ fn gpu_object(
         flags |= FLAG_PROJECTED;
     }
     let first_map_uv = map_uvs.len() as u32;
-    if surface.map_uvs != [MapUv::default(); 5] {
+    if surface.map_uvs != [MapUv::default(); MAP_SLOTS] {
         flags |= FLAG_MAP_UVS;
         map_uvs.extend(surface.map_uvs.iter().map(|uv| {
             let [first, second] = uv.transform;
@@ -742,6 +788,8 @@ fn gpu_object(
         (&maps.normal, FLAG_NORMAL_MAP),
         (&maps.emissive, FLAG_EMISSIVE_MAP),
         (&maps.occlusion, FLAG_OCCLUSION_MAP),
+        (&maps.sheen_color, FLAG_SHEEN_COLOR_MAP),
+        (&maps.sheen_roughness, FLAG_SHEEN_ROUGHNESS_MAP),
     ] {
         if map.is_some() {
             flags |= flag;
@@ -790,6 +838,12 @@ fn gpu_object(
         projector: projector.unwrap_or(0) as u32,
         _pad: [0; 3],
         part: object.part.unwrap_or([0.0, 0.0, 1.0, 1.0]),
+        sheen: [
+            surface.sheen_color[0],
+            surface.sheen_color[1],
+            surface.sheen_color[2],
+            surface.sheen_roughness,
+        ],
     }
 }
 
@@ -1282,7 +1336,7 @@ impl Render3d {
 impl RecordNode for Render3d {
     /// Builds the programs scenes draw with, and the background's if the scene may show one, but
     /// for those drawing shadow maps and catchers, which the lights and surfaces asking for them
-    /// build. Masked surfaces build their programs when first drawn.
+    /// build. Masked surfaces and those with a sheen build their programs when first drawn.
     fn programs(&self, programs: &mut Programs<'_>) -> crate::Result<()> {
         let reads: Vec<_> = Render3dOutput::of_ports(programs.reads()).collect();
         // Colour and mattes, read together or alone, draw from one lit draw.
@@ -1302,7 +1356,7 @@ impl RecordNode for Render3d {
             if std::mem::replace(&mut lit, true) {
                 continue;
             }
-            let (shader, _, extra_targets) = lit_programs(mattes);
+            let (shader, _, extra_targets) = lit_programs(mattes, false);
             for (depth, cull) in VARIANTS {
                 let target = RenderTargetSpec {
                     extra_targets,
@@ -1500,7 +1554,7 @@ impl Render3d {
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let (lit, masked, extra_targets) = lit_programs(mattes);
+        let extra_targets = lit_programs(mattes, false).2;
         let mut targets = vec![color];
         for _ in 0..extra_targets {
             targets.push(cx.rec.acquire(
@@ -1532,6 +1586,7 @@ impl Render3d {
             ),
             unread,
             lights,
+            draws.runs.iter().any(|run| run.key.sheen),
         );
         let EnvironmentBindings {
             uniform: environment_uniform,
@@ -1567,6 +1622,7 @@ impl Render3d {
                 extra_targets,
                 ..target
             };
+            let (lit, masked, _) = lit_programs(mattes, run.key.sheen);
             let shader = if run.key.masked && !run.key.shadow_catcher {
                 masked
             } else {
@@ -1580,6 +1636,8 @@ impl Render3d {
                 maps.normal,
                 maps.emissive,
                 maps.occlusion,
+                maps.sheen_color,
+                maps.sheen_roughness,
             ];
             let mut bindings = vec![
                 (0, globals),
@@ -1620,6 +1678,8 @@ impl Render3d {
                 (30, instances),
                 (31, projectors),
             ];
+            // The first five maps bind their textures from 10 and samplers from 15, and the
+            // sheen's from 32 and 34.
             for (slot, map) in (0..).zip(maps) {
                 let (texture, sampler) = match map {
                     Some(Map { texture, sampler }) => (
@@ -1629,8 +1689,12 @@ impl Render3d {
                     ),
                     None => (unread, clamp),
                 };
-                bindings.push((10 + slot, Res::Tex(texture)));
-                bindings.push((15 + slot, Res::Sampler(sampler)));
+                let (texture_binding, sampler_binding) = match slot {
+                    0..5 => (10 + slot, 15 + slot),
+                    _ => (27 + slot, 29 + slot),
+                };
+                bindings.push((texture_binding, Res::Tex(texture)));
+                bindings.push((sampler_binding, Res::Sampler(sampler)));
             }
             let draw = LitDraw {
                 program,
@@ -2007,6 +2071,7 @@ fn bind_environment(
     gpu: &GpuEnvironment,
     unread: TexRef,
     lights: Res,
+    sheen: bool,
 ) -> EnvironmentBindings {
     let environment_sampler = cx
         .rec
@@ -2020,16 +2085,13 @@ fn bind_environment(
             ..wgpu::SamplerDescriptor::default()
         });
     let environment_uniform = cx.rec.uniform(gpu);
-    // Without a map, the shader reads none of these.
-    let (environment_map, environment_brdf) = match &environment {
-        Some(loaded) => {
-            let (rec, cache) = cx.scene_cache();
-            (
-                loaded.reflections,
-                Res::Buffer(cache.environments.brdf(rec)),
-            )
-        }
-        None => (unread, lights),
+    // Without a map, the shader reads none of these but the BRDF table, which a sheen reads.
+    let environment_map = environment.map_or(unread, |loaded| loaded.reflections);
+    let environment_brdf = if environment.is_some() || sheen {
+        let (rec, cache) = cx.scene_cache();
+        Res::Buffer(cache.environments.brdf(rec))
+    } else {
+        lights
     };
     EnvironmentBindings {
         uniform: environment_uniform,

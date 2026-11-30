@@ -53,8 +53,8 @@ use std::fmt;
 use glam::{Mat4, Quat, Vec3};
 
 use crate::{
-    Blending, Bounds, Light, MAX_SCENE_NODES, MapUv, Maps, Morph, MorphDelta, Projection,
-    SkinVertex, Vertex, VertexExtra,
+    Blending, Bounds, Light, MAP_SLOTS, MAX_SCENE_NODES, MapUv, Maps, Morph, MorphDelta,
+    Projection, SkinVertex, Vertex, VertexExtra,
 };
 use animation::Animation;
 pub use animation::Playback;
@@ -286,13 +286,16 @@ pub struct Material {
     pub emissive: [f32; 3],
     pub normal_scale: f32,
     pub occlusion_strength: f32,
+    /// `KHR_materials_sheen`'s colour, black without the extension.
+    pub sheen_color: [f32; 3],
+    pub sheen_roughness: f32,
     pub blending: Blending,
     /// `KHR_materials_unlit`.
     pub unlit: bool,
     pub double_sided: bool,
     pub maps: Maps<usize>,
     /// The texture coordinates each map reads, in the order of [`crate::Surface::map_uvs`].
-    pub map_uvs: [MapUv; 5],
+    pub map_uvs: [MapUv; MAP_SLOTS],
 }
 
 impl Default for Material {
@@ -306,11 +309,13 @@ impl Default for Material {
             emissive: [0.0; 3],
             normal_scale: 1.0,
             occlusion_strength: 1.0,
+            sheen_color: [0.0; 3],
+            sheen_roughness: 0.0,
             blending: Blending::Opaque,
             unlit: false,
             double_sided: false,
             maps: Maps::default(),
-            map_uvs: [MapUv::default(); 5],
+            map_uvs: [MapUv::default(); MAP_SLOTS],
         }
     }
 }
@@ -332,6 +337,8 @@ pub struct Primitive {
     pub vertex_colors: bool,
     /// Its morph targets, when it has any.
     pub morph: Option<Morph>,
+    /// Where its `KHR_materials_variants` mappings start in the scene's, and how many it has.
+    pub mappings: (u32, u32),
 }
 
 /// A node of the hierarchy, in its parent's space: `matrix` as the file gives it when no animation
@@ -378,6 +385,11 @@ pub struct ModelScene {
     cameras: Vec<ModelCamera>,
     /// Primitives of the meshes that aren't triangle lists, which aren't drawn.
     skipped: usize,
+    /// `KHR_materials_variants`' names.
+    variants: Vec<String>,
+    /// Every primitive's variant mappings, one after another: a variant and the material its
+    /// primitive takes in it.
+    mappings: Vec<(usize, usize)>,
 }
 
 /// A camera the model defines, looking down -Z of the nodes that place it.
@@ -499,6 +511,42 @@ impl ModelScene {
                 listed(cameras, self.cameras.len(), "cameras")
             )
         })
+    }
+
+    /// The `KHR_materials_variants` variant named `name`; empty names none, for the default
+    /// materials. A variant the model lacks is an error listing those it has.
+    pub fn variant(&self, name: &str) -> Result<Option<usize>, String> {
+        if name.is_empty() {
+            return Ok(None);
+        }
+        match self.variants.iter().position(|variant| variant == name) {
+            Some(index) => Ok(Some(index)),
+            None => {
+                let names = self.variants.iter().map(|variant| format!("`{variant}`"));
+                Err(format!(
+                    "the model has no material variant `{name}`; {}",
+                    listed(names, self.variants.len(), "material variants")
+                ))
+            }
+        }
+    }
+
+    /// The index in [`Self::materials`] of the material `primitive` takes in `variant`: its
+    /// mapping's, or its own where it has none for the variant.
+    pub fn material_of(&self, primitive: &Primitive, variant: Option<usize>) -> Option<usize> {
+        let (start, count) = primitive.mappings;
+        let mappings = self
+            .mappings
+            .get(start as usize..(start + count) as usize)
+            .unwrap_or_default();
+        variant
+            .and_then(|variant| {
+                mappings
+                    .iter()
+                    .find(|&&(mapped, _)| mapped == variant)
+                    .map(|&(_, material)| material)
+            })
+            .or(primitive.material)
     }
 
     /// The material named `name`, or an error listing those the model has.

@@ -23,15 +23,17 @@ use super::{
     Texture, glb, invalid, scan, too_large, unsupported,
 };
 use crate::{
-    Blending, Filter, Light, LightKind, Map, MapUv, Maps, Morph, MorphDelta, Projection, Sampler,
-    SkinVertex, Vertex, VertexExtra, Wrap,
+    Blending, Filter, Light, LightKind, MAP_SLOTS, Map, MapUv, Maps, Morph, MorphDelta, Projection,
+    Sampler, SkinVertex, Vertex, VertexExtra, Wrap,
 };
 
 /// Extensions a model may require: the others change what it shows, so it can't be shown without
 /// them.
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_materials_emissive_strength",
+    "KHR_materials_sheen",
     "KHR_materials_unlit",
+    "KHR_materials_variants",
     "KHR_mesh_quantization",
     "KHR_texture_transform",
     "KHR_lights_punctual",
@@ -97,6 +99,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Model, ModelError> {
         joints_needed,
         weights: mesh_weights,
         skipped,
+        mappings,
     } = read_meshes(&root, &buffers)?;
     let skins = read_skins(&root, &buffers)?;
     let lights = read_lights(&root)?;
@@ -143,6 +146,15 @@ pub(super) fn read(bytes: &[u8]) -> Result<Model, ModelError> {
     }) {
         return Err(invalid("a primitive names a material the model lacks"));
     }
+    let variants = read_variants(&root)?;
+    if mappings
+        .iter()
+        .any(|&(variant, material)| variant >= variants.len() || material >= materials.len())
+    {
+        return Err(invalid(
+            "a primitive's material variant mapping names a variant or material the model lacks",
+        ));
+    }
     let animations = read_animations(&root, &buffers, &nodes)?;
     Ok(Model {
         geometry,
@@ -159,6 +171,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Model, ModelError> {
             lights,
             cameras,
             skipped,
+            variants,
+            mappings,
         },
     })
 }
@@ -172,6 +186,8 @@ struct Meshes {
     weights: Vec<Vec<f32>>,
     /// Primitives left out for their mode.
     skipped: usize,
+    /// Every primitive's `KHR_materials_variants` mappings, as [`ModelScene`] holds them.
+    mappings: Vec<(usize, usize)>,
 }
 
 /// White, as [`VertexExtra::color`] holds it.
@@ -199,6 +215,7 @@ fn read_meshes(root: &Root, buffers: &Buffers<'_>) -> Result<Meshes, ModelError>
     let mut joints_needed = Vec::with_capacity(root.meshes.len());
     let mut mesh_weights = Vec::with_capacity(root.meshes.len());
     let mut skipped = 0;
+    let mut mappings = Vec::new();
     for mesh in &root.meshes {
         let mut primitives = Vec::new();
         let mut needed = 0;
@@ -413,6 +430,8 @@ fn read_meshes(root: &Root, buffers: &Buffers<'_>) -> Result<Meshes, ModelError>
             geometry
                 .indices
                 .extend(local.iter().map(|&index| base + index));
+            let first_mapping = mappings.len() as u32;
+            read_mappings(primitive, &mut mappings)?;
             primitives.push(Primitive {
                 first_index,
                 index_count: local.len() as u32,
@@ -422,6 +441,7 @@ fn read_meshes(root: &Root, buffers: &Buffers<'_>) -> Result<Meshes, ModelError>
                 skinned: skin.is_some(),
                 vertex_colors: colors.is_some(),
                 morph,
+                mappings: (first_mapping, mappings.len() as u32 - first_mapping),
             });
         }
         let targets = mesh_targets.unwrap_or(0);
@@ -464,7 +484,78 @@ fn read_meshes(root: &Root, buffers: &Buffers<'_>) -> Result<Meshes, ModelError>
         joints_needed,
         weights: mesh_weights,
         skipped,
+        mappings,
     })
+}
+
+/// An index a `KHR_materials_variants` object holds under `key`.
+fn variant_index(value: &serde_json::Value, key: &str) -> Result<usize, ModelError> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| invalid(format!("a material variant mapping's {key} isn't an index")))
+}
+
+/// Adds the `KHR_materials_variants` mappings of `primitive` to `mappings`, one for each variant
+/// each names.
+fn read_mappings(
+    primitive: &gltf_json::mesh::Primitive,
+    mappings: &mut Vec<(usize, usize)>,
+) -> Result<(), ModelError> {
+    let Some(extension) = primitive
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.others.get("KHR_materials_variants"))
+    else {
+        return Ok(());
+    };
+    let listed = extension
+        .get("mappings")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| invalid("a primitive's KHR_materials_variants extension has no mappings"))?;
+    for mapping in listed {
+        let material = variant_index(mapping, "material")?;
+        let variants = mapping
+            .get("variants")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| invalid("a material variant mapping has no variants"))?;
+        for variant in variants {
+            let variant = variant
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| invalid("a material variant mapping's variant isn't an index"))?;
+            mappings.push((variant, material));
+        }
+    }
+    if mappings.len() > u32::MAX as usize {
+        return Err(too_large("material variant mappings", u32::MAX));
+    }
+    Ok(())
+}
+
+/// The names of the model's `KHR_materials_variants` variants.
+fn read_variants(root: &Root) -> Result<Vec<String>, ModelError> {
+    let Some(extension) = root
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.others.get("KHR_materials_variants"))
+    else {
+        return Ok(Vec::new());
+    };
+    extension
+        .get("variants")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| invalid("the model's KHR_materials_variants extension has no variants"))?
+        .iter()
+        .map(|variant| {
+            variant
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| invalid("a material variant has no name"))
+        })
+        .collect()
 }
 
 /// Reads a primitive's morph `targets`, for its vertices' `positions` and `normals` (empty when
@@ -1458,6 +1549,32 @@ fn sampler_of(sampler: &gltf_json::texture::Sampler) -> Sampler {
     }
 }
 
+/// The texture slot `key` of a material's `KHR_materials_sheen` extension, `sheen`, if it has one.
+fn sheen_info<'a>(
+    sheen: Option<&'a serde_json::Value>,
+    key: &str,
+) -> Result<Option<TextureInfo<'a>>, ModelError> {
+    let Some(info) = sheen.and_then(|sheen| sheen.get(key)) else {
+        return Ok(None);
+    };
+    let index = |name: &str| {
+        info.get(name)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|index| u32::try_from(index).ok())
+    };
+    let texture =
+        index("index").ok_or_else(|| invalid(format!("a material's {key} names no texture")))?;
+    let tex_coord = match info.get("texCoord") {
+        None => 0,
+        Some(_) => index("texCoord")
+            .ok_or_else(|| invalid(format!("a material's {key} texCoord isn't an index")))?,
+    };
+    let extensions = info
+        .get("extensions")
+        .and_then(serde_json::Value::as_object);
+    Ok(Some((Index::new(texture), tex_coord, extensions)))
+}
+
 fn read_materials(
     root: &Root,
     buffers: &Buffers<'_>,
@@ -1495,6 +1612,22 @@ fn read_materials(
         let base_color = [factor(r)?, factor(g)?, factor(b)?, factor(a)?];
         let [r, g, b] = material.emissive_factor.0;
         let emissive = [factor(r)?, factor(g)?, factor(b)?];
+        let sheen = extensions.and_then(|extensions| extensions.others.get("KHR_materials_sheen"));
+        let sheen_color = match sheen.and_then(|sheen| sheen.get("sheenColorFactor")) {
+            None => [0.0; 3],
+            Some(color) => match color.as_array().map(Vec::as_slice) {
+                Some([r, g, b]) => {
+                    let channel = |value| finite(Some(value), 0.0, "a sheen colour factor");
+                    [channel(r)?, channel(g)?, channel(b)?]
+                }
+                _ => return Err(invalid("a sheen colour factor isn't three numbers")),
+            },
+        };
+        let sheen_roughness = finite(
+            sheen.and_then(|sheen| sheen.get("sheenRoughnessFactor")),
+            0.0,
+            "a sheen roughness factor",
+        )?;
         materials.push(Material {
             name: material.name.clone().unwrap_or_default(),
             base_color: base_color.map(|channel| channel.clamp(0.0, 1.0)),
@@ -1509,11 +1642,13 @@ fn read_materials(
                 Some(occlusion) => factor(occlusion.strength.0)?.clamp(0.0, 1.0),
                 None => 1.0,
             },
+            sheen_color: sheen_color.map(|channel| channel.clamp(0.0, 1.0)),
+            sheen_roughness: sheen_roughness.clamp(0.0, 1.0),
             blending,
             unlit: extensions.is_some_and(|extensions| extensions.unlit.is_some()),
             double_sided: material.double_sided,
             maps: Maps::default(),
-            map_uvs: [MapUv::default(); 5],
+            map_uvs: [MapUv::default(); MAP_SLOTS],
         });
         let slots = [
             pending_map(root, buffers, info(&pbr.base_color_texture), true)?,
@@ -1549,18 +1684,34 @@ fn read_materials(
                 }),
                 false,
             )?,
+            pending_map(root, buffers, sheen_info(sheen, "sheenColorTexture")?, true)?,
+            pending_map(
+                root,
+                buffers,
+                sheen_info(sheen, "sheenRoughnessTexture")?,
+                false,
+            )?,
         ];
         if let Some(material) = materials.last_mut() {
             material.map_uvs = slots.map(|slot| slot.map_or_else(MapUv::default, |(_, uv)| uv));
         }
-        let [base_color, metallic_roughness, normal, emissive, occlusion] =
-            slots.map(|slot| slot.map(|(map, _)| map));
+        let [
+            base_color,
+            metallic_roughness,
+            normal,
+            emissive,
+            occlusion,
+            sheen_color,
+            sheen_roughness,
+        ] = slots.map(|slot| slot.map(|(map, _)| map));
         maps.push(Maps {
             base_color,
             metallic_roughness,
             normal,
             emissive,
             occlusion,
+            sheen_color,
+            sheen_roughness,
         });
     }
     let pending: Vec<Pending> = maps
@@ -1572,6 +1723,8 @@ fn read_materials(
                 maps.normal,
                 maps.emissive,
                 maps.occlusion,
+                maps.sheen_color,
+                maps.sheen_roughness,
             ]
         })
         .flatten()

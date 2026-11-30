@@ -58,8 +58,8 @@ pub struct Map<T> {
     pub sampler: Sampler,
 }
 
-/// A metallic-roughness material's textures, each multiplying its factor. Base colour and
-/// emissive textures hold sRGB-encoded colour with straight alpha, the rest linear values.
+/// A metallic-roughness material's textures, each multiplying its factor. Base colour, emissive
+/// and sheen colour textures hold sRGB-encoded colour with straight alpha, the rest linear values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Maps<T> {
     pub base_color: Option<Map<T>>,
@@ -70,6 +70,10 @@ pub struct Maps<T> {
     pub emissive: Option<Map<T>>,
     /// Ambient occlusion in red.
     pub occlusion: Option<Map<T>>,
+    /// `KHR_materials_sheen`'s sheen colour in red, green and blue.
+    pub sheen_color: Option<Map<T>>,
+    /// `KHR_materials_sheen`'s sheen roughness in alpha.
+    pub sheen_roughness: Option<Map<T>>,
 }
 
 impl<T> Default for Maps<T> {
@@ -80,9 +84,14 @@ impl<T> Default for Maps<T> {
             normal: None,
             emissive: None,
             occlusion: None,
+            sheen_color: None,
+            sheen_roughness: None,
         }
     }
 }
+
+/// How many maps a material has, which is how many texture coordinates it reads.
+pub const MAP_SLOTS: usize = 7;
 
 impl<T> Maps<T> {
     /// The same maps reading the textures `texture` gives for each of these.
@@ -99,6 +108,8 @@ impl<T> Maps<T> {
             normal: one(&self.normal),
             emissive: one(&self.emissive),
             occlusion: one(&self.occlusion),
+            sheen_color: one(&self.sheen_color),
+            sheen_roughness: one(&self.sheen_roughness),
         }
     }
 }
@@ -178,9 +189,9 @@ pub struct Surface<T> {
     /// filtering it.
     pub nearest: bool,
     pub maps: Maps<T>,
-    /// The texture coordinates each map reads: base colour, metallic-roughness, normal, emissive
-    /// and occlusion.
-    pub map_uvs: [MapUv; 5],
+    /// The texture coordinates each map reads: base colour, metallic-roughness, normal, emissive,
+    /// occlusion, sheen colour and sheen roughness.
+    pub map_uvs: [MapUv; MAP_SLOTS],
     /// Multiplies the base colour by the mesh's vertex colours.
     pub vertex_colors: bool,
     /// 0 is a dielectric, 1 a bare metal.
@@ -193,6 +204,11 @@ pub struct Surface<T> {
     pub normal_scale: f32,
     /// How much the occlusion map darkens light from the surroundings, 0 to 1.
     pub occlusion_strength: f32,
+    /// The linear colour of `KHR_materials_sheen`'s layer of fibres, which reflects light at
+    /// grazing angles, as velvet does; black has none.
+    pub sheen_color: [f32; 3],
+    /// How rough the sheen is, 0 to 1.
+    pub sheen_roughness: f32,
     pub blending: Blending,
     /// Shows the base colour as is, ignoring lights.
     pub unlit: bool,
@@ -222,13 +238,15 @@ impl<T> Default for Surface<T> {
             projector: None,
             nearest: false,
             maps: Maps::default(),
-            map_uvs: [MapUv::default(); 5],
+            map_uvs: [MapUv::default(); MAP_SLOTS],
             vertex_colors: false,
             metallic: 0.0,
             roughness: 0.5,
             emissive: [0.0; 3],
             normal_scale: 1.0,
             occlusion_strength: 1.0,
+            sheen_color: [0.0; 3],
+            sheen_roughness: 0.0,
             blending: Blending::Opaque,
             unlit: false,
             double_sided: false,
@@ -238,6 +256,13 @@ impl<T> Default for Surface<T> {
             unlit_shadows: 0.0,
             shadow_catcher: false,
         }
+    }
+}
+
+impl<T> Surface<T> {
+    /// Whether the surface shows a sheen, which unlit surfaces and shadow catchers never do.
+    pub fn has_sheen(&self) -> bool {
+        !self.unlit && !self.shadow_catcher && self.sheen_color.iter().any(|&channel| channel > 0.0)
     }
 }
 

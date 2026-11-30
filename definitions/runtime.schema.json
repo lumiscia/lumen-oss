@@ -374,6 +374,12 @@
           "severity": "warning"
         },
         {
+          "code": "scene.model_variant_unknown",
+          "foundBy": "render",
+          "meaning": "A `model_3d`'s `variant` names a material variant its model lacks, so it shows its default materials.",
+          "severity": "warning"
+        },
+        {
           "code": "media.color_unsupported",
           "foundBy": "render",
           "meaning": "A video's colour tags name a transfer or primaries the engine doesn't convert, so it renders as SDR or BT.709 in their place, or an image's ICC profile can't be honoured, so it renders as sRGB.",

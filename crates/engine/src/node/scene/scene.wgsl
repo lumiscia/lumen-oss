@@ -36,6 +36,9 @@ const FLAG_PART: u32 = 65536u;
 // The raster is projected from the object's row of `projectors` rather than read through its
 // texture coordinates.
 const FLAG_PROJECTED: u32 = 131072u;
+// Has a map of its `KHR_materials_sheen` layer's colour or roughness.
+const FLAG_SHEEN_COLOR_MAP: u32 = 262144u;
+const FLAG_SHEEN_ROUGHNESS_MAP: u32 = 524288u;
 // No vertex extras, in `Object::extras`.
 const NO_EXTRAS: u32 = 0xffffffffu;
 // A run of objects drawn once, in `Run::first_instance`.
@@ -48,6 +51,8 @@ const SLOT_METALLIC_ROUGHNESS: u32 = 1u;
 const SLOT_NORMAL: u32 = 2u;
 const SLOT_EMISSIVE: u32 = 3u;
 const SLOT_OCCLUSION: u32 = 4u;
+const SLOT_SHEEN_COLOR: u32 = 5u;
+const SLOT_SHEEN_ROUGHNESS: u32 = 6u;
 
 const LIGHT_DIRECTIONAL: u32 = 0u;
 const LIGHT_POINT: u32 = 1u;
@@ -57,8 +62,10 @@ const LIGHT_SPOT: u32 = 2u;
 const SHADOW_TAPS: u32 = 32u;
 // The widest the taps spread, in texels; `MAX_FILTER_TEXELS` in `lumen_3d`.
 const MAX_SHADOW_RADIUS: f32 = 16.0;
-// Cells of the environment's split-sum table along each axis; `BRDF_TABLE_SIZE` in `lumen_3d`.
+// Cells of the BRDF table along each axis; `BRDF_TABLE_SIZE` in `lumen_3d`.
 const BRDF_TABLE_SIZE: u32 = 32u;
+// `MIN_SHEEN_ROUGHNESS` in `lumen_3d`.
+const MIN_SHEEN_ROUGHNESS: f32 = 0.07;
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -131,7 +138,7 @@ struct Object {
     morph_targets: u32,
     // Where its morph target weights start in `weights`.
     first_weight: u32,
-    // Where its maps' five rows start in `map_uvs`.
+    // Where its maps' seven rows start in `map_uvs`.
     first_map_uv: u32,
     // How much an unlit surface darkens where it is shadowed, from 0 to 1.
     unlit_shadows: f32,
@@ -142,6 +149,8 @@ struct Object {
     // With `FLAG_PART`, the part of the textured quad drawn: its left, top, right and bottom
     // edges in its texture coordinates.
     part: vec4<f32>,
+    // Its sheen's linear colour, then its roughness, read by the sheen programs.
+    sheen: vec4<f32>,
 }
 
 struct Vertex {
@@ -257,14 +266,19 @@ struct Projector {
 @group(0) @binding(25) var environment_background: texture_2d<f32>;
 // Wraps around horizontally and clamps vertically.
 @group(0) @binding(26) var environment_sampler: sampler;
-// The split sum's scale and bias of `f0`: by n·v at cell centres along each row, and by roughness
-// from 0 to 1 down the rows.
-@group(0) @binding(27) var<storage, read> environment_brdf: array<vec2<f32>>;
+// The split sum's scale and bias of `f0`, then a sheen's albedo: by n·v at cell centres along
+// each row, and by roughness from 0 to 1 down the rows. Bound for an environment map or a sheen.
+@group(0) @binding(27) var<storage, read> environment_brdf: array<vec4<f32>>;
 // Morphed objects' morph target weights.
 @group(0) @binding(28) var<storage, read> weights: array<f32>;
 @group(0) @binding(29) var<storage, read> map_uvs: array<MapUv>;
 @group(0) @binding(30) var<storage, read> instances: array<Instance>;
 @group(0) @binding(31) var<storage, read> projectors: array<Projector>;
+// A sheen's maps. Its colour is an sRGB texture, read as linear light.
+@group(0) @binding(32) var sheen_color_map: texture_2d<f32>;
+@group(0) @binding(33) var sheen_roughness_map: texture_2d<f32>;
+@group(0) @binding(34) var sheen_color_sampler: sampler;
+@group(0) @binding(35) var sheen_roughness_sampler: sampler;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -657,8 +671,8 @@ fn map_irradiance(n: vec3<f32>) -> vec3<f32> {
     return max(e, vec3<f32>(0.0));
 }
 
-// The split sum's scale and bias of `f0` at `n_dot_v` and `roughness`, interpolated in its table.
-fn environment_split_sum(n_dot_v: f32, roughness: f32) -> vec2<f32> {
+// The BRDF table at `n_dot_v` and `roughness`, interpolated.
+fn brdf_table(n_dot_v: f32, roughness: f32) -> vec4<f32> {
     let last = f32(BRDF_TABLE_SIZE - 1u);
     let x = clamp(n_dot_v * f32(BRDF_TABLE_SIZE) - 0.5, 0.0, last);
     let y = clamp(roughness, 0.0, 1.0) * last;
@@ -669,6 +683,48 @@ fn environment_split_sum(n_dot_v: f32, roughness: f32) -> vec2<f32> {
     let top = mix(environment_brdf[y0 * BRDF_TABLE_SIZE + x0], environment_brdf[y0 * BRDF_TABLE_SIZE + x1], x - f32(x0));
     let bottom = mix(environment_brdf[y1 * BRDF_TABLE_SIZE + x0], environment_brdf[y1 * BRDF_TABLE_SIZE + x1], x - f32(x0));
     return mix(top, bottom, y - f32(y0));
+}
+
+// The split sum's scale and bias of `f0` at `n_dot_v` and `roughness`.
+fn environment_split_sum(n_dot_v: f32, roughness: f32) -> vec2<f32> {
+    return brdf_table(n_dot_v, roughness).xy;
+}
+
+// The Charlie distribution of a sheen's fibres at `n_dot_h`, for `alpha`, its roughness squared.
+fn charlie_distribution(n_dot_h: f32, alpha: f32) -> f32 {
+    let inverse = 1.0 / alpha;
+    let sin2 = max(1.0 - n_dot_h * n_dot_h, 0.0);
+    return (2.0 + inverse) * pow(sin2, inverse * 0.5) / (2.0 * PI);
+}
+
+// Estevez and Kulla's fit of the Charlie distribution's shadowing, for `alpha`.
+fn sheen_lambda_fit(x: f32, alpha: f32) -> f32 {
+    let t = (1.0 - alpha) * (1.0 - alpha);
+    let a = mix(21.5473, 25.3245, t);
+    let b = mix(3.82987, 3.32435, t);
+    let c = mix(0.19823, 0.16801, t);
+    let d = mix(-1.97760, -1.27393, t);
+    let e = mix(-4.32054, -4.85967, t);
+    return a / (1.0 + b * pow(x, c)) + d * x + e;
+}
+
+fn sheen_lambda(cos_theta: f32, alpha: f32) -> f32 {
+    if (cos_theta < 0.5) {
+        return exp(sheen_lambda_fit(cos_theta, alpha));
+    }
+    return exp(2.0 * sheen_lambda_fit(0.5, alpha) - sheen_lambda_fit(1.0 - cos_theta, alpha));
+}
+
+// The visibility term of a sheen of `roughness` between `n_dot_v` and `n_dot_l`.
+fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let shadowing = 1.0 + sheen_lambda(n_dot_v, alpha) + sheen_lambda(n_dot_l, alpha);
+    return clamp(1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l), 0.0, 1.0);
+}
+
+// How much of the light a white sheen of `roughness` reflects towards `n_dot_v`, at most 1.
+fn sheen_albedo(n_dot_v: f32, roughness: f32) -> f32 {
+    return brdf_table(n_dot_v, roughness).z;
 }
 
 // How much of the reflected light from all around an occlusion of `occlusion` leaves (Lagarde).
@@ -1004,7 +1060,12 @@ fn shadow_light(world: vec3<f32>, n: vec3<f32>, face: vec3<f32>, pixel: vec2<f32
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return shade(in, front);
+    return shade(in, front, false);
+}
+
+@fragment
+fn fs_sheen(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade(in, front, true);
 }
 
 // Writing depth from the shader keeps Metal from writing it for the fragments a mask discards.
@@ -1015,7 +1076,12 @@ struct Shaded {
 
 @fragment
 fn fs_masked(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
-    return Shaded(shade(in, front), in.clip.z);
+    return Shaded(shade(in, front, false), in.clip.z);
+}
+
+@fragment
+fn fs_masked_sheen(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    return Shaded(shade(in, front, true), in.clip.z);
 }
 
 // The colour and mattes of a render with up to three matte names, the first three channels in red,
@@ -1057,30 +1123,59 @@ fn matte_texels(object: u32, alpha: f32) -> array<vec4<f32>, 2> {
     return array<vec4<f32>, 2>(vec4<f32>(channels.rgb, alpha), vec4<f32>(channels.a, 0.0, 0.0, alpha));
 }
 
-@fragment
-fn fs_matte(in: VsOut, @builtin(front_facing) front: bool) -> Matted {
-    let color = shade(in, front);
+fn matted(in: VsOut, front: bool, sheen: bool) -> Matted {
+    let color = shade(in, front, sheen);
     return Matted(color, matte_texels(in.object, color.a)[0]);
 }
 
-@fragment
-fn fs_mattes(in: VsOut, @builtin(front_facing) front: bool) -> Mattes {
-    let color = shade(in, front);
+fn mattes(in: VsOut, front: bool, sheen: bool) -> Mattes {
+    let color = shade(in, front, sheen);
     let matte = matte_texels(in.object, color.a);
     return Mattes(color, matte[0], matte[1]);
 }
 
 @fragment
+fn fs_matte(in: VsOut, @builtin(front_facing) front: bool) -> Matted {
+    return matted(in, front, false);
+}
+
+@fragment
+fn fs_matte_sheen(in: VsOut, @builtin(front_facing) front: bool) -> Matted {
+    return matted(in, front, true);
+}
+
+@fragment
+fn fs_mattes(in: VsOut, @builtin(front_facing) front: bool) -> Mattes {
+    return mattes(in, front, false);
+}
+
+@fragment
+fn fs_mattes_sheen(in: VsOut, @builtin(front_facing) front: bool) -> Mattes {
+    return mattes(in, front, true);
+}
+
+@fragment
 fn fs_masked_matte(in: VsOut, @builtin(front_facing) front: bool) -> MaskedMatted {
-    let color = shade(in, front);
-    return MaskedMatted(color, matte_texels(in.object, color.a)[0], in.clip.z);
+    let shaded = matted(in, front, false);
+    return MaskedMatted(shaded.color, shaded.matte, in.clip.z);
+}
+
+@fragment
+fn fs_masked_matte_sheen(in: VsOut, @builtin(front_facing) front: bool) -> MaskedMatted {
+    let shaded = matted(in, front, true);
+    return MaskedMatted(shaded.color, shaded.matte, in.clip.z);
 }
 
 @fragment
 fn fs_masked_mattes(in: VsOut, @builtin(front_facing) front: bool) -> MaskedMattes {
-    let color = shade(in, front);
-    let matte = matte_texels(in.object, color.a);
-    return MaskedMattes(color, matte[0], matte[1], in.clip.z);
+    let shaded = mattes(in, front, false);
+    return MaskedMattes(shaded.color, shaded.matte, shaded.fourth, in.clip.z);
+}
+
+@fragment
+fn fs_masked_mattes_sheen(in: VsOut, @builtin(front_facing) front: bool) -> MaskedMattes {
+    let shaded = mattes(in, front, true);
+    return MaskedMattes(shaded.color, shaded.matte, shaded.fourth, in.clip.z);
 }
 
 // What colours a surface of `o` before it is lit.
@@ -1125,7 +1220,9 @@ fn colors(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f3
     return Colors(texel, shows, plain, glow);
 }
 
-fn shade(in: VsOut, front: bool) -> vec4<f32> {
+// The lit colour of the surface, with its sheen when `sheen` is set. Each entry point passes a
+// constant, so the programs of surfaces without a sheen compile without its shading.
+fn shade(in: VsOut, front: bool, sheen: bool) -> vec4<f32> {
     // Derivatives need uniform control flow, so they come before anything branches.
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
@@ -1204,6 +1301,27 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
     let alpha = roughness * roughness;
     let diffuse_color = base.rgb * (1.0 - metallic);
     let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
+    // `KHR_materials_sheen`: a layer of fibres over the surface, which dims what is under it by
+    // as much as it reflects.
+    var sheen_color = vec3<f32>(0.0);
+    var sheen_roughness = 1.0;
+    var sheen_view = 0.0;
+    var sheen_strength = 0.0;
+    if (sheen) {
+        sheen_color = o.sheen.rgb;
+        sheen_roughness = o.sheen.a;
+        if (has(o.flags, FLAG_SHEEN_COLOR_MAP)) {
+            let at = map_coords(o, SLOT_SHEEN_COLOR, uvs);
+            sheen_color *= textureSampleGrad(sheen_color_map, sheen_color_sampler, at.uv, at.dx, at.dy).rgb;
+        }
+        if (has(o.flags, FLAG_SHEEN_ROUGHNESS_MAP)) {
+            let at = map_coords(o, SLOT_SHEEN_ROUGHNESS, uvs);
+            sheen_roughness *= textureSampleGrad(sheen_roughness_map, sheen_roughness_sampler, at.uv, at.dx, at.dy).a;
+        }
+        sheen_roughness = clamp(sheen_roughness, MIN_SHEEN_ROUGHNESS, 1.0);
+        sheen_strength = max(max(sheen_color.r, sheen_color.g), sheen_color.b);
+        sheen_view = sheen_albedo(n_dot_v, sheen_roughness);
+    }
 
     var color = vec3<f32>(0.0);
     for (var i = 0u; i < globals.light_count; i += 1u) {
@@ -1220,11 +1338,19 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
         let fresnel = fresnel_schlick(f0, v_dot_h);
         let specular = fresnel * distribution_ggx(n_dot_h, alpha) * visibility_smith(n_dot_v, n_dot_l, alpha);
         let diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_color / PI;
-        color += (diffuse + specular) * radiance * n_dot_l;
+        var lit = diffuse + specular;
+        if (sheen) {
+            let under = min(1.0 - sheen_strength * sheen_view, 1.0 - sheen_strength * sheen_albedo(n_dot_l, sheen_roughness));
+            let fibres = charlie_distribution(n_dot_h, sheen_roughness * sheen_roughness)
+                * sheen_visibility(n_dot_v, n_dot_l, sheen_roughness);
+            lit = lit * under + sheen_color * fibres;
+        }
+        color += lit * radiance * n_dot_l;
     }
 
     let reflected = reflect(-v, n);
     let blurred = normalize(mix(reflected, n, alpha * alpha));
+    let direct = color;
     if (environment.map != 0u) {
         // What the surface reflects of light from all around, and what passes into its diffuse
         // layer.
@@ -1236,6 +1362,12 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
     } else {
         color += diffuse_color * diffuse_environment(n) * occlusion;
         color += specular_environment(blurred, roughness) * env_brdf(f0, roughness, n_dot_v) * occlusion;
+    }
+    if (sheen) {
+        // The sheen reflects light from all around as it does a uniform environment's.
+        let around = color - direct;
+        color = direct + around * (1.0 - sheen_strength * sheen_view)
+            + sheen_color * sheen_view * diffuse_environment(n) * occlusion;
     }
     color += emissive;
     return vec4<f32>(fogged(display(color), in.world) * base.a, base.a);

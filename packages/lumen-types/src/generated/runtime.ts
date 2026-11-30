@@ -65,6 +65,8 @@ export type DiagnosticCode =
   | "scene.matte_unused"
   /** A `model_3d`'s model has points, lines, or triangle strips or fans, which aren't drawn. */
   | "scene.model_primitives_skipped"
+  /** A `model_3d`'s `variant` names a material variant its model lacks, so it shows its default materials. */
+  | "scene.model_variant_unknown"
   /** A video's colour tags name a transfer or primaries the engine doesn't convert, so it renders as SDR or BT.709 in their place, or an image's ICC profile can't be honoured, so it renders as sRGB. */
   | "media.color_unsupported"
   /** An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit. */
@@ -148,6 +150,7 @@ export const diagnosticCodes = [
   { code: "scene.shadow_limit", severity: "warning", foundBy: "render", meaning: "A `render_3d` scene has more than 8 lights casting shadows, so those past the first 8 cast none." },
   { code: "scene.matte_unused", severity: "warning", foundBy: "render", meaning: "A `render_3d`'s `mattes` lists a name no object of its scene takes, so that channel of its `matte` output is 0." },
   { code: "scene.model_primitives_skipped", severity: "warning", foundBy: "render", meaning: "A `model_3d`'s model has points, lines, or triangle strips or fans, which aren't drawn." },
+  { code: "scene.model_variant_unknown", severity: "warning", foundBy: "render", meaning: "A `model_3d`'s `variant` names a material variant its model lacks, so it shows its default materials." },
   { code: "media.color_unsupported", severity: "warning", foundBy: "render", meaning: "A video's colour tags name a transfer or primaries the engine doesn't convert, so it renders as SDR or BT.709 in their place, or an image's ICC profile can't be honoured, so it renders as sRGB." },
   { code: "media.image_reduced", severity: "warning", foundBy: "render", meaning: "An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit." },
   { code: "property.invalid_type", severity: "error", foundBy: "render", meaning: "An expression gave a param a value of the wrong type." },

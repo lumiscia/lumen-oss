@@ -744,6 +744,8 @@ fn model_surface(
         emissive: material.emissive,
         normal_scale: material.normal_scale,
         occlusion_strength: material.occlusion_strength,
+        sheen_color: material.sheen_color,
+        sheen_roughness: material.sheen_roughness,
         blending: material.blending,
         unlit: material.unlit,
         double_sided: material.double_sided,
@@ -1612,6 +1614,16 @@ impl Collected {
             );
         }
         let clip = scene.animation(&params.animation).map_err(error)?;
+        let variant = scene.variant(&params.variant).unwrap_or_else(|details| {
+            cx.warn(
+                node.id,
+                crate::error::WarningKind::ModelVariantUnknown {
+                    model: source.to_string(),
+                    details,
+                },
+            );
+            None
+        });
         let camera = scene.camera(&params.camera).map_err(error)?;
         if node.projector.is_some() && node.texture.is_none() {
             return Err(
@@ -1741,8 +1753,8 @@ impl Collected {
         for posed in &pose.primitives {
             let primitive = posed.primitive;
             let weight = pose.weight_scale(posed);
-            let material = primitive
-                .material
+            let index = scene.material_of(&primitive, variant);
+            let material = index
                 .and_then(|index| scene.materials().get(index))
                 .unwrap_or(&default);
             let mut surface = match wired {
@@ -1752,7 +1764,7 @@ impl Collected {
                 None => model_surface(material, &model.textures, &primitive, &params),
             };
             if let Some((replaced, raster, projector)) = replaced
-                && primitive.material == Some(replaced)
+                && index == Some(replaced)
             {
                 surface = Surface {
                     texture: Some(raster),

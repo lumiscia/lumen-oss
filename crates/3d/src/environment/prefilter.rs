@@ -219,19 +219,80 @@ fn convolve(source: &Equirect, roughness: f32) -> Equirect {
     }
 }
 
-/// The split-sum scale and bias of the reflectance at normal incidence, `f0 * scale + bias`
-/// being the light a surface reflects of a uniform environment of radiance 1, for a view at `n·v`
-/// of `(i + 0.5) / BRDF_TABLE_SIZE` and a roughness of `j / (BRDF_TABLE_SIZE - 1)`, at
-/// `j * BRDF_TABLE_SIZE + i`.
-pub fn brdf_table() -> Vec<[f32; 2]> {
+/// For a view at `n·v` of `(i + 0.5) / BRDF_TABLE_SIZE` and a roughness of
+/// `j / (BRDF_TABLE_SIZE - 1)`, at `j * BRDF_TABLE_SIZE + i`: the split-sum scale and bias of the
+/// reflectance at normal incidence, `f0 * scale + bias` being the light a surface reflects of a
+/// uniform environment of radiance 1, then the [`sheen_albedo`] of a sheen of that roughness, and
+/// 0.
+pub fn brdf_table() -> Vec<[f32; 4]> {
     let n = BRDF_TABLE_SIZE;
     (0..n * n)
         .map(|index| {
             let roughness = (index / n) as f32 / (n - 1) as f32;
             let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
-            split_sum(n_dot_v, roughness)
+            let [scale, bias] = split_sum(n_dot_v, roughness);
+            [scale, bias, sheen_albedo(n_dot_v, roughness), 0.0]
         })
         .collect()
+}
+
+/// The least sheen roughness shaded, below which the Charlie distribution has no finite peak;
+/// `MIN_SHEEN_ROUGHNESS` in the scene shader.
+pub const MIN_SHEEN_ROUGHNESS: f32 = 0.07;
+
+/// The Charlie distribution of a sheen's fibres at `n·h`, for `alpha`, its roughness squared.
+fn charlie_distribution(n_dot_h: f32, alpha: f32) -> f32 {
+    let inverse = 1.0 / alpha;
+    let sin2 = (1.0 - n_dot_h * n_dot_h).max(0.0);
+    (2.0 + inverse) * sin2.powf(inverse * 0.5) / (2.0 * PI)
+}
+
+/// Estevez and Kulla's fit of the Charlie distribution's shadowing, for `alpha`, a sheen's
+/// roughness squared.
+fn sheen_lambda(cos: f32, alpha: f32) -> f32 {
+    let fit = |x: f32| {
+        let t = (1.0 - alpha) * (1.0 - alpha);
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        mix(21.5473, 25.3245) / (1.0 + mix(3.82987, 3.32435) * x.powf(mix(0.19823, 0.16801)))
+            + mix(-1.97760, -1.27393) * x
+            + mix(-4.32054, -4.85967)
+    };
+    if cos < 0.5 {
+        fit(cos).exp()
+    } else {
+        (2.0 * fit(0.5) - fit(1.0 - cos)).exp()
+    }
+}
+
+/// The visibility term of a sheen of `roughness` between a view at `n·v` and light at `n·l`.
+fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let shadowing = 1.0 + sheen_lambda(n_dot_v, alpha) + sheen_lambda(n_dot_l, alpha);
+    (1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l)).clamp(0.0, 1.0)
+}
+
+/// The fraction of light from all around that a white sheen of `roughness` reflects towards a
+/// view at `n·v`, at most 1, which is how much `KHR_materials_sheen` scales the layer under it
+/// by: its BRDF times `n·l` integrated over the hemisphere, at Hammersley points spread evenly
+/// over it.
+pub fn sheen_albedo(n_dot_v: f32, roughness: f32) -> f32 {
+    let roughness = roughness.max(MIN_SHEEN_ROUGHNESS);
+    let alpha = roughness * roughness;
+    let v = Vec3::new((1.0 - n_dot_v * n_dot_v).max(0.0).sqrt(), 0.0, n_dot_v);
+    let mut sum = 0.0;
+    for i in 0..BRDF_SAMPLES {
+        let phi = 2.0 * PI * (i as f32 + 0.5) / BRDF_SAMPLES as f32;
+        let cos_l = i.reverse_bits() as f32 / 4_294_967_296.0;
+        if cos_l <= 0.0 {
+            continue;
+        }
+        let sin_l = (1.0 - cos_l * cos_l).max(0.0).sqrt();
+        let l = Vec3::new(sin_l * phi.cos(), sin_l * phi.sin(), cos_l);
+        let h = (l + v).normalize();
+        sum +=
+            charlie_distribution(h.z, alpha) * sheen_visibility(n_dot_v, cos_l, roughness) * cos_l;
+    }
+    (sum * 2.0 * PI / BRDF_SAMPLES as f32).min(1.0)
 }
 
 fn visibility_smith(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {

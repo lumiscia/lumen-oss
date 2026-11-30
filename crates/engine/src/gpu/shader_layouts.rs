@@ -164,8 +164,8 @@ fn scene_shader_matches_its_rust_constants_and_the_3d_crates_layout() {
         FLAG_BASE_COLOR_MAP, FLAG_BLEND, FLAG_EMISSIVE_MAP, FLAG_FLAT_NORMALS, FLAG_MAP_UVS,
         FLAG_MASK, FLAG_METALLIC_ROUGHNESS_MAP, FLAG_MIRRORED, FLAG_NORMAL_MAP, FLAG_OCCLUSION_MAP,
         FLAG_PART, FLAG_PROJECTED, FLAG_RASTER, FLAG_RECEIVE_SHADOWS, FLAG_SHADOW_CATCHER,
-        FLAG_SKINNED, FLAG_UNLIT, FLAG_VERTEX_COLORS, LIGHT_DIRECTIONAL, LIGHT_POINT, LIGHT_SPOT,
-        MORPH_DELTA_WORDS, SHADER,
+        FLAG_SHEEN_COLOR_MAP, FLAG_SHEEN_ROUGHNESS_MAP, FLAG_SKINNED, FLAG_UNLIT,
+        FLAG_VERTEX_COLORS, LIGHT_DIRECTIONAL, LIGHT_POINT, LIGHT_SPOT, MORPH_DELTA_WORDS, SHADER,
     };
 
     assert_layout(
@@ -198,6 +198,8 @@ fn scene_shader_matches_its_rust_constants_and_the_3d_crates_layout() {
         ("FLAG_MAP_UVS", FLAG_MAP_UVS),
         ("FLAG_PART", FLAG_PART),
         ("FLAG_PROJECTED", FLAG_PROJECTED),
+        ("FLAG_SHEEN_COLOR_MAP", FLAG_SHEEN_COLOR_MAP),
+        ("FLAG_SHEEN_ROUGHNESS_MAP", FLAG_SHEEN_ROUGHNESS_MAP),
         ("NO_EXTRAS", u32::MAX),
         ("MORPH_DELTA_WORDS", MORPH_DELTA_WORDS),
         ("LIGHT_DIRECTIONAL", LIGHT_DIRECTIONAL),
@@ -213,6 +215,10 @@ fn scene_shader_matches_its_rust_constants_and_the_3d_crates_layout() {
     assert_eq!(
         literal(&module, "BRDF_TABLE_SIZE"),
         Literal::U32(lumen_3d::environment::BRDF_TABLE_SIZE as u32),
+    );
+    assert_eq!(
+        literal(&module, "MIN_SHEEN_ROUGHNESS"),
+        Literal::F32(lumen_3d::environment::MIN_SHEEN_ROUGHNESS),
     );
     // The shader reads a skinned vertex's joints and weights, and a vertex's extras, as 4 words.
     assert_eq!(size_of::<lumen_3d::SkinVertex>(), 16);
