@@ -207,8 +207,8 @@ builtins! {
         "The value of keys ordered by `at` at time `t`, usually `frame`. `ease` may be left out; it is the easing of keys without one and defaults to `'linear'`. Before the first key and after the last, the value holds. Keys at the same `at` jump. With `'smooth'`, the curve is a cubic Hermite spline through the keys: it has continuous speed at every key, takes the slope at a key from the keys either side (one-sided next to an end, a jump or a key with another easing), and is limited per component so it doesn't overshoot between keys.";
     Prop "prop" (1, Some(1)) [name: String] -> Any,
         "The value of a composition template's prop, e.g. `prop('title')`. Only inside a template.";
-    Data "data" (1, Some(1)) [name: String] -> Number,
-        "The number for the copy being placed in the `instance_2d` list `name`, e.g. `data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.";
+    InstanceData "instance_data" (1, Some(1)) [name: String] -> Number,
+        "The number for the copy being placed in the `instance_2d` list `name`, e.g. `instance_data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.";
     Noise "noise" (2, Some(2)) [seed: Number, x: Number] -> Number,
         "Smooth gradient noise in `-1..=1`, continuous in `x` and varying about once per unit. Each `seed` is an unrelated curve. Arguments must be finite.";
     Random "random" (1, Some(2)) [seed: Number, x: Number] -> Number,

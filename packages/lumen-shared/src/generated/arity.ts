@@ -43,7 +43,7 @@ export const builtinArity: Readonly<
   key: [2, 3],
   keyframes: [2, null],
   prop: [1, 1],
-  data: [1, 1],
+  instance_data: [1, 1],
   noise: [2, 2],
   random: [1, 2],
   spring: [1, 3],

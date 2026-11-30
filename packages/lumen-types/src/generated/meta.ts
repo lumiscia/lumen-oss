@@ -699,10 +699,10 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "The number for the copy being placed in the `instance_2d` list `name`, e.g. `data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.",
+    "doc": "The number for the copy being placed in the `instance_2d` list `name`, e.g. `instance_data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.",
     "maxArgs": 1,
     "minArgs": 1,
-    "name": "data",
+    "name": "instance_data",
     "returns": "number"
   },
   {
@@ -1345,7 +1345,7 @@ export const expressionReservedNames = [
   "key",
   "keyframes",
   "prop",
-  "data",
+  "instance_data",
   "noise",
   "random",
   "spring",
@@ -1576,7 +1576,7 @@ export type Instance2dCopy = {
   readonly scale?: Vec2;
   readonly tint?: Color;
 };
-/** Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `data('name')`. Names are identifiers. Every number is a literal. */
+/** Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `instance_data('name')`. Names are identifiers. Every number is a literal. */
 export type Instance2dData = Readonly<Record<string, readonly number[]>>;
 /** Copies an `instance_3d` places, each given literally. The list can't be an expression. */
 export type InstanceCopies = readonly InstanceCopy[];
@@ -2469,13 +2469,13 @@ export interface ImagePlane3dNode extends CompositionNodeBase<"image_plane_3d"> 
  * ```
  * 
  * Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
- * listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+ * listed in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it
  * by their heights, entering one every two frames:
  * 
  * ```json
  * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
  * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
- * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+ * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
  * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
  * ```
  * 
@@ -2497,7 +2497,7 @@ export interface ImagePlane3dNode extends CompositionNodeBase<"image_plane_3d"> 
  * copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
  * scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
  * another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
- * `data('name')` read the node whose params they are in. A drawing holds at most 16384
+ * `instance_data('name')` read the node whose params they are in. A drawing holds at most 16384
  * drawables in all, counting each copy's, and a count that would exceed this fails the render.
  * The node is static when its params don't read the frame and its drawing is static.
  */
@@ -2520,10 +2520,11 @@ export interface Instance2dNode extends CompositionNodeBase<"instance_2d"> {
      */
     readonly count?: ExpressionValue<number>;
     /**
-     * Numbers for each copy, as named lists that the per-copy params read with `data('name')`:
-     * `{ "height": [200, 254.2, 163.9] }` gives copy 1 a `data('height')` of 254.2. Names are
-     * identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a
-     * list it reads fails the render. Not set together with `copies`.
+     * Numbers for each copy, as named lists that the per-copy params read with
+     * `instance_data('name')`: `{ "height": [200, 254.2, 163.9] }` gives copy 1 an
+     * `instance_data('height')` of 254.2. Names are identifiers, and each list holds at most
+     * 100000 literal numbers. A copy past the end of a list it reads fails the render. Not set
+     * together with `copies`.
      */
     readonly data?: Instance2dData;
     /**
@@ -5050,13 +5051,13 @@ export const nodeInputPorts = {
    * ```
    * 
    * Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
-   * listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+   * listed in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it
    * by their heights, entering one every two frames:
    * 
    * ```json
    * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
    * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
-   * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+   * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
    * { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
    * ```
    * 
@@ -5078,7 +5079,7 @@ export const nodeInputPorts = {
    * copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
    * scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
    * another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
-   * `data('name')` read the node whose params they are in. A drawing holds at most 16384
+   * `instance_data('name')` read the node whose params they are in. A drawing holds at most 16384
    * drawables in all, counting each copy's, and a count that would exceed this fails the render.
    * The node is static when its params don't read the frame and its drawing is static.
    */

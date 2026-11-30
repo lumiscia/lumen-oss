@@ -313,7 +313,7 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
         &mut defs,
         "Instance2dData",
         json!({
-            "description": "Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `data('name')`. Names are identifiers. Every number is a literal.",
+            "description": "Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `instance_data('name')`. Names are identifiers. Every number is a literal.",
             "type": "object",
             "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
             "additionalProperties": {

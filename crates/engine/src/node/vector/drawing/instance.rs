@@ -54,10 +54,11 @@ pub struct Instance2dParams {
     /// `tint` and `data` must not be set, and `check` fails if they are.
     #[meta()]
     pub copies: Instance2dCopies,
-    /// Numbers for each copy, as named lists that the per-copy params read with `data('name')`:
-    /// `{ "height": [200, 254.2, 163.9] }` gives copy 1 a `data('height')` of 254.2. Names are
-    /// identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a
-    /// list it reads fails the render. Not set together with `copies`.
+    /// Numbers for each copy, as named lists that the per-copy params read with
+    /// `instance_data('name')`: `{ "height": [200, 254.2, 163.9] }` gives copy 1 an
+    /// `instance_data('height')` of 254.2. Names are identifiers, and each list holds at most
+    /// 100000 literal numbers. A copy past the end of a list it reads fails the render. Not set
+    /// together with `copies`.
     #[meta()]
     pub data: Instance2dData,
 }
@@ -89,13 +90,13 @@ impl Default for Instance2dParams {
 /// ```
 ///
 /// Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
-/// listed in `data` and read with `data('name')`. Bars on a baseline at y 900, scaled up from it
+/// listed in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it
 /// by their heights, entering one every two frames:
 ///
 /// ```json
 /// { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
 /// { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
-/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -data('height'))" }, "in": { "drawing": 2 } },
+/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
 /// { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
 /// ```
 ///
@@ -117,7 +118,7 @@ impl Default for Instance2dParams {
 /// copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's
 /// scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold
 /// another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and
-/// `data('name')` read the node whose params they are in. A drawing holds at most 16384
+/// `instance_data('name')` read the node whose params they are in. A drawing holds at most 16384
 /// drawables in all, counting each copy's, and a count that would exceed this fails the render.
 /// The node is static when its params don't read the frame and its drawing is static.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
@@ -183,7 +184,7 @@ impl Instance2d {
         reads.into_iter().find_map(|(param, expression)| {
             let mut problem = None;
             crate::expr::functions::visit(expression?.ast(), &mut |node| {
-                let ExprNode::Builtin(BuiltinFn::Data, args) = node else {
+                let ExprNode::Builtin(BuiltinFn::InstanceData, args) = node else {
                     return;
                 };
                 problem = problem.take().or_else(|| match args.as_slice() {
@@ -214,12 +215,52 @@ impl Instance2d {
         })
     }
 
-    /// The named lists its per-copy params read with `data('name')`.
+    /// The named lists its per-copy params read with `instance_data('name')`.
     fn data(&self) -> &[DataList] {
         match &self.params.data {
             Deferred::Value(data) => &data.0,
             Deferred::Expr(_) => &[],
         }
+    }
+
+    /// The per-copy param `param`, if it is an expression, as it evaluates for the copy `ctx` is
+    /// scoped to, in the JSON that sets it. Placing evaluates it the same way, so it reads `data`.
+    pub(crate) fn evaluate_copy_param(
+        &self,
+        param: &str,
+        ctx: &ExpressionContext<'_>,
+    ) -> Option<crate::Result<Value>> {
+        let params = &self.params;
+        let transform = &params.transform;
+        match param {
+            "position" => self.evaluate_copy(param, &transform.position, ctx),
+            "scale" => self.evaluate_copy(param, &transform.scale, ctx),
+            "rotation" => self.evaluate_copy(param, &transform.rotation, ctx),
+            "anchor" => self.evaluate_copy(param, &transform.anchor, ctx),
+            "opacity" => self.evaluate_copy(param, &params.opacity, ctx),
+            "tint" => self.evaluate_copy(param, &params.tint, ctx),
+            _ => None,
+        }
+    }
+
+    fn evaluate_copy<T: ParamValue>(
+        &self,
+        param: &str,
+        value: &Deferred<T>,
+        ctx: &ExpressionContext<'_>,
+    ) -> Option<crate::Result<Value>> {
+        let expression = expression(value)?;
+        let index = ctx.instance?.index;
+        let mut copy = PerCopy {
+            node_id: self.id,
+            expressions: InstanceEvaluator::new([expression], self.data()),
+            next: 0,
+            index,
+        };
+        Some(
+            copy.value(ctx, param, value)
+                .map(|evaluated| evaluated.to_json_value()),
+        )
     }
 
     /// The literal list it places its copies from, if it has any copies in it.

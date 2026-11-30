@@ -273,7 +273,7 @@ fn bars_whose_heights_are_data_draw_as_bars_given_them_literally() {
                     "count": 5,
                     "data": { "height": heights, "unread": [1] },
                     "position": "=vec2(20 + 24 * instance, 90)",
-                    "scale": "=vec2(1, -data('height'))"
+                    "scale": "=vec2(1, -instance_data('height'))"
                 }),
             ),
         ]),
@@ -334,7 +334,7 @@ fn reading_data_it_lacks_or_setting_it_beside_copies_fails_check_naming_the_para
     let unknown = error(json!({
         "count": 2,
         "data": { "height": [1, 2] },
-        "scale": "=vec2(1, data('weight'))"
+        "scale": "=vec2(1, instance_data('weight'))"
     }));
     assert!(
         unknown.contains("`scale` reads `data.weight`, but `data` lists only `height`"),

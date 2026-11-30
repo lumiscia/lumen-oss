@@ -346,7 +346,7 @@ fn rule(builtin: BuiltinFn) -> Rule {
         | BuiltinFn::Keyframes => Rule::Shaped,
         // `prop` reads the props, which are part of the context.
         BuiltinFn::Prop
-        | BuiltinFn::Data
+        | BuiltinFn::InstanceData
         | BuiltinFn::Abs
         | BuiltinFn::Sin
         | BuiltinFn::Cos

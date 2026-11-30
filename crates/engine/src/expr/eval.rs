@@ -52,7 +52,7 @@ pub(super) fn usable(value: ExpressionValue) -> crate::Result<ExpressionValue> {
 /// evaluated once per copy, and a step that reads neither `instance` nor `instance_count` is
 /// evaluated once for all copies, by the first copy that reaches it. Every evaluation must be in
 /// the same context but for its instance scope. A step that is not pure, or reads one that is
-/// not, is evaluated for each expression as it would be alone. `data('name')` reads the list of
+/// not, is evaluated for each expression as it would be alone. `instance_data('name')` reads the list of
 /// `data` with that name, found when the plan is built.
 pub(crate) struct InstanceEvaluator {
     plan: EvalPlan,
@@ -224,7 +224,7 @@ pub(crate) struct EvalPlan {
     data: Vec<DataList>,
 }
 
-/// A named list of numbers, one for each copy of an `instance_2d`, that `data('name')` reads.
+/// A named list of numbers, one for each copy of an `instance_2d`, that `instance_data('name')` reads.
 pub(crate) type DataList = (String, Arc<[f64]>);
 
 #[derive(Debug)]
@@ -271,7 +271,7 @@ pub(super) enum Op {
     NodeRef(NodeId),
     /// `text_width(node(id))` or `text_height(node(id))`.
     MeasureNode(BuiltinFn, NodeId),
-    /// `data('name')`, by the index of its list in the plan's `data`.
+    /// `instance_data('name')`, by the index of its list in the plan's `data`.
     Data(usize),
 }
 
@@ -325,7 +325,7 @@ impl Op {
             | Op::Data(_) => false,
             Op::Builtin(builtin, _) => match builtin {
                 BuiltinFn::TextWidth | BuiltinFn::TextHeight | BuiltinFn::Prop => true,
-                BuiltinFn::Data
+                BuiltinFn::InstanceData
                 | BuiltinFn::Min
                 | BuiltinFn::Max
                 | BuiltinFn::Abs
@@ -454,7 +454,7 @@ impl EvalPlan {
     /// The plan of `asts` together. With `per_copy`, a pure step that reads neither `instance` nor
     /// `instance_count` keeps its value for every copy, in a slot below `kept_slots`, when more
     /// than one step reads it, a step reading the instance scope reads it, or it is one of `asts`.
-    /// `data('name')` with a name in `data` reads that list.
+    /// `instance_data('name')` with a name in `data` reads that list.
     fn build(asts: &[&ExprNode], per_copy: bool, data: &[DataList]) -> Self {
         let mut builder = PlanBuilder {
             given_data: data,
@@ -635,7 +635,7 @@ struct PlanBuilder<'d> {
     ops: Vec<Op>,
     constants: Vec<ExpressionValue>,
     interned: foldhash::HashMap<Op, usize>,
-    /// The lists `data('name')` may read.
+    /// The lists `instance_data('name')` may read.
     given_data: &'d [DataList],
     /// The lists of `given_data` that steps read.
     data: Vec<DataList>,
@@ -656,7 +656,7 @@ impl PlanBuilder<'_> {
                 (BuiltinFn::TextHeight | BuiltinFn::TextWidth, [ExprNode::Node(node_id)]) => {
                     Op::MeasureNode(*builtin, *node_id)
                 }
-                (BuiltinFn::Data, [ExprNode::Literal(ExpressionValue::String(name))])
+                (BuiltinFn::InstanceData, [ExprNode::Literal(ExpressionValue::String(name))])
                     if let Some(data) = self.data_list(name) =>
                 {
                     Op::Data(data)

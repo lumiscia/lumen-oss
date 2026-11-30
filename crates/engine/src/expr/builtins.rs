@@ -279,10 +279,10 @@ pub fn evaluate_builtin(
                 ))
             })
         }
-        BuiltinFn::Data => {
+        BuiltinFn::InstanceData => {
             let name = args[0].as_string();
             Err(error(format!(
-                "`data('{name}')` reads `data.{name}`, which only an `instance_2d` that lists `{name}` in its `data` holds, in its per-copy params"
+                "`instance_data('{name}')` reads `data.{name}`, which only an `instance_2d` that lists `{name}` in its `data` holds, in its per-copy params"
             )))
         }
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(

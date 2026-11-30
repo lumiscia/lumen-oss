@@ -163,7 +163,7 @@
       "expected": "ten"
     },
     "prop": { "expression": "=prop('title')", "expected": "Lumen" },
-    "data": { "expression": "=data('height')" },
+    "instance_data": { "expression": "=instance_data('height')" },
     "issue_position": { "expression": "=(vec2(160, 900) + rise(570))", "expected": [160, 960] },
     "issue_opacity": { "expression": "=tween(0, 1, 1.5s, 300ms, 'out_expo')", "expected": 0 },
     "nested_function": { "expression": "=bob(100, vec2(5, 0))", "expected": [5, 60] },

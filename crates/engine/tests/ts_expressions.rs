@@ -16,7 +16,7 @@ const MEASUREMENTS: [&str; 2] = ["text_height", "text_width"];
 
 /// Builtins that evaluate only in an `instance_2d`'s per-copy params, so their cases are only
 /// parsed.
-const PER_COPY: [&str; 1] = ["data"];
+const PER_COPY: [&str; 1] = ["instance_data"];
 
 const FIXTURE: &str = include_str!("fixtures/ts_expressions.json");
 

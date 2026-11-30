@@ -311,6 +311,22 @@ mod tests {
     }
 
     #[test]
+    fn data_is_free_as_a_function_and_a_parameter_name() {
+        for (entries, source) in [
+            (&[("data(x)", "x * 2")][..], "data(3)"),
+            (&[("double(data)", "data * 2")], "double(3)"),
+        ] {
+            let _scope = FunctionScope::enter(&definitions(entries)).unwrap();
+            let expression = Expression::parse(source).unwrap();
+            assert_eq!(
+                at_frame(&expression, 0),
+                ExpressionValue::Number(6.0),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn functions_take_and_return_easings() {
         let _scope = FunctionScope::enter(&definitions(&[
             ("snappy()", "cubic_bezier(vec2(0, 0), vec2(1, 1))"),
