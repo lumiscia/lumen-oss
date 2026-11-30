@@ -918,6 +918,7 @@ fn gpu_shadow_views(atlas: &ShadowAtlas) -> Vec<GpuShadowView> {
 /// The shadow views of `lights` and `projectors` over the objects `draws` draws, when any of them
 /// casts shadows. Unlit surfaces that take no shadows of their own receive them when
 /// `unlit_receive`, as in the light output, which shades every surface.
+#[allow(clippy::too_many_arguments, reason = "what the atlas is fitted to")]
 fn shadow_atlas(
     objects: &[Object<GpuMesh, TexRef>],
     draws: &Draws<GpuMesh, TexRef>,
