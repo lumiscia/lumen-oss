@@ -846,12 +846,13 @@ pub enum ToneMapping {
 }
 
 /// What `render_3d` draws into a raster, each also an output of it of the same name. Depth,
-/// normals and mattes hold data, with no transfer function applied. Depth and normals are drawn
-/// from opaque surfaces and shadow catchers, masked surfaces where they reach their cutoff, and
-/// blended ones, such as image planes, where their alpha reaches half. They skip lighting, shadows
-/// and the environment, and ignore `supersample`: each pixel holds the nearest surface at its
-/// centre, never an average across an edge. Mattes are drawn with the colour, and antialiased
-/// with it.
+/// normals, light, albedo and mattes hold data, with no transfer function applied. Depth, normals,
+/// light and albedo are drawn from opaque surfaces and shadow catchers, masked surfaces where they
+/// reach their cutoff, and blended ones, such as image planes, where their alpha reaches half,
+/// each with a draw of its own of the scene's walk. They skip the environment, the exposure and
+/// tone mapping, and all but light skip lighting and shadows. They ignore `supersample` and the
+/// lens: each pixel holds the nearest surface at its centre, never an average across an edge.
+/// Mattes are drawn with the colour, and antialiased with it.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
 )]
@@ -878,12 +879,35 @@ pub enum Render3dOutput {
     /// aren't premultiplied by the alpha: read one with `merge`'s `mask_mode` `red`, `green` or
     /// `blue`, or the alpha with `alpha`.
     Matte = 3,
+    /// The direct light reaching each surface, in linear light and not tone mapped: for each
+    /// light, its colour times its intensity, after falloff, times the cosine between the surface's
+    /// normal, as `normal` holds it, and the direction to the light, times how much of it the
+    /// surface's shadows let through, summed over the lights, as opaque colour. Shadows apply on
+    /// surfaces that receive them, and light from all around and ambient lights are left out, so a
+    /// surface facing away from every light is 0 as a shadowed one is. It is 0 and transparent
+    /// where nothing is drawn. It holds no shadow mask on its own: with one directional light, the
+    /// shadow is what is left after dividing by the light's colour times its intensity times the
+    /// cosine, from the `normal` output and the light's direction; otherwise, divide by the `light`
+    /// of a render whose lights cast no shadows.
+    Light = 4,
+    /// Each surface's base colour before lighting, in linear light: its material's colour times
+    /// its texture or raster, the model's base colour texture and vertex colours, as opaque
+    /// colour without its alpha; transparent where nothing is drawn. With `light`, a shader can
+    /// pick a colour by the material and shade it by how lit it is, from one render.
+    Albedo = 5,
 }
 
 #[cfg(feature = "3d")]
 impl Render3dOutput {
     /// The outputs in the order `render_3d` names them, which their ports count.
-    const PORTS: [Self; 4] = [Self::Color, Self::Depth, Self::Normal, Self::Matte];
+    const PORTS: [Self; 6] = [
+        Self::Color,
+        Self::Depth,
+        Self::Normal,
+        Self::Matte,
+        Self::Light,
+        Self::Albedo,
+    ];
 
     /// The port of `render_3d` that reads this output.
     pub(super) fn port(self) -> crate::node::OutputPort {
@@ -904,10 +928,10 @@ impl Render3dOutput {
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Render3dParams {
-    /// What the default `output` holds: the lit scene, its depth, its normals or its mattes. The
-    /// `color`, `depth`, `normal` and `matte` outputs each hold one whatever this is, and one
-    /// `render_3d` draws all that are read with one walk of the scene, the colour and mattes with
-    /// one draw of it.
+    /// What the default `output` holds: the lit scene, its depth, its normals, its mattes, the
+    /// light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and
+    /// `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are
+    /// read with one walk of the scene, the colour and mattes with one draw of it.
     #[meta(constant)]
     pub output: Render3dOutput,
     /// The matte names whose objects' coverage the `matte` output holds, in its red, green, blue
@@ -1005,9 +1029,10 @@ impl Default for Render3dParams {
 }
 
 /// Draws a 3D scene into a raster, with a transparent background unless it shows its environment
-/// map; or, by `output`, its depth or normals, for 2D effects such as fog, or the mattes of its
-/// objects. Its `color`, `depth`, `normal` and `matte` outputs read each of them from the one
-/// render.
+/// map; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its
+/// objects, or the light reaching its surfaces and their albedo, for a shader to restyle. Its
+/// `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs read each of them from the
+/// one render.
 ///
 /// A matte selects objects after rendering without drawing the scene again: name the lettering
 /// `title` with its `matte` param, list `mattes: ["title"]`, and a `merge` whose `overlay` is the
@@ -1019,7 +1044,7 @@ impl Default for Render3dParams {
     kind = "render_3d",
     name = "Render 3D",
     category = "scene",
-    outputs(color, depth, normal, matte)
+    outputs(color, depth, normal, matte, light, albedo)
 )]
 pub struct Render3d {
     pub id: NodeId,

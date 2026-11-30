@@ -969,6 +969,20 @@ fn lit_face(n: vec3<f32>, world_dx: vec3<f32>, world_dy: vec3<f32>) -> vec3<f32>
     return select(n, select(face, -face, dot(face, n) < 0.0), any(face != vec3<f32>(0.0)));
 }
 
+// What `light` sends to `world` on a surface facing `n`: its direction, and its radiance after
+// falloff and, where the surface `receives` them, shadows tested off `face`. It sends none to a
+// surface facing away.
+fn received(light: Light, world: vec3<f32>, n: vec3<f32>, face: vec3<f32>, receives: bool, pixel: vec2<f32>) -> Incoming {
+    var incoming = light_incoming(light, world);
+    if (dot(n, incoming.direction) <= 0.0) {
+        return Incoming(incoming.direction, vec3<f32>(0.0));
+    }
+    if (receives) {
+        incoming.radiance *= shadow_visibility(light, world, face, pixel);
+    }
+    return incoming;
+}
+
 // The light the lights send to `world`, facing `n`, as luminance times cosine: x without shadows
 // and y with them.
 fn shadow_light(world: vec3<f32>, n: vec3<f32>, face: vec3<f32>, pixel: vec2<f32>) -> vec2<f32> {
@@ -1069,19 +1083,24 @@ fn fs_masked_mattes(in: VsOut, @builtin(front_facing) front: bool) -> MaskedMatt
     return MaskedMattes(color, matte[0], matte[1], in.clip.z);
 }
 
-fn shade(in: VsOut, front: bool) -> vec4<f32> {
-    // Derivatives need uniform control flow, so they come before anything branches.
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
-    let uvs = Uvs(in.uv, uv_dx, uv_dy, in.uv1, dpdx(in.uv1), dpdy(in.uv1));
-    let world_dx = dpdx(in.world);
-    let world_dy = dpdy(in.world);
-    let o = objects[in.object];
+// What colours a surface of `o` before it is lit.
+struct Colors {
+    // The raster's texel, and how much of it shows: all of it, or as much as the projector casts.
+    texel: vec4<f32>,
+    shows: f32,
+    // The base colour without the raster, linear with straight alpha.
+    plain: vec4<f32>,
+    // The emissive light without the raster.
+    glow: vec3<f32>,
+}
+
+// What colours `o` where `in` draws it. It takes derivatives, so it is called before anything
+// branches.
+fn colors(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Colors {
     let projected = has(o.flags, FLAG_PROJECTED);
     let raster_uv = select(in.uv, projected_uv(o, in.world), projected);
     let raster_dx = dpdx(raster_uv);
     let raster_dy = dpdy(raster_uv);
-    // The raster's texel, and how much of it shows: all of it, or as much as the projector casts.
     var texel = vec4<f32>(1.0);
     var shows = 0.0;
     if (has(o.flags, FLAG_RASTER)) {
@@ -1093,8 +1112,6 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
             shows = projection_weight(o, in.world, face, in.clip.xy);
         }
     }
-    let shown_texel = mix(vec4<f32>(1.0), texel, shows);
-    // The emissive and base colours without the raster.
     var glow = o.emissive * in.tint;
     if (has(o.flags, FLAG_EMISSIVE_MAP)) {
         let at = map_coords(o, SLOT_EMISSIVE, uvs);
@@ -1105,6 +1122,23 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
         let at = map_coords(o, SLOT_BASE_COLOR, uvs);
         plain *= textureSampleGrad(base_color_map, base_color_sampler, at.uv, at.dx, at.dy);
     }
+    return Colors(texel, shows, plain, glow);
+}
+
+fn shade(in: VsOut, front: bool) -> vec4<f32> {
+    // Derivatives need uniform control flow, so they come before anything branches.
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let uvs = Uvs(in.uv, uv_dx, uv_dy, in.uv1, dpdx(in.uv1), dpdy(in.uv1));
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    let o = objects[in.object];
+    let colors = colors(in, o, uvs, world_dx, world_dy);
+    let texel = colors.texel;
+    let shows = colors.shows;
+    let plain = colors.plain;
+    let glow = colors.glow;
+    let shown_texel = mix(vec4<f32>(1.0), texel, shows);
     let emissive = glow * shown_texel.rgb;
     var base = plain * shown_texel;
     // A shadow catcher shows none of its colour, and catches shadows as much as its alpha covers
@@ -1173,19 +1207,13 @@ fn shade(in: VsOut, front: bool) -> vec4<f32> {
 
     var color = vec3<f32>(0.0);
     for (var i = 0u; i < globals.light_count; i += 1u) {
-        let light = lights[i];
-        let incoming = light_incoming(light, in.world);
+        let incoming = received(lights[i], in.world, n, face, receives, in.clip.xy);
         let l = incoming.direction;
-        var radiance = incoming.radiance;
+        let radiance = incoming.radiance;
         let n_dot_l = dot(n, l);
         if (n_dot_l <= 0.0) {
             continue;
         }
-        var visibility = 1.0;
-        if (receives) {
-            visibility = shadow_visibility(light, in.world, face, in.clip.xy);
-        }
-        radiance *= visibility;
         let h = normalize(l + v);
         let n_dot_h = max(dot(n, h), 0.0);
         let v_dot_h = max(dot(v, h), 0.0);
@@ -1277,6 +1305,46 @@ fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
     let camera = vec3<f32>(dot(n, globals.camera_right), dot(n, globals.camera_up), dot(n, globals.camera_back));
     return Shaded(vec4<f32>(camera * 0.5 + 0.5, 1.0), in.clip.z);
+}
+
+// Light output where the surface is solid: the direct light reaching it, each light's radiance
+// times n·l, after its shadows where the surface receives them, summed as opaque linear light.
+@fragment
+fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    // Derivatives need uniform control flow, so they come before anything branches.
+    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    let o = objects[in.object];
+    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+        discard;
+    }
+    let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
+    let face = lit_face(n, world_dx, world_dy);
+    let receives = has(o.flags, FLAG_RECEIVE_SHADOWS);
+    var light = vec3<f32>(0.0);
+    for (var i = 0u; i < globals.light_count; i += 1u) {
+        let incoming = received(lights[i], in.world, n, face, receives, in.clip.xy);
+        light += incoming.radiance * max(dot(n, incoming.direction), 0.0);
+    }
+    return Shaded(vec4<f32>(light, 1.0), in.clip.z);
+}
+
+// Albedo output where the surface is solid: its base colour with its raster, maps and vertex
+// colours, before lighting, as opaque linear colour.
+@fragment
+fn fs_albedo(in: VsOut) -> Shaded {
+    // Derivatives need uniform control flow, so they come before anything branches.
+    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    let o = objects[in.object];
+    let colors = colors(in, o, uvs, world_dx, world_dy);
+    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+        discard;
+    }
+    let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
+    return Shaded(vec4<f32>(base.rgb, 1.0), in.clip.z);
 }
 
 fn luminance(c: vec3<f32>) -> f32 {

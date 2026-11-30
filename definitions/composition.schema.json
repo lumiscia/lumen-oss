@@ -8992,7 +8992,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Draws a 3D scene into a raster, with a transparent background unless it shows its environment\nmap; or, by `output`, its depth or normals, for 2D effects such as fog, or the mattes of its\nobjects. Its `color`, `depth`, `normal` and `matte` outputs read each of them from the one\nrender.\n\nA matte selects objects after rendering without drawing the scene again: name the lettering\n`title` with its `matte` param, list `mattes: [\"title\"]`, and a `merge` whose `overlay` is the\n`color` output, whose `base` is a `blur` of it, and whose `mask` is the `matte` output with\n`mask_mode` `red` keeps the title sharp while the rest blurs. A matte's edges are antialiased\nwith the colour's, by `supersample`, so they line up.",
+            "description": "Draws a 3D scene into a raster, with a transparent background unless it shows its environment\nmap; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its\nobjects, or the light reaching its surfaces and their albedo, for a shader to restyle. Its\n`color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs read each of them from the\none render.\n\nA matte selects objects after rendering without drawing the scene again: name the lettering\n`title` with its `matte` param, list `mattes: [\"title\"]`, and a `merge` whose `overlay` is the\n`color` output, whose `base` is a `blur` of it, and whose `mask` is the `matte` output with\n`mask_mode` `red` keeps the title sharp while the rest blurs. A matte's edges are antialiased\nwith the colour's, by `supersample`, so they line up.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -9218,8 +9218,8 @@
                   },
                   "output": {
                     "default": "color",
-                    "description": "What the default `output` holds: the lit scene, its depth, its normals or its mattes. The\n`color`, `depth`, `normal` and `matte` outputs each hold one whatever this is, and one\n`render_3d` draws all that are read with one walk of the scene, the colour and mattes with\none draw of it.",
-                    "enum": ["color", "depth", "normal", "matte"],
+                    "description": "What the default `output` holds: the lit scene, its depth, its normals, its mattes, the\nlight reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and\n`albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are\nread with one walk of the scene, the colour and mattes with one draw of it.",
+                    "enum": ["color", "depth", "normal", "matte", "light", "albedo"],
                     "title": "Output",
                     "type": "string",
                     "x-lumen-enumOptions": [
@@ -9242,6 +9242,16 @@
                         "label": "Matte",
                         "name": "matte",
                         "value": 3
+                      },
+                      {
+                        "label": "Light",
+                        "name": "light",
+                        "value": 4
+                      },
+                      {
+                        "label": "Albedo",
+                        "name": "albedo",
+                        "value": 5
                       }
                     ],
                     "x-lumen-kind": "enum",
@@ -9344,6 +9354,14 @@
               {
                 "kind": "raster",
                 "name": "matte"
+              },
+              {
+                "kind": "raster",
+                "name": "light"
+              },
+              {
+                "kind": "raster",
+                "name": "albedo"
               }
             ]
           },

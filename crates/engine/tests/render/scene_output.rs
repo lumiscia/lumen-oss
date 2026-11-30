@@ -1,5 +1,5 @@
-//! `render_3d`'s depth and normal output: the values it holds, what draws into it, and that it
-//! shares what the colour render of the same scene loads.
+//! `render_3d`'s depth, normal, light and albedo output: the values it holds, what draws into it,
+//! and that it shares what the colour render of the same scene loads.
 
 use lumen_3d::glam::Vec3;
 use lumen_engine::{
@@ -10,10 +10,10 @@ use lumen_engine::{
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    Quad, SIZE, fox, fox_media, light, material, merge, model, model_glb, ortho, texel_png,
-    with_material,
+    GroundView, Quad, SIZE, fox, fox_media, light, material, merge, model, model_glb, ortho,
+    texel_png, with_material,
 };
-use crate::support::{Frame, Scene, TestMedia, gpu, render, scene};
+use crate::support::{Frame, Scene, TestMedia, gpu, render, render_working_space, scene};
 
 const BACKGROUND: [u8; 4] = [255, 255, 255, 255];
 
@@ -642,5 +642,100 @@ fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing
     assert_eq!(
         drawn.rgba,
         render(&mut gpu.renderer(), &json, 0.0, &media).rgba
+    );
+}
+
+#[test]
+fn light_is_shadowed_under_an_unlit_occluder_on_an_unlit_ground() {
+    let view = GroundView::WHOLE;
+    let objects = vec![
+        material(61, json!({ "unlit": true })),
+        with_material(
+            json!({ "id": 1, "type": "shape_3d", "params": {
+                "shape": "sphere", "position": [0, 0.5, 0] } }),
+            61,
+        ),
+        light(
+            60,
+            json!({ "intensity": 3, "rotation": [-45, -90, 0], "cast_shadows": true }),
+        ),
+    ];
+    let mut nodes = view.nodes(objects, json!({ "output": "light" }));
+    nodes[0]["params"]["unlit"] = json!(true);
+    nodes[2]["params"]["near"] = json!(1);
+    let texels = render_working_space(
+        &mut gpu().renderer(),
+        &scene(SIZE, json!(nodes)).into(),
+        0.0,
+        &TestMedia::default(),
+    );
+    let (x, y) = view.pixel(0.9, 0.0);
+    let shadowed = texels[(y * SIZE.0 + x) as usize];
+    assert!(
+        shadowed[..3].iter().all(|&channel| channel < 0.01),
+        "in the unlit sphere's shadow on the unlit ground: {shadowed:?}"
+    );
+}
+
+#[test]
+fn light_is_the_direct_light_after_shadows_and_albedo_the_base_colour() {
+    let view = GroundView::WHOLE;
+    // A sphere resting on the ground, lit from 45° above -X, so its shadow falls towards +X.
+    let objects = vec![
+        material(61, json!({ "color": [255, 128, 0, 255] })),
+        with_material(
+            json!({ "id": 1, "type": "shape_3d", "params": {
+                "shape": "sphere", "position": [0, 0.5, 0] } }),
+            61,
+        ),
+        light(
+            60,
+            json!({ "intensity": 3, "rotation": [-45, -90, 0], "cast_shadows": true }),
+        ),
+    ];
+    let texels = |output: &str| {
+        let mut nodes = view.nodes(objects.clone(), json!({ "output": output }));
+        // Near enough to see the sphere.
+        nodes[2]["params"]["near"] = json!(1);
+        let scene = scene(SIZE, json!(nodes));
+        render_working_space(
+            &mut gpu().renderer(),
+            &scene.into(),
+            0.0,
+            &TestMedia::default(),
+        )
+    };
+    let at = |texels: &[[f32; 4]], (x, y): (u32, u32)| texels[(y * SIZE.0 + x) as usize];
+    let light = texels("light");
+    let shadowed = at(&light, view.pixel(0.9, 0.0));
+    assert!(
+        shadowed[..3].iter().all(|&channel| channel < 0.01) && shadowed[3] == 1.0,
+        "in the sphere's shadow: {shadowed:?}"
+    );
+    // The light's intensity times the cosine of its 45° to the ground, not tone mapped.
+    let lit = at(&light, view.pixel(0.9, 1.5));
+    let expected = 3.0 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!(
+        lit[..3]
+            .iter()
+            .all(|&channel| (channel - expected).abs() < 0.01)
+            && lit[3] == 1.0,
+        "beside the sphere's shadow: {lit:?}, expected {expected}"
+    );
+
+    let albedo = texels("albedo");
+    let sphere = at(&albedo, view.pixel(0.0, 0.0));
+    let orange = [1.0, lumen_3d::srgb_to_linear(128), 0.0, 1.0];
+    assert!(
+        sphere
+            .iter()
+            .zip(orange)
+            .all(|(a, b)| (a - b).abs() < 0.002),
+        "the sphere's albedo is its material's colour: {sphere:?}, expected {orange:?}"
+    );
+    let ground = at(&albedo, view.pixel(0.9, 0.0));
+    assert!(
+        ground.iter().all(|&channel| (channel - 1.0).abs() < 0.002),
+        "the shadowed ground's albedo is its white: {ground:?}"
     );
 }
