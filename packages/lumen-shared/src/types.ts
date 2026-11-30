@@ -314,7 +314,24 @@ export interface AudioClipOptions {
   readonly name?: string;
 }
 
+/**
+ * The element types of a uniform array. WGSL's uniform layout gives array elements a 16-byte
+ * stride, so only vec3 and vec4 fit; pack scalars into a vec4.
+ */
+export type WgslArrayElement =
+  | "vec3<f32>"
+  | "vec3<i32>"
+  | "vec3<u32>"
+  | "vec4<f32>"
+  | "vec4<i32>"
+  | "vec4<u32>";
+
+/**
+ * A uniform field's WGSL type: a scalar, a vector, or a fixed-size array of vec3 or vec4 such as
+ * `array<vec4<f32>, 4>`.
+ */
 export type WgslUniformType =
+  | `array<${WgslArrayElement}, ${number}>`
   | "f32"
   | "i32"
   | "u32"
@@ -336,20 +353,26 @@ type WgslComponent = number | ExpressionString | Expr<number>;
 /**
  * The values a field of `TType` accepts. A vec2 field takes a whole expression and a vec3 field a
  * vec3 `Expr`; other vectors take components. `vec3<f32>`/`vec4<f32>` also take a hex colour
- * (`#rrggbb` for vec3) or a colour `Expr`.
+ * (`#rrggbb` for vec3) or a colour `Expr`. An array field takes a list of at most its length of
+ * element values, each anything the element type takes; elements left out are zero.
  */
-export type WgslUniformValue<TType extends WgslUniformType> = TType extends `vec2<${string}>`
-  ? readonly [WgslComponent, WgslComponent] | ExpressionString | Expr<Vec2>
-  : TType extends `vec3<${infer TScalar}>`
-    ?
-        | readonly [WgslComponent, WgslComponent, WgslComponent]
-        | Expr<Vec3Value>
-        | (TScalar extends "f32" ? HexColor | Expr<Color> : never)
-    : TType extends `vec4<${infer TScalar}>`
-      ?
-          | readonly [WgslComponent, WgslComponent, WgslComponent, WgslComponent]
-          | (TScalar extends "f32" ? HexColor | Expr<Color> : never)
-      : WgslComponent;
+export type WgslUniformValue<TType extends WgslUniformType> =
+  TType extends `array<${infer TElement}, ${number}>`
+    ? TElement extends WgslUniformType
+      ? readonly WgslUniformValue<TElement>[]
+      : never
+    : TType extends `vec2<${string}>`
+      ? readonly [WgslComponent, WgslComponent] | ExpressionString | Expr<Vec2>
+      : TType extends `vec3<${infer TScalar}>`
+        ?
+            | readonly [WgslComponent, WgslComponent, WgslComponent]
+            | Expr<Vec3Value>
+            | (TScalar extends "f32" ? HexColor | Expr<Color> : never)
+        : TType extends `vec4<${infer TScalar}>`
+          ?
+              | readonly [WgslComponent, WgslComponent, WgslComponent, WgslComponent]
+              | (TScalar extends "f32" ? HexColor | Expr<Color> : never)
+          : WgslComponent;
 
 export type WgslUniformValues<TUniforms extends WgslUniforms> = [keyof TUniforms] extends [never]
   ? Readonly<Record<string, never>>

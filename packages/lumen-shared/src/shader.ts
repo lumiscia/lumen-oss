@@ -32,10 +32,7 @@ export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>
         params: {
           shader: definition === undefined ? source : `shader:${definition.name}`,
           uniforms: Object.fromEntries(
-            Object.entries(values).map(([name, value]) => [
-              name,
-              Array.isArray(value) ? value.map(lowerExpr) : lowerExpr(value),
-            ]),
+            Object.entries(values).map(([name, value]) => [name, lowerExpr(value)]),
           ) as ShaderUniforms,
         },
         ...(inputs === undefined ? {} : { inputs }),
@@ -57,6 +54,9 @@ function uniformDeclarations(uniforms: WgslUniforms): string {
   return `struct Uniforms {\n${members}}\n@group(0) @binding(1) var<uniform> uniforms: Uniforms;\n`;
 }
 
-function lowerExpr<T>(value: T): T | string {
+function lowerExpr(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(lowerExpr);
+  }
   return value instanceof Expr ? value.toString() : value;
 }

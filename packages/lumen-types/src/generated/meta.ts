@@ -1619,8 +1619,8 @@ export type RenderSettings = {
 export type ResizeMode = "stretch" | "fit" | "fill";
 export type ResizeSampling = RasterSampling;
 export type ShaderUniformComponent = ExpressionValue<number>;
-/** A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. */
-export type ShaderUniformValue = ExpressionValue<number | readonly [ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | HexColor>;
+/** A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element. */
+export type ShaderUniformValue = ExpressionValue<number | readonly [ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly (ShaderUniformComponent | HexColor | readonly ShaderUniformComponent[])[] | HexColor>;
 /** Shader uniform values by field name, checked against the shader's uniform struct when the node compiles. */
 export type ShaderUniforms = Readonly<Record<string, ShaderUniformValue>>;
 /** Shadows a shadow_2d casts beneath its drawing, the first lowest. Each field takes a literal or an expression. */
@@ -4117,7 +4117,12 @@ export interface WgslShaderNode extends CompositionNodeBase<"wgsl_shader"> {
      * `projection` and `camera_position`.
      */
     readonly shader?: ExpressionValue<string>;
-    /** Uniform struct field values by name; unset fields are zero. */
+    /**
+     * Uniform struct field values by name; unset fields are zero. A field of type
+     * `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element
+     * stride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the
+     * element type takes; elements left out are zero.
+     */
     readonly uniforms?: ShaderUniforms;
   };
 }

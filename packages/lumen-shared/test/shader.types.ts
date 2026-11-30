@@ -18,6 +18,15 @@ ripple.node({ center: "=vec2(1, 2)", tint: [1, 0, 0, 1], grid: [1, 2, 3] });
 ripple.node({ strength: time.mul(2), center: vec2(1, 2), tint: rgba(255, 0, 0, 128) });
 ripple.node({ center: [frame, 540], tint: hex("#ff000080") });
 
+const boxes = wgslShader({ uniforms: { boxes: "array<vec4<f32>, 2>" }, shader: "" });
+boxes.node({ boxes: [[1, 0, 0, 1], "#00ff00"] });
+boxes.node({ boxes: [[frame, 0, 0, 1], rgba(255, 0, 0, 128)] });
+boxes.node({ boxes: [] });
+
+// @ts-expect-error an array element is a vec4, not a scalar
+boxes.node({ boxes: [1, 2] });
+// @ts-expect-error a vec4 element takes four components
+boxes.node({ boxes: [[1, 0, 0]] });
 // @ts-expect-error scalars take a number or an expression
 ripple.node({ strength: [1, 2] });
 // @ts-expect-error vec2 needs exactly two components
@@ -28,6 +37,8 @@ ripple.node({ grid: "#ff0000" });
 ripple.node({ missing: 1 });
 // @ts-expect-error unsupported WGSL type
 wgslShader({ uniforms: { m: "mat4x4<f32>" }, shader: "" });
+// @ts-expect-error uniform arrays need vec3 or vec4 elements
+wgslShader({ uniforms: { a: "array<f32, 4>" }, shader: "" });
 // @ts-expect-error vec3 and vec4 take components, not a whole expression
 ripple.node({ tint: "=vec2(1, 2)" });
 // @ts-expect-error vec4 takes a colour expression, not a vec2 one

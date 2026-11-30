@@ -1,8 +1,11 @@
 //! Shader uniform values set by field name.
 //!
-//! In JSON a value is a number, an array of 2-4 numbers or `=expression`s, a whole-value
-//! `=expression`, or a `#rrggbb` / `#rrggbbaa` colour. Which shapes fit which field is checked
-//! against the shader's uniform struct when the node's shader is parsed.
+//! In JSON a value is a number, an array of numbers or `=expression`s, a whole-value
+//! `=expression`, a `#rrggbb` / `#rrggbbaa` colour, or an array holding any of these, nested
+//! arrays and colours included. Which shapes fit which field is checked against the shader's
+//! uniform struct when the node's shader is parsed: an array of numbers and expressions is a
+//! vector's components, or an array field's elements; any other array is an array field's
+//! elements.
 
 use std::collections::BTreeMap;
 
@@ -30,8 +33,11 @@ pub enum ShaderUniformValue {
     Number(f64),
     /// One expression for the whole field; a `vec2` or `vec3` result fills two or three components.
     Expr(Expression),
-    /// 2-4 components, each a number or a numeric expression.
+    /// An array of numbers and numeric expressions: a vector's components, or the elements of an
+    /// array field.
     Vector(Vec<Deferred<f64>>),
+    /// An array holding anything else: the elements of an array field.
+    List(Vec<ShaderUniformValue>),
     Color {
         rgb: [u8; 3],
         alpha: Option<u8>,
@@ -73,52 +79,71 @@ impl ShaderUniforms {
         let mut map = serde_json::Map::new();
         for (name, value) in &self.0 {
             let path = format!("{field}.{name}");
-            let evaluated = match value {
-                ShaderUniformValue::Expr(expr) => {
-                    let value = expr
-                        .evaluate(ctx)
-                        .map_err(|error| error.located(node_id, &path))?;
-                    match value {
-                        ExpressionValue::Number(number) => Value::from(number),
-                        ExpressionValue::Vec2((x, y)) => Value::from(vec![x, y]),
-                        ExpressionValue::Vec3(vector) => Value::from(vector.to_vec()),
-                        ExpressionValue::Color(rgba) => {
-                            let [r, g, b, a] =
-                                rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-                            ShaderUniformValue::Color {
-                                rgb: [r, g, b],
-                                alpha: (a != u8::MAX).then_some(a),
-                            }
-                            .to_json_value()
-                        }
-                        other => {
-                            return Err(LumenError::evaluate(format!(
-                                "expression returned a {}, expected a number",
-                                other.type_name()
-                            ))
-                            .located(node_id, &path));
-                        }
-                    }
-                }
-                ShaderUniformValue::Vector(components) => components
-                    .iter()
-                    .map(|component| component.eval(node_id, &path, ctx))
-                    .collect::<crate::Result<Vec<f64>>>()?
-                    .into(),
-                ShaderUniformValue::Number(_) | ShaderUniformValue::Color { .. } => {
-                    value.to_json_value()
-                }
-            };
-            map.insert(name.clone(), evaluated);
+            map.insert(name.clone(), value.evaluate_json(node_id, &path, ctx)?);
         }
         Ok(Value::Object(map))
     }
 }
 
+fn evaluate_expression(
+    expr: &Expression,
+    node_id: NodeId,
+    path: &str,
+    ctx: &ExpressionContext<'_>,
+) -> crate::Result<Value> {
+    let value = expr
+        .evaluate(ctx)
+        .map_err(|error| error.located(node_id, path))?;
+    match value {
+        ExpressionValue::Number(number) => Ok(Value::from(number)),
+        ExpressionValue::Vec2((x, y)) => Ok(Value::from(vec![x, y])),
+        ExpressionValue::Vec3(vector) => Ok(Value::from(vector.to_vec())),
+        ExpressionValue::Color(rgba) => {
+            let [r, g, b, a] = rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+            Ok(ShaderUniformValue::Color {
+                rgb: [r, g, b],
+                alpha: (a != u8::MAX).then_some(a),
+            }
+            .to_json_value())
+        }
+        other => Err(LumenError::evaluate(format!(
+            "expression returned a {}, expected a number",
+            other.type_name()
+        ))
+        .located(node_id, path)),
+    }
+}
+
 impl ShaderUniformValue {
+    fn evaluate_json(
+        &self,
+        node_id: NodeId,
+        path: &str,
+        ctx: &ExpressionContext<'_>,
+    ) -> crate::Result<Value> {
+        match self {
+            Self::Expr(expr) => evaluate_expression(expr, node_id, path, ctx),
+            Self::Vector(components) => components
+                .iter()
+                .map(|component| match component {
+                    Deferred::Value(number) => Ok(Value::from(*number)),
+                    Deferred::Expr(expr) => evaluate_expression(expr, node_id, path, ctx),
+                })
+                .collect::<crate::Result<Vec<_>>>()
+                .map(Value::Array),
+            Self::List(items) => items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| item.evaluate_json(node_id, &format!("{path}[{index}]"), ctx))
+                .collect::<crate::Result<Vec<_>>>()
+                .map(Value::Array),
+            Self::Number(_) | Self::Color { .. } => Ok(self.to_json_value()),
+        }
+    }
+
     pub fn from_json_value(value: &Value) -> Result<Self, String> {
         const EXPECTED: &str =
-            "expected a number, an array of 2-4 numbers, an `=expression` or a `#rrggbb` colour";
+            "expected a number, an array, an `=expression` or a `#rrggbb` colour";
         if let Some(number) = value.as_f64() {
             return Ok(Self::Number(number));
         }
@@ -141,24 +166,30 @@ impl ShaderUniformValue {
         let Some(items) = value.as_array() else {
             return Err(format!("{EXPECTED}, got {value}"));
         };
-        if !(2..=4).contains(&items.len()) {
-            return Err(format!("vectors need 2-4 components, got {}", items.len()));
+        let components = items.iter().all(|item| {
+            item.is_number()
+                || matches!(
+                    item.as_str().and_then(classify_string),
+                    Some(StringParam::Expression(_))
+                )
+        });
+        if !components {
+            return items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    Self::from_json_value(item).map_err(|error| format!("item {index}: {error}"))
+                })
+                .collect::<Result<_, _>>()
+                .map(Self::List);
         }
         items
             .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                if let Some(number) = item.as_f64() {
-                    return Ok(Deferred::Value(number));
-                }
-                match item.as_str().and_then(classify_string) {
-                    Some(StringParam::Expression(source)) => Expression::parse(source)
-                        .map(Deferred::Expr)
-                        .map_err(|error| error.to_string()),
-                    _ => Err(format!(
-                        "component {index} must be a number or `=expression`, got {item}"
-                    )),
-                }
+            .map(|item| match item.as_str().and_then(classify_string) {
+                Some(StringParam::Expression(source)) => Expression::parse(source)
+                    .map(Deferred::Expr)
+                    .map_err(|error| error.to_string()),
+                _ => Ok(Deferred::Value(item.as_f64().unwrap_or_default())),
             })
             .collect::<Result<_, _>>()
             .map(Self::Vector)
@@ -176,6 +207,7 @@ impl ShaderUniformValue {
                     Deferred::Expr(expr) => expression(expr),
                 })
                 .collect(),
+            Self::List(items) => items.iter().map(Self::to_json_value).collect(),
             Self::Color { rgb, alpha } => {
                 let mut hex = String::from("#");
                 for byte in rgb.iter().chain(alpha) {
@@ -200,6 +232,7 @@ mod tests {
             "offset": "=vec2(1, 2)",
             "tint": "#ff8000",
             "glow": "#ff800080",
+            "boxes": [[0.5, 0.25, 0.75, 0.5], "#00ff00", ["=frame", 0.5, 0.5, 0.25]],
         });
         let uniforms = ShaderUniforms::from_json_value(&value, "uniforms").unwrap();
         assert!(matches!(
@@ -222,6 +255,7 @@ mod tests {
                 ..
             }
         ));
+        assert!(matches!(&uniforms.0["boxes"], ShaderUniformValue::List(v) if v.len() == 3));
         assert_eq!(uniforms.to_json_value(), value);
     }
 
@@ -233,15 +267,13 @@ mod tests {
             (json!({ "a": "red" }), "`uniforms.a`: expected a number"),
             (json!({ "a": "==x" }), "`uniforms.a`: expected a number"),
             (
-                json!({ "a": [1] }),
-                "`uniforms.a`: vectors need 2-4 components, got 1",
-            ),
-            (json!({ "a": [1, 2, 3, 4, 5] }), "got 5"),
-            (
                 json!({ "a": [1, "x"] }),
-                "`uniforms.a`: component 1 must be a number",
+                "`uniforms.a`: item 1: expected a number",
             ),
-            (json!({ "a": [1, [2]] }), "component 1"),
+            (
+                json!({ "a": [[1, 2], [true]] }),
+                "`uniforms.a`: item 1: item 0",
+            ),
             (
                 json!({ "a": "#ff00" }),
                 "`uniforms.a`: `#ff00` is not a `#rrggbb`",
