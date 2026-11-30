@@ -24,7 +24,8 @@ use crate::{
 const UPLOAD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Brings an image or CPU video texture into the working space: an sRGB-encoded one is decoded,
 /// its linear light goes from its primaries to BT.709 with colour outside BT.709 clipped at zero,
-/// and it is premultiplied. Colour already premultiplied is divided back out first.
+/// and it is premultiplied in the working space. Colour already premultiplied is divided back out
+/// first.
 const INGEST_SHADER: &str = concat!(
     include_str!("../shaders/alpha.wgsl"),
     include_str!("../shaders/color.wgsl"),
@@ -57,8 +58,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (params.encoded != 0u) {
         linear = lumen_srgb_to_linear(linear);
     }
-    linear = max(params.gamut * linear, vec3<f32>(0.0));
-    textureStore(output_tex, vec2<i32>(id.xy), premultiply(vec4<f32>(linear, color.a)));
+    let working = lumen_linear_to_working(max(params.gamut * linear, vec3<f32>(0.0)));
+    textureStore(output_tex, vec2<i32>(id.xy), premultiply(vec4<f32>(working, color.a)));
 }
 "
 );

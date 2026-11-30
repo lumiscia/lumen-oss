@@ -1,7 +1,7 @@
 // Shared paint sampling for background, text and drawing shaders. Requires the alpha and
-// colour chunks. Paint colours arrive as straight sRGB and are sampled as linear, premultiplied
-// colour. Gradient stops are interpolated premultiplied, sRGB-encoded or in linear light as the
-// paint asks.
+// colour chunks. Paint colours arrive as straight sRGB and are sampled as premultiplied colour in
+// the working space. Gradient stops are interpolated premultiplied, sRGB-encoded or in linear
+// light as the paint asks.
 
 struct Paint {
     colors: array<vec4<f32>, 8>,
@@ -34,21 +34,21 @@ fn spread_t(paint: Paint, value: f32) -> f32 {
     return clamp(value, 0.0, 1.0);
 }
 
-// A straight sRGB colour as linear, premultiplied colour.
-fn decoded_color(color: vec4<f32>) -> vec4<f32> {
-    return premultiply(vec4<f32>(lumen_srgb_to_linear(color.rgb), color.a));
+// A straight sRGB colour as premultiplied colour in the working space.
+fn working_color(color: vec4<f32>) -> vec4<f32> {
+    return premultiply(vec4<f32>(lumen_srgb_to_working(color.rgb), color.a));
 }
 
 // The first colour of `paint`, which is all a solid paint has.
 fn paint_solid(paint: Paint) -> vec4<f32> {
-    return decoded_color(paint.colors[0]);
+    return working_color(paint.colors[0]);
 }
 
 // Stop `index` premultiplied, sRGB-encoded or in linear light as the paint interpolates.
 fn gradient_stop(paint: Paint, index: u32) -> vec4<f32> {
     let stop = paint.colors[index];
     if (paint.interpolation == 1u) {
-        return decoded_color(stop);
+        return premultiply(vec4<f32>(lumen_srgb_to_linear(stop.rgb), stop.a));
     }
     return premultiply(stop);
 }
@@ -68,10 +68,10 @@ fn interpolate_color(paint: Paint, t_raw: f32) -> vec4<f32> {
         }
     }
     if (paint.interpolation == 1u) {
-        return color;
+        return vec4<f32>(lumen_premultiplied_linear_to_working(color.rgb, color.a), color.a);
     }
     // Decoding needs straight colour, and unpremultiply maps alpha 0 to transparent black.
-    return decoded_color(unpremultiply(color));
+    return working_color(unpremultiply(color));
 }
 
 // Position of `p` between the focal point (0) and the radial circle (1). In the space where that

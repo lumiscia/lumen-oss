@@ -33,13 +33,24 @@ and video are sRGB-encoded, and decode to linear light on the way in; `media_out
 to sRGB once, quantising 8-bit targets with an ordered dither that keeps the mean of flat areas
 (`GpuCompositionRenderer::set_output_dither`); a value within a tenth of a code of one keeps it.
 So an 8-bit image passed straight through comes out unchanged, and 50% white over black is code
-188, half the light, not 128. Float outputs take the working space unchanged.
+188, half the light, not 128. Float outputs take premultiplied linear light.
+
+The composition's `blend_space` can make the working space sRGB-encoded instead, as browsers and
+After Effects' default 8- and 16-bit projects composite. With `"blend_space": "srgb"` rasters hold
+premultiplied sRGB-encoded colour, so every merge, opacity, blur, shadow, motion blur and
+antialiased edge mixes encoded values: 50% `#0b0b0b` over `#f2efe8` is code 126, as in CSS, where
+`linear` gives 178, and a blur keeps the mean code of what it blurs, where `linear` lifts it. Each
+conversion between sRGB and the working space goes through `color.wgsl`'s helpers, which read the
+`LUMEN_SRGB_WORKING` pipeline override the recorder builds programs with, and `BlendSpace` on the
+CPU. `exposure` and `color_correct` before its curves still work on linear light, and `render_3d`
+decodes the rasters it samples to linear light, lights in it, and encodes what it draws back. One
+space holds per render: templates follow the root.
 
 - Normal merges, opacity, masks, transform and resize sampling, blurs, glow, shadows, motion blur,
-  text and shape antialiasing work in linear light. A luma matte is the linear BT.709 luminance;
+  text and shape antialiasing work in the working space. A luma matte is its BT.709 luminance;
   the glow threshold compares sRGB-encoded luminance, so 0.5 is half way up the visible range,
   and `halftone` and `ordered_dither` measure darkness the same way, then mix their colours in
-  linear light.
+  the working space.
 - Every other blend mode, `levels`, `hue_saturation`, the `color_grade` LUT, `exposure`'s
   contrast and offset, `color_correct`'s curves, `posterize`, `displacement_map` (byte 128 is neutral) and
   `fractal_noise` work on sRGB-encoded values, as design tools do.
@@ -66,8 +77,12 @@ So an 8-bit image passed straight through comes out unchanged, and 50% white ove
   (even beside a matrix), CMYK, mismatched, implausible (a matrix element to BT.709 past 8),
   oversized (past 1 MiB) or malformed profiles read as sRGB with a `media.color_unsupported`
   warning.
-- `wgsl_shader` inputs are linear and premultiplied, its output is `rgba16float`, and its prelude
-  has `lumen_srgb_to_linear` and `lumen_linear_to_srgb`.
+- `wgsl_shader` inputs are premultiplied in the working space, its output is `rgba16float`, and
+  its prelude has `LUMEN_SRGB_WORKING`, `lumen_working_to_srgb`, `lumen_srgb_to_working`,
+  `lumen_working_to_linear`, `lumen_linear_to_working`, their premultiplied
+  `lumen_premultiplied_working_to_linear` and `lumen_premultiplied_linear_to_working`,
+  `lumen_srgb_to_linear` and `lumen_linear_to_srgb`. Its colour uniforms arrive in the working
+  space.
 
 ## Asset references
 

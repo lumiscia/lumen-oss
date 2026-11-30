@@ -28,8 +28,8 @@ use crate::node::vector::drawing::Instance2d;
 use crate::{
     audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
     composition::{
-        Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind, RenderSettings,
-        Scene, TimelineSettings,
+        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind,
+        RenderSettings, Scene, TimelineSettings,
     },
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{At, DocumentError, GraphValidationError, LumenError, Warning, WarningKind},
@@ -95,6 +95,8 @@ struct DocumentJson {
     #[serde(default)]
     shaders: BTreeMap<String, String>,
     #[serde(default)]
+    blend_space: BlendSpace,
+    #[serde(default)]
     compositions: BTreeMap<String, Object<TemplateJson>>,
     #[serde(default, deserialize_with = "present")]
     audio: Option<Object<AudioJson>>,
@@ -130,6 +132,7 @@ impl DocumentJson {
                 "timeline": { "$ref": "#/$defs/timeline" },
                 "audio": { "$ref": "#/$defs/audio" },
                 "render_settings": { "$ref": "#/$defs/renderSettings" },
+                "blend_space": { "$ref": "#/$defs/blendSpace" },
                 "functions": {
                     "description": "Expression functions keyed by signature, such as `rise(start)`. Calls expand where they're used.",
                     "type": "object",
@@ -255,6 +258,17 @@ impl RenderSettingsJson {
             "additionalProperties": false
         })
     }
+}
+
+#[cfg(feature = "metadata")]
+fn blend_space_schema() -> Value {
+    json!({
+        "x-lumen-type": "BlendSpace",
+        "description": "The space every blend, fade, blur and shadow works in, for the whole render, templates included. `linear`, the default, mixes linear light, so translucent layers, crossfades and blurs look lighter than in a browser. `srgb` mixes sRGB-encoded colour, as CSS, canvas and After Effects' default projects do, to match designs made there; `render_3d` still lights in linear light.",
+        "type": "string",
+        "enum": ["linear", "srgb"],
+        "default": "linear"
+    })
 }
 
 /// A composition a `clip` plays. A template without `render_settings` takes the root's size, and
@@ -654,6 +668,7 @@ pub fn schema_defs() -> Vec<(&'static str, Value)> {
     vec![
         ("timeline", TimelineJson::schema()),
         ("renderSettings", RenderSettingsJson::schema()),
+        ("blendSpace", blend_space_schema()),
         ("compositionTemplate", TemplateJson::schema()),
         ("compositionProp", PropDefJson::schema()),
         ("connection", ConnectionJson::schema()),
@@ -856,6 +871,7 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
         audio,
         compositions: templates,
         shaders: document.shaders,
+        blend_space: document.blend_space,
     }
     .build()
 }

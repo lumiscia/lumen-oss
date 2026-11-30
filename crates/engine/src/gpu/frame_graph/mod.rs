@@ -504,6 +504,8 @@ impl FrameGraph {
             self.reset();
             self.state.fingerprint = Some(fingerprint);
         }
+        self.recorder
+            .set_overrides(composition.blend_space().pipeline_overrides());
         if settings.profile_nodes {
             self.state.profile.begin_frame();
         }
@@ -637,6 +639,8 @@ impl FrameGraph {
             self.reset();
             self.state.fingerprint = Some(fingerprint);
         }
+        self.recorder
+            .set_overrides(composition.blend_space().pipeline_overrides());
         // What an earlier compile built stays cached, and no frame in hand still needs it pinned.
         self.recorder.begin_frame();
         let mut programs = Programs {

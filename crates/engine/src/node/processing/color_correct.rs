@@ -67,7 +67,7 @@ impl Default for ColorCorrectParams {
 }
 
 /// Corrects the colour of a raster. Each step works on the straight colour in linear light, in
-/// this order, and the alpha is untouched, so the defaults leave the raster unchanged.
+/// either blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
 ///
 /// 1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and
 ///    `2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey

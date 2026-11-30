@@ -1428,6 +1428,8 @@ export type AudioTrack = {
   readonly solo?: boolean;
 };
 export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "add" | "difference" | "exclusion" | "color_dodge" | "color_burn" | "hard_light" | "soft_light" | "hue" | "saturation" | "color" | "luminosity";
+/** The space every blend, fade, blur and shadow works in, for the whole render, templates included. `linear`, the default, mixes linear light, so translucent layers, crossfades and blurs look lighter than in a browser. `srgb` mixes sRGB-encoded colour, as CSS, canvas and After Effects' default projects do, to match designs made there; `render_3d` still lights in linear light. */
+export type BlendSpace = "linear" | "srgb";
 export type BooleanOperation = "union" | "intersect" | "subtract" | "xor";
 export type Camera3dProjection = Projection3d;
 export type CastShadow = {
@@ -1799,7 +1801,11 @@ export interface BackgroundNode extends CompositionNodeBase<"background"> {
   };
 }
 
-/** Applies a separable Gaussian blur to a raster. */
+/**
+ * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
+ * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
+ * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+ */
 export interface BlurNode extends CompositionNodeBase<"blur"> {
   readonly params?: {
     /** Blur radius in pixels. Fractional radii blend smoothly. Radii above about 588 look the same. */
@@ -1892,7 +1898,7 @@ export interface ChannelsNode extends CompositionNodeBase<"channels"> {
 }
 
 /**
- * Removes a green or blue screen from a raster, in linear light.
+ * Removes a green or blue screen from a raster, in the composition's `blend_space`.
  * 
  * Each pixel's chromaticity, its colour divided by its brightness, is compared with the key
  * color's, so a screen keys evenly from its shadows to its highlights. Pixels within
@@ -1959,7 +1965,7 @@ export interface ClipNode extends CompositionNodeBase<"clip"> {
 
 /**
  * Corrects the colour of a raster. Each step works on the straight colour in linear light, in
- * this order, and the alpha is untouched, so the defaults leave the raster unchanged.
+ * either blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
  * 
  * 1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and
  * `2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey
@@ -2166,7 +2172,10 @@ export interface ExposureNode extends CompositionNodeBase<"exposure"> {
   readonly params?: {
     /** Contrast multiplier around sRGB-encoded mid grey, after the exposure. */
     readonly contrast?: ExpressionValue<number>;
-    /** Exposure in stops, multiplying linear light by 2 to the power of this. */
+    /**
+     * Exposure in stops, multiplying linear light by 2 to the power of this, in either blend
+     * space.
+     */
     readonly exposure?: ExpressionValue<number>;
     /** Offset added to the sRGB-encoded colour, after the exposure and before the contrast. */
     readonly offset?: ExpressionValue<number>;
@@ -3010,8 +3019,8 @@ export interface MergeNode extends CompositionNodeBase<"merge"> {
   readonly params?: {
     /**
      * Blend mode used when combining the overlay with the base raster. `normal` composites in
-     * linear light; every other mode applies its formula to the sRGB-encoded colours and
-     * composites the result in linear light.
+     * the composition's `blend_space`; every other mode applies its formula to the sRGB-encoded
+     * colours and composites the result in the blend space.
      */
     readonly blend_mode?: ExpressionValue<BlendMode>;
     /** Softens the mask edge with a Gaussian blur of this radius in pixels, applied before `invert`. Radii above about 588 look the same. */
@@ -3020,7 +3029,11 @@ export interface MergeNode extends CompositionNodeBase<"merge"> {
     readonly invert?: ExpressionValue<boolean>;
     /** Channel of the `mask` input that controls overlay visibility. */
     readonly mask_mode?: MaskMode;
-    /** Overlay opacity applied before compositing. */
+    /**
+     * Overlay opacity applied before compositing. Like every blend, it mixes in the
+     * composition's `blend_space`: in the default `linear`, a translucent overlay looks lighter
+     * than the same opacity in a browser.
+     */
     readonly opacity?: ExpressionValue<number>;
   };
 }
@@ -3242,7 +3255,11 @@ export interface Offset2dNode extends CompositionNodeBase<"offset_2d"> {
 /** Uniformly adjusts raster opacity. */
 export interface OpacityNode extends CompositionNodeBase<"opacity"> {
   readonly params?: {
-    /** Opacity multiplier applied to the raster. */
+    /**
+     * Opacity multiplier applied to the raster. What shows through mixes in the composition's
+     * `blend_space`: in the default `linear`, a fade looks lighter than the same opacity in a
+     * browser.
+     */
     readonly opacity?: ExpressionValue<number>;
   };
 }
@@ -3491,9 +3508,9 @@ export interface RadialBlurNode extends CompositionNodeBase<"radial_blur"> {
 export interface RasterMultimergeNode extends CompositionNodeBase<"raster_multimerge"> {
   readonly params?: {
     /**
-     * Blend mode used for each layer in the stack. `normal` composites in linear light; every
-     * other mode applies its formula to the sRGB-encoded colours and composites the result in
-     * linear light.
+     * Blend mode used for each layer in the stack. `normal` composites in the composition's
+     * `blend_space`; every other mode applies its formula to the sRGB-encoded colours and
+     * composites the result in the blend space.
      */
     readonly blend_mode?: ExpressionValue<BlendMode>;
     /** Opacity of each layer above the first, which is the base and is used as is. */
@@ -4943,7 +4960,11 @@ type NodeInputPortTable = {
 export const nodeInputPorts = {
   /** Generates a background raster texture. */
   "background": {},
-  /** Applies a separable Gaussian blur to a raster. */
+  /**
+   * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
+   * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
+   * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+   */
   "blur": { "source": { kind: "raster", variadic: false } },
   /** Combines two raster alpha masks with boolean operations. */
   "boolean": { "a": { kind: "raster", variadic: false }, "b": { kind: "raster", variadic: false } },
@@ -4965,7 +4986,7 @@ export const nodeInputPorts = {
    */
   "channels": { "source": { kind: "raster", variadic: false }, "other": { kind: "raster", variadic: false } },
   /**
-   * Removes a green or blue screen from a raster, in linear light.
+   * Removes a green or blue screen from a raster, in the composition's `blend_space`.
    * 
    * Each pixel's chromaticity, its colour divided by its brightness, is compared with the key
    * color's, so a screen keys evenly from its shadows to its highlights. Pixels within
@@ -4984,7 +5005,7 @@ export const nodeInputPorts = {
   "clip": { "source": { kind: "raster", variadic: false } },
   /**
    * Corrects the colour of a raster. Each step works on the straight colour in linear light, in
-   * this order, and the alpha is untouched, so the defaults leave the raster unchanged.
+   * either blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
    * 
    * 1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and
    * `2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey

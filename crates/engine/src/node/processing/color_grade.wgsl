@@ -37,14 +37,14 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // The LUT maps sRGB-encoded colour, as graded images are.
     let color = unpremultiply(textureLoad(input_tex, vec2<i32>(id.xy), 0));
-    let encoded = clamp(lumen_linear_to_srgb(color.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(color.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     let graded = vec3<f32>(
         sample_lut(encoded.r, 0u),
         sample_lut(encoded.g, 1u),
         sample_lut(encoded.b, 2u)
     );
     let rgb = clamp(mix(encoded, graded, clamp(params.strength, 0.0, 1.0)), vec3<f32>(0.0), vec3<f32>(1.0));
-    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(lumen_srgb_to_linear(rgb), color.a))));
+    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(lumen_srgb_to_working(rgb), color.a))));
 }
 
 // Looks up a 3D table. The half-texel scale and offset put the end points on the first and last
@@ -57,7 +57,7 @@ fn cs_cube(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let color = unpremultiply(textureLoad(input_tex, vec2<i32>(id.xy), 0));
-    let encoded = clamp(lumen_linear_to_srgb(color.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(color.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     let t = clamp(
         (encoded - params.domain_min.xyz) / (params.domain_max.xyz - params.domain_min.xyz),
         vec3<f32>(0.0),
@@ -66,5 +66,5 @@ fn cs_cube(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = f32(textureDimensions(lut_3d).x);
     let graded = textureSampleLevel(lut_3d, lut_sampler, t * ((n - 1.0) / n) + 0.5 / n, 0.0).rgb;
     let rgb = max(mix(encoded, graded, clamp(params.strength, 0.0, 1.0)), vec3<f32>(0.0));
-    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(lumen_srgb_to_linear(rgb), color.a))));
+    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(lumen_srgb_to_working(rgb), color.a))));
 }

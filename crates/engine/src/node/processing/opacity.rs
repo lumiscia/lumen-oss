@@ -11,7 +11,9 @@ const OPACITY: ComputeProgram = ComputeProgram::spatial("opacity", SHADER);
 /// Parameters for uniformly adjusting raster opacity.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct OpacityParams {
-    /// Opacity multiplier applied to the raster.
+    /// Opacity multiplier applied to the raster. What shows through mixes in the composition's
+    /// `blend_space`: in the default `linear`, a fade looks lighter than the same opacity in a
+    /// browser.
     #[meta(min = 0, max = 1, step = 0.01)]
     pub opacity: f64,
 }

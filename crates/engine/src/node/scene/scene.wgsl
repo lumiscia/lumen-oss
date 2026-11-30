@@ -236,7 +236,7 @@ struct Projector {
 @group(0) @binding(3) var<storage, read> indices: array<u32>;
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var<uniform> run: Run;
-// A Lumen raster: premultiplied linear light.
+// A Lumen raster: premultiplied colour in the working space.
 @group(0) @binding(6) var raster_tex: texture_2d<f32>;
 @group(0) @binding(7) var raster_sampler: sampler;
 @group(0) @binding(8) var<storage, read> joints: array<mat4x4<f32>>;
@@ -842,7 +842,7 @@ fn in_part(o: Object, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> MapCoords 
 // raster with mip levels is filtered to the footprint.
 fn raster_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let texel = textureSampleGrad(raster_tex, raster_sampler, uv, dx, dy);
-    return vec4<f32>(max(texel.rgb, vec3<f32>(0.0)) / max(texel.a, 1e-6), texel.a);
+    return vec4<f32>(lumen_working_to_linear(max(texel.rgb, vec3<f32>(0.0)) / max(texel.a, 1e-6)), texel.a);
 }
 
 // The normal map's normal at `uv`, tilting `n` in the tangent frame the derivatives of the

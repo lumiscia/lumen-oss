@@ -1,5 +1,5 @@
 // Averages a supersampled scene, already tone mapped, down to the output and stores it as a Lumen
-// raster: premultiplied linear light.
+// raster: premultiplied colour in the working space. Requires the colour chunk.
 
 struct Params {
     supersample: u32,
@@ -30,5 +30,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(0.0));
         return;
     }
-    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(max(color.rgb, vec3<f32>(0.0)), min(color.a, 1.0)));
+    let alpha = min(color.a, 1.0);
+    let light = max(color.rgb, vec3<f32>(0.0));
+    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(lumen_premultiplied_linear_to_working(light, alpha), alpha));
 }

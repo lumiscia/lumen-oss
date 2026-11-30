@@ -1,7 +1,7 @@
 // Converts a frame's working-space raster to its output. An 8-bit target takes it sRGB-encoded
 // and quantised once, with its alpha premultiplied, straight or shown over black; quantised colour
-// never exceeds quantised alpha, and alpha 0 is transparent black. A float target takes the
-// working space as it is. Requires the alpha, colour and dither chunks.
+// never exceeds quantised alpha, and alpha 0 is transparent black. A float target takes
+// premultiplied linear light. Requires the alpha, colour and dither chunks.
 
 struct Output {
     origin: vec2<i32>,
@@ -49,13 +49,13 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         texel = textureLoad(source_tex, pixel, 0);
     }
     if (output.levels == 0.0) {
-        return texel;
+        return vec4<f32>(lumen_premultiplied_working_to_linear(texel.rgb, texel.a), texel.a);
     }
     let light = max(texel.rgb, vec3<f32>(0.0));
     let at = vec2<u32>(canvas);
     var color: vec4<f32>;
     if (output.alpha == 2u) {
-        color = vec4<f32>(quantised(clamp(lumen_linear_to_srgb(light), vec3<f32>(0.0), vec3<f32>(1.0)), at), 1.0);
+        color = vec4<f32>(quantised(clamp(lumen_working_to_srgb(light), vec3<f32>(0.0), vec3<f32>(1.0)), at), 1.0);
     } else {
         let a = clamp(texel.a, 0.0, 1.0);
         let coverage = floor(a * output.levels + 0.5) / output.levels;

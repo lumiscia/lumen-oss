@@ -28,7 +28,7 @@ const MASK_MODE_BLUE: u32 = 4u;
 const REC709_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 // Matte value of one texel of the (possibly blurred) mask. Luma is taken over black: the
-// Rec. 709 luminance of the linear, premultiplied colour, so antialiased edges keep their
+// Rec. 709 luminance of the premultiplied working-space colour, so antialiased edges keep their
 // coverage. A single channel is read as stored. Each is linear in the premultiplied channels, so
 // the blur can run on the colour and be reduced to a matte afterwards.
 fn matte_of(texel: vec4<f32>) -> f32 {

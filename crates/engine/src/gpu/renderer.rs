@@ -119,8 +119,8 @@ pub(super) fn create_media_texture(
     }))
 }
 
-/// How an 8-bit output holds alpha. Float outputs take the working space as it is: linear light,
-/// premultiplied, which a reader that drops alpha shows over black.
+/// How an 8-bit output holds alpha. Float outputs take premultiplied linear light, whichever the
+/// composition's blend space, which a reader that drops alpha shows over black.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputAlpha {
     /// sRGB-encoded colour multiplied by alpha, as canvases and compositors take it. No channel is
@@ -445,8 +445,8 @@ impl GpuCompositionRenderer {
 
     /// `compile`, for frames whose output is in `output_format`. An 8-bit format takes the output
     /// sRGB-encoded and quantised once, and an `*Srgb` format encodes it as it stores. A float
-    /// format takes the working space unchanged, linear and premultiplied, for a converter that
-    /// encodes and quantises it itself.
+    /// format takes premultiplied linear light, for a converter that encodes and quantises it
+    /// itself.
     pub fn compile_with_output_format(
         &mut self,
         composition: &Composition,

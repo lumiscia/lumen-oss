@@ -1,8 +1,8 @@
 // Filtering for a source shown smaller than its size, appended to a shader that declares the
 // source texture `input_tex` and `read_level_pixel`, which reads a texel of one of its mip levels
 // whose sides are `size`.
-// Rasters hold premultiplied linear light, which is what is averaged, so coverage weights colour
-// and a transparent border neither darkens nor fringes what it meets.
+// Rasters hold premultiplied working-space colour, which is what is averaged, so coverage weights
+// colour and a transparent border neither darkens nor fringes what it meets.
 
 // The most texels, of the level it reads, that the filter spans along an axis.
 const MINIFY_MAX_SPAN: f32 = 16.0;

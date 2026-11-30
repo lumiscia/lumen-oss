@@ -1,5 +1,5 @@
 struct DitherParams {
-    // Premultiplied linear colours.
+    // Premultiplied colours in the working space.
     ink: vec4<f32>,
     paper: vec4<f32>,
     // The canvas pixel of the source's first texel in `xy`, the matrix size in `z` and the cell
@@ -53,13 +53,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let wrapped = vec2<u32>(cell & vec2<i32>(i32(matrix_size) - 1));
     let threshold = (f32(bayer(wrapped, matrix_size)) + 0.5) / f32(matrix_size * matrix_size);
 
-    let encoded = clamp(lumen_linear_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     var result: vec4<f32>;
     if (params.levels_mode.y == 0u) {
         let level = quantize(vec3<f32>(1.0 - dot(encoded, DITHER_LUMA)), threshold).x;
         result = mix(params.paper, params.ink, level);
     } else {
-        result = vec4<f32>(lumen_srgb_to_linear(quantize(encoded, threshold)), 1.0);
+        result = vec4<f32>(lumen_srgb_to_working(quantize(encoded, threshold)), 1.0);
     }
     textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(result * color.a));
 }

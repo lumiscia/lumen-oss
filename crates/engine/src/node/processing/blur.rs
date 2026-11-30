@@ -15,7 +15,9 @@ impl Default for BlurParams {
     }
 }
 
-/// Applies a separable Gaussian blur to a raster.
+/// Applies a separable Gaussian blur to a raster. It averages colour in the composition's
+/// `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
+/// than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "blur", name = "Blur", category = "processing")]
 pub struct Blur {

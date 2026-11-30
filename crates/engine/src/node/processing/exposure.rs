@@ -14,7 +14,8 @@ const EXPOSURE: ComputeProgram = ComputeProgram::spatial("exposure", SHADER);
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct ExposureParams {
-    /// Exposure in stops, multiplying linear light by 2 to the power of this.
+    /// Exposure in stops, multiplying linear light by 2 to the power of this, in either blend
+    /// space.
     #[meta(step = 0.01)]
     pub exposure: f64,
     /// Contrast multiplier around sRGB-encoded mid grey, after the exposure.

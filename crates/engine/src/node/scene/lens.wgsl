@@ -1,7 +1,7 @@
 // Sums the views through a camera's lens, each a supersampled scene averaged down to the output as
 // `resolve.wgsl` and `matte.wgsl` average one, in full float. Each sample but the last adds itself
 // to the sum of those before it; the last stores the mean of them all as the resolves store a
-// single view.
+// single view. Requires the colour chunk.
 
 struct Params {
     supersample: u32,
@@ -78,7 +78,9 @@ fn cs_color_last(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(0.0));
         return;
     }
-    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(max(color.rgb, vec3<f32>(0.0)), min(color.a, 1.0)));
+    let alpha = min(color.a, 1.0);
+    let light = max(color.rgb, vec3<f32>(0.0));
+    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(lumen_premultiplied_linear_to_working(light, alpha), alpha));
 }
 
 @compute @workgroup_size(8, 8, 1)

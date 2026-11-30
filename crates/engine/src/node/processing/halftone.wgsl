@@ -1,5 +1,5 @@
 struct HalftoneParams {
-    // Premultiplied linear colours.
+    // Premultiplied colours in the working space.
     ink: vec4<f32>,
     paper: vec4<f32>,
     // The cell size in device pixels, then the cosine and sine of the grid's angle.
@@ -32,7 +32,7 @@ fn sample_linear(coord: vec2<f32>) -> vec4<f32> {
 
 // 1 minus the Rec. 709 luma of the sRGB-encoded straight colour `rgb`.
 fn darkness_of(rgb: vec3<f32>) -> f32 {
-    let encoded = clamp(lumen_linear_to_srgb(rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     return clamp(1.0 - dot(encoded, HALFTONE_LUMA), 0.0, 1.0);
 }
 

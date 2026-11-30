@@ -1,8 +1,9 @@
-// YUV planes to linear, premultiplied RGBA, rotated upright and stretched to the output by nearest
-// neighbour. Each pixel uses its own luma and the chroma sample covering it, as swscale does. The
-// matrix gives encoded R'G'B'. SDR is decoded with the sRGB curve; PQ and HLG are decoded to
-// display light in nits and tone-mapped to SDR, with 203 nits as SDR white. Linear light then
-// goes from the source primaries to BT.709, and colour outside BT.709 is clipped at zero.
+// YUV planes to premultiplied RGBA in the working space, rotated upright and stretched to the
+// output by nearest neighbour. Each pixel uses its own luma and the chroma sample covering it, as
+// swscale does. The matrix gives encoded R'G'B'. SDR is decoded with the sRGB curve; PQ and HLG
+// are decoded to display light in nits and tone-mapped to SDR, with 203 nits as SDR white. Linear
+// light then goes from the source primaries to BT.709, and colour outside BT.709 is clipped at
+// zero, before it is brought into the working space.
 // Requires the colour chunk.
 struct Params {
     coded_width: u32,
@@ -145,5 +146,5 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         case 2u: { linear = hdr_to_sdr(hlg_ootf(params.gamut * hlg_to_scene(straight))); }
         default: { linear = max(params.gamut * lumen_srgb_to_linear(straight), vec3<f32>(0.0)); }
     }
-    textureStore(output, id.xy, vec4<f32>(linear * a, a));
+    textureStore(output, id.xy, vec4<f32>(lumen_linear_to_working(linear) * a, a));
 }

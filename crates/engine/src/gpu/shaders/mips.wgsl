@@ -12,7 +12,7 @@ struct Region {
 
 @group(0) @binding(1) var<uniform> region: Region;
 
-// Rasters hold premultiplied linear light, which is what is averaged.
+// Rasters hold premultiplied working-space colour, which is what is averaged.
 fn to_linear(stored: vec4<f32>) -> vec4<f32> {
     return stored;
 }

@@ -70,5 +70,5 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let level = select(sum + 0.5, sum, params.turbulent == 1u);
     let shade = clamp((level - 0.5) * params.contrast + 0.5 + params.brightness, 0.0, 1.0);
-    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(lumen_srgb_to_linear(vec3<f32>(shade)), 1.0));
+    textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(lumen_srgb_to_working(vec3<f32>(shade)), 1.0));
 }

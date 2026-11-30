@@ -77,7 +77,7 @@ pub struct Halftone {
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
 #[shader_layout(wgsl = "HalftoneParams", source = SHADER)]
 struct HalftoneUniforms {
-    /// Premultiplied linear colours.
+    /// Premultiplied colours in the working space.
     ink: [f32; 4],
     paper: [f32; 4],
     /// Cell size in device pixels, then the cosine and sine of the grid's angle.
@@ -103,9 +103,10 @@ impl crate::gpu::frame_graph::RecordNode for Halftone {
         })?;
         let (sin, cos) = params.angle.to_radians().sin_cos();
         let [x, y] = source.origin();
+        let space = cx.composition().blend_space();
         let uniforms = HalftoneUniforms {
-            ink: crate::gpu::color::linear_premultiplied(params.ink),
-            paper: crate::gpu::color::linear_premultiplied(params.paper),
+            ink: space.premultiplied(params.ink),
+            paper: space.premultiplied(params.paper),
             grid: [
                 params.pitch.max(f64::from(f32::EPSILON)) as f32,
                 cos as f32,
