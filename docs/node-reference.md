@@ -1215,7 +1215,7 @@ Params:
 - **`range`** (number, at least 0; default `0`) Distance past which a point or spot light has no effect; 0 is unlimited.
 - **`rotation`** ([number, number, number]; default `[-45,30,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`shadow_distance`** (number, at least 0.01; default `50`) How far from the camera, along its view, a directional light's shadows reach, fading out over the last tenth. Its shadow map spreads over what the camera sees of the scene up to here, so a larger distance trades sharpness for reach; a scene the camera sees nearer keeps its full sharpness.
-- **`shadow_softness`** (number, at least 0; default `0.02`) Width in world units over which shadow edges blur, up to 16 texels of the light's shadow map, which is up to 4096 texels across and shared among the shadow-casting lights.
+- **`shadow_softness`** (number, at least 0; default `0.02`) Width in world units over which shadow edges blur, up to 16 texels of the light's shadow map, which is up to 4096 texels across and shared among the shadow-casting lights. A wider blur costs no more to draw.
 - **`spot_angle`** (number, 0 to 179; default `45`) Full angle of a spot light's cone in degrees.
 - **`spot_softness`** (number, 0 to 1; default `0.2`) Fraction of a spot light's cone, from its edge, that fades out.
 
@@ -1375,7 +1375,7 @@ Params:
 - **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
 - **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
-- **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges.
+- **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges. Shading costs about its square, soft shadows far less: the samples of a pixel share its shadow filter.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
 - **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 

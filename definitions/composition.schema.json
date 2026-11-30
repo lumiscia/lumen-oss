@@ -6271,7 +6271,7 @@
                       }
                     ],
                     "default": 0.02,
-                    "description": "Width in world units over which shadow edges blur, up to 16 texels of the light's shadow\nmap, which is up to 4096 texels across and shared among the shadow-casting lights.",
+                    "description": "Width in world units over which shadow edges blur, up to 16 texels of the light's shadow\nmap, which is up to 4096 texels across and shared among the shadow-casting lights. A wider\nblur costs no more to draw.",
                     "title": "Shadow Softness",
                     "x-lumen-constraints": {
                       "min": 0.0,
@@ -9302,7 +9302,7 @@
                       }
                     ],
                     "default": 2,
-                    "description": "Renders this many times wider and taller, then averages down, to antialias edges.",
+                    "description": "Renders this many times wider and taller, then averages down, to antialias edges. Shading\ncosts about its square, soft shadows far less: the samples of a pixel share its shadow\nfilter.",
                     "title": "Supersample",
                     "x-lumen-constraints": {
                       "max": 4.0,
