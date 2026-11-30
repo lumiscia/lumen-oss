@@ -407,9 +407,9 @@ mod exr_files {
 }
 
 #[test]
-fn a_sheens_visibility_is_not_capped_at_one_at_grazing_angles() {
-    let visibility = prefilter::sheen_visibility(0.05, 0.05, 0.5);
-    assert!((visibility - 2.352).abs() < 0.01, "{visibility}");
+fn a_sheens_visibility_is_capped_at_one_at_grazing_angles() {
+    // Unclamped, the spec's formula gives about 2.352 here.
+    assert_eq!(prefilter::sheen_visibility(0.05, 0.05, 0.5), 1.0);
 }
 
 /// Writes `sheen_albedo.bin`. Run `cargo test -p lumen-engine-3d regenerate_sheen_albedo --

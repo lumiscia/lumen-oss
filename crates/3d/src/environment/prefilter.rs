@@ -290,7 +290,8 @@ fn sheen_lambda(cos: f32, alpha: f32) -> f32 {
 pub(super) fn sheen_visibility(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
     let alpha = roughness * roughness;
     let shadowing = 1.0 + sheen_lambda(n_dot_v, alpha) + sheen_lambda(n_dot_l, alpha);
-    1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l)
+    // Clamped to 1 as Khronos' sample renderer does, though the spec's formula isn't.
+    (1.0 / (shadowing * 4.0 * n_dot_v * n_dot_l)).clamp(0.0, 1.0)
 }
 
 /// The fraction of light from all around that a white sheen of `roughness` reflects towards a
