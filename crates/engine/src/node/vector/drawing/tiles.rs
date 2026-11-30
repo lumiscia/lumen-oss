@@ -13,6 +13,9 @@ const TILE_SIZE: u32 = 16;
 const CELL_COUNT: u32 = !(CELL_FILL_DECIDED | CELL_INSIDE);
 /// Side in tiles of the blocks measured before their tiles.
 const BLOCK_TILES: u32 = 4;
+/// Bit of a listed copy set when it belongs to the run of the copy listed before it; keep in sync
+/// with `drawing.wgsl`.
+const RUN_CONTINUES: u32 = 1 << 31;
 
 /// How much of a tile a copy covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +29,8 @@ enum Coverage {
 /// The tile column count and lists of a texture of `size` texels whose first texel is canvas
 /// pixel `origin`: a `(start, count)` pair per tile, row by row, then the copies each tile lists,
 /// topmost first. A tile leaves out those below an opaque copy that covers all of it, and a copy
-/// leaves out the tiles past the bounds of its clip.
+/// leaves out the tiles past the bounds of its clip. The copies of a run that reach a tile are
+/// listed together, each after the first marked `RUN_CONTINUES`.
 pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) -> (u32, Vec<u32>) {
     let [columns, rows] = size.map(|side| side.div_ceil(TILE_SIZE).max(1));
     let tile_count = (columns * rows) as usize;
@@ -37,7 +41,41 @@ pub(super) fn tile_lists(drawing: &Drawing, origin: [i32; 2], size: [u32; 2]) ->
     let mut cells: HashMap<u32, Vec<Cell>> = HashMap::default();
     // `(tile, copy)` pairs, from the top copy down.
     let mut listed: Vec<(u32, u32)> = Vec::new();
-    for index in (0..drawing.copies.len()).rev() {
+    // The run, counted from 1, that last listed a copy in each tile.
+    let mut run_marks = vec![
+        0u32;
+        if drawing.runs.is_empty() {
+            0
+        } else {
+            tile_count
+        }
+    ];
+    let mut runs = drawing.runs.iter().enumerate().rev().peekable();
+    let mut index = drawing.copies.len();
+    while index > 0 {
+        index -= 1;
+        // A run moves and covers part of every tile its copies' bounds reach.
+        if let Some((run_index, run)) = runs.next_if(|(_, run)| run.end == index + 1) {
+            let mark = run_index as u32 + 1;
+            for member in run.clone().rev() {
+                let bounds = drawing.shown_bounds(member);
+                let Some([x0, y0, x1, y1]) = tile_range(bounds, origin, [columns, rows]) else {
+                    continue;
+                };
+                for tile in (y0..=y1).flat_map(|ty| (x0..=x1).map(move |tx| ty * columns + tx)) {
+                    if hidden[tile as usize] {
+                        continue;
+                    }
+                    let continues = std::mem::replace(&mut run_marks[tile as usize], mark) == mark;
+                    listed.push((
+                        tile,
+                        member as u32 | if continues { RUN_CONTINUES } else { 0 },
+                    ));
+                }
+            }
+            index = run.start;
+            continue;
+        }
         let copy = &drawing.copies[index];
         let drawable = &drawing.drawables[copy.drawable as usize];
         let Some(range) = tile_range(drawing.shown_bounds(index), origin, [columns, rows]) else {

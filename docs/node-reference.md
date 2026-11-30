@@ -230,6 +230,10 @@ Inputs:
 
 - `drawing`: drawing, required
 
+Params:
+
+- **`motion_blur`** (number, 0 to 360; default `0`) Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual film look and 360 smears over the whole frame. Only where each drawable is placed blurs: the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose samples blur the motion instead.
+
 ## `shadow_2d`
 
 Casts shadows of every drawable in its drawing, all beneath the drawing's own drawables rather than between them. Each shadow's copies of the drawables are drawn in the drawing's order, and the shadows in list order. Shadows of drawables that overlap composite over each other, so where they overlap they are darker than one Gaussian shadow of their union would be. A shadow of a fill follows the filled outline, a shadow of a stroke the stroked band, and a shadow of a shadow combines both: offsets and spreads add up and radii add as Gaussians do. Lengths are in the drawing's pixels, so a `merge_2d` around this node scales them. A shadow is as opaque as the paint it falls from, so a transparent fill casts none.

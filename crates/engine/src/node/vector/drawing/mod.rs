@@ -11,6 +11,7 @@ mod outline;
 mod path;
 mod path_bands;
 mod record;
+mod sweep;
 mod text;
 mod tiles;
 
@@ -20,6 +21,7 @@ use super::dash::DashPattern;
 use super::drawable::DrawableTransform;
 use super::paint::Paint;
 use crate::expr::Expression;
+use crate::node::motion;
 use crate::node::source::text::{
     TextAlignmentHorizontal, TextAlignmentVertical, TextFontStyle, TextTransform,
 };
@@ -651,6 +653,19 @@ pub struct Switch2d {
     pub drawings: Vec<OutputRef>,
 }
 
+#[derive(Debug, Clone, Default, lumen_macros::Delegate)]
+pub struct Render2dParams {
+    /// Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual
+    /// film look and 360 smears over the whole frame. Only where each drawable is placed blurs:
+    /// the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the
+    /// `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at
+    /// the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't
+    /// blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose
+    /// samples blur the motion instead.
+    #[meta(name = "Motion blur", min = 0, max = 360, step = 1)]
+    pub motion_blur: f64,
+}
+
 /// Rasterizes a drawing in one pass over the canvas: each 16 by 16 pixel tile composites the
 /// drawables that reach it, in order, with normal blending. Outlines are measured per pixel, so
 /// they stay sharp under any transform.
@@ -658,7 +673,19 @@ pub struct Switch2d {
 #[node(kind = "render_2d", name = "Render 2D", category = "vector")]
 pub struct Render2d {
     pub id: NodeId,
+    #[params]
+    pub params: Render2dParamsDelegate,
 
     #[input(drawing)]
     pub drawing: Option<OutputRef>,
+}
+
+impl Render2d {
+    /// Whether its shutter may open.
+    pub(crate) fn blurs_motion(&self) -> bool {
+        match self.params.motion_blur {
+            crate::node::Deferred::Value(angle) => motion::shutter_offset(angle).is_some(),
+            crate::node::Deferred::Expr(_) => true,
+        }
+    }
 }

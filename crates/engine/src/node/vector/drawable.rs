@@ -428,6 +428,54 @@ pub(crate) struct GpuDrawableTransform {
 }
 
 impl GpuDrawableTransform {
+    /// The map `point ↦ linear · point + offset`, with `linear` in columns, at full opacity. A
+    /// map with no finite inverse covers nothing, so it is the identity at no opacity.
+    pub(crate) fn affine(linear: [[f64; 2]; 2], offset: [f64; 2]) -> Self {
+        let [[a, c], [b, d]] = linear;
+        let determinant = a * d - b * c;
+        let inverse_linear = [[d, -c], [-b, a]].map(|column| column.map(|v| v / determinant));
+        let inverse_offset = [
+            -(inverse_linear[0][0] * offset[0] + inverse_linear[1][0] * offset[1]),
+            -(inverse_linear[0][1] * offset[0] + inverse_linear[1][1] * offset[1]),
+        ];
+        let affine = Self {
+            linear: to_f32(linear),
+            inverse_linear: to_f32(inverse_linear),
+            offset: offset.map(|value| value as f32),
+            inverse_offset: inverse_offset.map(|value| value as f32),
+            opacity: 1.0,
+            flags: TRANSFORM_LINEAR,
+            _pad: [0; 2],
+        };
+        let finite = [affine.inverse_linear.as_flattened(), &affine.inverse_offset]
+            .into_iter()
+            .flatten()
+            .all(|value| value.is_finite());
+        if finite {
+            return affine;
+        }
+        Self {
+            linear: [[1.0, 0.0], [0.0, 1.0]],
+            inverse_linear: [[1.0, 0.0], [0.0, 1.0]],
+            offset: [0.0; 2],
+            inverse_offset: [0.0; 2],
+            opacity: 0.0,
+            ..affine
+        }
+    }
+
+    /// The map back from canvas pixels to untransformed ones, at full opacity.
+    pub(crate) fn inverse(self) -> Self {
+        Self {
+            linear: self.inverse_linear,
+            inverse_linear: self.linear,
+            offset: self.inverse_offset,
+            inverse_offset: self.offset,
+            opacity: 1.0,
+            ..self
+        }
+    }
+
     /// Maps an untransformed point to canvas pixels, like `drawable_to_canvas`.
     pub(crate) fn to_canvas(self, point: [f32; 2]) -> [f32; 2] {
         if self.flags & TRANSFORM_LINEAR == 0 {
@@ -587,6 +635,24 @@ mod tests {
                 .iter()
                 .flatten()
                 .all(|value| value.is_finite())
+        );
+    }
+
+    #[test]
+    fn affine_maps_without_an_inverse_cover_nothing() {
+        let flat = GpuDrawableTransform::affine([[0.0, 0.0], [0.0, 1.0]], [3.0, 4.0]);
+        assert_eq!(flat.opacity, 0.0);
+        assert!(
+            [flat.linear, flat.inverse_linear]
+                .iter()
+                .flatten()
+                .chain(&[flat.offset, flat.inverse_offset])
+                .flatten()
+                .all(|value| value.is_finite())
+        );
+        assert_eq!(
+            GpuDrawableTransform::affine([[2.0, 0.0], [0.0, 1.0]], [3.0, 4.0]).opacity,
+            1.0
         );
     }
 }

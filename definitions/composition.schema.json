@@ -8978,7 +8978,27 @@
               },
               "params": {
                 "additionalProperties": false,
-                "properties": {},
+                "properties": {
+                  "motion_blur": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": 0.0,
+                    "description": "Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual\nfilm look and 360 smears over the whole frame. Only where each drawable is placed blurs:\nthe `position`, `scale`, `rotation` and `anchor` of its geometry node and of the\n`merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at\nthe frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't\nblur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose\nsamples blur the motion instead.",
+                    "title": "Motion blur",
+                    "x-lumen-constraints": {
+                      "max": 360.0,
+                      "min": 0.0,
+                      "step": 1.0
+                    },
+                    "x-lumen-kind": "float"
+                  }
+                },
                 "type": "object"
               },
               "type": {
