@@ -137,7 +137,7 @@ const cases: Readonly<Record<string, Case>> = {
   atan2: { expression: atan2(1, 0), expected: Math.PI / 2 },
   hypot: { expression: hypot(3, 4), expected: 5 },
   remap: { expression: remap(frame, 0, 90, 100, 200), expected: 150 },
-  text_height: { expression: textHeight("Hello") },
+  text_height: { expression: textHeight("Hello", 32, 300, "Roboto", 700, "italic", 1, 60) },
   text_width: { expression: textWidth("Hello", 32, 300, "Roboto", 700, "italic", 1) },
   uppercase: { expression: uppercase("it's a\\b\n"), expected: "IT'S A\\B\n" },
   lowercase: { expression: lowercase("ABC"), expected: "abc" },

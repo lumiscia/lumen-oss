@@ -356,10 +356,14 @@ export const expressionBuiltins = [
       {
         "kind": "number",
         "name": "letter_spacing"
+      },
+      {
+        "kind": "number",
+        "name": "line_height"
       }
     ],
-    "doc": "Laid-out height of a string as a `text` node with these params draws it, e.g. `text_height('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_height(node(id))` measures a text node with all its params, its spans and `font_features` included.",
-    "maxArgs": 7,
+    "doc": "Laid-out height of a string as a `text` node with these params draws it, e.g. `text_height('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, `font_style` is `'normal'`, `'italic'` or `'oblique'`, and `line_height` is in pixels, 0 for 1.2 × the font size. `text_height(node(id))` measures a `text` or `text_2d` node with all its params, a `text` node's spans and `font_features` included.",
+    "maxArgs": 8,
     "minArgs": 1,
     "name": "text_height",
     "returns": "number"
@@ -393,10 +397,14 @@ export const expressionBuiltins = [
       {
         "kind": "number",
         "name": "letter_spacing"
+      },
+      {
+        "kind": "number",
+        "name": "line_height"
       }
     ],
-    "doc": "Laid-out width of a string as a `text` node with these params draws it, e.g. `text_width('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_width(node(id))` measures a text node with all its params, its spans and `font_features` included.",
-    "maxArgs": 7,
+    "doc": "Laid-out width of a string as a `text` node with these params draws it, e.g. `text_width('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, `font_style` is `'normal'`, `'italic'` or `'oblique'`, and `line_height` is in pixels, 0 for 1.2 × the font size. `text_width(node(id))` measures a `text` or `text_2d` node with all its params, a `text` node's spans and `font_features` included.",
+    "maxArgs": 8,
     "minArgs": 1,
     "name": "text_width",
     "returns": "number"

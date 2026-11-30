@@ -77,7 +77,9 @@
     "atan2": { "expression": "=atan2(1, 0)", "expected": 1.5707963267948966 },
     "hypot": { "expression": "=hypot(3, 4)", "expected": 5 },
     "remap": { "expression": "=remap(frame, 0, 90, 100, 200)", "expected": 150 },
-    "text_height": { "expression": "=text_height('Hello')" },
+    "text_height": {
+      "expression": "=text_height('Hello', 32, 300, 'Roboto', 700, 'italic', 1, 60)"
+    },
     "text_width": { "expression": "=text_width('Hello', 32, 300, 'Roboto', 700, 'italic', 1)" },
     "uppercase": { "expression": "=uppercase('it\\'s a\\\\b\\n')", "expected": "IT'S A\\B\n" },
     "lowercase": { "expression": "=lowercase('ABC')", "expected": "abc" },

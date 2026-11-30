@@ -174,12 +174,12 @@ builtins! {
         "Hermite smoothing of `x` between two edges.";
     Step "step" (3, Some(3)) [from: Number, to: Number, t: Number] -> Number,
         "`to` once `t >= 1`, otherwise `from`.";
-    TextHeight "text_height" (1, Some(7))
-        [text: Any, font_size: Number, max_width: Number, font_family: String, font_weight: Number, font_style: String, letter_spacing: Number] -> Number,
-        "Laid-out height of a string as a `text` node with these params draws it, e.g. `text_height('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_height(node(id))` measures a text node with all its params, its spans and `font_features` included.";
-    TextWidth "text_width" (1, Some(7))
-        [text: Any, font_size: Number, max_width: Number, font_family: String, font_weight: Number, font_style: String, letter_spacing: Number] -> Number,
-        "Laid-out width of a string as a `text` node with these params draws it, e.g. `text_width('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, and `font_style` is `'normal'`, `'italic'` or `'oblique'`. `text_width(node(id))` measures a text node with all its params, its spans and `font_features` included.";
+    TextHeight "text_height" (1, Some(8))
+        [text: Any, font_size: Number, max_width: Number, font_family: String, font_weight: Number, font_style: String, letter_spacing: Number, line_height: Number] -> Number,
+        "Laid-out height of a string as a `text` node with these params draws it, e.g. `text_height('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, `font_style` is `'normal'`, `'italic'` or `'oblique'`, and `line_height` is in pixels, 0 for 1.2 × the font size. `text_height(node(id))` measures a `text` or `text_2d` node with all its params, a `text` node's spans and `font_features` included.";
+    TextWidth "text_width" (1, Some(8))
+        [text: Any, font_size: Number, max_width: Number, font_family: String, font_weight: Number, font_style: String, letter_spacing: Number, line_height: Number] -> Number,
+        "Laid-out width of a string as a `text` node with these params draws it, e.g. `text_width('Sale', 64, 0, 'Inter', 900, 'italic')`. Left-out params take the `text` node's defaults, `font_style` is `'normal'`, `'italic'` or `'oblique'`, and `line_height` is in pixels, 0 for 1.2 × the font size. `text_width(node(id))` measures a `text` or `text_2d` node with all its params, a `text` node's spans and `font_features` included.";
     Uppercase "uppercase" (1, Some(1)) [text: String] -> String, "Uppercases a string.";
     Lowercase "lowercase" (1, Some(1)) [text: String] -> String, "Lowercases a string.";
     Format "format" (1, Some(4)) [value: Number, decimals: Number, width: Number, fill: String] -> String,
