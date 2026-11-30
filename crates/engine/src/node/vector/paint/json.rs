@@ -36,6 +36,12 @@ pub(super) fn gradient_from_json(
     if let Some(stops) = object.get_mut("stops") {
         *stops = stop_objects(stops, &stops_path)?;
     }
+    // `focal: null` means no focal point, as leaving it out does.
+    if let Some(fields) = object.as_object_mut()
+        && fields.get("focal").is_some_and(Value::is_null)
+    {
+        fields.remove("focal");
+    }
     let mut gradient = GradientPaintDelegate::from_json_value(&object, path)?;
     if gradient.stops.is_empty() {
         return Err(format!("`{stops_path}` must contain at least one stop"));
@@ -105,6 +111,19 @@ mod tests {
         };
         assert_eq!(gradient.stops[0].color, [255, 0, 0, 255]);
         assert_eq!(gradient.stops[1].color, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_null_focal_is_no_focal() {
+        let paint = from_json_value(
+            &serde_json::json!({ "type": "radial", "stops": [[0, "#ffffff"]], "focal": null }),
+            "paint",
+        )
+        .unwrap();
+        let Paint::Gradient(gradient) = paint else {
+            panic!("expected gradient");
+        };
+        assert_eq!(gradient.focal, None);
     }
 
     #[test]
