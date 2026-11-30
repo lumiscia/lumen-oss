@@ -2,7 +2,6 @@
 
 use serde_json::Value;
 
-use crate::error::LumenError;
 use crate::expr::ExpressionValue;
 use crate::node::{Deferred, Delegated, NodeParamType, ParamValue, PropertyKind, truncated_int};
 
@@ -37,13 +36,10 @@ impl ParamValue for InstanceCount {
         Value::from(self.0)
     }
 
+    /// Rounds down and clamps to 0..=[`MAX_INSTANCES`].
     fn from_expression(value: ExpressionValue) -> crate::Result<Self> {
-        let count = truncated_int(value)?;
-        Self::new(count).ok_or_else(|| {
-            LumenError::evaluate(format!(
-                "{count} instances is out of range; an instance node places 0 to {MAX_INSTANCES}"
-            ))
-        })
+        let count = truncated_int(value)?.clamp(0, i64::from(MAX_INSTANCES));
+        Ok(Self(count as u32))
     }
 
     fn to_expression(&self) -> Option<ExpressionValue> {

@@ -5,6 +5,7 @@ import type {
   FontFeatures,
   GradientPaint,
   Instance2dCopies,
+  Instance2dData,
   InstanceCopies,
   NodeCategory,
   NodeKind,
@@ -86,6 +87,7 @@ export type NodeLiteralValue =
   | Palette
   | InstanceCopies
   | Instance2dCopies
+  | Instance2dData
   | readonly [number, number]
   | readonly [number, number, number]
   | readonly [number, number, number, number]
