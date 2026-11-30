@@ -269,7 +269,7 @@ pub(crate) fn resolve_shaders(
             if let Some(name) = literal.strip_prefix(SHADER_PREFIX) {
                 if let Some(shared) = table.get(name) {
                     node.shared = Some(shared.clone());
-                    check_literal_uniforms(node, &mut errors);
+                    check_literal_uniforms(node, template, &mut errors);
                 } else if let Some((_, users)) = broken.get_mut(name) {
                     users.push(at);
                 } else {
@@ -291,7 +291,7 @@ pub(crate) fn resolve_shaders(
             match inline.get(source) {
                 Some(Ok(shared)) => {
                     node.shared = Some(shared.clone());
-                    check_literal_uniforms(node, &mut errors);
+                    check_literal_uniforms(node, template, &mut errors);
                 }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
                 None => match ShaderInterface::parse(source) {
@@ -299,7 +299,7 @@ pub(crate) fn resolve_shaders(
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
                         node.shared = Some(shared);
-                        check_literal_uniforms(node, &mut errors);
+                        check_literal_uniforms(node, template, &mut errors);
                     }
                     Err(details) => {
                         inline.insert(source.into(), Err(broken_inline.len()));
@@ -349,12 +349,26 @@ pub(crate) fn resolve_shaders(
     }
 }
 
-/// Checks the uniform values of a node whose shader is known against the shader's struct.
-fn check_literal_uniforms(node: &WgslShader, errors: &mut Vec<LumenError>) {
-    if let (Some(shared), Deferred::Value(uniforms)) = (&node.shared, &node.params.uniforms)
-        && let Err(error) = shared.interface.check_uniforms(node.id, uniforms)
-    {
-        errors.push(error);
+/// Checks the uniform values of a node whose shader is known against the shader's struct, each
+/// failure located at its `uniforms.<field>`.
+fn check_literal_uniforms(node: &WgslShader, template: Option<&str>, errors: &mut Vec<LumenError>) {
+    let (Some(shared), Deferred::Value(uniforms)) = (&node.shared, &node.params.uniforms) else {
+        return;
+    };
+    for (name, value) in &uniforms.0 {
+        if let Err(error) = shared.interface.check_uniform(node.id, name, value) {
+            let details = match error {
+                LumenError::Render(RenderError::NodeEvaluation { details, .. }) => details,
+                error => error.to_string(),
+            };
+            errors.push(
+                DocumentError::InvalidParam {
+                    at: At::param(node.id, format!("uniforms.{name}")).in_template(template),
+                    details,
+                }
+                .into(),
+            );
+        }
     }
 }
 
@@ -632,13 +646,15 @@ impl ShaderInterface {
         Ok(bytes)
     }
 
-    /// Checks what `uniforms` fixes whatever the frame: that each names a field, and that what isn't
-    /// an expression fits it.
-    fn check_uniforms(&self, node_id: NodeId, uniforms: &ShaderUniforms) -> crate::Result<()> {
-        for (name, value) in &uniforms.0 {
-            uniform_components(node_id, self.field(node_id, name)?, value, None)?;
-        }
-        Ok(())
+    /// Checks what uniform `name`'s value fixes whatever the frame: that it names a field, and that
+    /// what isn't an expression fits it.
+    fn check_uniform(
+        &self,
+        node_id: NodeId,
+        name: &str,
+        value: &ShaderUniformValue,
+    ) -> crate::Result<()> {
+        uniform_components(node_id, self.field(node_id, name)?, value, None).map(drop)
     }
 
     fn field(&self, node_id: NodeId, name: &str) -> crate::Result<&UniformField> {

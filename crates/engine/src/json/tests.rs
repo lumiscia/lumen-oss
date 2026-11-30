@@ -2237,4 +2237,18 @@ fn shader_uniform_values_are_checked_against_their_fields() {
     let diagnostics = check(serde_json::json!({ "boxes": [[1, 2, 3, 4], [1], [2]] }));
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert!(diagnostics[0].message.contains("uniforms.boxes"));
+
+    let diagnostics = check(serde_json::json!({ "tint": [1] }));
+    assert_eq!(
+        diagnostics[0].path, "/nodes/1/params/uniforms/tint",
+        "{diagnostics:?}"
+    );
+    let mut document = shader_document(serde_json::json!({}), &[SHADER], SHADER);
+    document["compositions"]["intro"]["nodes"][0]["params"]["uniforms"] =
+        serde_json::json!({ "tint": [1] });
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        diagnostics[0].path, "/compositions/intro/nodes/0/params/uniforms/tint",
+        "{diagnostics:?}"
+    );
 }
