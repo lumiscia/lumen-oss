@@ -50,8 +50,20 @@ vector_nodes! {
     Fill2d => "a drawing",
     Stroke2d => "a drawing",
     Shadow2d => "a drawing",
-    Merge2d => "a drawing",
     Switch2d => "a drawing",
+}
+
+impl RecordNode for Merge2d {
+    fn programs(&self, programs: &mut Programs<'_>) -> crate::Result<()> {
+        if self.clip.is_some() {
+            programs.compute(&RENDER_2D_CLIPPED)?;
+        }
+        Ok(())
+    }
+
+    fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
+        Err(not_a_raster::<Merge2d>(self.id, "a drawing"))
+    }
 }
 
 impl RecordNode for Instance2d {
@@ -125,6 +137,19 @@ const RENDER_2D_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
     lumen_gpu::LayoutEntry::compute(6, lumen_gpu::LayoutKind::Storage),
     lumen_gpu::LayoutEntry::compute(7, crate::gpu::frame_graph::RECORD_STORAGE_TEXTURE),
 ];
+/// `RENDER_2D_LAYOUT` and the clips, which only drawings with clips bind.
+const RENDER_2D_CLIPPED_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
+    lumen_gpu::LayoutEntry::compute(0, lumen_gpu::LayoutKind::Uniform),
+    lumen_gpu::LayoutEntry::compute(1, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(2, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(3, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(4, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(5, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(6, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(7, crate::gpu::frame_graph::RECORD_STORAGE_TEXTURE),
+    lumen_gpu::LayoutEntry::compute(8, lumen_gpu::LayoutKind::Storage),
+    lumen_gpu::LayoutEntry::compute(9, lumen_gpu::LayoutKind::Storage),
+];
 /// Side in texels of the square a workgroup of `drawing.wgsl` draws, a quarter of a tile; keep in
 /// sync with it.
 const GROUP_SIZE: u32 = 8;
@@ -133,6 +158,13 @@ const RENDER_2D: ComputeProgram = ComputeProgram {
     shader: DRAWING_SHADER,
     entry: "cs_main",
     layout: RENDER_2D_LAYOUT,
+};
+/// `RENDER_2D` for drawings with clips, built for compositions with a clipped `merge_2d`.
+const RENDER_2D_CLIPPED: ComputeProgram = ComputeProgram {
+    label: "render_2d_clipped",
+    shader: DRAWING_SHADER,
+    entry: "cs_main_clipped",
+    layout: RENDER_2D_CLIPPED_LAYOUT,
 };
 
 #[repr(C)]
@@ -221,16 +253,23 @@ impl RecordNode for Render2d {
             (6, storage(cx, &tiles)),
             (7, lumen_gpu::Res::Tex(tex)),
         ];
-        let program = cx.program(&RENDER_2D)?;
-        cx.dispatch(
-            program,
-            &bindings,
-            lumen_gpu::Dispatch {
-                x: size.width.div_ceil(GROUP_SIZE),
-                y: size.height.div_ceil(GROUP_SIZE),
-                z: 1,
-            },
-        );
+        let groups = lumen_gpu::Dispatch {
+            x: size.width.div_ceil(GROUP_SIZE),
+            y: size.height.div_ceil(GROUP_SIZE),
+            z: 1,
+        };
+        if drawing.clips.is_empty() {
+            let program = cx.program(&RENDER_2D)?;
+            cx.dispatch(program, &bindings, groups);
+        } else {
+            let mut bindings = bindings.to_vec();
+            bindings.extend([
+                (8, storage(cx, &drawing.clips)),
+                (9, storage(cx, &drawing.copy_clips)),
+            ]);
+            let program = cx.program(&RENDER_2D_CLIPPED)?;
+            cx.dispatch(program, &bindings, groups);
+        }
         Ok(Raster {
             tex,
             domain,

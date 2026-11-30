@@ -12,14 +12,14 @@ use foldhash::{HashMap, HashSet};
 use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
-use super::collect::{Geometry, MAX_DRAWABLES, Record, Source, Style, Use};
+use super::collect::{Clip, Geometry, MAX_DRAWABLES, Record, Source, Style, Use};
 use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
     hide_cancelled_edges, parse_path_points, point_bounds, set_dash_phases, style_flags,
 };
 use super::path_bands::{Drawn, GridArea, GridReach, PathBins, PathGrid, Rect, band_capacity};
 use super::text::{TextCache, TextGlyphs};
-use super::{Path2d, Render2d, ShapeGeometryKind, Text2d};
+use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, Text2d};
 use crate::composition::SceneId;
 use crate::error::RenderError;
 use crate::gpu::frame_graph::Timed;
@@ -43,6 +43,9 @@ const DRAWABLE_SHAPE: u32 = 1;
 pub(super) const STYLE_SHADOW: u32 = 8;
 const STYLE_OFFSET_STROKE: u32 = 16;
 const DRAWABLE_SHEARED: u32 = 32;
+const CLIP_INVERT: u32 = 64;
+/// The clip of a copy or of a clip that shows through none; keep in sync with `drawing.wgsl`.
+pub(super) const NO_CLIP: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
@@ -105,12 +108,32 @@ pub(super) struct GpuVectorCopy {
     pub(super) drawable: u32,
 }
 
+/// The fill of a clip, placed.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
+#[shader_layout(wgsl = "VectorClip", source = DRAWING_SHADER)]
+pub(super) struct GpuVectorClip {
+    pub(super) transform: GpuDrawableTransform,
+    /// Index in the drawables buffer of the fill.
+    pub(super) drawable: u32,
+    /// Index in the clips buffer of the clip it shows through, or `NO_CLIP`.
+    pub(super) clip: u32,
+    pub(super) _pad: [u32; 2],
+}
+
 /// The copies of a drawing, lowest first, and the drawables and buffers they index.
 #[derive(Default)]
 pub(super) struct Drawing {
     /// What the copies of each drawable share: its outline, style and paint.
     pub(super) drawables: Vec<GpuVectorDrawable>,
     pub(super) copies: Vec<GpuVectorCopy>,
+    /// The clip each copy shows through, as an index in `clips` or `NO_CLIP`, when the drawing
+    /// has clips.
+    pub(super) copy_clips: Vec<u32>,
+    /// Each clip, after the clip it shows through.
+    pub(super) clips: Vec<GpuVectorClip>,
+    /// Canvas-space bounds of what each clip and the clips it shows through can show.
+    clip_bounds: Vec<[f32; 4]>,
     /// Every path's points, each contour's start index counted from the first path's.
     pub(super) points: Vec<PathPoint>,
     /// Every path's bands and grids, each index into them or into `points` counted from the
@@ -535,11 +558,72 @@ impl Drawing {
 
     /// Canvas-space `[min_x, min_y, max_x, max_y]` around everything drawn.
     pub(super) fn bounds(&self) -> [f32; 4] {
-        self.copies
-            .iter()
-            .map(|copy| copy.screen_bounds)
+        (0..self.copies.len())
+            .map(|index| self.shown_bounds(index))
             .reduce(union_bounds)
             .unwrap_or_default()
+    }
+
+    /// The bounds of copy `index` within those of the clip it shows through.
+    pub(super) fn shown_bounds(&self, index: usize) -> [f32; 4] {
+        let bounds = self.copies[index].screen_bounds;
+        match self.clip_of(index) {
+            Some(clip) => intersect_bounds(bounds, self.clip_bounds[clip as usize]),
+            None => bounds,
+        }
+    }
+
+    /// The clip copy `index` shows through, if any.
+    fn clip_of(&self, index: usize) -> Option<u32> {
+        self.copy_clips
+            .get(index)
+            .copied()
+            .filter(|&clip| clip != NO_CLIP)
+    }
+
+    /// Adds the clip whose fill draws as `shared`, placed by `transform` and shown through
+    /// `inside`, a clip index or `NO_CLIP`. `None` when nothing shows through it.
+    fn push_clip(
+        &mut self,
+        clip: Clip,
+        shared: &[Shared],
+        transform: GpuDrawableTransform,
+        inside: u32,
+    ) -> crate::Result<Option<u32>> {
+        let within = self
+            .clip_bounds
+            .get(inside as usize)
+            .copied()
+            .unwrap_or([f32::NAN; 4]);
+        let fill = match shared {
+            [] => return Ok(clip.invert.then_some(inside)),
+            [fill] => fill,
+            _ => {
+                return Err(RenderError::evaluating::<Merge2d>(
+                    clip.node,
+                    "the `clip` geometry is text of more than 8192 outline points",
+                )
+                .into());
+            }
+        };
+        let placed = fill.copy(transform, [1.0; 3]);
+        let bounds = if clip.invert {
+            self.drawables[fill.drawable as usize].flags |= CLIP_INVERT;
+            within
+        } else {
+            intersect_bounds(placed.screen_bounds, within)
+        };
+        self.clips.push(GpuVectorClip {
+            transform: GpuDrawableTransform {
+                opacity: 1.0,
+                ..placed.transform
+            },
+            drawable: fill.drawable,
+            clip: inside,
+            _pad: [0; 2],
+        });
+        self.clip_bounds.push(bounds);
+        Ok(Some(self.clips.len() as u32 - 1))
     }
 
     /// Appends `path`'s buffers, with their indices counted from the starts of the drawing's, for
@@ -779,6 +863,22 @@ impl Shared {
     }
 }
 
+/// The overlap of canvas-space bounds, where bounds that are not finite hold every pixel.
+fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    if a.iter().any(|value| !value.is_finite()) {
+        return b;
+    }
+    if b.iter().any(|value| !value.is_finite()) {
+        return a;
+    }
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 /// `transform`, where `drawable`'s outline is placed, moved by its shadow's offset and at its
 /// opacity.
 fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDrawableTransform {
@@ -931,8 +1031,18 @@ pub(super) fn build<'t>(
     // The drawables made so far, and those each key draws.
     let mut shared: Vec<Shared> = Vec::new();
     let mut sharing: HashMap<SharedKey, Range<usize>> = HashMap::default();
+    // The clip each of the record's clips shows through, `NO_CLIP` for none, or `None` when
+    // nothing shows through it.
+    let mut clips: Vec<Option<u32>> = Vec::with_capacity(record.clips.len());
     for (index, drawable) in record.uses.iter().enumerate() {
-        let Some(transform) = placed[index] else {
+        let clip = record.clips.get(index);
+        let inside = drawable
+            .clip
+            .map_or(Some(NO_CLIP), |clip| clips[clip as usize]);
+        let (Some(transform), Some(inside)) = (placed[index], inside) else {
+            if let Some(clip) = clip {
+                clips.push(inside.filter(|_| clip.invert));
+            }
             continue;
         };
         let geometry = &record.geometries[drawable.geometry];
@@ -974,11 +1084,31 @@ pub(super) fn build<'t>(
                 start..shared.len()
             }
         };
-        drawing.copies.extend(
-            shared[range]
-                .iter()
-                .map(|shared| shared.copy(transform, drawable.tint)),
-        );
+        if let Some(&clip) = clip {
+            clips.push(drawing.push_clip(clip, &shared[range], transform, inside)?);
+            continue;
+        }
+        if record.clips.is_empty() {
+            drawing.copies.extend(
+                shared[range]
+                    .iter()
+                    .map(|shared| shared.copy(transform, drawable.tint)),
+            );
+        } else {
+            let within = drawing.clip_bounds.get(inside as usize).copied();
+            for shared in &shared[range] {
+                let copy = shared.copy(transform, drawable.tint);
+                // A clip that shows none of the copy hides it.
+                if let Some(within) = within {
+                    let [min_x, min_y, max_x, max_y] = intersect_bounds(copy.screen_bounds, within);
+                    if min_x > max_x || min_y > max_y {
+                        continue;
+                    }
+                }
+                drawing.copies.push(copy);
+                drawing.copy_clips.push(inside);
+            }
+        }
         if drawing.copies.len() > MAX_DRAWABLES {
             return Err(RenderError::evaluating::<Render2d>(
                 keeping.render,
@@ -1242,11 +1372,13 @@ fn turned(turn: Option<[[f64; 2]; 2]>, point: [f32; 2]) -> [f32; 2] {
     })
 }
 
-/// Whether `copy` hides what is below it wherever it fully covers a pixel.
-pub(super) fn is_opaque(drawing: &Drawing, copy: &GpuVectorCopy) -> bool {
+/// Whether copy `index` hides what is below it wherever it fully covers a pixel.
+pub(super) fn is_opaque(drawing: &Drawing, index: usize) -> bool {
+    let copy = &drawing.copies[index];
     let drawable = &drawing.drawables[copy.drawable as usize];
     let paint = &drawing.paints[drawable.paint as usize];
     copy.transform.opacity >= 1.0
+        && drawing.clip_of(index).is_none()
         && drawable.flags & STYLE_FILL_ENABLED != 0
         && paint.colors[..paint.stop_count as usize]
             .iter()
