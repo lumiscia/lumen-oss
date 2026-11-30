@@ -269,6 +269,7 @@ pub(crate) fn resolve_shaders(
             if let Some(name) = literal.strip_prefix(SHADER_PREFIX) {
                 if let Some(shared) = table.get(name) {
                     node.shared = Some(shared.clone());
+                    check_literal_uniforms(node, &mut errors);
                 } else if let Some((_, users)) = broken.get_mut(name) {
                     users.push(at);
                 } else {
@@ -288,13 +289,17 @@ pub(crate) fn resolve_shaders(
                 literal.as_str()
             };
             match inline.get(source) {
-                Some(Ok(shared)) => node.shared = Some(shared.clone()),
+                Some(Ok(shared)) => {
+                    node.shared = Some(shared.clone());
+                    check_literal_uniforms(node, &mut errors);
+                }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
                 None => match ShaderInterface::parse(source) {
                     Ok(interface) => {
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
                         node.shared = Some(shared);
+                        check_literal_uniforms(node, &mut errors);
                     }
                     Err(details) => {
                         inline.insert(source.into(), Err(broken_inline.len()));
@@ -341,6 +346,15 @@ pub(crate) fn resolve_shaders(
         Ok((table, sources))
     } else {
         Err(errors)
+    }
+}
+
+/// Checks the uniform values of a node whose shader is known against the shader's struct.
+fn check_literal_uniforms(node: &WgslShader, errors: &mut Vec<LumenError>) {
+    if let (Some(shared), Deferred::Value(uniforms)) = (&node.shared, &node.params.uniforms)
+        && let Err(error) = shared.interface.check_uniforms(node.id, uniforms)
+    {
+        errors.push(error);
     }
 }
 
@@ -1240,8 +1254,7 @@ impl Default for CameraGlobals {
 }
 
 impl crate::gpu::frame_graph::RecordNode for WgslShader {
-    /// A source that an expression picks builds, and checks its uniforms, when a frame first
-    /// picks it.
+    /// A source that an expression picks builds when a frame first picks it.
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         let inputs = self.sources.len().max(1);
         self.check_input_count()?;
@@ -1251,18 +1264,11 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
         };
         let max_uniform_size = programs.limits().max_uniform_buffer_binding_size;
         let key = ShaderKey::Shared(shared.id, &shared.source);
-        let shader = programs.dynamic(self.id, &self.label(), key, inputs, || {
+        programs.dynamic(self.id, &self.label(), key, inputs, || {
             let interface = shared.interface.clone();
             record_parts(self.id, interface, &shared.source, inputs, max_uniform_size)
         })?;
-        let Deferred::Value(uniforms) = &self.params.uniforms else {
-            return Ok(());
-        };
-        shader
-            .interface
-            .downcast_ref::<ShaderInterface>()
-            .expect("shader interface")
-            .check_uniforms(self.id, uniforms)
+        Ok(())
     }
 
     fn record(

@@ -2209,3 +2209,32 @@ fn shader_references_and_names_are_checked() {
     fixed["shaders"] = serde_json::json!({ "grain": valid, "missing": valid });
     assert!(check_value(&fixed, None, None).is_empty());
 }
+
+#[test]
+fn shader_uniform_values_are_checked_against_their_fields() {
+    const SHADER: &str = "struct U { tint: vec4<f32>, boxes: array<vec4<f32>, 2> }\n\
+        @group(0) @binding(1) var<uniform> uniforms: U;\n\
+        @compute @workgroup_size(8, 8, 1) fn cs_main() {}";
+    let check = |uniforms: Value| {
+        let mut document = shader_document(serde_json::json!({}), &[SHADER], SHADER);
+        document["nodes"][1]["params"]["uniforms"] = uniforms;
+        check_value(&document, None, None)
+    };
+    assert!(check(serde_json::json!({ "tint": [1, 2, 3, 4], "boxes": [[1, 2, 3, 4]] })).is_empty());
+    for tint in [
+        serde_json::json!([]),
+        serde_json::json!([1]),
+        serde_json::json!([1, 2, 3, 4, 5]),
+    ] {
+        let diagnostics = check(serde_json::json!({ "tint": tint }));
+        assert_eq!(diagnostics.len(), 1, "{tint}: {diagnostics:?}");
+        assert!(
+            diagnostics[0].message.contains("uniforms.tint"),
+            "{}",
+            diagnostics[0].message
+        );
+    }
+    let diagnostics = check(serde_json::json!({ "boxes": [[1, 2, 3, 4], [1], [2]] }));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].message.contains("uniforms.boxes"));
+}
