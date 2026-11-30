@@ -71,20 +71,14 @@ pub fn evaluate_builtin(
             }
             Ok(ExpressionValue::Number(value))
         }
-        BuiltinFn::Abs => unary(f64::abs),
-        BuiltinFn::Floor => unary(f64::floor),
-        BuiltinFn::Ceil => unary(f64::ceil),
-        BuiltinFn::Round => unary(f64::round),
-        BuiltinFn::Sin => unary(f64::sin),
-        BuiltinFn::Cos => unary(f64::cos),
-        BuiltinFn::Fract => unary(f64::fract),
-        BuiltinFn::Sign => unary(|value| {
-            if value == 0.0 || value.is_nan() {
-                value
-            } else {
-                value.signum()
-            }
-        }),
+        BuiltinFn::Abs
+        | BuiltinFn::Floor
+        | BuiltinFn::Ceil
+        | BuiltinFn::Round
+        | BuiltinFn::Sin
+        | BuiltinFn::Cos
+        | BuiltinFn::Fract
+        | BuiltinFn::Sign => unary(number_function(builtin).expect("it takes a number")),
         BuiltinFn::Atan2 => Ok(ExpressionValue::Number(number(0)?.atan2(number(1)?))),
         BuiltinFn::Hypot => Ok(ExpressionValue::Number(number(0)?.hypot(number(1)?))),
         BuiltinFn::Remap => {
@@ -565,6 +559,27 @@ fn key_slope(before: f64, after: f64, central: f64) -> f64 {
     }
     let limit = 3.0 * before.abs().min(after.abs());
     central.clamp(-limit, limit)
+}
+
+/// What the builtins that take one number and give one give for it.
+pub(super) fn number_function(builtin: BuiltinFn) -> Option<fn(f64) -> f64> {
+    Some(match builtin {
+        BuiltinFn::Abs => f64::abs,
+        BuiltinFn::Floor => f64::floor,
+        BuiltinFn::Ceil => f64::ceil,
+        BuiltinFn::Round => f64::round,
+        BuiltinFn::Sin => f64::sin,
+        BuiltinFn::Cos => f64::cos,
+        BuiltinFn::Fract => f64::fract,
+        BuiltinFn::Sign => |value| {
+            if value == 0.0 || value.is_nan() {
+                value
+            } else {
+                value.signum()
+            }
+        },
+        _ => return None,
+    })
 }
 
 /// The default easing and the keys of `keyframes`' arguments after `t`, checked to be at least
