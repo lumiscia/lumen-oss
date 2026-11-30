@@ -992,3 +992,37 @@ fn paragraph_spacing_separates_paragraphs_only() {
     );
     assert_eq!(spaced.glyphs[1].pivot[1], plain.glyphs[1].pivot[1] + 9.0);
 }
+
+#[test]
+fn lines_align_within_the_widest_line_without_a_max_width() {
+    let mut system = TextSystem::new();
+    let mut request = TextLayoutRequest::new("Hi\nA much wider line");
+    request.spans[0].font_size = 40.0;
+    let line_edges = |system: &mut TextSystem, request: &TextLayoutRequest| {
+        let shaped = system.shape(request);
+        let edges = |line: u32| {
+            let segments = shaped
+                .segments
+                .iter()
+                .filter(|segment| segment.line == line);
+            segments.fold([f32::INFINITY, f32::NEG_INFINITY], |[min, max], segment| {
+                [min.min(segment.x[0]), max.max(segment.x[1])]
+            })
+        };
+        (shaped.measurement.width, edges(0), edges(1))
+    };
+    for (align, factor) in [
+        (TextAlign::Left, 0.0),
+        (TextAlign::Center, 0.5),
+        (TextAlign::Right, 1.0),
+    ] {
+        request.align = align;
+        let (width, short, wide) = line_edges(&mut system, &request);
+        let shaped = system.shape(&request);
+        let first = shaped.place([0.0; 2]).glyphs[0].position[0];
+        assert!(wide[0].abs() < 0.01 && (wide[1] - width).abs() < 0.01);
+        assert!((short[0] - factor * (width - (short[1] - short[0]))).abs() < 0.01);
+        assert!((first - short[0]).abs() < 0.01);
+        assert!(shaped.bounds[0].abs() < 0.01 && (shaped.bounds[2] - width).abs() < 0.01);
+    }
+}

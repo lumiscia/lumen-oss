@@ -3677,7 +3677,11 @@ export interface SwitchNode extends CompositionNodeBase<"switch"> {
 /** Produces a text source. */
 export interface TextNode extends CompositionNodeBase<"text"> {
   readonly params?: {
-    /** Horizontal text alignment. */
+    /**
+     * How lines align with each other, and which point of the text's box sits at `position`:
+     * its left edge, centre or right edge. The box is `max_width` wide, or as wide as the
+     * widest line when that is 0. Justified lines anchor at the left edge.
+     */
     readonly alignment_horizontal?: TextAlignmentHorizontal;
     /**
      * Vertical text alignment: `top`, `middle` and `bottom` put that edge of the text at

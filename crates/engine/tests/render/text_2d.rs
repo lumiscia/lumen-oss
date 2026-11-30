@@ -190,3 +190,44 @@ fn baseline_alignment_puts_fonts_of_different_metrics_on_one_baseline() {
     );
     assert!(inter.abs_diff(300) <= 1, "the baseline is at 300: {inter}");
 }
+
+#[test]
+fn text_and_text_2d_put_the_point_their_alignment_names_at_position() {
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    let media = media();
+    // The first column with ink in `rows`, and the one past the last.
+    let ink = |frame: &Frame, rows: std::ops::Range<u32>| {
+        let columns = (0..frame.width)
+            .filter(|&x| rows.clone().any(|y| frame.pixel(x, y)[3] > 128))
+            .map(f64::from);
+        let first = columns.clone().fold(f64::INFINITY, f64::min);
+        [first, columns.fold(f64::NEG_INFINITY, f64::max) + 1.0]
+    };
+    for max_width in [0, 200] {
+        for (alignment, anchor) in [("center", 0.5), ("right", 1.0)] {
+            let params = json!({
+                "content": "HHHH\nH", "font_family": "Inter", "font_size": 32,
+                "position": [160, 8], "max_width": max_width, "alignment_horizontal": alignment,
+            });
+            let mut text = params.clone();
+            text["color"] = json!([255, 255, 255, 255]);
+            let frames = [
+                scene(SIZE, json!([{ "id": 1, "type": "text", "params": text }])),
+                scene(SIZE, filled(params)),
+            ]
+            .map(|scene| render(&mut renderer, &scene.into(), 0.0, &media));
+            for frame in &frames {
+                // An `H` sits within its advance by a side bearing of about 2 px.
+                for rows in [0..46, 46..SIZE.1] {
+                    let [first, last] = ink(frame, rows.clone());
+                    let at = first + anchor * (last - first);
+                    assert!(
+                        (at - 160.0).abs() <= 3.0,
+                        "{alignment}, max_width {max_width}, rows {rows:?}: ink {first}..{last}"
+                    );
+                }
+            }
+        }
+    }
+}

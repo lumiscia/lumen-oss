@@ -15,7 +15,7 @@ export function createLayers(): Composition {
       font_size: 360,
       color: WHITE,
       alignment_horizontal: "center",
-      position: [0, 140],
+      position: [W / 2, 140],
       max_width: W,
     }),
     5,
