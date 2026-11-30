@@ -21,7 +21,7 @@ export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>
     name === undefined ? undefined : { name, source };
   return {
     source,
-    node: (values = {}) => {
+    node: (values = {}, inputs) => {
       for (const [name, value] of Object.entries(values)) {
         if (uniforms[name]?.startsWith("vec3") && typeof value === "string" && value.length === 9) {
           throw new Error(`Uniform \`${name}\` is a vec3, so its colour cannot have alpha.`);
@@ -38,6 +38,7 @@ export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>
             ]),
           ) as ShaderUniforms,
         },
+        ...(inputs === undefined ? {} : { inputs }),
       };
       return definition === undefined
         ? node

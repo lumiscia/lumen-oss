@@ -1,4 +1,5 @@
 import { frame, hex, rgba, time, vec2 } from "../src/expression.js";
+import { nodes as n } from "../src/nodes.js";
 import { wgslShader } from "../src/shader.js";
 
 const ripple = wgslShader({
@@ -37,3 +38,5 @@ ripple.node({ grid: rgba(1, 2, 3, 4) });
 wgslShader({ shader: "" }).node({ missing: 1 });
 // @ts-expect-error an empty declaration takes none either
 wgslShader({ uniforms: {}, shader: "" }).node({ missing: 1 });
+// @ts-expect-error the shader node has no input of that name
+wgslShader({ shader: "" }).node({}, { sauce: n.background({}) });
