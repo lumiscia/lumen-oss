@@ -369,6 +369,15 @@ fn paint_shader_uniform_and_clip_props_schemas_match_engine_parsing() {
         check(&paint.to_string(), composition, valid);
     }
 
+    // The engine checks literal values against the shader's fields, so every case names one. The
+    // schema can't see field types: a list too short or long for its field is the engine's error.
+    let shader = "struct Params { a: f32, b: vec2<f32>, c: vec3<f32>, d: vec4<f32>, \
+                  e: vec2<f32>, f: vec3<f32>, g: vec4<f32>, h: array<vec4<f32>, 2> }\n\
+                  @group(0) @binding(1) var<uniform> params: Params;\n\
+                  @compute @workgroup_size(8, 8, 1)\n\
+                  fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {\n\
+                  textureStore(output, vec2<i32>(id.xy), params.h[1] * params.a);\n\
+                  }\n";
     for (uniforms, valid) in [
         (
             json!({
@@ -378,21 +387,22 @@ fn paint_shader_uniform_and_clip_props_schemas_match_engine_parsing() {
                 "d": [1, 2, 3, "=frame"],
                 "e": "=vec2(1, 2)",
                 "f": "#ff0000",
-                "g": "#ff000080"
+                "g": "#ff000080",
+                "h": [[1, 0, 0, "=frame"], "#00ff00"]
             }),
             true,
         ),
         (json!({ "a": true }), false),
-        (json!({ "a": [1] }), false),
-        (json!({ "a": [1, 2, 3, 4, 5] }), false),
         (json!({ "a": [1, "x"] }), false),
-        (json!({ "a": [1, [2]] }), false),
         (json!({ "a": "red" }), false),
         (json!({ "a": "#ff00" }), false),
+        (json!({ "h": [[1, [2]]] }), false),
         (json!([1, 2]), false),
     ] {
-        let composition =
-            composition_with_node(&node_schema("wgsl_shader"), json!({ "uniforms": uniforms }));
+        let composition = composition_with_node(
+            &node_schema("wgsl_shader"),
+            json!({ "shader": shader, "uniforms": uniforms }),
+        );
         check(&uniforms.to_string(), composition, valid);
     }
 
