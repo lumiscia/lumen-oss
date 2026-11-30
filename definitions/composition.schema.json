@@ -502,31 +502,59 @@
       "additionalProperties": false,
       "properties": {
         "angle": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
           "default": 0.0,
           "description": "Start angle of a conic gradient in degrees.",
           "title": "Angle",
-          "type": "number",
           "x-lumen-constraints": {
             "step": 1.0
           },
           "x-lumen-kind": "float"
         },
         "center": {
-          "$ref": "#/$defs/vec2",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vec2"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
           "default": [0.5, 0.5],
           "description": "Center of a radial or conic gradient.",
           "title": "Center",
           "x-lumen-kind": "vec2"
         },
         "end": {
-          "$ref": "#/$defs/vec2",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vec2"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
           "default": [1.0, 0.0],
           "description": "End point of a linear gradient.",
           "title": "End",
           "x-lumen-kind": "vec2"
         },
         "focal": {
-          "$ref": "#/$defs/vec2",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vec2"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
           "description": "Focal point of a radial gradient, where the first stop's color sits. The gradient widens\nfrom it to the circle at `center` and `radius`, which gives an off-centre highlight.\nDefaults to `center`. A point on or outside that circle is moved to 99% of the way to it\nfrom `center`, along the same direction.",
           "title": "Focal",
           "x-lumen-kind": "vec2"
@@ -551,16 +579,23 @@
           "x-lumen-kind": "enum"
         },
         "radius": {
-          "default": [0.5, 0.5],
-          "description": "Horizontal and vertical radius of a radial gradient. A number sets both.",
-          "oneOf": [
+          "anyOf": [
             {
-              "type": "number"
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/$defs/vec2"
+                }
+              ]
             },
             {
-              "$ref": "#/$defs/vec2"
+              "$ref": "#/$defs/expression"
             }
           ],
+          "default": [0.5, 0.5],
+          "description": "Horizontal and vertical radius of a radial gradient. A number, or an expression that\ngives one, sets both.",
           "title": "Radius"
         },
         "spread": {
@@ -588,14 +623,21 @@
           "x-lumen-kind": "enum"
         },
         "start": {
-          "$ref": "#/$defs/vec2",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vec2"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
           "default": [0.0, 0.0],
           "description": "Start point of a linear gradient.",
           "title": "Start",
           "x-lumen-kind": "vec2"
         },
         "stops": {
-          "description": "Colors along the gradient. Required, with one to eight stops.",
+          "description": "Colors along the gradient, sorted by offset. Required, with one to eight stops.",
           "items": {
             "$ref": "#/$defs/gradientStop"
           },
@@ -657,21 +699,35 @@
       "x-lumen-type": "GradientSpread"
     },
     "gradientStop": {
-      "description": "A color at a point along a gradient: `{ offset, color }` or `[offset, color]`.",
+      "description": "A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. The offset and color each take a literal or an expression.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
             "color": {
-              "$ref": "#/$defs/color",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/color"
+                },
+                {
+                  "$ref": "#/$defs/expression"
+                }
+              ],
               "description": "Color at the offset.",
               "title": "Color",
               "x-lumen-kind": "color"
             },
             "offset": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/$defs/expression"
+                }
+              ],
               "description": "Position along the gradient from 0 to 1. Values outside that range are clamped.",
               "title": "Offset",
-              "type": "number",
               "x-lumen-constraints": {
                 "step": 0.01
               },
@@ -686,10 +742,24 @@
           "minItems": 2,
           "prefixItems": [
             {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/$defs/expression"
+                }
+              ]
             },
             {
-              "$ref": "#/$defs/color"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/color"
+                },
+                {
+                  "$ref": "#/$defs/expression"
+                }
+              ]
             }
           ],
           "type": "array"

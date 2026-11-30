@@ -69,6 +69,12 @@ impl NodeParamType for [f32; 2] {
     }
 }
 
+impl NodeParamType for super::vector::paint::GradientRadius {
+    fn property_kind() -> PropertyKind {
+        PropertyKind::Vec2
+    }
+}
+
 impl NodeParamType for [f64; 3] {
     fn property_kind() -> PropertyKind {
         PropertyKind::Vec3
