@@ -44,6 +44,12 @@ struct VectorDrawable {
     dash_start_phase: f32,
     // Index in `paints` of a shadow's colour, which `paint`'s alpha scales.
     shadow_paint: u32,
+    // A path stroke's caps and joins, its miter limit, and the untransformed distance a butt or
+    // square cap reaches past the end of its piece.
+    stroke_cap: u32,
+    stroke_join: u32,
+    miter_limit: f32,
+    cap_extension: f32,
     dash: array<vec4<f32>, 8>,
 }
 

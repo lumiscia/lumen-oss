@@ -8,6 +8,13 @@ const POINT_CLOSED: u32 = 2u;
 // The segment from the point is no edge of the fill, as coincident pieces of the outline
 // cancel under the even-odd rule. It still counts toward the crossings, and is stroked.
 const POINT_FILL_HIDDEN: u32 = 4u;
+// The point starts a closed contour, so its closing segment runs on into it.
+const POINT_CLOSED_START: u32 = 8u;
+
+// Values of `VectorDrawable.stroke_cap` and `stroke_join`.
+const CAP_ROUND: u32 = 0u;
+const JOIN_ROUND: u32 = 0u;
+const JOIN_MITER: u32 = 1u;
 
 struct PathPoint {
     position: vec2<f32>,
@@ -215,6 +222,202 @@ fn segment_reaches(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> bool {
     return all(p >= min(a, b) - params.reach) && all(p <= max(a, b) + params.reach);
 }
 
+// Whether the stroke is drawn just before point `index`, at the end of the segment into it, and
+// just after it, at the start of the segment from it. Both make the two segments meet in a join;
+// otherwise each that draws there ends in a cap.
+fn stroke_sides(index: u32, point: PathPoint) -> vec2<bool> {
+    let starts = index == point.contour_start;
+    // A contour's start is reached last, at the end of its closing segment, if it is closed.
+    let before = select(point.offset, 1.0, starts);
+    var sides = vec2<bool>(
+        (!starts || (point.flags & POINT_CLOSED_START) != 0u) && before > params.trim_start && before <= params.trim_end,
+        !is_open_end(point.flags) && point.offset >= params.trim_start && point.offset < params.trim_end,
+    );
+    if (params.dash_count > 0u) {
+        let ending = dashes_around(point.dash_phase, 0.0).xy;
+        let starting = dashes_around(select(point.dash_phase, params.dash_start_phase, starts), 0.0).xy;
+        sides = sides & vec2<bool>(ending.x < 0.0 && ending.y >= 0.0, starting.x <= 0.0 && starting.y > 0.0);
+    }
+    return sides;
+}
+
+// Signed canvas distance from `p` to the stroke's disc, an ellipse in canvas pixels, at `centre`.
+fn disc_distance(p: vec2<f32>, centre: vec2<f32>, half_width: f32, scale: vec2<f32>) -> f32 {
+    return ellipse_distance((p - centre) * scale, vec2<f32>(half_width) * scale).distance;
+}
+
+// Signed canvas distance from `p` to the band `half_width` either side of the line from `start`
+// to `end` along unit `direction`, all untransformed, with flat ends. Untransformed points scaled
+// by `scale` keep their canvas distances, and there the band is a parallelogram measured exactly.
+// An end that `open` marks runs on into a join, which with the next segment covers what is past
+// it, so it bounds neither the depth inside nor the distance outside.
+fn flat_band_distance(
+    p: vec2<f32>,
+    start: vec2<f32>,
+    end: vec2<f32>,
+    direction: vec2<f32>,
+    half_width: f32,
+    scale: vec2<f32>,
+    open: vec2<bool>,
+) -> f32 {
+    let pa = (p - start) * scale;
+    let axis = (end - start) * scale;
+    let side = vec2<f32>(-direction.y, direction.x) * half_width * scale;
+    let area = axis.x * side.y - axis.y * side.x;
+    if (area == 0.0) {
+        return 1000000.0;
+    }
+    let along = (pa.x * side.y - pa.y * side.x) / area;
+    let across = (axis.x * pa.y - axis.y * pa.x) / area;
+    if (along >= 0.0 && along <= 1.0 && abs(across) <= 1.0) {
+        let ends = min(select(along, 1e30, open.x), select(1.0 - along, 1e30, open.y));
+        return -abs(area) * min((1.0 - abs(across)) / length(axis), ends / length(side));
+    }
+    let facing = select(-side, side, across >= 0.0);
+    var outside = length(segment_offset(pa, facing, axis + facing));
+    if (along < 0.0 && !open.x) {
+        outside = min(outside, length(segment_offset(pa, -side, side)));
+    }
+    if (along > 1.0 && !open.y) {
+        outside = min(outside, length(segment_offset(pa, axis - side, axis + side)));
+    }
+    return outside;
+}
+
+// Signed canvas distance from `p` to the join at `corner` between a segment along unit `incoming`
+// and one along unit `outgoing`. A round join is the stroke's disc. A miter or bevel is what it
+// adds past the two segments' flat ends on the outer side of the turn: the quadrilateral from the
+// corner through both outer corners to the miter's tip, or the triangle between them when the
+// join bevels. Only its outer edges bound it, as the segments cover the others.
+fn join_distance(p: vec2<f32>, corner: vec2<f32>, incoming: vec2<f32>, outgoing: vec2<f32>, half_width: f32, scale: vec2<f32>) -> f32 {
+    if (params.stroke_join == JOIN_ROUND) {
+        return disc_distance(p, corner, half_width, scale);
+    }
+    let turn = incoming.x * outgoing.y - incoming.y * outgoing.x;
+    let outer = select(1.0, -1.0, turn < 0.0);
+    let outer_in = vec2<f32>(incoming.y, -incoming.x) * outer;
+    let outer_out = vec2<f32>(outgoing.y, -outgoing.x) * outer;
+    let cosine = dot(incoming, outgoing);
+    // The miter's length over the stroke's width is 1 / cos(θ / 2) for a turn by θ.
+    let mitred = params.stroke_join == JOIN_MITER
+        && (1.0 + cosine) * params.miter_limit * params.miter_limit >= 2.0;
+    let tip = select((outer_in + outer_out) * 0.5, (outer_in + outer_out) / (1.0 + cosine), mitred);
+    let q = (p - corner) * scale;
+    let a = outer_in * half_width * scale;
+    let t = tip * half_width * scale;
+    let b = outer_out * half_width * scale;
+    let winding = a.x * b.y - a.y * b.x;
+    let inside = winding != 0.0
+        && (a.x * q.y - a.y * q.x) * winding >= 0.0
+        && ((t.x - a.x) * (q.y - a.y) - (t.y - a.y) * (q.x - a.x)) * winding >= 0.0
+        && ((b.x - t.x) * (q.y - t.y) - (b.y - t.y) * (q.x - t.x)) * winding >= 0.0
+        && (b.y * (q.x - b.x) - b.x * (q.y - b.y)) * winding >= 0.0;
+    let edge = min(length(segment_offset(q, a, t)), length(segment_offset(q, t, b)));
+    return select(edge, -edge, inside);
+}
+
+// Signed canvas distance from `p` to the pieces of the stroke of segment `a`-`b`, from point
+// `index`, `current`, to point `next_index`, `next`, with the stroke's caps and joins. A piece
+// ending at either end of the segment runs on into a join where the stroke goes on through that
+// point, and the segment draws the join at `b`. A piece of no length is drawn only for a dash of
+// no length, once: at a point between two segments, by the segment that starts there.
+fn shaped_stroke_distance(
+    p: vec2<f32>,
+    index: u32,
+    current: PathPoint,
+    next_index: u32,
+    next: PathPoint,
+    pieces: StrokePieces,
+    half_width: f32,
+    scale: vec2<f32>,
+) -> f32 {
+    let a = current.position;
+    let b = next.position;
+    let segment_length = length(b - a);
+    if (segment_length == 0.0) {
+        return 1000000.0;
+    }
+    let direction = (b - a) / segment_length;
+    let start_sides = stroke_sides(index, current);
+    let joins_start = all(start_sides);
+    var end_sides = stroke_sides(next_index, next);
+    var after_index = select(next_index + 1u, next.contour_start, (next.flags & POINT_END) != 0u);
+    var after = path_points.points[after_index];
+    // A closed contour that returns to its start point ends in a segment of no length, which the
+    // join passes over to the contour's first segment.
+    if (all(after.position == b)) {
+        end_sides.y = stroke_sides(after_index, after).y;
+        after_index = select(after_index + 1u, after.contour_start, (after.flags & POINT_END) != 0u);
+        after = path_points.points[after_index];
+    }
+    let joins_end = all(end_sides) && any(after.position != b);
+    // A dash of no length that starts here is its own, not what a dash arriving here left clipped.
+    let own_start = params.dash_count > 0u
+        && all(dashes_around(select(current.dash_phase, params.dash_start_phase, index == current.contour_start), 0.0).xy == vec2<f32>(0.0));
+    let arrived = start_sides.x && !own_start;
+    let round_cap = params.stroke_cap == CAP_ROUND;
+    var distance = 1000000.0;
+    for (var piece_index = 0u; piece_index < 2u; piece_index = piece_index + 1u) {
+        let piece = select(pieces.pieces.xy, pieces.pieces.zw, piece_index == 1u);
+        let from_a = select(piece, 1.0 - piece.yx, pieces.from_b);
+        let empty = from_a.x == from_a.y
+            && ((from_a.x <= 0.0 && arrived) || (from_a.y >= 1.0 && !is_open_end(next.flags)));
+        if (piece.x > piece.y || empty) {
+            continue;
+        }
+        let open = vec2<bool>(from_a.x <= 0.0 && joins_start, from_a.y >= 1.0 && joins_end);
+        let extension = select(vec2<f32>(params.cap_extension), vec2<f32>(0.0), open | vec2<bool>(round_cap));
+        let start_along = from_a.x * segment_length - extension.x;
+        let end_along = from_a.y * segment_length + extension.y;
+        // A shadow shrunk by a negative spread can shorten a dash past nothing.
+        if (end_along < start_along) {
+            continue;
+        }
+        let start = a + direction * start_along;
+        let end = a + direction * end_along;
+        distance = min(distance, flat_band_distance(p, start, end, direction, half_width, scale, open));
+        if (round_cap && !open.x) {
+            distance = min(distance, disc_distance(p, start, half_width, scale));
+        }
+        if (round_cap && !open.y) {
+            distance = min(distance, disc_distance(p, end, half_width, scale));
+        }
+        if (open.y) {
+            distance = min(distance, join_distance(p, b, direction, normalize(after.position - b), half_width, scale));
+        }
+    }
+    return distance;
+}
+
+// Signed canvas distance from `p` to the stroke of the segments listed from `start` to `end`, with
+// caps and joins other than round ones.
+fn shaped_stroke(p: vec2<f32>, start: u32, end: u32, half_width: f32, scale: vec2<f32>) -> f32 {
+    var distance = 1000000.0;
+    for (var k = start; k < end; k = k + 1u) {
+        let i = path_bands.values[k];
+        let current = path_points.points[i];
+        let is_end = (current.flags & POINT_END) != 0u;
+        let next_index = select(i + 1u, current.contour_start, is_end);
+        let next = path_points.points[next_index];
+        if (is_open_end(current.flags) || !segment_reaches(p, current.position, next.position)) {
+            continue;
+        }
+        let pieces = stroke_pieces(
+            p,
+            current.position,
+            next.position,
+            stroke_span(i, current, next, is_end),
+            half_width,
+            scale,
+        );
+        distance = min(
+            distance,
+            shaped_stroke_distance(p, i, current, next_index, next, pieces, half_width, scale),
+        );
+    }
+    return distance;
+}
+
 fn fill_coverage(signed_distance: f32, inside: bool, edge_antialias: bool) -> f32 {
     return select(
         select(0.0, 1.0, inside),
@@ -342,7 +545,8 @@ fn path_inside(p: vec2<f32>) -> bool {
 // Segments beyond `params.reach` cannot cover the pixel. Fill edges are measured after they have
 // been transformed to the canvas. The stroke is the union of a capsule around each
 // segment, measured exactly in canvas pixels, so its caps and joins stay elliptical
-// under non-uniform scale.
+// under non-uniform scale. With other caps or joins it is the union of each piece's flat band,
+// its caps and its joins, each measured as exactly.
 fn path_edges(transform: DrawableTransform, p: vec2<f32>, fill_enabled: bool, stroke_enabled: bool) -> PathEdges {
     var edges = PathEdges(
         1000000.0,
@@ -374,6 +578,12 @@ fn path_edges(transform: DrawableTransform, p: vec2<f32>, fill_enabled: bool, st
         edges.inside = (cell_count & CELL_INSIDE) != 0u;
     }
     let trimmed_stroke_enabled = stroke_enabled && params.trim_start < params.trim_end;
+    // A stroke's drawable has no fill, so other caps and joins take a loop of their own, which
+    // leaves the registers the rest of this one needs as they are.
+    if (!fill_enabled && trimmed_stroke_enabled && (params.stroke_cap != CAP_ROUND || params.stroke_join != JOIN_ROUND)) {
+        edges.stroke = shaped_stroke(p, start, end, stroke_half_width, axis_scale);
+        return edges;
+    }
     var stroke_reaches = false;
     for (var k = start; k < end; k = k + 1u) {
         let i = path_bands.values[k];

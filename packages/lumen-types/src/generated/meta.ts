@@ -1650,6 +1650,10 @@ export type Shape3dShape = Shape3dKind;
 export type ShapeGeometryKind = "rectangle" | "ellipse";
 export type SortDirection = "horizontal" | "vertical";
 export type SortKey = "luma" | "hue" | "saturation";
+export type Stroke2dCap = StrokeCap;
+export type Stroke2dJoin = StrokeJoin;
+export type StrokeCap = "round" | "butt" | "square";
+export type StrokeJoin = "round" | "miter" | "bevel";
 export type Text2dAlignmentHorizontal = TextAlignmentHorizontal;
 export type Text2dAlignmentVertical = TextAlignmentVertical;
 export type Text2dFontStyle = TextFontStyle;
@@ -3766,11 +3770,17 @@ export interface SharpenNode extends CompositionNodeBase<"sharpen"> {
 }
 
 /**
- * Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are
- * round. Trim and dash apply to paths; a shape's stroke is always whole.
+ * Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps
+ * and joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke
+ * of an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.
  */
 export interface Stroke2dNode extends CompositionNodeBase<"stroke_2d"> {
   readonly params?: {
+    /**
+     * How the stroke ends: at an open contour's ends, where the trim cuts it, and at both ends
+     * of every dash, including where a dash ends exactly at a corner.
+     */
+    readonly cap?: StrokeCap;
     /**
      * Lengths in the geometry's untransformed pixels that the stroke alternately draws and
      * skips along each contour of a path, starting with a dash.
@@ -3781,6 +3791,17 @@ export interface Stroke2dNode extends CompositionNodeBase<"stroke_2d"> {
      * contour starts.
      */
     readonly dash_offset?: ExpressionValue<number>;
+    /**
+     * How the stroke turns corners, including those within a dash. Curves are smooth, so their
+     * joins don't show.
+     */
+    readonly join?: StrokeJoin;
+    /**
+     * Longest a miter join reaches, as a multiple of the stroke's width, measured from the inner
+     * corner to the tip as in SVG. A corner sharper than that bevels; a right angle needs
+     * about 1.414.
+     */
+    readonly miter_limit?: ExpressionValue<number>;
     /** Opacity multiplier. */
     readonly opacity?: ExpressionValue<number>;
     /**
@@ -5549,8 +5570,9 @@ export const nodeInputPorts = {
    */
   "sharpen": { "source": { kind: "raster", variadic: false } },
   /**
-   * Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are
-   * round. Trim and dash apply to paths; a shape's stroke is always whole.
+   * Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps
+   * and joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke
+   * of an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.
    */
   "stroke_2d": { "geometry": { kind: "geometry", variadic: false } },
   /** Selects one raster input according to a controlled layer index. */

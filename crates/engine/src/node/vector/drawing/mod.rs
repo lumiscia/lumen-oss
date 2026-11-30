@@ -481,6 +481,39 @@ pub struct Fill2d {
     pub geometry: Option<OutputRef>,
 }
 
+/// How a path's stroke ends where a contour, the trim or a dash ends.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
+)]
+#[repr(i64)]
+#[delegate(kind = "enum")]
+pub enum StrokeCap {
+    /// A half disc as wide as the stroke past the end, so a dash of length 0 draws a dot.
+    #[default]
+    Round = 0,
+    /// Flat at the end, so a dash of length 0 draws nothing.
+    Butt = 1,
+    /// Flat, half the stroke's width past the end, so a dash of length 0 draws a square.
+    Square = 2,
+}
+
+/// How a path's stroke turns the corners between its segments.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
+)]
+#[repr(i64)]
+#[delegate(kind = "enum")]
+pub enum StrokeJoin {
+    /// Rounded by a disc as wide as the stroke.
+    #[default]
+    Round = 0,
+    /// Sharp: the outer edges run on until they meet, unless that is past `miter_limit`, where
+    /// the corner bevels.
+    Miter = 1,
+    /// Cut straight across between the outer edges' ends.
+    Bevel = 2,
+}
+
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Stroke2dParams {
     /// Stroke paint. Accepts a solid color or gradient, laid out in the geometry's untransformed
@@ -508,6 +541,19 @@ pub struct Stroke2dParams {
     /// contour starts.
     #[meta(name = "Dash offset", step = 0.5)]
     pub dash_offset: f64,
+    /// How the stroke ends: at an open contour's ends, where the trim cuts it, and at both ends
+    /// of every dash, including where a dash ends exactly at a corner.
+    #[meta()]
+    pub cap: StrokeCap,
+    /// How the stroke turns corners, including those within a dash. Curves are smooth, so their
+    /// joins don't show.
+    #[meta()]
+    pub join: StrokeJoin,
+    /// Longest a miter join reaches, as a multiple of the stroke's width, measured from the inner
+    /// corner to the tip as in SVG. A corner sharper than that bevels; a right angle needs
+    /// about 1.414.
+    #[meta(name = "Miter limit", min = 1, step = 0.1)]
+    pub miter_limit: f64,
 }
 
 impl Default for Stroke2dParams {
@@ -520,12 +566,16 @@ impl Default for Stroke2dParams {
             trim_end: 1.0,
             dash: DashPattern::default(),
             dash_offset: 0.0,
+            cap: StrokeCap::Round,
+            join: StrokeJoin::Round,
+            miter_limit: 4.0,
         }
     }
 }
 
-/// Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are
-/// round. Trim and dash apply to paths; a shape's stroke is always whole.
+/// Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps
+/// and joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke
+/// of an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(
     kind = "stroke_2d",

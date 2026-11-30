@@ -10183,7 +10183,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are\nround. Trim and dash apply to paths; a shape's stroke is always whole.",
+            "description": "Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps\nand joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke\nof an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -10192,6 +10192,32 @@
               "params": {
                 "additionalProperties": false,
                 "properties": {
+                  "cap": {
+                    "default": "round",
+                    "description": "How the stroke ends: at an open contour's ends, where the trim cuts it, and at both ends\nof every dash, including where a dash ends exactly at a corner.",
+                    "enum": ["round", "butt", "square"],
+                    "title": "Cap",
+                    "type": "string",
+                    "x-lumen-enumOptions": [
+                      {
+                        "label": "Round",
+                        "name": "round",
+                        "value": 0
+                      },
+                      {
+                        "label": "Butt",
+                        "name": "butt",
+                        "value": 1
+                      },
+                      {
+                        "label": "Square",
+                        "name": "square",
+                        "value": 2
+                      }
+                    ],
+                    "x-lumen-kind": "enum",
+                    "x-lumen-type": "StrokeCap"
+                  },
                   "dash": {
                     "$ref": "#/$defs/dashPattern",
                     "default": [],
@@ -10213,6 +10239,50 @@
                     "title": "Dash offset",
                     "x-lumen-constraints": {
                       "step": 0.5
+                    },
+                    "x-lumen-kind": "float"
+                  },
+                  "join": {
+                    "default": "round",
+                    "description": "How the stroke turns corners, including those within a dash. Curves are smooth, so their\njoins don't show.",
+                    "enum": ["round", "miter", "bevel"],
+                    "title": "Join",
+                    "type": "string",
+                    "x-lumen-enumOptions": [
+                      {
+                        "label": "Round",
+                        "name": "round",
+                        "value": 0
+                      },
+                      {
+                        "label": "Miter",
+                        "name": "miter",
+                        "value": 1
+                      },
+                      {
+                        "label": "Bevel",
+                        "name": "bevel",
+                        "value": 2
+                      }
+                    ],
+                    "x-lumen-kind": "enum",
+                    "x-lumen-type": "StrokeJoin"
+                  },
+                  "miter_limit": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": 4.0,
+                    "description": "Longest a miter join reaches, as a multiple of the stroke's width, measured from the inner\ncorner to the tip as in SVG. A corner sharper than that bevels; a right angle needs\nabout 1.414.",
+                    "title": "Miter limit",
+                    "x-lumen-constraints": {
+                      "min": 1.0,
+                      "step": 0.1
                     },
                     "x-lumen-kind": "float"
                   },

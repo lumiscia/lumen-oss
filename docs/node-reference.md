@@ -267,7 +267,7 @@ Params:
 
 ## `stroke_2d`
 
-Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are round. Trim and dash apply to paths; a shape's stroke is always whole.
+Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps and joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke of an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.
 
 Category: vector. Output: drawing.
 
@@ -277,8 +277,11 @@ Inputs:
 
 Params:
 
+- **`cap`** (`"round"` | `"butt"` | `"square"`; default `"round"`; literal only) How the stroke ends: at an open contour's ends, where the trim cuts it, and at both ends of every dash, including where a dash ends exactly at a corner.
 - **`dash`** ([dashPattern](#type-dashpattern); default `[]`; literal as a whole) Lengths in the geometry's untransformed pixels that the stroke alternately draws and skips along each contour of a path, starting with a dash.
 - **`dash_offset`** (number; default `0`) Distance in the geometry's untransformed pixels into the dash pattern at which each contour starts.
+- **`join`** (`"round"` | `"miter"` | `"bevel"`; default `"round"`; literal only) How the stroke turns corners, including those within a dash. Curves are smooth, so their joins don't show.
+- **`miter_limit`** (number, at least 1; default `4`) Longest a miter join reaches, as a multiple of the stroke's width, measured from the inner corner to the tip as in SVG. A corner sharper than that bevels; a right angle needs about 1.414.
 - **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier.
 - **`paint`** ([paint](#type-paint); default `[0,0,0,255]`) Stroke paint. Accepts a solid color or gradient, laid out in the geometry's untransformed pixels.
 - **`trim_end`** (number, 0 to 1; default `1`) Normalized end of the visible stroke range for each contour of a path.

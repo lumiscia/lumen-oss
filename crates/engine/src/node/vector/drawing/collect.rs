@@ -8,11 +8,11 @@ use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE};
 use super::super::paint::GpuPaint;
 use super::super::paint::Paint;
-use super::ShapeGeometryKind;
 use super::build::{identity, scales, then};
 use super::instance::MAX_NESTING;
 use super::path::{MAX_PATH_COORDINATE, normalized_trim_range};
 use super::{CastShadow, Fill2d, Instance2d, Offset2d, Render2d, Shadow2d, Stroke2d, Text2dParams};
+use super::{ShapeGeometryKind, StrokeCap, StrokeJoin};
 use crate::error::{At, RenderError};
 use crate::expr::ExpressionContext;
 use crate::gpu::color::srgb_to_linear;
@@ -308,6 +308,9 @@ pub(super) struct StrokeStyle {
     pub(super) width: f32,
     pub(super) trim: (f32, f32),
     pub(super) dash: GpuDash,
+    pub(super) cap: StrokeCap,
+    pub(super) join: StrokeJoin,
+    pub(super) miter_limit: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -843,6 +846,14 @@ impl<'e> Collector<'_, 'e> {
                     width: number::<Stroke2d>(node_id, "width", params.width, 0.0)?,
                     trim: normalized_trim_range(params.trim_start, params.trim_end),
                     dash,
+                    cap: params.cap,
+                    join: params.join,
+                    miter_limit: number::<Stroke2d>(
+                        node_id,
+                        "miter_limit",
+                        params.miter_limit,
+                        1.0,
+                    )?,
                 });
                 (stroke.geometry, style, params.paint, params.opacity)
             }
