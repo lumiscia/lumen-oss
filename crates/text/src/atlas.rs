@@ -734,18 +734,24 @@ impl GlyphAtlas {
         }
     }
 
-    /// Placed glyphs unused this frame, most recently used first.
+    /// Placed glyphs unused this frame, most recently used first and, among glyphs last used in
+    /// the same frame, those placed in the latest frame last, so they are evicted first. Glyphs
+    /// placed in the same frame keep no order among themselves. A working set a little larger
+    /// than the atlas then keeps evicting the same few glyphs instead of ones that layouts later
+    /// in the frame need.
     fn stale_by_age(&self) -> Vec<AtlasKey> {
-        let mut stale: Vec<(u64, AtlasKey)> = self
+        let mut stale: Vec<(u64, u64, AtlasKey)> = self
             .glyphs
             .iter()
             .filter(|(_, glyph)| {
                 matches!(glyph.image, AtlasImage::Placed(_)) && glyph.last_used != self.frame
             })
-            .map(|(key, glyph)| (glyph.last_used, *key))
+            .map(|(key, glyph)| (glyph.last_used, glyph.upload_frame, *key))
             .collect();
-        stale.sort_unstable_by_key(|(last_used, _)| std::cmp::Reverse(*last_used));
-        stale.into_iter().map(|(_, key)| key).collect()
+        stale.sort_unstable_by_key(|&(last_used, upload_frame, _)| {
+            (std::cmp::Reverse(last_used), upload_frame)
+        });
+        stale.into_iter().map(|(_, _, key)| key).collect()
     }
 }
 

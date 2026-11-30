@@ -255,6 +255,49 @@ fn atlas_evicts_before_running_out_of_allocator_ids() {
 }
 
 #[test]
+fn of_glyphs_last_used_together_the_latest_placed_is_evicted_first() {
+    let mut system = TextSystem::new();
+    let template = system
+        .shape(&TextLayoutRequest::new("A"))
+        .place([0.0; 2])
+        .glyphs[0]
+        .key
+        .0;
+    let mut atlas = GlyphAtlas::new(512);
+    let place = |atlas: &mut GlyphAtlas, index: usize| {
+        let (slot, origin) = atlas.allocate([1, 1]).unwrap();
+        let key = AtlasKey::Raster(CacheKey {
+            font_size_bits: index as u32,
+            ..template
+        });
+        atlas.insert(
+            key,
+            AtlasImage::Placed(PlacedGlyph {
+                slot,
+                origin,
+                size: [1, 1],
+                left: 0.0,
+                top: 0.0,
+                mode: GLYPH_MODE_RASTER_MASK,
+            }),
+        );
+        key
+    };
+    atlas.begin_frame();
+    let keys: Vec<_> = (0..MAX_ATLAS_GLYPHS - 1)
+        .map(|index| place(&mut atlas, index))
+        .collect();
+    atlas.begin_frame();
+    atlas.touch(&keys);
+    let latest = place(&mut atlas, MAX_ATLAS_GLYPHS);
+
+    atlas.begin_frame();
+    place(&mut atlas, MAX_ATLAS_GLYPHS + 1);
+    assert!(!atlas.glyphs.contains_key(&latest));
+    assert_eq!(atlas.glyphs.len(), MAX_ATLAS_GLYPHS);
+}
+
+#[test]
 fn raster_glyphs_are_placed_on_whole_pixels() {
     let mut system = TextSystem::new();
     let mut request = TextLayoutRequest::new("AV Sharp text\nمرحبا بالعالم wraps here");
