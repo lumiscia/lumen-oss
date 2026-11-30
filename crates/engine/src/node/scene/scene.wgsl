@@ -1449,7 +1449,8 @@ fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
 }
 
 // Light output where the surface is solid: the direct light reaching it, each light's radiance
-// times n·l, after its shadows where the surface receives them, summed as opaque linear light.
+// times n·l, after its shadows where the surface receives them, summed as opaque light in the
+// working space.
 @fragment
 fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
@@ -1468,11 +1469,11 @@ fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
         let incoming = received(lights[i], in.world, n, face, receives, in.clip.xy);
         light += incoming.radiance * max(dot(n, incoming.direction), 0.0);
     }
-    return Shaded(vec4<f32>(light, 1.0), in.clip.z);
+    return Shaded(vec4<f32>(lumen_linear_to_working(light), 1.0), in.clip.z);
 }
 
 // Albedo output where the surface is solid: its base colour with its raster, maps and vertex
-// colours, before lighting, as opaque linear colour.
+// colours, before lighting, as opaque colour in the working space.
 @fragment
 fn fs_albedo(in: VsOut) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
@@ -1485,7 +1486,7 @@ fn fs_albedo(in: VsOut) -> Shaded {
         discard;
     }
     let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
-    return Shaded(vec4<f32>(base.rgb, 1.0), in.clip.z);
+    return Shaded(vec4<f32>(lumen_linear_to_working(base.rgb), 1.0), in.clip.z);
 }
 
 fn luminance(c: vec3<f32>) -> f32 {

@@ -331,6 +331,7 @@ impl<'a> VideoRender<'a> {
         .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
         tracing::info!(encoder = %choice.first().encoder, codec = ?info.codec, "selected video encoder");
 
+        let keeps_alpha = choice.alpha();
         let OpenedTarget {
             renderer,
             target,
@@ -362,9 +363,13 @@ impl<'a> VideoRender<'a> {
             cancel,
             _devices: devices,
         };
-        render
-            .renderer
-            .set_output_alpha(crate::gpu::OutputAlpha::Opaque);
+        // An encoder without alpha shows the frame over black; one with alpha takes it
+        // premultiplied.
+        render.renderer.set_output_alpha(if keeps_alpha {
+            crate::gpu::OutputAlpha::Premultiplied
+        } else {
+            crate::gpu::OutputAlpha::Opaque
+        });
         render
             .renderer
             .compile_with_output_format(composition, render.target.output_format())

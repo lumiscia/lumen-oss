@@ -301,10 +301,11 @@ fn a_lit_plane_is_coloured_by_its_source_and_responds_to_light() {
 #[test]
 fn a_lit_plane_is_lit_alike_in_either_blend_space() {
     // The scene decodes an `srgb` raster to linear light and encodes what it lights back, so a
-    // light at an angle scales the same light either way.
-    let lit = |blend_space: &str| {
+    // light at an angle scales the same light either way, and the light and albedo outputs hold
+    // the same colour as their blend space holds it.
+    let lit = |output: &str, blend_space: &str| {
         let mut scene = render_3d_with(
-            json!({ "environment": 0 }),
+            json!({ "environment": 0, "output": output }),
             vec![
                 plate(10),
                 material(11, json!({ "roughness": 1 })),
@@ -317,20 +318,26 @@ fn a_lit_plane_is_lit_alike_in_either_blend_space() {
         scene.0["blend_space"] = json!(blend_space);
         render(&mut gpu().renderer(), &scene.into(), 0.0, &gradient())
     };
-    let (linear, srgb) = (lit("linear"), lit("srgb"));
-    let [r, g, b, _] = linear.pixel(CENTER, CENTER);
-    assert!(r > 40 && g > 40 && b > 40, "the plane is lit: {r} {g} {b}");
-    for (x, y) in every_pixel() {
-        let (expected, actual) = (linear.pixel(x, y), srgb.pixel(x, y));
+    for output in ["color", "light", "albedo"] {
+        let (linear, srgb) = (lit(output, "linear"), lit(output, "srgb"));
+        let [r, g, b, _] = linear.pixel(CENTER, CENTER);
         assert!(
-            expected
-                .iter()
-                .zip(actual)
-                .all(|(expected, actual)| expected.abs_diff(actual) <= 1),
-            "({x}, {y}): linear {expected:?}, srgb {actual:?}"
+            r > 40 && g > 40 && b > 40,
+            "{output}: the plane shows: {r} {g} {b}"
         );
+        for (x, y) in every_pixel() {
+            let (expected, actual) = (linear.pixel(x, y), srgb.pixel(x, y));
+            assert!(
+                expected
+                    .iter()
+                    .zip(actual)
+                    .all(|(expected, actual)| expected.abs_diff(actual) <= 1),
+                "{output} ({x}, {y}): linear {expected:?}, srgb {actual:?}"
+            );
+        }
     }
 }
+
 #[test]
 fn a_plane_seen_from_behind_is_visible_and_mirrored() {
     let from = |z: f64| {

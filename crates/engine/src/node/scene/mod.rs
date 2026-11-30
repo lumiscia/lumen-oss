@@ -855,7 +855,8 @@ pub enum ToneMapping {
 }
 
 /// What `render_3d` draws into a raster, each also an output of it of the same name. Depth,
-/// normals, light, albedo and mattes hold data, with no transfer function applied. Depth, normals,
+/// normals and mattes hold data, with no transfer function applied; light and albedo are colour in
+/// the composition's blend space, linear light unless it is `srgb`. Depth, normals,
 /// light and albedo are drawn from opaque surfaces and shadow catchers, masked surfaces where they
 /// reach their cutoff, and blended ones, such as image planes, where their alpha reaches half,
 /// each with a draw of its own of the scene's walk. They skip the environment, the exposure and
