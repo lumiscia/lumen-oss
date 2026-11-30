@@ -753,10 +753,13 @@ fn measure_text_node(
             .params
             .layout
             .eval(&DelegateEvalContext::new(node_id, ctx))?,
-        NodeKind::Text2d(text) => text
-            .params
-            .eval(&DelegateEvalContext::new(node_id, ctx))?
-            .layout(),
+        // The transform only places the text, and leaving it out lets it measure its own text.
+        NodeKind::Text2d(text) => crate::node::vector::drawing::Text2dParamsDelegate {
+            transform: Default::default(),
+            ..text.params.clone()
+        }
+        .eval(&DelegateEvalContext::new(node_id, ctx))?
+        .layout(),
         _ => {
             return Err(LumenError::evaluate(format!(
                 "node `{}` is not a text or text_2d node",

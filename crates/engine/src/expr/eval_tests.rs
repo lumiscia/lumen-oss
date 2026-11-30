@@ -1371,6 +1371,30 @@ fn text_height_measures_a_text_2d_and_takes_a_line_height() {
     assert_eq!(with_line_height, measure("text_height(node(8))"));
     assert_eq!(with_line_height, 120.0);
     assert_ne!(with_line_height, without);
+
+    let centred = Text2dParamsDelegate::from_json_value(
+        &serde_json::json!({ "content": "A", "position": "=vec2(text_width(node(9)) / 2, 0)" }),
+        "params",
+    )
+    .unwrap();
+    graph.nodes.insert(
+        NodeId::new(9),
+        NodeKind::Text2d(Text2d {
+            id: NodeId::new(9),
+            params: centred,
+        }),
+    );
+    let ctx = ExpressionContext {
+        graph: Some(&graph),
+        ..test_context()
+    };
+    let width = Expression::parse("text_width(node(9))")
+        .unwrap()
+        .evaluate(&ctx);
+    assert!(
+        matches!(width, Ok(ExpressionValue::Number(width)) if width > 0.0),
+        "{width:?}"
+    );
 }
 
 #[test]
