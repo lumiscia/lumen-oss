@@ -7,6 +7,7 @@ use foldhash::HashMap;
 use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform};
 use super::super::paint::GpuPaint;
+use super::super::paint::Paint;
 use super::ShapeGeometryKind;
 use super::build::{identity, then};
 use super::instance::MAX_NESTING;
@@ -242,31 +243,49 @@ pub(super) struct Use {
     /// one origin differ only in their placement, their tint and their shadow's lengths and
     /// offset.
     pub(super) origin: u32,
+    /// Index in `Record::uses` of the clip it shows through.
+    pub(super) clip: Option<u32>,
 }
 
-/// A drawing's outlines and its drawables, lowest first.
+/// The clip of a `merge_2d`, whose fill is drawn as a drawable that shows the drawables under it
+/// where it covers.
+#[derive(Clone, Copy)]
+pub(super) struct Clip {
+    pub(super) node: NodeId,
+    /// Shows them where the fill doesn't cover instead.
+    pub(super) invert: bool,
+}
+
+/// A drawing's outlines and its drawables: the fills of its clips first, each after the clip it
+/// shows through, then what it draws, lowest first.
 #[derive(Default)]
 pub(super) struct Record {
     pub(super) geometries: Vec<Geometry>,
     pub(super) uses: Vec<Use>,
-    /// The paint of each fill and stroke node.
+    /// The clip whose fill each of the first uses is.
+    pub(super) clips: Vec<Clip>,
+    /// The paint of each fill and stroke node, and the white of clips.
     pub(super) paints: Vec<GpuPaint>,
 }
 
 enum Step {
-    /// Draws a node under a transform, inside as many `instance_2d` nodes.
-    Draw(NodeId, GpuDrawableTransform, u32),
-    /// Casts `node`'s shadows of the drawables from `start` on, under them.
+    /// Draws a node under a transform, inside as many `instance_2d` nodes, through a clip.
+    Draw(NodeId, GpuDrawableTransform, u32, Option<u32>),
+    /// Casts `node`'s shadows of the drawables from `start` on, under them, through moved copies
+    /// of the clips from `clip_start` on.
     Cast {
         node: NodeId,
         parent: GpuDrawableTransform,
         start: usize,
+        clip_start: usize,
     },
-    /// Replaces the drawables from `start` on with `count` copies of them, placed by `node`.
+    /// Replaces the drawables from `start` on and the clips from `clip_start` on with `count`
+    /// copies of them, placed by `node`.
     Copy {
         node: NodeId,
         parent: GpuDrawableTransform,
         start: usize,
+        clip_start: usize,
         count: u32,
     },
 }
@@ -282,6 +301,10 @@ struct Collector<'a, 'e> {
     /// The next unused `Use::origin`.
     origins: u32,
     reached: usize,
+    /// Each clip and its fill, which the record lists before its drawables once the walk ends.
+    clips: Vec<(Clip, Use)>,
+    /// Index in `Record::paints` of the white clips are filled with.
+    clip_paint: Option<u32>,
 }
 
 /// Evaluates the drawing `root` outputs, walking its nodes depth first in input order so that
@@ -301,6 +324,8 @@ pub(super) fn collect(
         styles: HashMap::default(),
         origins: 0,
         reached: 0,
+        clips: Vec::new(),
+        clip_paint: None,
     };
     let placed = match cx.pixel_scale() {
         1.0 => identity(),
@@ -313,26 +338,42 @@ pub(super) fn collect(
         }
         .to_gpu(),
     };
-    let mut pending = vec![Step::Draw(root, placed, 0)];
+    let mut pending = vec![Step::Draw(root, placed, 0, None)];
     while let Some(step) = pending.pop() {
         match step {
-            Step::Draw(node_id, parent, nesting) => {
-                collector.draw(node_id, parent, nesting, &mut pending)?
+            Step::Draw(node_id, parent, nesting, clip) => {
+                collector.draw(node_id, (parent, clip), nesting, &mut pending)?
             }
             Step::Cast {
                 node,
                 parent,
                 start,
-            } => collector.cast(node, parent, start)?,
+                clip_start,
+            } => collector.cast(node, parent, start, clip_start)?,
             Step::Copy {
                 node,
                 parent,
                 start,
+                clip_start,
                 count,
-            } => collector.copy(node, parent, start, count)?,
+            } => collector.copy(node, parent, (start, clip_start), count)?,
         }
     }
-    Ok(collector.record)
+    let mut record = collector.record;
+    if !collector.clips.is_empty() {
+        let (clips, fills): (Vec<Clip>, Vec<Use>) = collector.clips.into_iter().unzip();
+        record.uses.splice(0..0, fills);
+        record.clips = clips;
+    }
+    Ok(record)
+}
+
+/// Shifts the clips from `start` on, which moved to `base`, leaving those before it.
+fn moved_clip(clip: Option<u32>, start: usize, base: usize) -> Option<u32> {
+    clip.map(|clip| match (clip as usize).checked_sub(start) {
+        Some(offset) => (base + offset) as u32,
+        None => clip,
+    })
 }
 
 fn number<N: JsonNode>(node_id: NodeId, name: &str, value: f64, min: f64) -> crate::Result<f32> {
@@ -379,7 +420,7 @@ impl<'e> Collector<'_, 'e> {
     fn draw(
         &mut self,
         node_id: NodeId,
-        parent: GpuDrawableTransform,
+        (parent, clip): (GpuDrawableTransform, Option<u32>),
         nesting: u32,
         pending: &mut Vec<Step>,
     ) -> crate::Result<()> {
@@ -392,12 +433,24 @@ impl<'e> Collector<'_, 'e> {
                     .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
                 let placed = params.transform.drawable().to_gpu_from((0.0, 0.0));
                 let world = then(placed, parent);
+                let clip = match merge.clip {
+                    Some(input) => Some(self.clip(
+                        Clip {
+                            node: node_id,
+                            invert: params.clip_invert,
+                        },
+                        input.node,
+                        world,
+                        clip,
+                    )?),
+                    None => clip,
+                };
                 pending.extend(
                     merge
                         .drawings
                         .iter()
                         .rev()
-                        .map(|input| Step::Draw(input.node, world, nesting)),
+                        .map(|input| Step::Draw(input.node, world, nesting, clip)),
                 );
             }
             NodeKind::Switch2d(switch) => {
@@ -406,7 +459,7 @@ impl<'e> Collector<'_, 'e> {
                     &DelegateEvalContext::new(node_id, &self.expr),
                 )?;
                 if let Some(input) = selected.and_then(|index| switch.drawings.get(index)) {
-                    pending.push(Step::Draw(input.node, parent, nesting));
+                    pending.push(Step::Draw(input.node, parent, nesting, clip));
                 }
             }
             NodeKind::Shadow2d(shadow) => {
@@ -415,8 +468,9 @@ impl<'e> Collector<'_, 'e> {
                     node: node_id,
                     parent,
                     start: self.record.uses.len(),
+                    clip_start: self.clips.len(),
                 });
-                pending.push(Step::Draw(input.node, parent, nesting));
+                pending.push(Step::Draw(input.node, parent, nesting, clip));
             }
             NodeKind::Instance2d(instance) => {
                 let count = instance.count(&self.expr)?;
@@ -435,13 +489,18 @@ impl<'e> Collector<'_, 'e> {
                     node: node_id,
                     parent,
                     start: self.record.uses.len(),
+                    clip_start: self.clips.len(),
                     count,
                 });
-                pending.push(Step::Draw(input.node, parent, nesting + 1));
+                pending.push(Step::Draw(input.node, parent, nesting + 1, clip));
             }
             NodeKind::Fill2d(_) | NodeKind::Stroke2d(_) => {
                 let drawable = self.style(node_id)?;
-                self.push(Use { parent, ..drawable })?;
+                self.push(Use {
+                    parent,
+                    clip,
+                    ..drawable
+                })?;
             }
             // Validation keeps other kinds out of drawing inputs.
             _ => {
@@ -455,14 +514,58 @@ impl<'e> Collector<'_, 'e> {
         Ok(())
     }
 
+    /// The drawables and clip fills the drawing holds.
+    fn held(&self) -> usize {
+        self.record.uses.len() + self.clips.len()
+    }
+
     fn push(&mut self, drawable: Use) -> crate::Result<()> {
-        if self.record.uses.len() >= MAX_DRAWABLES {
+        if self.held() >= MAX_DRAWABLES {
             return Err(self.too_large(format!(
                 "the drawing holds more than {MAX_DRAWABLES} drawables"
             )));
         }
         self.record.uses.push(drawable);
         Ok(())
+    }
+
+    /// Adds `clip`, a fill of the outline geometry node `node_id` outputs, placed by `parent`
+    /// and shown through `inside`. Returns its index.
+    fn clip(
+        &mut self,
+        clip: Clip,
+        node_id: NodeId,
+        parent: GpuDrawableTransform,
+        inside: Option<u32>,
+    ) -> crate::Result<u32> {
+        if self.held() >= MAX_DRAWABLES {
+            return Err(self.too_large(format!(
+                "the drawing holds more than {MAX_DRAWABLES} drawables"
+            )));
+        }
+        let geometry = self.geometry(node_id)?;
+        let paints = &mut self.record.paints;
+        let paint = *self.clip_paint.get_or_insert_with(|| {
+            paints.push(Paint::solid([255; 4]).to_gpu());
+            paints.len() as u32 - 1
+        });
+        let fill = Use {
+            geometry,
+            parent,
+            style: Style::Fill(FillStyle {
+                feather: 0.0,
+                edge_antialias: true,
+            }),
+            paint,
+            opacity: 1.0,
+            tint: [1.0; 3],
+            shadow: None,
+            origin: self.origins,
+            clip: inside,
+        };
+        self.origins += 1;
+        self.clips.push((clip, fill));
+        Ok(self.clips.len() as u32 - 1)
     }
 
     /// The drawable fill or stroke node `node_id` draws, before the merges around it place it.
@@ -505,6 +608,7 @@ impl<'e> Collector<'_, 'e> {
             tint: [1.0; 3],
             shadow: None,
             origin: self.origins,
+            clip: None,
         };
         self.origins += 1;
         self.record.paints.push(paint.to_gpu());
@@ -534,12 +638,16 @@ impl<'e> Collector<'_, 'e> {
         Ok(index)
     }
 
-    /// Casts shadow node `node_id`'s shadows of the drawables from `start` on, beneath them.
+    /// Casts shadow node `node_id`'s shadows of the drawables from `start` on, beneath them. Each
+    /// shadow shows through a cast of each clip from `clip_start` on, the clips made inside the
+    /// shadow node: moved and softened with it, and grown by its spread, or shrunk when the clip
+    /// is inverted.
     fn cast(
         &mut self,
         node_id: NodeId,
         parent: GpuDrawableTransform,
         start: usize,
+        clip_start: usize,
     ) -> crate::Result<()> {
         let Some(shadow @ NodeKind::Shadow2d(node)) = self.cx.node(node_id) else {
             unreachable!("only shadow nodes cast shadows")
@@ -555,22 +663,45 @@ impl<'e> Collector<'_, 'e> {
             }
         }
         let drawn = self.record.uses.len() - start;
-        if self.record.uses.len() + casts.len() * drawn > MAX_DRAWABLES {
+        let clips = self.clips.len() - clip_start;
+        if self.held() + casts.len() * (drawn + clips) > MAX_DRAWABLES {
             return Err(self.too_large(format!(
                 "the drawing holds more than {MAX_DRAWABLES} drawables"
             )));
         }
         let mut origins: HashMap<(usize, u32), u32> = HashMap::default();
+        let mut origin = |index: usize, of: u32| {
+            *origins.entry((index, of)).or_insert_with(|| {
+                self.origins += 1;
+                self.origins - 1
+            })
+        };
         let mut cast_uses = Vec::with_capacity(casts.len() * drawn);
         for (index, &cast) in casts.iter().enumerate() {
+            let base = self.clips.len();
+            for at in clip_start..clip_start + clips {
+                let (clip, fill) = self.clips[at];
+                let cast = if clip.invert {
+                    Cast {
+                        spread: -cast.spread,
+                        ..cast
+                    }
+                } else {
+                    cast
+                };
+                let fill = Use {
+                    shadow: Some(fill.shadow.map_or(cast, |inner| inner.under(cast))),
+                    origin: origin(index, fill.origin),
+                    clip: moved_clip(fill.clip, clip_start, base),
+                    ..fill
+                };
+                self.clips.push((clip, fill));
+            }
             for drawable in &self.record.uses[start..] {
-                let origin = *origins.entry((index, drawable.origin)).or_insert_with(|| {
-                    self.origins += 1;
-                    self.origins - 1
-                });
                 cast_uses.push(Use {
                     shadow: Some(drawable.shadow.map_or(cast, |inner| inner.under(cast))),
-                    origin,
+                    origin: origin(index, drawable.origin),
+                    clip: moved_clip(drawable.clip, clip_start, base),
                     ..*drawable
                 });
             }
@@ -581,13 +712,14 @@ impl<'e> Collector<'_, 'e> {
 }
 
 impl Collector<'_, '_> {
-    /// Replaces the drawables from `start` on, drawn under `parent`, with `count` copies of them,
-    /// each placed by instance node `node_id` within `parent`'s pixels.
+    /// Replaces the drawables from `start` on, drawn under `parent`, and the clips from
+    /// `clip_start` on, made inside the instance node, with `count` copies of them, each placed
+    /// by instance node `node_id` within `parent`'s pixels.
     fn copy(
         &mut self,
         node_id: NodeId,
         parent: GpuDrawableTransform,
-        start: usize,
+        (start, clip_start): (usize, usize),
         count: u32,
     ) -> crate::Result<()> {
         let Some(node @ NodeKind::Instance2d(instance)) = self.cx.node(node_id) else {
@@ -596,13 +728,15 @@ impl Collector<'_, '_> {
         let _timed = self.cx.node_times().time(node);
         let drawn = self.record.uses.len() - start;
         if drawn == 0 {
+            self.clips.truncate(clip_start);
             return Ok(());
         }
-        if start + drawn * count as usize > MAX_DRAWABLES {
+        let held = (self.record.uses.len() - start) + (self.clips.len() - clip_start);
+        if start + clip_start + held * count as usize > MAX_DRAWABLES {
             return Err(RenderError::evaluating::<Instance2d>(
                 node_id,
                 format!(
-                    "{count} copies of a drawing of {drawn} drawables make a drawing of more than \
+                    "{count} copies of a drawing of {held} drawables make a drawing of more than \
                      {MAX_DRAWABLES} drawables"
                 ),
             )
@@ -610,6 +744,7 @@ impl Collector<'_, '_> {
         }
         let copies = instance.copies(&self.expr, count)?;
         let inner: Vec<Use> = self.record.uses.drain(start..).collect();
+        let inner_clips: Vec<(Clip, Use)> = self.clips.drain(clip_start..).collect();
         // Copies are placed in the pixels inside `parent`, which the drawables already include.
         let inverse = GpuDrawableTransform {
             linear: parent.inverse_linear,
@@ -629,10 +764,23 @@ impl Collector<'_, '_> {
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0))
             });
+            let base = self.clips.len();
+            self.clips.extend(inner_clips.iter().map(|&(clip, fill)| {
+                (
+                    clip,
+                    Use {
+                        parent: then(fill.parent, world),
+                        shadow: fill.shadow.map(|cast| cast.copied(world.linear)),
+                        clip: moved_clip(fill.clip, clip_start, base),
+                        ..fill
+                    },
+                )
+            }));
             self.record.uses.extend(inner.iter().map(|drawable| Use {
                 parent: then(drawable.parent, world),
                 tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
                 shadow: drawable.shadow.map(|cast| cast.copied(world.linear)),
+                clip: moved_clip(drawable.clip, clip_start, base),
                 ..*drawable
             }));
         }

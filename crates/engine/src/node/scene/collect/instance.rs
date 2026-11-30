@@ -266,6 +266,7 @@ impl<'n> Placer<'n> {
                     Deferred::Value(_) => None,
                 })
                 .chain(tint_expression),
+            &[],
         );
         Ok(Self {
             node_id: node.id,

@@ -973,6 +973,18 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
             );
             continue;
         }
+        if let NodeKind::Instance2d(instance) = &node_kind
+            && let Some((param, details)) = instance.data_read_problem()
+        {
+            errors.push(
+                DocumentError::InvalidParam {
+                    at: At::param(id, param),
+                    details,
+                }
+                .into(),
+            );
+            continue;
+        }
         #[cfg(feature = "3d")]
         if let (NodeKind::Material3d(_), Some(params)) = (&node_kind, params)
             && let Some(details) = Material3d::mask_conflict(params)

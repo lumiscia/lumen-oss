@@ -54,6 +54,16 @@ struct VectorCopy {
     drawable: u32,
 }
 
+// The fill of a clip, in white, placed.
+struct VectorClip {
+    transform: DrawableTransform,
+    drawable: u32,
+    // Index in `clips` of the clip it shows through, or `NO_CLIP`.
+    clip: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
 struct DrawingParams {
     // Canvas pixel of the output's first texel.
     origin: vec2<i32>,
@@ -67,10 +77,13 @@ const DRAWABLE_SHAPE: u32 = 1u;
 // Bits of `VectorDrawable.flags` beside the style bits. A shadow is drawn in its paint wherever
 // its fill or stroke fades in. An offset stroke is a path's stroke measured from the signed
 // distance to its outline, which `fill_offset` moves. A sheared drawable's linear map has
-// columns that are not perpendicular.
+// columns that are not perpendicular. An inverted clip's fill shows what it clips where it
+// doesn't cover.
 const STYLE_SHADOW: u32 = 8u;
 const STYLE_OFFSET_STROKE: u32 = 16u;
 const DRAWABLE_SHEARED: u32 = 32u;
+const CLIP_INVERT: u32 = 64u;
+const NO_CLIP: u32 = 0xffffffffu;
 const TILE_SIZE: u32 = 16u;
 // Side in texels of the square a workgroup draws.
 const GROUP_SIZE: u32 = 8u;
@@ -84,6 +97,11 @@ const GROUP_SIZE: u32 = 8u;
 // A `(start, count)` pair per tile, then the copies each lists, topmost first.
 @group(0) @binding(6) var<storage, read> tiles: array<u32>;
 @group(0) @binding(7) var output_tex: texture_storage_2d<rgba16float, write>;
+// Each clip, after the clip it shows through.
+@group(0) @binding(8) var<storage, read> clips: array<VectorClip>;
+// The clip each copy shows through, an index in `clips` or `NO_CLIP`. Only `cs_main_clipped`
+// reads them.
+@group(0) @binding(9) var<storage, read> copy_clips: array<u32>;
 
 // The drawable being drawn, which the path and shape geometry read as `params`, and the copy of
 // it being drawn.
@@ -289,6 +307,20 @@ fn offset_shape_distance(transform: DrawableTransform, p: vec2<f32>, half_size: 
     return ShapeDistance(fill, max(outer, -inner));
 }
 
+// Coverage of the shape's fill, stroke or shadow at `p` from its centre, untransformed, as
+// `draw_shape` measures it. `draw_shape` keeps its own copy, which holds fewer registers.
+fn shape_alpha(transform: DrawableTransform, p: vec2<f32>, half_size: vec2<f32>) -> f32 {
+    let shape = offset_shape_distance(transform, p, half_size);
+    let fill_enabled = (params.flags & STYLE_FILL_ENABLED) != 0u;
+    let edge_antialias = (params.flags & STYLE_EDGE_ANTIALIAS) != 0u;
+    if ((params.flags & STYLE_SHADOW) != 0u) {
+        return shadow_coverage(select(shape.stroke, shape.fill, fill_enabled) - params.shadow_spread);
+    } else if (fill_enabled) {
+        return shape_fill_coverage(shape.fill, transform, edge_antialias);
+    }
+    return stroke_coverage(shape.stroke, canvas_stroke_width(transform, params.stroke_width), edge_antialias);
+}
+
 fn draw_shape(pixel: vec2<f32>) -> vec4<f32> {
     let transform = placed.transform;
     let half_size = max(params.size * 0.5, vec2<f32>(0.5));
@@ -309,6 +341,38 @@ fn draw_shape(pixel: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     return drawable_color(center + p) * alpha * transform.opacity;
+}
+
+// Coverage at `pixel` of the fill, or a shadow of the fill, of a clip `transform` places.
+fn clip_coverage(pixel: vec2<f32>, transform: DrawableTransform) -> f32 {
+    if (params.kind == DRAWABLE_SHAPE) {
+        let half_size = max(params.size * 0.5, vec2<f32>(0.5));
+        return shape_alpha(transform, drawable_local_offset(transform, pixel, params.position + half_size), half_size);
+    }
+    let edges = path_edges(transform, drawable_to_local(transform, pixel) - params.position, true, false);
+    if (fill_is_soft()) {
+        return soft_fill_coverage(edges, drawable_axis_scale(transform), true);
+    }
+    return fill_coverage(select(edges.full, -edges.full, edges.inside), edges.inside, true);
+}
+
+// How much of a copy shows through the clip `first` and the clips it shows through in turn:
+// what each one's fill covers, or leaves uncovered when inverted, multiplied. It leaves the last
+// clip's fill in `params`.
+fn clip_shown(pixel: vec2<f32>, first: u32) -> f32 {
+    var shown = 1.0;
+    var clip = first;
+    loop {
+        let fill = clips[clip];
+        params = drawables[fill.drawable];
+        let covered = clip_coverage(pixel, fill.transform);
+        shown *= select(covered, 1.0 - covered, (params.flags & CLIP_INVERT) != 0u);
+        clip = fill.clip;
+        if (clip == NO_CLIP) {
+            break;
+        }
+    }
+    return shown;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -336,6 +400,44 @@ fn cs_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
                 drawn = draw_path(pixel);
             }
             // Under what is above it, which is the same as drawing it first and the rest over it.
+            color += drawn * (1.0 - color.a);
+        }
+        if (color.a >= 1.0) {
+            break;
+        }
+    }
+    textureStore(output_tex, vec2<i32>(texel), color);
+}
+
+// `cs_main` for drawings with clips, which multiplies each copy by how much its clips show. It
+// is a copy of `cs_main` rather than a shared function, so that `cs_main` neither binds the clips
+// nor holds the registers measuring them takes.
+@compute @workgroup_size(8, 8, 1)
+fn cs_main_clipped(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) texel_in_group: vec3<u32>) {
+    let texel = group.xy * GROUP_SIZE + texel_in_group.xy;
+    if (any(texel >= textureDimensions(output_tex))) {
+        return;
+    }
+    let pixel = vec2<f32>(vec2<i32>(texel) + drawing.origin) + vec2<f32>(0.5);
+    let tile = group.xy * GROUP_SIZE / TILE_SIZE;
+    let entry = 2u * (tile.y * drawing.tile_columns + tile.x);
+    let start = tiles[entry];
+    let end = start + tiles[entry + 1u];
+    var color = vec4<f32>(0.0);
+    for (var at = start; at < end; at = at + 1u) {
+        placed = copies[tiles[at]];
+        params = drawables[placed.drawable];
+        if (!(any(pixel < placed.screen_bounds.xy) || any(pixel > placed.screen_bounds.zw))) {
+            var drawn: vec4<f32>;
+            if (params.kind == DRAWABLE_SHAPE) {
+                drawn = draw_shape(pixel);
+            } else {
+                drawn = draw_path(pixel);
+            }
+            let clip = copy_clips[tiles[at]];
+            if (clip != NO_CLIP && drawn.a > 0.0) {
+                drawn *= clip_shown(pixel, clip);
+            }
             color += drawn * (1.0 - color.a);
         }
         if (color.a >= 1.0) {

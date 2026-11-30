@@ -12,14 +12,14 @@ use foldhash::{HashMap, HashSet};
 use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
-use super::collect::{Geometry, MAX_DRAWABLES, Record, Source, Style, Use};
+use super::collect::{Clip, Geometry, MAX_DRAWABLES, Record, Source, Style, Use};
 use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
     hide_cancelled_edges, parse_path_points, point_bounds, set_dash_phases, style_flags,
 };
-use super::path_bands::{Drawn, GridReach, PathBins, PathGrid, band_capacity};
+use super::path_bands::{Drawn, GridArea, GridReach, PathBins, PathGrid, Rect, band_capacity};
 use super::text::{TextCache, TextGlyphs};
-use super::{Path2d, Render2d, ShapeGeometryKind, Text2d};
+use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, Text2d};
 use crate::composition::SceneId;
 use crate::error::RenderError;
 use crate::gpu::frame_graph::Timed;
@@ -43,6 +43,9 @@ const DRAWABLE_SHAPE: u32 = 1;
 pub(super) const STYLE_SHADOW: u32 = 8;
 const STYLE_OFFSET_STROKE: u32 = 16;
 const DRAWABLE_SHEARED: u32 = 32;
+const CLIP_INVERT: u32 = 64;
+/// The clip of a copy or of a clip that shows through none; keep in sync with `drawing.wgsl`.
+pub(super) const NO_CLIP: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
@@ -105,12 +108,32 @@ pub(super) struct GpuVectorCopy {
     pub(super) drawable: u32,
 }
 
+/// The fill of a clip, placed.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
+#[shader_layout(wgsl = "VectorClip", source = DRAWING_SHADER)]
+pub(super) struct GpuVectorClip {
+    pub(super) transform: GpuDrawableTransform,
+    /// Index in the drawables buffer of the fill.
+    pub(super) drawable: u32,
+    /// Index in the clips buffer of the clip it shows through, or `NO_CLIP`.
+    pub(super) clip: u32,
+    pub(super) _pad: [u32; 2],
+}
+
 /// The copies of a drawing, lowest first, and the drawables and buffers they index.
 #[derive(Default)]
 pub(super) struct Drawing {
     /// What the copies of each drawable share: its outline, style and paint.
     pub(super) drawables: Vec<GpuVectorDrawable>,
     pub(super) copies: Vec<GpuVectorCopy>,
+    /// The clip each copy shows through, as an index in `clips` or `NO_CLIP`, when the drawing
+    /// has clips.
+    pub(super) copy_clips: Vec<u32>,
+    /// Each clip, after the clip it shows through.
+    pub(super) clips: Vec<GpuVectorClip>,
+    /// Canvas-space bounds of what each clip and the clips it shows through can show.
+    clip_bounds: Vec<[f32; 4]>,
     /// Every path's points, each contour's start index counted from the first path's.
     pub(super) points: Vec<PathPoint>,
     /// Every path's bands and grids, each index into them or into `points` counted from the
@@ -337,13 +360,10 @@ fn path_need(drawable: &Use, offset: f32, scales: [f64; 2]) -> Option<PathNeed> 
     }
 }
 
-/// What a grid shared by `needs`, laid out from `position`, is binned for: a fill whose coverage
-/// varies across every need's span, and a stroke as wide as the widest.
-fn path_grid<'a>(needs: impl Iterator<Item = &'a PathNeed>, position: [f32; 2]) -> PathGrid {
-    let mut uniforms = PathGrid {
-        position,
-        ..PathGrid::default()
-    };
+/// What a grid shared by `needs` is binned for: a fill whose coverage varies across every
+/// need's span, and a stroke as wide as the widest.
+fn path_grid<'a>(needs: impl Iterator<Item = &'a PathNeed>) -> PathGrid {
+    let mut uniforms = PathGrid::default();
     let mut span: Option<[f32; 2]> = None;
     for need in needs {
         if let Some([low, high]) = need.fill_span {
@@ -389,21 +409,36 @@ struct BuiltPath {
     band_pairs: usize,
     /// The grid the fills and strokes read, then the one the shadows read.
     grids: [Option<BuiltGrid>; 2],
-    /// Where the points, turned when the placement shears, are laid out from.
-    position: [f32; 2],
-    /// The box around the points.
+    /// Where each grid may lie and the part of that on the canvas it was binned over, for the
+    /// grids that had segments to bin.
+    areas: [Option<(GridArea, Option<Rect>)>; 2],
+    /// The box around the points, turned when the placement shears.
     bounds: ([f32; 2], [f32; 2]),
-    /// The untransformed box a paint in bounding-box units spans.
-    paint_box: ([f32; 2], [f32; 2]),
+    /// The box, before any turn, that a paint in bounding-box units spans.
+    paint_bounds: ([f32; 2], [f32; 2]),
 }
 
-/// What a path was built from beside its data, which a kept build must match.
+impl BuiltPath {
+    /// Whether this path's grids are the ones binning it `drawn`, the grids' and then the
+    /// shadows' transforms, with its points laid out from `position` would bin, everything else
+    /// it was built from being the same.
+    fn fits(&self, drawn: &[Drawn<'_>; 2], canvas: [f32; 2], position: [f32; 2]) -> bool {
+        self.areas.iter().zip(drawn).all(|(area, drawn)| {
+            area.is_none_or(|(area, binned)| area.on_canvas(drawn, canvas, position) == binned)
+        })
+    }
+}
+
+/// What a path was built from beside its data and where its placements move it, which a kept
+/// build must match.
 #[derive(PartialEq)]
 struct PathKey {
     /// The id of the text a text outline was shaped as, or 0.
     text: u64,
-    transforms: Vec<GpuDrawableTransform>,
-    casts: Vec<GpuDrawableTransform>,
+    /// The linear part every placement of the instance shares.
+    linear: [u32; 8],
+    /// The turn applied to the outline's points before that linear part, when it shears.
+    turn: Option<[u64; 4]>,
     needs: Vec<PathNeed>,
     dash: Option<(u64, u64)>,
     canvas: [f32; 2],
@@ -416,12 +451,16 @@ struct KeptPath {
     last_used: u64,
 }
 
-/// Paths `render_2d` built on earlier frames from path and text nodes whose params don't read
-/// the frame, kept while later frames draw them the same way, and the texts recent frames shaped.
+/// Paths `render_2d` built on earlier frames from texts and from path nodes whose params don't
+/// read the frame, kept while later frames draw them the same way, and the texts recent frames
+/// shaped.
 #[derive(Default)]
 pub(crate) struct DrawingCache {
     paths: HashMap<(SceneId, NodeId, NodeId, usize), KeptPath>,
     pub(crate) texts: TextCache,
+    /// Paths built so far, kept or not.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) built: usize,
 }
 
 impl DrawingCache {
@@ -457,6 +496,17 @@ struct Instance {
     scales: [f64; 2],
     dash: Option<GpuDash>,
     uses: Vec<usize>,
+}
+
+impl Instance {
+    /// What its outline's two grids are binned for: the fills and strokes, drawn under its
+    /// placements, then the shadows, drawn under `shadows`.
+    fn drawn<'a>(&'a self, shadows: &'a [GpuDrawableTransform]) -> [Drawn<'a>; 2] {
+        [&self.transforms[..], shadows].map(|transforms| Drawn {
+            transforms,
+            scales: self.scales,
+        })
+    }
 }
 
 /// A built path's place in the drawing's buffers.
@@ -508,15 +558,82 @@ impl Drawing {
 
     /// Canvas-space `[min_x, min_y, max_x, max_y]` around everything drawn.
     pub(super) fn bounds(&self) -> [f32; 4] {
-        self.copies
-            .iter()
-            .map(|copy| copy.screen_bounds)
+        (0..self.copies.len())
+            .map(|index| self.shown_bounds(index))
             .reduce(union_bounds)
             .unwrap_or_default()
     }
 
-    /// Appends `path`'s buffers, with their indices counted from the starts of the drawing's.
-    fn place(&mut self, path: &BuiltPath, turn: Option<[[f64; 2]; 2]>) -> PlacedPath {
+    /// The bounds of copy `index` within those of the clip it shows through.
+    pub(super) fn shown_bounds(&self, index: usize) -> [f32; 4] {
+        let bounds = self.copies[index].screen_bounds;
+        match self.clip_of(index) {
+            Some(clip) => intersect_bounds(bounds, self.clip_bounds[clip as usize]),
+            None => bounds,
+        }
+    }
+
+    /// The clip copy `index` shows through, if any.
+    fn clip_of(&self, index: usize) -> Option<u32> {
+        self.copy_clips
+            .get(index)
+            .copied()
+            .filter(|&clip| clip != NO_CLIP)
+    }
+
+    /// Adds the clip whose fill draws as `shared`, placed by `transform` and shown through
+    /// `inside`, a clip index or `NO_CLIP`. `None` when nothing shows through it.
+    fn push_clip(
+        &mut self,
+        clip: Clip,
+        shared: &[Shared],
+        transform: GpuDrawableTransform,
+        inside: u32,
+    ) -> crate::Result<Option<u32>> {
+        let within = self
+            .clip_bounds
+            .get(inside as usize)
+            .copied()
+            .unwrap_or([f32::NAN; 4]);
+        let fill = match shared {
+            [] => return Ok(clip.invert.then_some(inside)),
+            [fill] => fill,
+            _ => {
+                return Err(RenderError::evaluating::<Merge2d>(
+                    clip.node,
+                    "the `clip` geometry is text of more than 8192 outline points",
+                )
+                .into());
+            }
+        };
+        let placed = fill.copy(transform, [1.0; 3]);
+        let bounds = if clip.invert {
+            self.drawables[fill.drawable as usize].flags |= CLIP_INVERT;
+            within
+        } else {
+            intersect_bounds(placed.screen_bounds, within)
+        };
+        self.clips.push(GpuVectorClip {
+            transform: GpuDrawableTransform {
+                opacity: 1.0,
+                ..placed.transform
+            },
+            drawable: fill.drawable,
+            clip: inside,
+            _pad: [0; 2],
+        });
+        self.clip_bounds.push(bounds);
+        Ok(Some(self.clips.len() as u32 - 1))
+    }
+
+    /// Appends `path`'s buffers, with their indices counted from the starts of the drawing's, for
+    /// an outline laid out from `position` and turned by `turn`.
+    fn place(
+        &mut self,
+        path: &BuiltPath,
+        position: [f32; 2],
+        turn: Option<[[f64; 2]; 2]>,
+    ) -> PlacedPath {
         let point_base = self.points.len() as u32;
         self.points
             .extend(path.points.iter().map(|point| PathPoint {
@@ -543,12 +660,16 @@ impl Drawing {
             let grid = path.grids[slot].as_ref()?;
             Some((grid.fields, append(&grid.data, grid.pairs)))
         });
+        let (low, high) = path.paint_bounds;
         PlacedPath {
             band_start,
             grids,
-            position: path.position,
+            position: turned(turn, position),
             bounds: path.bounds,
-            paint_box: path.paint_box,
+            paint_box: (
+                [position[0] + low[0], position[1] + low[1]],
+                [(high[0] - low[0]).max(1.0), (high[1] - low[1]).max(1.0)],
+            ),
             turn,
         }
     }
@@ -742,6 +863,22 @@ impl Shared {
     }
 }
 
+/// The overlap of canvas-space bounds, where bounds that are not finite hold every pixel.
+fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    if a.iter().any(|value| !value.is_finite()) {
+        return b;
+    }
+    if b.iter().any(|value| !value.is_finite()) {
+        return a;
+    }
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 /// `transform`, where `drawable`'s outline is placed, moved by its shadow's offset and at its
 /// opacity.
 fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDrawableTransform {
@@ -758,9 +895,9 @@ fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDra
 type SharedKey = (u32, Option<usize>, [u32; 8], [u64; 2]);
 
 /// Builds the buffers for `record`, drawn on a canvas of `canvas` pixels, with the glyphs each
-/// text node in it was shaped as in `texts`. Paths from nodes `keeps` says don't read the frame
-/// are kept for later frames. `timed` starts timing a path or text node, which its paths are
-/// built under.
+/// text node in it was shaped as in `texts`. Paths are kept for later frames from texts, which
+/// the glyphs they were shaped as name, and from path nodes `keeps` says don't read the frame.
+/// `timed` starts timing a path or text node, which its paths are built under.
 pub(super) fn build<'t>(
     record: &Record,
     texts: &HashMap<NodeId, Arc<TextGlyphs>>,
@@ -814,24 +951,25 @@ pub(super) fn build<'t>(
         let slot = (keeping.scene, keeping.render, node, *ordinal);
         *ordinal += 1;
         let text = matches!(geometry.source, Source::Text { .. }).then(|| &texts[&node]);
-        let key = path_key(
-            record,
-            instance,
-            &grouped.of,
-            canvas,
-            text.map_or(0, |text| text.id),
-        );
-        let keep = keeps(node);
+        let key = path_key(record, instance, canvas, text.map_or(0, |text| text.id));
+        let keep = text.is_some() || keeps(node);
         let turn = instance.measured.turn;
+        let shadows = shadow_transforms(record, instance, &grouped.of);
+        let drawn = instance.drawn(&shadows);
+        let laid_out = turned(turn, geometry.position);
         if keep
             && let Some(kept) = keeping.cache.paths.get_mut(&slot)
             && kept.key == key
+            && kept
+                .built
+                .iter()
+                .all(|path| path.fits(&drawn, canvas, laid_out))
         {
             kept.last_used = keeping.tick;
             placed_paths.push(
                 kept.built
                     .iter()
-                    .map(|path| drawing.place(path, turn))
+                    .map(|path| drawing.place(path, geometry.position, turn))
                     .collect(),
             );
             continue;
@@ -841,13 +979,7 @@ pub(super) fn build<'t>(
                 let points = take_points(&mut parsed, node, tolerance(instance), data)?;
                 let bounds = point_bounds(&points);
                 vec![build_path(
-                    record,
-                    instance,
-                    &grouped.of,
-                    geometry,
-                    points,
-                    bounds,
-                    canvas,
+                    record, instance, &drawn, geometry, points, bounds, canvas,
                 )]
             }
             (Source::Text { .. }, Some(text)) => {
@@ -863,7 +995,7 @@ pub(super) fn build<'t>(
                         build_path(
                             record,
                             instance,
-                            &grouped.of,
+                            &drawn,
                             geometry,
                             points.clone(),
                             paths.bounds,
@@ -874,7 +1006,16 @@ pub(super) fn build<'t>(
             }
             _ => unreachable!("only paths and texts are instanced"),
         };
-        placed_paths.push(built.iter().map(|path| drawing.place(path, turn)).collect());
+        #[cfg(feature = "test-hooks")]
+        {
+            keeping.cache.built += built.len();
+        }
+        placed_paths.push(
+            built
+                .iter()
+                .map(|path| drawing.place(path, geometry.position, turn))
+                .collect(),
+        );
         if keep {
             keeping.cache.paths.insert(
                 slot,
@@ -890,8 +1031,18 @@ pub(super) fn build<'t>(
     // The drawables made so far, and those each key draws.
     let mut shared: Vec<Shared> = Vec::new();
     let mut sharing: HashMap<SharedKey, Range<usize>> = HashMap::default();
+    // The clip each of the record's clips shows through, `NO_CLIP` for none, or `None` when
+    // nothing shows through it.
+    let mut clips: Vec<Option<u32>> = Vec::with_capacity(record.clips.len());
     for (index, drawable) in record.uses.iter().enumerate() {
-        let Some(transform) = placed[index] else {
+        let clip = record.clips.get(index);
+        let inside = drawable
+            .clip
+            .map_or(Some(NO_CLIP), |clip| clips[clip as usize]);
+        let (Some(transform), Some(inside)) = (placed[index], inside) else {
+            if let Some(clip) = clip {
+                clips.push(inside.filter(|_| clip.invert));
+            }
             continue;
         };
         let geometry = &record.geometries[drawable.geometry];
@@ -933,11 +1084,31 @@ pub(super) fn build<'t>(
                 start..shared.len()
             }
         };
-        drawing.copies.extend(
-            shared[range]
-                .iter()
-                .map(|shared| shared.copy(transform, drawable.tint)),
-        );
+        if let Some(&clip) = clip {
+            clips.push(drawing.push_clip(clip, &shared[range], transform, inside)?);
+            continue;
+        }
+        if record.clips.is_empty() {
+            drawing.copies.extend(
+                shared[range]
+                    .iter()
+                    .map(|shared| shared.copy(transform, drawable.tint)),
+            );
+        } else {
+            let within = drawing.clip_bounds.get(inside as usize).copied();
+            for shared in &shared[range] {
+                let copy = shared.copy(transform, drawable.tint);
+                // A clip that shows none of the copy hides it.
+                if let Some(within) = within {
+                    let [min_x, min_y, max_x, max_y] = intersect_bounds(copy.screen_bounds, within);
+                    if min_x > max_x || min_y > max_y {
+                        continue;
+                    }
+                }
+                drawing.copies.push(copy);
+                drawing.copy_clips.push(inside);
+            }
+        }
         if drawing.copies.len() > MAX_DRAWABLES {
             return Err(RenderError::evaluating::<Render2d>(
                 keeping.render,
@@ -1030,19 +1201,16 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
     Grouped { instances, of }
 }
 
-fn path_key(
-    record: &Record,
-    instance: &Instance,
-    of: &[(usize, GpuDrawableTransform)],
-    canvas: [f32; 2],
-    text: u64,
-) -> PathKey {
+fn path_key(record: &Record, instance: &Instance, canvas: [f32; 2], text: u64) -> PathKey {
     let geometry = &record.geometries[instance.geometry];
     let uses = instance.uses.iter().map(|&index| &record.uses[index]);
     PathKey {
         text,
-        transforms: instance.transforms.clone(),
-        casts: shadow_transforms(record, instance, of),
+        linear: linear_key(&instance.measured.transform),
+        turn: instance
+            .measured
+            .turn
+            .map(|[a, b]| [a[0], a[1], b[0], b[1]].map(f64::to_bits)),
         needs: uses
             .filter_map(|drawable| path_need(drawable, geometry.offset, instance.scales))
             .collect(),
@@ -1093,14 +1261,13 @@ fn shadow_transforms(
         .collect()
 }
 
-/// Measures and bins the outline of `instance` for every drawable it draws, from its flattened
-/// `points`, with a paint in bounding-box units spanning `paint_bounds`, a box of untransformed
-/// points.
-#[allow(clippy::too_many_arguments)]
+/// Measures and bins the outline of `instance`, `drawn` as [`Instance::drawn`] gives, for every
+/// drawable it draws, from its flattened `points`, with a paint in bounding-box units spanning
+/// `paint_bounds`, a box of untransformed points.
 fn build_path(
     record: &Record,
     instance: &Instance,
-    of: &[(usize, GpuDrawableTransform)],
+    drawn: &[Drawn<'_>; 2],
     geometry: &Geometry,
     mut points: Vec<PathPoint>,
     paint_bounds: ([f32; 2], [f32; 2]),
@@ -1121,32 +1288,15 @@ fn build_path(
     if let Some(dash) = &instance.dash {
         set_dash_phases(&mut points, dash);
     }
-    let (low, high) = paint_bounds;
-    let paint_box = (
-        [geometry.position[0] + low[0], geometry.position[1] + low[1]],
-        [(high[0] - low[0]).max(1.0), (high[1] - low[1]).max(1.0)],
-    );
-    let mut position = geometry.position;
-    if let Some(turn) = instance.measured.turn {
-        let turned = |point: [f32; 2]| apply64(turn, point.map(f64::from)).map(|v| v as f32);
+    let turn = instance.measured.turn;
+    if turn.is_some() {
         for point in &mut points {
-            point.position = turned(point.position);
+            point.position = turned(turn, point.position);
         }
-        position = turned(position);
     }
+    let position = turned(turn, geometry.position);
     let bounds = point_bounds(&points);
 
-    let shadows = shadow_transforms(record, instance, of);
-    let drawn = [
-        Drawn {
-            transforms: &instance.transforms,
-            scales: instance.scales,
-        },
-        Drawn {
-            transforms: &shadows,
-            scales: instance.scales,
-        },
-    ];
     let mut grids = [false, true].map(|shadow| {
         let mut needs = needs
             .iter()
@@ -1154,11 +1304,11 @@ fn build_path(
             .map(|(_, need)| need)
             .peekable();
         needs.peek()?;
-        Some(path_grid(needs, position))
+        Some(path_grid(needs))
     });
     let reaches: Vec<Option<GridReach>> = grids
         .iter_mut()
-        .zip(&drawn)
+        .zip(drawn)
         .map(|(uniforms, drawn)| GridReach::new(uniforms.as_mut()?, bounds, drawn))
         .collect();
     let draws = reaches
@@ -1176,16 +1326,20 @@ fn build_path(
     let capacity = band_capacity(MAX_PATH_POINTS);
     let pixel = 1.0 / instance.scales[0].max(MIN_SCALE);
     let bins = PathBins::new(&points, bounds, draws, pixel, reach, capacity);
-    let mut built_grids = [None, None];
+    let (mut built_grids, mut areas) = ([None, None], [None, None]);
     for (slot, built) in built_grids.iter_mut().enumerate() {
         let (Some(uniforms), Some(reach)) = (grids[slot].as_mut(), reaches[slot].as_ref()) else {
             continue;
         };
-        let Some((size, data)) =
-            bins.grid(uniforms, reach, &points, &drawn[slot], canvas, 0, capacity)
-        else {
+        let Some(area) = bins.area(reach) else {
             continue;
         };
+        let on_canvas = area.on_canvas(&drawn[slot], canvas, position);
+        areas[slot] = Some((area, on_canvas));
+        let Some(grid) = on_canvas else {
+            continue;
+        };
+        let (size, data) = bins.grid(uniforms, reach, &points, &drawn[slot], grid, 0, capacity);
         *built = Some(BuiltGrid {
             fields: GridFields {
                 band_origin: uniforms.band_origin,
@@ -1205,17 +1359,26 @@ fn build_path(
         bands: bins.data,
         points,
         grids: built_grids,
-        position,
+        areas,
         bounds,
-        paint_box,
+        paint_bounds,
     }
 }
 
-/// Whether `copy` hides what is below it wherever it fully covers a pixel.
-pub(super) fn is_opaque(drawing: &Drawing, copy: &GpuVectorCopy) -> bool {
+/// `point` turned by `turn`, when there is one.
+fn turned(turn: Option<[[f64; 2]; 2]>, point: [f32; 2]) -> [f32; 2] {
+    turn.map_or(point, |turn| {
+        apply64(turn, point.map(f64::from)).map(|v| v as f32)
+    })
+}
+
+/// Whether copy `index` hides what is below it wherever it fully covers a pixel.
+pub(super) fn is_opaque(drawing: &Drawing, index: usize) -> bool {
+    let copy = &drawing.copies[index];
     let drawable = &drawing.drawables[copy.drawable as usize];
     let paint = &drawing.paints[drawable.paint as usize];
     copy.transform.opacity >= 1.0
+        && drawing.clip_of(index).is_none()
         && drawable.flags & STYLE_FILL_ENABLED != 0
         && paint.colors[..paint.stop_count as usize]
             .iter()

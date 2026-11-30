@@ -108,6 +108,29 @@ fn a_zero_budget_keeps_what_a_bound_frame_renders_with() {
     assert_eq!(pixel(&pixels, 3, 7), [30, 220, 60, 255]);
 }
 
+#[test]
+fn a_gradient_that_reads_the_frame_is_not_kept_between_frames() {
+    let gradient = json!({ "id": 1, "type": "background", "params": {
+        "paint": {
+            "type": "linear", "units": "user_space", "start": [0, 0],
+            "end": "=vec2(frame * 8, 0)", "stops": [[0, [0, 0, 0]], [1, [255, 255, 255]]]
+        },
+        "width": CANVAS.0, "height": CANVAS.1
+    } });
+    let composition: Composition = canvas(vec![
+        gradient,
+        square(2, json!("=vec2(frame * 2, 6)"), 4, [30, 220, 60, 255]),
+        merge(3, &[1, 2]),
+    ])
+    .into();
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    let first = at(&mut renderer, &composition, 1.0);
+    let third = at(&mut renderer, &composition, 3.0);
+    assert_ne!(pixel(&first, 20, 1), pixel(&third, 20, 1));
+    assert!(third == uncached(&mut reference, &composition, 3.0));
+}
+
 /// A `tile` template of two canvas-wide halves, whose node ids repeat the root's, and one or two
 /// clips of it, the second moved to the right half.
 fn tile_clips(clips: Value, template_nodes: Value) -> Composition {

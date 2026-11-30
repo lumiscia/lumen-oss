@@ -14,6 +14,10 @@ use serde_json::Value;
 /// finite and positive.
 const MEASUREMENTS: [&str; 2] = ["text_height", "text_width"];
 
+/// Builtins that evaluate only in an `instance_2d`'s per-copy params, so their cases are only
+/// parsed.
+const PER_COPY: [&str; 1] = ["instance_data"];
+
 const FIXTURE: &str = include_str!("fixtures/ts_expressions.json");
 
 #[test]
@@ -42,8 +46,12 @@ fn typescript_helper_expressions_round_trip() {
     for (name, case) in cases {
         let source = case["expression"].as_str().unwrap();
         let body = source.strip_prefix('=').unwrap();
-        let value = Expression::parse(body)
-            .unwrap_or_else(|error| panic!("{name}: `{source}` does not parse: {error}"))
+        let expression = Expression::parse(body)
+            .unwrap_or_else(|error| panic!("{name}: `{source}` does not parse: {error}"));
+        if PER_COPY.contains(&name.as_str()) {
+            continue;
+        }
+        let value = expression
             .evaluate(&ctx)
             .unwrap_or_else(|error| panic!("{name}: `{source}` does not evaluate: {error}"));
         match case.get("expected") {

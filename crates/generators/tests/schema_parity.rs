@@ -321,15 +321,26 @@ fn paint_shader_uniform_and_clip_props_schemas_match_engine_parsing() {
         (gradient("interpolation", json!("oklab")), false),
         (gradient("radius", json!("big")), false),
         (gradient("radius", json!([1])), false),
-        (gradient("start", json!("=vec2(0, 0)")), false),
-        (gradient("angle", json!("=frame")), false),
+        (gradient("start", json!("=vec2(0, 0)")), true),
+        (gradient("angle", json!("=frame")), true),
+        (gradient("radius", json!("=frame / 10")), true),
+        (gradient("type", json!("='linear'")), false),
+        (gradient("stops", json!("=frame")), false),
+        (gradient("stops", json!(["=frame"])), false),
+        (
+            gradient("stops", json!([["=frame / 10", "=rgb(frame, 0, 0)"]])),
+            true,
+        ),
         (gradient("stops", json!([[0]])), false),
         (gradient("stops", json!([[0, [0, 0, 0], 1]])), false),
         (gradient("stops", json!([["0", [0, 0, 0]]])), false),
         (gradient("stops", json!([{ "color": [0, 0, 0] }])), false),
         (
-            gradient("stops", json!([{ "offset": 0, "color": "=frame" }])),
-            false,
+            gradient(
+                "stops",
+                json!([{ "offset": 0, "color": "=rgb(frame, 0, 0)" }]),
+            ),
+            true,
         ),
         (
             gradient(
@@ -831,7 +842,7 @@ fn expression_placement_matches_engine_parsing() {
     };
     let gradient_with_expression_stop = json!({
         "type": "linear",
-        "stops": [{ "offset": 0, "color": "=frame" }]
+        "stops": [{ "offset": 0, "color": "=rgb(frame, 0, 0)" }]
     });
     let rows = [
         (
@@ -861,8 +872,8 @@ fn expression_placement_matches_engine_parsing() {
         (
             "expression in a gradient stop",
             node("text", json!({ "color": gradient_with_expression_stop })),
-            false,
-            false,
+            true,
+            true,
         ),
         (
             "function signature",

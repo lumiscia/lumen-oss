@@ -183,6 +183,7 @@ impl_delegated_deferred!(
     [u8; 4],
     (f64, f64),
     [f32; 2],
+    vector::paint::GradientRadius,
     [f64; 3],
     [f32; 3],
     ShaderUniforms,
@@ -435,7 +436,7 @@ impl ParamValue for vector::paint::Paint {
     const ACCEPTS_EXPRESSIONS: bool = true;
 
     fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
-        vector::paint::Paint::from_json_value(value).map_err(|error| format!("`{path}`: {error}"))
+        vector::paint::Paint::from_json_value(value, path)
     }
 
     fn to_json_value(&self) -> Value {
@@ -594,6 +595,37 @@ impl ParamValue for [f32; 2] {
             f64::from(self[0]),
             f64::from(self[1]),
         )))
+    }
+}
+
+impl ParamValue for vector::paint::GradientRadius {
+    const ACCEPTS_EXPRESSIONS: bool = true;
+
+    fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
+        if let Some(radius) = value.as_f64() {
+            return Ok(Self([radius as f32; 2]));
+        }
+        <[f32; 2]>::from_json_value(value, path)
+            .map(Self)
+            .map_err(|_| format!("`{path}` expected a number or [x, y]"))
+    }
+
+    fn to_json_value(&self) -> Value {
+        self.0.to_json_value()
+    }
+
+    fn from_expression(value: ExpressionValue) -> crate::Result<Self> {
+        if let ExpressionValue::Number(radius) = value {
+            return Ok(Self([radius as f32; 2]));
+        }
+        let (x, y) = value
+            .as_vec2()
+            .ok_or_else(|| wrong_type("a number or a vec2", &value))?;
+        Ok(Self([x as f32, y as f32]))
+    }
+
+    fn to_expression(&self) -> Option<ExpressionValue> {
+        self.0.to_expression()
     }
 }
 

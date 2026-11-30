@@ -126,11 +126,22 @@ Draws its input drawing `count` times, each copy placed by `position`, `scale`, 
 { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
 ```
 
+Numbers that differ from copy to copy without a formula, such as a bar chart's values, are listed in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it by their heights, entering one every two frames:
+
+```json
+{ "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
+{ "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
+{ "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+```
+
+with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame, so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+
 A ring follows from `sin` and `cos` of `instance / instance_count`: `position = vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance / instance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face along the ring. `opacity` fades copies and `tint` colours them: `tint = rgb(255 * instance / instance_count, 128, 255)` shifts the colour along the copies.
 
-Copies placed by hand are listed in `copies` instead, as literals: `copies = [{ "position": [0, 0] }, { "position": [80, 0], "rotation": 45, "tint": "#ff8040" }]` places two. `count`, `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set beside a `copies` list that has copies, or `check` fails.
+Copies placed by hand are listed in `copies` instead, as literals: `copies = [{ "position": [0, 0] }, { "position": [80, 0], "rotation": 45, "tint": "#ff8040" }]` places two. `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set beside a `copies` list that has copies, or `check` fails.
 
-The input drawing is walked once, and its outlines are flattened and measured once for every copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold another, which multiplies their counts, up to 8 deep. A drawing holds at most 16384 drawables in all, counting each copy's, and a count that would exceed this fails the render. The node is static when its params don't read the frame and its drawing is static.
+The input drawing is walked once, and its outlines are flattened and measured once for every copy that turns and scales them alike, so copies that only move cost a drawable each. A copy's scale scales the softness and spread of the shadows inside it. An `instance_2d` may hold another, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and `instance_data('name')` read the node whose params they are in. A drawing holds at most 16384 drawables in all, counting each copy's, and a count that would exceed this fails the render. The node is static when its params don't read the frame and its drawing is static.
 
 Category: vector. Output: drawing.
 
@@ -140,28 +151,43 @@ Inputs:
 
 Params:
 
-- **`anchor`** ([number, number]; default `[0,0]`) Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance` and `instance_count`.
-- **`copies`** ([instance2dCopies](#type-instance2dcopies); default `[]`; literal as a whole) Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity, tint }` with any field left out taking the default of the param of that name. The list can't hold expressions and holds at most 100000 copies. An empty list places none of its own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set, and `check` fails if they are.
-- **`count`** (integer, 0 to 100000; default `1`) Copies to place, from 0 to 100000. 0 draws nothing. Not set together with `copies`.
-- **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each copy. Evaluated for every copy, and can read `instance` and `instance_count`. Opacities of nested `instance_2d` nodes multiply.
-- **`position`** ([number, number]; default `[0,0]`) Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance` and `instance_count`.
-- **`rotation`** (number; default `0`) Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.
-- **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.
-- **`tint`** ([color](#type-color); default `[255,255,255,255]`) Colour that multiplies the paint of every fill and stroke in each copy, gradients included. White leaves a copy as it is. Evaluated for every copy, and can read `instance` and `instance_count`. Its alpha is ignored, and shadows keep their own colour. Tints of nested `instance_2d` nodes multiply.
+- **`anchor`** ([number, number]; default `[0,0]`) Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
+- **`copies`** ([instance2dCopies](#type-instance2dcopies); default `[]`; literal as a whole) Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity, tint }` with any field left out taking the default of the param of that name. The list can't hold expressions and holds at most 100000 copies. An empty list places none of its own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set, and `check` fails if they are.
+- **`count`** (integer, 0 to 100000; default `1`) Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded down and clamped to 0..100000. Not set together with `copies`.
+- **`data`** ([instance2dData](#type-instance2ddata); default `{}`; literal as a whole) Numbers for each copy, as named lists that the per-copy params read with `instance_data('name')`: `{ "height": [200, 254.2, 163.9] }` gives copy 1 an `instance_data('height')` of 254.2. Names are identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a list it reads fails the render. Not set together with `copies`.
+- **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each copy. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. Opacities of nested `instance_2d` nodes multiply.
+- **`position`** ([number, number]; default `[0,0]`) Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
+- **`rotation`** (number; default `0`) Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
+- **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
+- **`tint`** ([color](#type-color); default `[255,255,255,255]`) Colour that multiplies the paint of every fill and stroke in each copy, gradients included. White leaves a copy as it is. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. Its alpha is ignored, and shadows keep their own colour. Tints of nested `instance_2d` nodes multiply.
 
 ## `merge_2d`
 
 Draws drawings one over another in input order, the first lowest, placing them together by its transform. The transform applies to everything inside, strokes and shadows included.
+
+With a `clip` geometry, everything inside shows only where a fill of that geometry would cover, measured in the same pass. The clip is laid out in the merge's own pixels, so the transform moves it with the drawings, and clips of nested merges multiply. A wipe that reveals a circle from the bottom up:
+
+```json
+{ "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 300, "height": 300, "position": [50, 50] } },
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" }, "in": { "geometry": 1 } },
+{ "id": 3, "type": "shape_2d", "params": { "width": 400, "height": 400, "position": "=vec2(0, 400 - frame * 6)" } },
+{ "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
+{ "id": 5, "type": "render_2d", "in": { "drawing": 4 } }
+```
+
+With `clip_invert` the clip cuts its shape out instead, as a hole through the drawings. A `shadow_2d` around a clipped merge casts the clipped drawing, its clip moved and softened with each shadow. A `text_2d` clip of more than 8192 outline points is a render error.
 
 Category: vector. Output: drawing.
 
 Inputs:
 
 - `drawings`: drawing, optional, takes several connections
+- `clip`: geometry, optional
 
 Params:
 
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
+- **`clip_invert`** (boolean; default `false`) Shows the drawings only where a fill of the `clip` geometry would not cover, cutting its shape out of them.
 - **`position`** ([number, number]; default `[0,0]`) Origin in pixels.
 - **`rotation`** (number; default `0`) Clockwise rotation in degrees, about the anchor.
 - **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis, about the anchor.
@@ -1480,15 +1506,15 @@ Value: map from names matching `^[\x20-\x7E]+$`, 4 characters to integer, 0 to 4
 
 Fields:
 
-- **`angle`** (number; default `0`; literal only) Start angle of a conic gradient in degrees.
-- **`center`** ([number, number]; default `[0.5,0.5]`; literal as a whole) Center of a radial or conic gradient.
-- **`end`** ([number, number]; default `[1,0]`; literal as a whole) End point of a linear gradient.
-- **`focal`** ([number, number]; literal as a whole) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
+- **`angle`** (number; default `0`) Start angle of a conic gradient in degrees.
+- **`center`** ([number, number]; default `[0.5,0.5]`) Center of a radial or conic gradient.
+- **`end`** ([number, number]; default `[1,0]`) End point of a linear gradient.
+- **`focal`** ([number, number]) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
 - **`interpolation`** (`"srgb"` | `"linear_srgb"` | `"linear"`; default `"srgb"`; literal only) Color space the stops blend in: `srgb` blends the sRGB-encoded stops, `linear_srgb` blends them in linear light.
-- **`radius`** (number | [number, number]; default `[0.5,0.5]`; literal as a whole) Horizontal and vertical radius of a radial gradient. A number sets both.
+- **`radius`** (number | [number, number]; default `[0.5,0.5]`) Horizontal and vertical radius of a radial gradient. A number, or an expression that gives one, sets both.
 - **`spread`** (`"pad"` | `"repeat"` | `"reflect"`; default `"pad"`; literal only) How the gradient continues past its first and last stops.
-- **`start`** ([number, number]; default `[0,0]`; literal as a whole) Start point of a linear gradient.
-- **`stops`** (required; array of [gradientStop](#type-gradientstop), at least 1, at most 8 items; literal as a whole) Colors along the gradient. Required, with one to eight stops.
+- **`start`** ([number, number]; default `[0,0]`) Start point of a linear gradient.
+- **`stops`** (required; array of [gradientStop](#type-gradientstop), at least 1, at most 8 items; literal as a whole) Colors along the gradient, sorted by offset. Required, with one to eight stops.
 - **`type`** (required; `"linear_gradient"` | `"radial_gradient"` | `"conic_gradient"` | `"linear"` | `"radial"` | `"conic"`; literal only) Gradient shape. Required.
 - **`units`** (`"object_bounding_box"` | `"user_space"` | `"userSpaceOnUse"`; default `"object_bounding_box"`; literal only) Whether points and radii are fractions of the shape's bounding box or pixels.
 
@@ -1496,9 +1522,9 @@ No other fields.
 
 ### Type `gradientStop`
 
-A color at a point along a gradient: `{ offset, color }` or `[offset, color]`.
+A color at a point along a gradient: `{ offset, color }` or `[offset, color]`. The offset and color each take a literal or an expression.
 
-Value: { color: [color](#type-color); offset: number } | [number, [color](#type-color)].
+Value: { color: [color](#type-color) | expression; offset: number | expression } | [number | expression, [color](#type-color) | expression].
 
 ### Type `instance2dCopies`
 
@@ -1520,6 +1546,12 @@ Fields:
 - **`tint`** ([color](#type-color); default `[255,255,255,255]`; literal as a whole)
 
 No other fields.
+
+### Type `instance2dData`
+
+Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `instance_data('name')`. Names are identifiers. Every number is a literal.
+
+Value: map from names matching `^[A-Za-z_][A-Za-z0-9_]*$` to array of number, at most 100000 items.
 
 ### Type `instanceCopies`
 

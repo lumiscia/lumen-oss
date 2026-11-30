@@ -84,6 +84,11 @@ fn evaluate(composition: &Composition, request: &EvaluateRequest) -> crate::Resu
             count: count.0,
         });
     }
+    if let NodeKind::Instance2d(instances) = node
+        && let Some(value) = instances.evaluate_copy_param(&request.param, &ctx)
+    {
+        return value;
+    }
     node.evaluate_property(&request.param, &ctx)
         .unwrap_or_else(|| {
             Err(DocumentError::UnknownParam {
@@ -279,6 +284,39 @@ mod tests {
         let diagnostics = evaluate_param(&json, &request(2, "position", 0.0)).unwrap_err();
         assert_eq!(diagnostics[0].code, "expression.evaluate");
         assert_eq!(diagnostics[0].path, "/nodes/1/params/position");
+    }
+
+    #[test]
+    fn an_instance_2d_param_reads_the_data_of_the_requested_copy() {
+        let json = composition(
+            json!([
+                { "id": 1, "type": "shape_2d" },
+                { "id": 2, "type": "fill_2d" },
+                {
+                    "id": 3,
+                    "type": "instance_2d",
+                    "params": {
+                        "count": 2,
+                        "data": { "height": [12, 34] },
+                        "rotation": "=instance_data('height')",
+                    },
+                },
+                { "id": 4, "type": "render_2d" },
+                { "id": 5, "type": "media_output" },
+            ]),
+            json!([
+                connect(1, 2, "geometry"),
+                connect(2, 3, "drawing"),
+                connect(3, 4, "drawing"),
+                connect(4, 5, "source")
+            ]),
+        );
+        let copy = |index| EvaluateRequest {
+            instance: Some(index),
+            ..request(3, "rotation", 0.0)
+        };
+        assert_eq!(evaluate_param(&json, &copy(1)).unwrap(), json!(34.0));
+        assert_eq!(evaluate_param(&json, &copy(0)).unwrap(), json!(12.0));
     }
 
     #[test]

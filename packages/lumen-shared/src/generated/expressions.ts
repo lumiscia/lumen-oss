@@ -526,6 +526,15 @@ export function prop(name: Arg<string>): Expr<Value> {
 }
 
 /**
+ * The number for the copy being placed in the `instance_2d` list `name`, e.g.
+ * `instance_data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an
+ * `instance_2d`'s per-copy params.
+ */
+export function instanceData(name: Arg<string>): Expr<number> {
+  return call("instance_data", [name]);
+}
+
+/**
  * Smooth gradient noise in `-1..=1`, continuous in `x` and varying about once per unit. Each `seed`
  * is an unrelated curve. Arguments must be finite.
  */
