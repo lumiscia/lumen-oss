@@ -21,8 +21,8 @@ use lumen_3d::model::{
     Material, Model, ModelError, ModelScene, Playback, Reach, SkinBounds, Texture,
 };
 use lumen_3d::{
-    Blending, Bounds, BoxFace, Camera, Light, LightKind, MAX_SCENE_NODES, Mesh, Object, Primitive,
-    Projector, Scene, Shadow, Surface, Transform,
+    Blending, Bounds, BoxFace, Camera, Light, LightKind, MAX_SCENE_NODES, Maps, Mesh, Object,
+    Primitive, Projector, Scene, Shadow, Surface, Transform,
 };
 use lumen_gpu::{BufRef, Recorder, TexRef, wgpu};
 
@@ -755,6 +755,39 @@ fn model_surface(
     }
 }
 
+/// How `wired`, the surface of the material wired into a model's `material`, shades `primitive`
+/// in place of the model's own `material`, reading the model's `textures`: keeping that
+/// material's colours as `params` say.
+fn wired_model_surface(
+    wired: Surface<TexRef>,
+    material: &Material,
+    textures: &[TexRef],
+    primitive: &lumen_3d::model::Primitive,
+    params: &super::Model3dParams,
+) -> Surface<TexRef> {
+    let mut surface = Surface {
+        flat_normals: primitive.flat_normals,
+        cast_shadows: wired.cast_shadows && params.cast_shadows,
+        receive_shadows: wired.receive_shadows && params.receive_shadows,
+        ..wired
+    };
+    if params.material_keep_color {
+        let base = material.base_color;
+        surface.base_color = [0, 1, 2, 3].map(|i| base[i] * wired.base_color[i]);
+        surface.emissive = [0, 1, 2].map(|i| base[i] * wired.emissive[i]);
+        surface.maps = Maps {
+            base_color: material.maps.map(|&texture| textures[texture]).base_color,
+            ..Maps::default()
+        };
+        surface.map_uvs = material.map_uvs;
+        surface.vertex_colors = primitive.vertex_colors;
+        if wired.blending == Blending::Opaque && !wired.shadow_catcher {
+            surface.blending = material.blending;
+        }
+    }
+    surface
+}
+
 fn model_error(node_id: NodeId, source: &str, details: impl std::fmt::Display) -> LumenError {
     RenderError::evaluating::<Model3d>(node_id, format!("model `{source}`: {details}")).into()
 }
@@ -1001,7 +1034,21 @@ impl Collected {
             return surface::<N>(object, &unwired);
         };
         let (material, params) = wired_material::<N>(cx, object, material_id)?;
-        let mut surface = surface::<super::Material3d>(material_id, &params)?;
+        self.wired_surface::<N>(cx, object, material, &params, shows)
+    }
+
+    /// The surface `material`, wired into `object` and evaluated to `params`, gives it, with the
+    /// material's texture as `shows` allows; a texture it can't show fails.
+    fn wired_surface<N: crate::node::JsonNode>(
+        &mut self,
+        cx: &mut FrameCx<'_>,
+        object: NodeId,
+        material: &super::Material3d,
+        params: &Material3dParams,
+        shows: Shows,
+    ) -> crate::Result<Surface<TexRef>> {
+        let material_id = material.id;
+        let mut surface = surface::<super::Material3d>(material_id, params)?;
         let Some(texture) = material.texture else {
             if material.projector.is_some() {
                 return Err(RenderError::evaluating::<super::Material3d>(
@@ -1020,7 +1067,7 @@ impl Collected {
             )),
             (Shows::Projected, None) => Some(format!(
                 "{} can't show the `texture` of material_3d node {material_id}; only a shape_3d \
-                 shows one, or any object when the material has a `projector`",
+                 or a model_3d shows one, or any object when the material has a `projector`",
                 N::KIND
             )),
             _ => None,
@@ -1603,6 +1650,22 @@ impl Collected {
                 }
             }
         };
+        let wired = match node.material {
+            Some(material) => {
+                let (material, mut wired) = wired_material::<Model3d>(cx, node.id, material.node)?;
+                if params.material_keep_color {
+                    wired.color = [255; 4];
+                }
+                Some(self.wired_surface::<Model3d>(
+                    cx,
+                    node.id,
+                    material,
+                    &wired,
+                    Shows::Texture,
+                )?)
+            }
+            None => None,
+        };
         if self.drawn + scene.draw_count() > MAX_SCENE_NODES {
             return Err(super::render::render_error(
                 self.render_id,
@@ -1682,7 +1745,12 @@ impl Collected {
                 .material
                 .and_then(|index| scene.materials().get(index))
                 .unwrap_or(&default);
-            let mut surface = model_surface(material, &model.textures, &primitive, &params);
+            let mut surface = match wired {
+                Some(wired) => {
+                    wired_model_surface(wired, material, &model.textures, &primitive, &params)
+                }
+                None => model_surface(material, &model.textures, &primitive, &params),
+            };
             if let Some((replaced, raster, projector)) = replaced
                 && primitive.material == Some(replaced)
             {

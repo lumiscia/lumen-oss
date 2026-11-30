@@ -1267,12 +1267,15 @@ Params:
 
 A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex colours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets and animation clips. A raster wired into `texture` shows on the surfaces of the material `texture_material` names, such as a screen. With a scene wired into `projector` as well, the texture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s `projector` projects its texture, where faces turned away and points out of view show white; naming the model's only material projects a plate onto all of it. The model's own lights and a camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't drawn, with a `scene.model_primitives_skipped` warning.
 
+A `material_3d` wired into `material` shades every primitive in place of the file's materials, so one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through the model's first texture coordinates; `material_keep_color` keeps the file's colours under it. The surfaces `texture_material` names still show the `texture` input, and the model's `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
+
 Category: scene. Output: scene.
 
 Inputs:
 
 - `texture`: raster, optional
 - `projector`: scene, optional
+- `material`: material, optional
 
 Params:
 
@@ -1283,6 +1286,7 @@ Params:
 - **`camera`** (string; default `""`) The model's camera to view the scene from, by its name or else its index, placed by the first node that places it, without that node's scale; empty uses none. It counts as a `camera_3d` at this node, so the first camera in the scene still wins. Its aspect ratio is the output's. A model's cameras are listed in the `cameras` of its upload's `metadata` on a host that takes uploads, and by `modelInfo` in the browser bindings.
 - **`cast_shadows`** (boolean; default `true`) Blocks light from lights that cast shadows, in the posed shape and where masked or blended materials' alpha reaches their cutoff, or half for blended ones. Unlit and glowing materials block it too, so a model of a lamp around a light needs this off.
 - **`lights`** (boolean; default `false`) Adds the model's own `KHR_lights_punctual` lights to the scene, where its nodes place them, as `light_3d` nodes there would light it: a directional light's intensity, in lux, and a point or spot light's, in candela, are `light_3d` intensities as they are, so a point light of intensity `I` lights a surface `d` metres away as a directional one of `I / d²` does. A spot light's cone fades from its inner angle out to its outer one. They cast no shadows, and a scene they light gets no default lights.
+- **`material_keep_color`** (boolean; default `false`) With a `material` wired, keeps the model's own colours: each material's base colour, its base colour texture and its vertex colours, multiplied by the wired material's `opacity` and `texture`, and its alpha mode unless the wired material blends or masks. The rest comes from the wired material, such as `unlit` and the shadow flags, and its `emissive` is a multiple of each base colour. Off, the wired material's colour replaces them.
 - **`matte`** (string; default `""`) The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.
 - **`position`** ([number, number, number]; default `[0,0,0]`) Position in world units along X, Y and Z, in the parent's space.
 - **`projector_occlusion`** (boolean; default `true`) With a `projector` wired, the surfaces showing `texture` that the projector can't see, behind surfaces that cast shadows, show white.
