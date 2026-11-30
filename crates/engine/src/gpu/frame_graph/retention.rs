@@ -616,8 +616,13 @@ impl FrameCx<'_> {
     /// Whether evaluating [`Self::frame_values`] of `node`, at any frame and however far, has no
     /// effect beyond the values: no param of a node they may be read from, whatever a merge's
     /// visibility or a switch's selection, can start another evaluation or measure text. Evaluates
-    /// nothing.
-    fn pure_frame_values(&self, node: NodeId) -> bool {
+    /// nothing, and walks the nodes once per composition, as what is kept while its values hold
+    /// is decided once.
+    fn pure_frame_values(&mut self, node: NodeId) -> bool {
+        let key = (self.scope.id, node);
+        if let Some(&pure) = self.st.pure_values.get(&key) {
+            return pure;
+        }
         let pure = self.walk_held(node, |_, node, inputs| {
             let mut reads_state = false;
             node.for_each_expression(&mut |expression| reads_state |= expression.reads_state());
@@ -628,8 +633,9 @@ impl FrameCx<'_> {
                     .map(|input| input.node),
             );
             Some(!reads_state)
-        });
-        pure == Some(true)
+        }) == Some(true);
+        self.st.pure_values.insert(key, pure);
+        pure
     }
 
     /// Walks `node` and the nodes it reads that are kept while their params' values hold, each
