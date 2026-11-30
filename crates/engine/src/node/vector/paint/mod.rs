@@ -1,13 +1,17 @@
+mod delegate;
 mod gpu;
 mod json;
 mod types;
 
+pub use delegate::PaintDelegate;
 pub(crate) use gpu::GpuPaint;
+
+use crate::node::{DelegateEvaluable, Delegated};
 
 pub(crate) use types::PAINT;
 pub use types::{
-    GradientInterpolation, GradientPaint, GradientPaintDelegate, GradientSpread, GradientStop,
-    GradientStopDelegate, GradientUnits, MAX_GRADIENT_STOPS, Paint, PaintDelegate, PaintKind,
+    GradientInterpolation, GradientPaint, GradientPaintDelegate, GradientRadius, GradientSpread,
+    GradientStop, GradientStopDelegate, GradientUnits, MAX_GRADIENT_STOPS, Paint, PaintKind,
 };
 
 impl Paint {
@@ -15,8 +19,10 @@ impl Paint {
         Self::SolidColor(color[0], color[1], color[2], color[3])
     }
 
-    pub fn from_json_value(value: &serde_json::Value) -> Result<Self, String> {
-        json::from_json_value(value)
+    /// Parses a literal paint: a color, or a gradient none of whose fields is an expression.
+    /// Errors name `path`.
+    pub fn from_json_value(value: &serde_json::Value, path: &str) -> Result<Self, String> {
+        json::from_json_value(value, path)
     }
 
     pub(crate) fn to_gpu(&self) -> gpu::GpuPaint {
@@ -27,7 +33,10 @@ impl Paint {
     }
 
     pub fn to_json_value(&self) -> serde_json::Value {
-        json::to_json_value(self)
+        self.clone()
+            .into_delegate()
+            .to_json_value()
+            .expect("a paint has JSON")
     }
 }
 
@@ -53,7 +62,7 @@ mod tests {
             start: [10.0, 20.0],
             end: [100.0, 200.0],
             center: [50.0, 60.0],
-            radius: [30.0, 40.0],
+            radius: GradientRadius([30.0, 40.0]),
             focal: None,
             angle: 45.0,
             stops: vec![
@@ -143,7 +152,7 @@ mod tests {
                     start: [0.1, 0.2],
                     end: [0.8, 0.9],
                     center: [0.4, 0.5],
-                    radius: [0.25, 0.5],
+                    radius: GradientRadius([0.25, 0.5]),
                     focal: None,
                     angle: 90.0,
                     stops: red_to_blue,
@@ -179,10 +188,10 @@ mod tests {
                 }),
             ),
         ] {
-            let parsed = Paint::from_json_value(&json).unwrap();
+            let parsed = Paint::from_json_value(&json, "paint").unwrap();
             assert_eq!(parsed, expected, "{json}");
             assert_eq!(
-                Paint::from_json_value(&parsed.to_json_value()).unwrap(),
+                Paint::from_json_value(&parsed.to_json_value(), "paint").unwrap(),
                 parsed
             );
         }
@@ -199,7 +208,7 @@ mod tests {
                 "type": name,
                 "stops": [[0.0, [255, 0, 0, 255]], [1.0, [0, 0, 255, 255]]]
             });
-            let Paint::Gradient(gradient) = Paint::from_json_value(&json).unwrap() else {
+            let Paint::Gradient(gradient) = Paint::from_json_value(&json, "paint").unwrap() else {
                 panic!("{name}: expected Gradient");
             };
             assert_eq!(gradient.kind, kind, "{name}");
@@ -213,17 +222,17 @@ mod tests {
             "radius": 0.25,
             "stops": [[0.0, [255, 0, 0, 255]], [1.0, [0, 0, 255, 255]]]
         });
-        let Paint::Gradient(gradient) = Paint::from_json_value(&json).unwrap() else {
+        let Paint::Gradient(gradient) = Paint::from_json_value(&json, "paint").unwrap() else {
             panic!("expected Gradient");
         };
-        assert_eq!(gradient.radius, [0.25, 0.25]);
+        assert_eq!(gradient.radius, GradientRadius([0.25, 0.25]));
 
         let json = serde_json::json!({
             "type": "radial_gradient",
             "radius": "big",
             "stops": []
         });
-        let error = Paint::from_json_value(&json).unwrap_err();
+        let error = Paint::from_json_value(&json, "paint").unwrap_err();
         assert!(error.contains("radius"), "{error}");
     }
 
@@ -251,7 +260,7 @@ mod tests {
         let radial = |focal| GradientPaint {
             kind: PaintKind::RadialGradient,
             center: [10.0, 20.0],
-            radius: [4.0, 2.0],
+            radius: GradientRadius([4.0, 2.0]),
             focal,
             ..Default::default()
         };
@@ -268,7 +277,7 @@ mod tests {
         let tiny = GradientPaint {
             kind: PaintKind::RadialGradient,
             center: [1000.5, 0.5],
-            radius: [0.000_122_070_31; 2],
+            radius: GradientRadius([0.000_122_070_31; 2]),
             focal: Some([1001.5, 0.5]),
             ..Default::default()
         };

@@ -1,10 +1,10 @@
 use lumen_engine::{
-    expr::{Expression, ExpressionContext, ExpressionValue},
+    expr::{ExpressionContext, ExpressionValue},
     node::{
-        Deferred, DelegateEvalContext, NodeId, PropertyEval, PropertyRead,
+        DelegateEvalContext, DelegateEvaluable, Delegated, NodeId, PropertyEval, PropertyRead,
         vector::paint::{
-            GradientInterpolation, GradientPaint, GradientSpread, GradientStop, GradientUnits,
-            Paint, PaintDelegate, PaintKind,
+            GradientInterpolation, GradientPaint, GradientRadius, GradientSpread, GradientStop,
+            GradientUnits, Paint, PaintDelegate, PaintKind,
         },
     },
 };
@@ -21,12 +21,11 @@ fn property_eval_reads_marked_properties() {
 }
 
 #[test]
-fn paint_delegate_round_trips_generated_enum_shape() {
+fn paint_delegate_round_trips_paints() {
+    let expr = ExpressionContext::default();
+    let ctx = DelegateEvalContext::new(NodeId::new(7), &expr);
     let solid = Paint::SolidColor(1, 2, 3, 255);
-    assert_eq!(
-        PaintDelegate::from(solid.clone()).into_evaluated().unwrap(),
-        solid
-    );
+    assert_eq!(solid.clone().into_delegate().eval(&ctx).unwrap(), solid);
 
     let gradient = Paint::Gradient(GradientPaint {
         kind: PaintKind::RadialGradient,
@@ -36,7 +35,7 @@ fn paint_delegate_round_trips_generated_enum_shape() {
         start: [1.0, 2.0],
         end: [3.0, 4.0],
         center: [5.0, 6.0],
-        radius: [7.0, 8.0],
+        radius: GradientRadius([7.0, 8.0]),
         focal: Some([5.5, 6.5]),
         angle: 9.0,
         stops: vec![GradientStop {
@@ -45,27 +44,28 @@ fn paint_delegate_round_trips_generated_enum_shape() {
         }],
     });
     assert_eq!(
-        PaintDelegate::from(gradient.clone())
-            .into_evaluated()
-            .unwrap(),
+        gradient.clone().into_delegate().eval(&ctx).unwrap(),
         gradient
     );
 }
 
 #[test]
 fn paint_delegate_evaluation_error_names_node_and_property_path() {
-    let delegate = PaintDelegate::SolidColor(
-        Deferred::Expr(Expression::parse("\"not a number\"").unwrap()),
-        Deferred::value(2),
-        Deferred::value(3),
-        Deferred::value(255),
-    );
+    let delegate = PaintDelegate::from_json_value(
+        &serde_json::json!({
+            "type": "linear",
+            "end": "=\"not a point\"",
+            "stops": [[0, "#ff0000"]]
+        }),
+        "paint",
+    )
+    .unwrap();
     let expr = ExpressionContext::default();
     let ctx = DelegateEvalContext::new(NodeId::new(7), &expr);
 
     assert_eq!(
         ctx.eval_field("paint", &delegate).unwrap_err().to_string(),
-        "node 7 `paint`: expected a number, got string `not a number`"
+        "node 7 `paint.end`: expected a vec2, got string `not a point`"
     );
 }
 
