@@ -4070,7 +4070,10 @@ export interface TransformNode extends CompositionNodeBase<"transform"> {
   };
 }
 
-/** Runs a custom WGSL compute shader over one or more rasters. */
+/**
+ * Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the
+ * composition's canvas, and `input0` reads as transparent.
+ */
 export interface WgslShaderNode extends CompositionNodeBase<"wgsl_shader"> {
   readonly params?: {
     /**
@@ -5412,7 +5415,10 @@ export const nodeInputPorts = {
   "time_remap": { "source": { kind: "raster", variadic: false } },
   /** Transforms a raster into the composition canvas bounds. */
   "transform": { "source": { kind: "raster", variadic: false } },
-  /** Runs a custom WGSL compute shader over one or more rasters. */
+  /**
+   * Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the
+   * composition's canvas, and `input0` reads as transparent.
+   */
   "wgsl_shader": { "source": { kind: "raster", variadic: true }, "camera": { kind: "scene", variadic: false } },
   /** Blurs a raster along rays from a centre, as a zoom. */
   "zoom_blur": { "source": { kind: "raster", variadic: false } },

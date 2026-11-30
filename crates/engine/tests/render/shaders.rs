@@ -162,6 +162,17 @@ fn shader_abi() {
             Expect::Uniform(opaque([linear(200), 2.0 * linear(50), 4.0 * linear(25)])),
         ),
         Case::new(
+            "a shader with no source runs over the canvas",
+            scene(
+                (12, 6),
+                json!([{
+                    "id": 10, "type": "wgsl_shader",
+                    "params": { "shader": fill_shader("vec4<f32>(1.0, 0.0, 0.0, 1.0)") }
+                }]),
+            ),
+            Expect::Probes(vec![(0, 0, [255, 0, 0, 255]), (11, 5, [255, 0, 0, 255])]),
+        ),
+        Case::new(
             "a shader that declares its own bindings",
             shader_scene(
                 DECLARED_SHADER,

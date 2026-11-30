@@ -1356,10 +1356,10 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "wgsl_shader",
     name: "WGSL Shader",
-    description: "Runs a custom WGSL compute shader over one or more rasters.",
+    description: "Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the\ncomposition's canvas, and `input0` reads as transparent.",
     category: "processing",
     inputs: [
-      { name: "source", kind: "raster", optional: false, variadic: true },
+      { name: "source", kind: "raster", optional: true, variadic: true },
       { name: "camera", kind: "scene", optional: true, variadic: false },
     ],
     outputs: [
