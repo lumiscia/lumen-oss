@@ -119,8 +119,9 @@ pub(super) fn create_media_texture(
     }))
 }
 
-/// How an 8-bit output holds alpha. Float outputs take premultiplied linear light, whichever the
-/// composition's blend space, which a reader that drops alpha shows over black.
+/// How an output holds alpha. Float outputs take premultiplied linear light, whichever the
+/// composition's blend space; with [`OutputAlpha::Opaque`] they take the frame over black,
+/// composited in the blend space, with alpha 1.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputAlpha {
     /// sRGB-encoded colour multiplied by alpha, as canvases and compositors take it. No channel is
@@ -417,8 +418,8 @@ impl GpuCompositionRenderer {
         }
     }
 
-    /// Sets how an 8-bit output holds alpha, [`OutputAlpha::Premultiplied`] by default. Drops
-    /// what frames recorded so far when it changes.
+    /// Sets how the output holds alpha, [`OutputAlpha::Premultiplied`] by default. Drops what
+    /// frames recorded so far when it changes.
     pub fn set_output_alpha(&mut self, alpha: OutputAlpha) {
         if self.output_encoding.alpha != alpha {
             self.output_encoding.alpha = alpha;
