@@ -255,6 +255,32 @@ Params:
 - **`trim_start`** (number, 0 to 1; default `0`) Normalized start of the visible stroke range for each contour of a path.
 - **`width`** (number, at least 0; default `1`) Stroke width in the geometry's untransformed pixels. Under non-uniform scale the stroke stretches with the geometry, so it is wider across the more scaled axis.
 
+## `switch_2d`
+
+Draws only the input drawing at index `selected_layer`, and nothing when the index is out of range. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one `render_2d`, and the inputs that aren't selected cost nothing. It takes drawings, so to switch geometry, switch the `fill_2d` or `stroke_2d` nodes that style each variant. Three outlines cycling every 4 frames:
+
+```json
+{ "id": 1, "type": "path_2d", "params": { "data": "M 100 100 L 500 140 L 900 100" } },
+{ "id": 2, "type": "path_2d", "params": { "data": "M 100 108 L 500 128 L 900 112" } },
+{ "id": 3, "type": "path_2d", "params": { "data": "M 100 94 L 500 148 L 900 98" } },
+{ "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 1 } },
+{ "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 2 } },
+{ "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 3 } },
+{ "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" }, "in": { "drawings": [4, 5, 6] } },
+{ "id": 8, "type": "merge_2d", "in": { "drawings": [7] } },
+{ "id": 9, "type": "render_2d", "in": { "drawing": 8 } }
+```
+
+Category: vector. Output: drawing.
+
+Inputs:
+
+- `drawings`: drawing, optional, takes several connections
+
+Params:
+
+- **`selected_layer`** (integer, at least 0; default `0`) Zero-based input index to route to the output.
+
 ## `text_2d`
 
 The outlines of text's glyphs, without paint, so fills, strokes, offsets and shadows style type as they do any other geometry, and one `text_2d` can feed several of them:

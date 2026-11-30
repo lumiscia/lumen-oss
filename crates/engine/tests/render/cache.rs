@@ -632,6 +632,47 @@ fn a_layer_is_kept_while_the_values_of_its_expressions_hold() {
 }
 
 #[test]
+fn a_switch_is_kept_while_its_selected_layer_holds_whatever_the_others_do() {
+    let moving = || square(7, json!("=vec2(frame * 2, 12)"), 4, [240, 240, 40, 255]);
+    let raster = canvas(vec![
+        background(1, [200, 30, 30, 255]),
+        square(2, json!([4, 4]), 8, [20, 40, 220, 255]),
+        moving(),
+        json!({ "id": 6, "type": "switch", "in": { "layers": [2, 7] } }),
+        merge(3, &[1, 6]),
+        square(4, json!("=vec2(frame * 2, 6)"), 4, [30, 220, 60, 255]),
+        merge(5, &[3, 4]),
+    ]);
+    let drawing = canvas(vec![
+        background(1, [200, 30, 30, 255]),
+        json!({ "id": 20, "type": "shape_2d", "params": { "position": [4, 4], "width": 8, "height": 8 } }),
+        json!({ "id": 21, "type": "fill_2d", "params": { "paint": [20, 40, 220, 255] }, "in": { "geometry": 20 } }),
+        json!({ "id": 22, "type": "shape_2d", "params": { "position": "=vec2(frame * 2, 12)", "width": 4, "height": 4 } }),
+        json!({ "id": 23, "type": "fill_2d", "params": { "paint": [240, 240, 40, 255] }, "in": { "geometry": 22 } }),
+        json!({ "id": 24, "type": "switch_2d", "in": { "drawings": [21, 23] } }),
+        json!({ "id": 2, "type": "render_2d", "in": { "drawing": 24 } }),
+        merge(3, &[1, 2]),
+        square(4, json!("=vec2(frame * 2, 6)"), 4, [30, 220, 60, 255]),
+        merge(5, &[3, 4]),
+    ]);
+    let gpu = gpu();
+    for (name, scene) in [("switch", raster), ("switch_2d", drawing)] {
+        let composition: Composition = scene.into();
+        let (mut renderer, mut literal) = (gpu.renderer(), gpu.renderer());
+        let kept = static_square_at(json!([4, 4]));
+        for frame in 0..4 {
+            at(&mut renderer, &composition, f64::from(frame));
+            at(&mut literal, &kept, f64::from(frame));
+            assert_eq!(
+                renderer.recorded_pass_count(),
+                literal.recorded_pass_count(),
+                "{name} at frame {frame}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_held_value_is_kept_only_while_the_shutter_sees_it_hold() {
     // The shutter around frame 2 sees the jump at 2.2, and frame 2 itself doesn't.
     let jump = held_jump(2.2);

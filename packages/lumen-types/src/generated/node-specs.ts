@@ -1197,6 +1197,22 @@ export const nodeSpecs: readonly NodeSpec[] = [
     defaultParams: { selected_layer: 0 },
   },
   {
+    kind: "switch_2d",
+    name: "Switch 2D",
+    description: "Draws only the input drawing at index `selected_layer`, and nothing when the index is out of\nrange. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one\n`render_2d`, and the inputs that aren't selected cost nothing. It takes drawings, so to\nswitch geometry, switch the `fill_2d` or `stroke_2d` nodes that style each variant. Three\noutlines cycling every 4 frames:\n\n```json\n{ \"id\": 1, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 100 L 500 140 L 900 100\" } },\n{ \"id\": 2, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 108 L 500 128 L 900 112\" } },\n{ \"id\": 3, \"type\": \"path_2d\", \"params\": { \"data\": \"M 100 94 L 500 148 L 900 98\" } },\n{ \"id\": 4, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 5, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 2 } },\n{ \"id\": 6, \"type\": \"stroke_2d\", \"params\": { \"paint\": \"#ffffff\", \"width\": 4 }, \"in\": { \"geometry\": 3 } },\n{ \"id\": 7, \"type\": \"switch_2d\", \"params\": { \"selected_layer\": \"=mod(floor(frame / 4), 3)\" }, \"in\": { \"drawings\": [4, 5, 6] } },\n{ \"id\": 8, \"type\": \"merge_2d\", \"in\": { \"drawings\": [7] } },\n{ \"id\": 9, \"type\": \"render_2d\", \"in\": { \"drawing\": 8 } }\n```",
+    category: "vector",
+    inputs: [
+      { name: "drawings", kind: "drawing", optional: true, variadic: true },
+    ],
+    outputs: [
+      { name: "output", kind: "drawing" },
+    ],
+    params: [
+      { id: "selected_layer", name: "Selected layer", kind: "int", description: "Zero-based input index to route to the output.", defaultValue: 0, constraints: { min: 0, step: 1 } },
+    ],
+    defaultParams: { selected_layer: 0 },
+  },
+  {
     kind: "text",
     name: "Text",
     description: "Produces a text source.",

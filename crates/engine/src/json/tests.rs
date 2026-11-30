@@ -513,6 +513,33 @@ fn audio_keys_the_format_does_not_name_fail() {
 }
 
 #[test]
+fn switch_2d_wires_strokes_into_merge_2d_without_errors() {
+    let document = serde_json::json!({
+        "timeline": { "fps": 30, "duration_frames": 12 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "path_2d", "params": { "data": "M 0 0 L 10 10" } },
+            { "id": 2, "type": "stroke_2d" },
+            { "id": 3, "type": "stroke_2d" },
+            { "id": 4, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 2)" } },
+            { "id": 5, "type": "merge_2d" },
+            { "id": 6, "type": "render_2d" },
+            { "id": 7, "type": "media_output" }
+        ],
+        "connections": [
+            { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+            { "from_node": 1, "to_node": 3, "to_port": "geometry" },
+            { "from_node": 2, "to_node": 4, "to_port": "drawings" },
+            { "from_node": 3, "to_node": 4, "to_port": "drawings" },
+            { "from_node": 4, "to_node": 5, "to_port": "drawings" },
+            { "from_node": 5, "to_node": 6, "to_port": "drawing" },
+            { "from_node": 6, "to_node": 7, "to_port": "source" }
+        ]
+    });
+    assert_eq!(check_value(&document, None, None), []);
+}
+
+#[test]
 fn parses_and_evaluates_vec2_expression() {
     let json = r##"{
             "timeline": { "fps": 24, "duration_frames": 48 },

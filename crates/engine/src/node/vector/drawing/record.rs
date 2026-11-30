@@ -10,7 +10,8 @@ use super::collect::{Source, collect};
 use super::text::{check_length, check_weight, shape_text};
 use super::tiles::tile_lists;
 use super::{
-    Fill2d, Instance2d, Merge2d, Offset2d, Path2d, Render2d, Shadow2d, Shape2d, Stroke2d, Text2d,
+    Fill2d, Instance2d, Merge2d, Offset2d, Path2d, Render2d, Shadow2d, Shape2d, Stroke2d, Switch2d,
+    Text2d,
 };
 use crate::error::{LumenError, RenderError};
 use crate::gpu::frame_graph::{
@@ -50,6 +51,7 @@ vector_nodes! {
     Stroke2d => "a drawing",
     Shadow2d => "a drawing",
     Merge2d => "a drawing",
+    Switch2d => "a drawing",
 }
 
 impl RecordNode for Instance2d {

@@ -15,7 +15,11 @@ use crate::{
     error::RenderError,
     expr::{ExpressionValue, same_value},
     media::{AssetKind, MediaIdentity, MediaStore},
-    node::{Node, NodeId, NodeKind, OutputPort, OutputRef, required_input},
+    node::{
+        DelegateEvalContext, Node, NodeId, NodeKind, OutputPort, OutputRef,
+        compositing::switch::{selected_layer, selected_layer_for_frame},
+        required_input,
+    },
     scope::{FrameTime, MAX_GRAPH_DEPTH},
 };
 
@@ -517,15 +521,35 @@ impl FrameCx<'_> {
                 values.push(ExpressionValue::Boolean(false));
                 continue;
             }
-            #[cfg(not(feature = "3d"))]
-            let _ = node;
             self.own_values(id, frame, &mut values)?;
             let held = |input: &NodeId| {
                 self.st.statics.get(&(graph, *input)) == Some(&Staticness::WhileEqual)
             };
-            let inputs = self.scope.node(id)?.input_ports();
-            let inputs = inputs.into_iter().flatten().map(|input| input.node);
-            pending.extend(inputs.filter(held));
+            // A switch reads only the input it selects; its own values above hold the selection.
+            let inputs: Vec<NodeId> = match node {
+                NodeKind::Switch(switch) => selected_layer_for_frame(switch, &self.expr_at(frame))
+                    .ok()?
+                    .and_then(|index| switch.layers.get(index))
+                    .map(|layer| layer.node)
+                    .into_iter()
+                    .collect(),
+                NodeKind::Switch2d(switch) => selected_layer(
+                    &switch.params,
+                    &DelegateEvalContext::new(id, &self.expr_at(frame)),
+                )
+                .ok()?
+                .and_then(|index| switch.drawings.get(index))
+                .map(|drawing| drawing.node)
+                .into_iter()
+                .collect(),
+                _ => node
+                    .input_ports()
+                    .into_iter()
+                    .flatten()
+                    .map(|input| input.node)
+                    .collect(),
+            };
+            pending.extend(inputs.into_iter().filter(held));
         }
         Some(values)
     }
