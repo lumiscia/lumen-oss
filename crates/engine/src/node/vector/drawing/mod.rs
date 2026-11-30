@@ -33,7 +33,8 @@ pub(crate) use build::DrawingCache;
 #[cfg(feature = "3d")]
 pub(crate) use collect::{Outline, Source, resolve_outline};
 pub use instance::{
-    Instance2d, Instance2dCopies, Instance2dCopy, Instance2dParams, Instance2dParamsDelegate,
+    Instance2d, Instance2dCopies, Instance2dCopy, Instance2dData, Instance2dParams,
+    Instance2dParamsDelegate,
 };
 #[cfg(feature = "3d")]
 pub(crate) use outline::{Contour, flatten};

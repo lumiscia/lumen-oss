@@ -244,3 +244,108 @@ fn nested_instances_past_the_limits_fail_naming_the_node() {
         "{error}"
     );
 }
+
+/// Bars that `data` gives their heights draw as the same bars given each its own `shape_2d`.
+#[test]
+fn bars_whose_heights_are_data_draw_as_bars_given_them_literally() {
+    let heights = [30.0, 52.0, 18.0, 70.0, 41.0];
+    let bar = |id: u32, height: f64, x: f64| json!({ "id": id, "type": "shape_2d", "params": { "width": 10, "height": height, "position": [x, 90.0 - height] } });
+    let paint = json!({ "paint": [255, 120, 0, 255] });
+    let mut by_hand = Vec::new();
+    for (index, height) in (0_u32..).zip(heights) {
+        let id = 10 + 2 * index;
+        by_hand.push(bar(id, height, 20.0 + 24.0 * f64::from(index)));
+        by_hand.push(
+            json!({ "id": id + 1, "type": "fill_2d", "params": paint, "in": { "geometry": id } }),
+        );
+    }
+    let fills: Vec<u32> = (0..5).map(|index| 11 + 2 * index).collect();
+    by_hand.push(json!({ "id": 90, "type": "merge_2d", "in": { "drawings": fills } }));
+    check(vec![Case::new(
+        "five bars",
+        rendered(vec![
+            json!({ "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } }),
+            json!({ "id": 2, "type": "fill_2d", "params": paint, "in": { "geometry": 1 } }),
+            instance(
+                3,
+                2,
+                json!({
+                    "count": 5,
+                    "data": { "height": heights, "unread": [1] },
+                    "position": "=vec2(20 + 24 * instance, 90)",
+                    "scale": "=vec2(1, -instance_data('height'))"
+                }),
+            ),
+        ]),
+        Expect::Matches(rendered(by_hand).into()),
+    )]);
+}
+
+/// A `count` that reads the frame places that many copies at each frame.
+#[test]
+fn a_count_of_the_frame_places_more_copies_as_frames_pass() {
+    let orange = [255, 120, 0, 255];
+    let probes = |drawn: u32| {
+        Expect::Probes(
+            (0..6)
+                .map(|index| {
+                    (
+                        12 + 24 * index,
+                        40,
+                        if index < drawn { orange } else { CLEAR },
+                    )
+                })
+                .collect(),
+        )
+    };
+    let scene = rendered(vec![
+        json!({ "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 20 } }),
+        json!({ "id": 2, "type": "fill_2d", "params": { "paint": orange }, "in": { "geometry": 1 } }),
+        instance(
+            3,
+            2,
+            json!({ "count": "=min(frame, 5)", "position": "=vec2(7 + 24 * instance, 30)" }),
+        ),
+    ])
+    .frames(10);
+    check(vec![
+        Case::new(
+            "three copies at frame 3, five at frame 9",
+            scene,
+            Expect::PerFrame(vec![probes(3), probes(5)]),
+        )
+        .frames([3.0, 9.0]),
+    ]);
+}
+
+#[test]
+fn reading_data_it_lacks_or_setting_it_beside_copies_fails_check_naming_the_param() {
+    let error = |params: Value| {
+        let scene = rendered(vec![
+            star(1),
+            fill(2, [255, 255, 255, 255], 1.0),
+            instance(3, 2, params),
+        ]);
+        match lumen_engine::json::parse_value(&scene.0) {
+            Ok(_) => panic!("the composition parses"),
+            Err(error) => format!("{error:#}"),
+        }
+    };
+    let unknown = error(json!({
+        "count": 2,
+        "data": { "height": [1, 2] },
+        "scale": "=vec2(1, instance_data('weight'))"
+    }));
+    assert!(
+        unknown.contains("`scale` reads `data.weight`, but `data` lists only `height`"),
+        "{unknown}"
+    );
+    let beside = error(json!({
+        "copies": [{ "position": [10, 10] }],
+        "data": { "height": [1] }
+    }));
+    assert!(
+        beside.contains("can't be set together with `data`"),
+        "{beside}"
+    );
+}

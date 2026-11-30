@@ -813,6 +813,21 @@
       "type": "object",
       "x-lumen-type": "Instance2dCopy"
     },
+    "instance2dData": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 100000,
+        "type": "array"
+      },
+      "description": "Numbers for the copies of an `instance_2d`, as named lists that its per-copy params read with `instance_data('name')`. Names are identifiers. Every number is a literal.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "type": "object",
+      "x-lumen-type": "Instance2dData"
+    },
     "instanceCopies": {
       "description": "Copies an `instance_3d` places, each given literally. The list can't be an expression.",
       "items": {
@@ -5081,7 +5096,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Draws its input drawing `count` times, each copy placed by `position`, `scale`, `rotation` and\n`anchor` evaluated for that copy, where `instance` is the copy's index from 0 and\n`instance_count` is `count`. Copies are drawn in index order, the first lowest, each placed\nover the drawing's own pixels as a `merge_2d` with those params would place it, strokes and\nshadows included. A grid of 10 columns 40 pixels apart:\n\n```json\n{ \"id\": 1, \"type\": \"shape_2d\", \"params\": { \"geometry_kind\": \"ellipse\", \"width\": 24, \"height\": 24 } },\n{ \"id\": 2, \"type\": \"fill_2d\", \"params\": { \"paint\": \"#ee5b24\" }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 3, \"type\": \"instance_2d\", \"params\": { \"count\": 50, \"position\": \"=vec2((instance % 10) * 40, floor(instance / 10) * 40)\" }, \"in\": { \"drawing\": 2 } },\n{ \"id\": 4, \"type\": \"render_2d\", \"in\": { \"drawing\": 3 } }\n```\n\nA ring follows from `sin` and `cos` of `instance / instance_count`: `position =\nvec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /\ninstance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face\nalong the ring. `opacity` fades copies and `tint` colours them: `tint = rgb(255 * instance /\ninstance_count, 128, 255)` shifts the colour along the copies.\n\nCopies placed by hand are listed in `copies` instead, as literals: `copies = [{ \"position\":\n[0, 0] }, { \"position\": [80, 0], \"rotation\": 45, \"tint\": \"#ff8040\" }]` places two. `count`,\n`position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` must not be set beside a\n`copies` list that has copies, or `check` fails.\n\nThe input drawing is walked once, and its outlines are flattened and measured once for every\ncopy that turns and scales them alike, so copies that only move cost a drawable each. A copy's\nscale scales the softness and spread of the shadows inside it. An `instance_2d` may hold\nanother, which multiplies their counts, up to 8 deep. A drawing holds at most 16384\ndrawables in all, counting each copy's, and a count that would exceed this fails the render.\nThe node is static when its params don't read the frame and its drawing is static.",
+            "description": "Draws its input drawing `count` times, each copy placed by `position`, `scale`, `rotation` and\n`anchor` evaluated for that copy, where `instance` is the copy's index from 0 and\n`instance_count` is `count`. Copies are drawn in index order, the first lowest, each placed\nover the drawing's own pixels as a `merge_2d` with those params would place it, strokes and\nshadows included. A grid of 10 columns 40 pixels apart:\n\n```json\n{ \"id\": 1, \"type\": \"shape_2d\", \"params\": { \"geometry_kind\": \"ellipse\", \"width\": 24, \"height\": 24 } },\n{ \"id\": 2, \"type\": \"fill_2d\", \"params\": { \"paint\": \"#ee5b24\" }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 3, \"type\": \"instance_2d\", \"params\": { \"count\": 50, \"position\": \"=vec2((instance % 10) * 40, floor(instance / 10) * 40)\" }, \"in\": { \"drawing\": 2 } },\n{ \"id\": 4, \"type\": \"render_2d\", \"in\": { \"drawing\": 3 } }\n```\n\nNumbers that differ from copy to copy without a formula, such as a bar chart's values, are\nlisted in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it\nby their heights, entering one every two frames:\n\n```json\n{ \"id\": 1, \"type\": \"shape_2d\", \"params\": { \"width\": 10, \"height\": 1 } },\n{ \"id\": 2, \"type\": \"fill_2d\", \"params\": { \"paint\": \"#d9480f\" }, \"in\": { \"geometry\": 1 } },\n{ \"id\": 3, \"type\": \"instance_2d\", \"params\": { \"count\": \"=min(floor(frame / 2), 146)\", \"data\": { \"height\": [200, 254.2, 163.9] }, \"position\": \"=vec2(40 + instance * 12, 900)\", \"scale\": \"=vec2(1, -instance_data('height'))\" }, \"in\": { \"drawing\": 2 } },\n{ \"id\": 4, \"type\": \"render_2d\", \"in\": { \"drawing\": 3 } }\n```\n\nwith `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,\nso copies enter and leave as it changes, and `instance_count` is its value at that frame.\n\nA ring follows from `sin` and `cos` of `instance / instance_count`: `position =\nvec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /\ninstance_count))` with `rotation = 360 * instance / instance_count` turns each copy to face\nalong the ring. `opacity` fades copies and `tint` colours them: `tint = rgb(255 * instance /\ninstance_count, 128, 255)` shifts the colour along the copies.\n\nCopies placed by hand are listed in `copies` instead, as literals: `copies = [{ \"position\":\n[0, 0] }, { \"position\": [80, 0], \"rotation\": 45, \"tint\": \"#ff8040\" }]` places two. `count`,\n`position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set beside\na `copies` list that has copies, or `check` fails.\n\nThe input drawing is walked once, and its outlines are flattened and measured once for every\ncopy that turns and scales them alike, so copies that only move cost a drawable each. A copy's\nscale scales the softness and spread of the shadows inside it. An `instance_2d` may hold\nanother, which multiplies their counts, up to 8 deep; `instance`, `instance_count` and\n`instance_data('name')` read the node whose params they are in. A drawing holds at most 16384\ndrawables in all, counting each copy's, and a count that would exceed this fails the render.\nThe node is static when its params don't read the frame and its drawing is static.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -5100,14 +5115,14 @@
                       }
                     ],
                     "default": [0.0, 0.0],
-                    "description": "Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance` and `instance_count`.",
+                    "description": "Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Anchor",
                     "x-lumen-kind": "vec2"
                   },
                   "copies": {
                     "$ref": "#/$defs/instance2dCopies",
                     "default": [],
-                    "description": "Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,\ntint }` with any field left out taking the default of the param of that name. The list\ncan't hold expressions and holds at most 100000 copies. An empty list places none of its\nown. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity` and\n`tint` must not be set, and `check` fails if they are.",
+                    "description": "Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,\ntint }` with any field left out taking the default of the param of that name. The list\ncan't hold expressions and holds at most 100000 copies. An empty list places none of its\nown. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,\n`tint` and `data` must not be set, and `check` fails if they are.",
                     "title": "Copies",
                     "x-lumen-kind": "instance_2d_copies"
                   },
@@ -5122,7 +5137,7 @@
                       }
                     ],
                     "default": 1,
-                    "description": "Copies to place, from 0 to 100000. 0 draws nothing. Not set together with `copies`.",
+                    "description": "Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once\nper frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded\ndown and clamped to 0..100000. Not set together with `copies`.",
                     "title": "Count",
                     "x-lumen-constraints": {
                       "max": 100000.0,
@@ -5130,6 +5145,13 @@
                       "step": 1.0
                     },
                     "x-lumen-kind": "int"
+                  },
+                  "data": {
+                    "$ref": "#/$defs/instance2dData",
+                    "default": {},
+                    "description": "Numbers for each copy, as named lists that the per-copy params read with\n`instance_data('name')`: `{ \"height\": [200, 254.2, 163.9] }` gives copy 1 an\n`instance_data('height')` of 254.2. Names are identifiers, and each list holds at most\n100000 literal numbers. A copy past the end of a list it reads fails the render. Not set\ntogether with `copies`.",
+                    "title": "Data",
+                    "x-lumen-kind": "instance_2d_data"
                   },
                   "opacity": {
                     "anyOf": [
@@ -5141,7 +5163,7 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Opacity multiplier of each copy. Evaluated for every copy, and can read `instance` and\n`instance_count`. Opacities of nested `instance_2d` nodes multiply.",
+                    "description": "Opacity multiplier of each copy. Evaluated for every copy, and can read `instance`,\n`instance_count` and `data`. Opacities of nested `instance_2d` nodes multiply.",
                     "title": "Opacity",
                     "x-lumen-constraints": {
                       "max": 1.0,
@@ -5160,7 +5182,7 @@
                       }
                     ],
                     "default": [0.0, 0.0],
-                    "description": "Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance` and `instance_count`.",
+                    "description": "Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Position",
                     "x-lumen-kind": "vec2"
                   },
@@ -5174,7 +5196,7 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.",
+                    "description": "Clockwise rotation in degrees of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Rotation",
                     "x-lumen-constraints": {
                       "step": 1.0
@@ -5191,7 +5213,7 @@
                       }
                     ],
                     "default": [1.0, 1.0],
-                    "description": "Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance` and `instance_count`.",
+                    "description": "Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Scale",
                     "x-lumen-kind": "vec2"
                   },
@@ -5205,7 +5227,7 @@
                       }
                     ],
                     "default": [255, 255, 255, 255],
-                    "description": "Colour that multiplies the paint of every fill and stroke in each copy, gradients\nincluded. White leaves a copy as it is. Evaluated for every copy, and can read `instance`\nand `instance_count`. Its alpha is ignored, and shadows keep their own colour. Tints of\nnested `instance_2d` nodes multiply.",
+                    "description": "Colour that multiplies the paint of every fill and stroke in each copy, gradients\nincluded. White leaves a copy as it is. Evaluated for every copy, and can read `instance`,\n`instance_count` and `data`. Its alpha is ignored, and shadows keep their own colour. Tints of\nnested `instance_2d` nodes multiply.",
                     "title": "Tint",
                     "x-lumen-kind": "color"
                   }
@@ -12975,6 +12997,19 @@
       {
         "args": [
           {
+            "kind": "string",
+            "name": "name"
+          }
+        ],
+        "doc": "The number for the copy being placed in the `instance_2d` list `name`, e.g. `instance_data('height')` reads `data.height[instance]`. `name` is a string literal. Only in an `instance_2d`'s per-copy params.",
+        "maxArgs": 1,
+        "minArgs": 1,
+        "name": "instance_data",
+        "returns": "number"
+      },
+      {
+        "args": [
+          {
             "kind": "number",
             "name": "seed"
           },
@@ -13602,6 +13637,7 @@
       "key",
       "keyframes",
       "prop",
+      "instance_data",
       "noise",
       "random",
       "spring",

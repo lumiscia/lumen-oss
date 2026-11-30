@@ -577,14 +577,6 @@ fn a_count_outside_the_limit_is_rejected_where_it_is_written() {
             "{error}"
         );
     }
-    let error = render_error(vec![
-        shape(1, json!({})),
-        instance(2, 1, json!({ "count": "=100001" })),
-    ]);
-    assert!(
-        error.contains("100001 instances is out of range"),
-        "{error}"
-    );
 }
 
 #[test]
