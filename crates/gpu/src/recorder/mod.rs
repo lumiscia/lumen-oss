@@ -23,7 +23,8 @@ use crate::Size;
 use arena::Arena;
 use pool::{FrameTexture, PoolBucket, PoolEntry, PoolKey};
 pub use program::{
-    DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, MAX_EXTRA_TARGETS, RenderTargetSpec,
+    DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, MAX_EXTRA_TARGETS, PipelineOverrides,
+    RenderTargetSpec,
 };
 use program::{ProgramEntry, ProgramKey};
 
@@ -293,6 +294,8 @@ pub struct Recorder {
     /// Programs by what they're built from. A `'static` shader isn't guaranteed one address, so
     /// a second key for the same program finds it here.
     program_contents: foldhash::HashMap<String, ProgramRef>,
+    /// The values programs are built with for the pipeline-overridable constants they declare.
+    overrides: PipelineOverrides,
     samplers: Vec<(u64, wgpu::Sampler)>,
     buffers: Vec<Option<Arc<wgpu::Buffer>>>,
     uniforms: Arena,
@@ -323,6 +326,7 @@ impl Recorder {
             programs: Vec::new(),
             program_keys: foldhash::HashMap::default(),
             program_contents: foldhash::HashMap::default(),
+            overrides: &[],
             samplers: Vec::new(),
             buffers: Vec::new(),
             uniforms: Arena::new(
