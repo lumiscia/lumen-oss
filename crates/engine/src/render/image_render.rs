@@ -1,5 +1,6 @@
 use std::{
     ops::Range,
+    panic::{self, AssertUnwindSafe},
     sync::mpsc::{self, Receiver, SyncSender},
     thread::{self, Scope},
     time::{Duration, Instant},
@@ -137,7 +138,7 @@ impl<'a> ImageRender<'a> {
 
     /// Renders each frame in order and passes it to `on_image`, on the calling thread. An error
     /// from it ends the render: a [`Error`] as it is, and any other as [`ErrorCode::OutputIo`].
-    /// Cancelling stops it before the next frame.
+    /// Cancelling stops it before the next frame is rendered or handed over.
     ///
     /// Frames flow through a pipeline: the GPU renders a frame and copies it to a readback slot,
     /// the oldest slot's pixels go to the next encoder thread in turn, and the encoded frames are
@@ -159,10 +160,12 @@ impl<'a> ImageRender<'a> {
             texture_bytes(self.renderer.output_size(self.composition)),
         );
         let (format, jpeg_quality) = (self.format, self.jpeg_quality);
+        let cancel = self.cancel.clone();
         thread::scope(|scope| -> Result<(), Error> {
             let mut pool = EncodePool::start(scope, encode_workers(), format, jpeg_quality);
             let mut deliver = |pool: &mut EncodePool, timing: &mut RenderTiming| {
                 let image = pool.collect(timing)?;
+                cancel.check()?;
                 deliver_image(image, on_image)?;
                 let completed = pool.collected as u32;
                 on_progress(RenderProgress {
@@ -305,8 +308,12 @@ impl EncodePool {
                     } in queued
                     {
                         let started = Instant::now();
-                        unpad_rows(&mut pixels, size);
-                        let bytes = encode_image(pixels, size, format, jpeg_quality);
+                        // A panic becomes the frame's error, so the scope's join doesn't panic.
+                        let bytes = panic::catch_unwind(AssertUnwindSafe(|| {
+                            unpad_rows(&mut pixels, size);
+                            encode_image(pixels, size, format, jpeg_quality)
+                        }))
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the image encoder panicked")));
                         let took = started.elapsed();
                         if done.send(Encoded { frame, bytes, took }).is_err() {
                             break;
