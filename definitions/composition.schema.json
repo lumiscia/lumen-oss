@@ -7361,7 +7361,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex\ncolours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets\nand animation clips. A raster wired into `texture` shows on the surfaces of the material\n`texture_material` names, such as a screen. With a scene wired into `projector` as well, the\ntexture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s\n`projector` projects its texture, where faces turned away and points out of view show white;\nnaming the model's only material projects a plate onto all of it. The model's own lights and a\ncamera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't\ndrawn, with a `scene.model_primitives_skipped` warning.",
+            "description": "A glTF model: the default scene of a `.glb`, with its metallic-roughness materials, vertex\ncolours, two sets of texture coordinates with `KHR_texture_transform`, skins, morph targets\nand animation clips. A raster wired into `texture` shows on the surfaces of the material\n`texture_material` names, such as a screen. With a scene wired into `projector` as well, the\ntexture is projected onto those surfaces from the scene's camera instead, as a `material_3d`'s\n`projector` projects its texture, where faces turned away and points out of view show white;\nnaming the model's only material projects a plate onto all of it. The model's own lights and a\ncamera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't\ndrawn, with a `scene.model_primitives_skipped` warning.\n\nA `material_3d` wired into `material` shades every primitive in place of the file's materials,\nso one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through\nthe model's first texture coordinates; `material_keep_color` keeps the file's colours under it.\nThe surfaces `texture_material` names still show the `texture` input, and the model's\n`cast_shadows` and `receive_shadows` turn shadows off whatever the material says.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -7472,6 +7472,20 @@
                     "default": false,
                     "description": "Adds the model's own `KHR_lights_punctual` lights to the scene, where its nodes place\nthem, as `light_3d` nodes there would light it: a directional light's intensity, in lux, and\na point or spot light's, in candela, are `light_3d` intensities as they are, so a point\nlight of intensity `I` lights a surface `d` metres away as a directional one of `I / d²`\ndoes. A spot light's cone fades from its inner angle out to its outer one. They cast no\nshadows, and a scene they light gets no default lights.",
                     "title": "Lights",
+                    "x-lumen-kind": "bool"
+                  },
+                  "material_keep_color": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": false,
+                    "description": "With a `material` wired, keeps the model's own colours: each material's base colour, its\nbase colour texture and its vertex colours, multiplied by the wired material's `opacity`\nand `texture`, and its alpha mode unless the wired material blends or masks. The rest\ncomes from the wired material, such as `unlit` and the shadow flags, and its `emissive` is\na multiple of each base colour. Off, the wired material's colour replaces them.",
+                    "title": "Material Keep Color",
                     "x-lumen-kind": "bool"
                   },
                   "matte": {
@@ -7622,6 +7636,12 @@
               {
                 "kind": "scene",
                 "name": "projector",
+                "optional": true,
+                "variadic": false
+              },
+              {
+                "kind": "material",
+                "name": "material",
                 "optional": true,
                 "variadic": false
               }

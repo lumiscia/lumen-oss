@@ -5,7 +5,9 @@ use lumen_3d::test_support::write_glb;
 use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
-use crate::support::scene::{CENTER, light, merge, model, ortho, render_3d_with};
+use crate::support::scene::{
+    CENTER, light, material, merge, model, ortho, render_3d_with, with_material,
+};
 use crate::support::{BLUE, Case, Expect, GREEN, RED, Scene, TestMedia, WHITE, check, gpu, render};
 
 const FLOAT: u32 = 5126;
@@ -338,6 +340,63 @@ fn maps_read_the_texture_coordinates_and_transforms_their_slots_name() {
             })
             .collect(),
     );
+}
+
+#[test]
+fn a_wired_material_shades_a_model_in_place_of_its_own_and_can_keep_its_colours() {
+    // Red, green, blue and white quarters, top left first.
+    let texture = png(2, 2, &[RED, GREEN, BLUE, WHITE].concat());
+    let painted = |material: Value| {
+        let mut gltf = square(json!([material]));
+        let grey = [128u8, 128, 128, 255].repeat(4);
+        let colors = gltf.accessor(UNSIGNED_BYTE, "VEC4", 4, &grey);
+        gltf.json["accessors"][colors]["normalized"] = json!(true);
+        gltf.primitive()["attributes"]["COLOR_0"] = json!(colors);
+        let image = gltf.view(&texture);
+        gltf.json["images"] = json!([{ "bufferView": image, "mimeType": "image/png" }]);
+        gltf.json["samplers"] = json!([{ "magFilter": 9728, "minFilter": 9728 }]);
+        gltf.json["textures"] = json!([{ "source": 0, "sampler": 0 }]);
+        gltf.glb()
+    };
+    let colours =
+        json!({ "baseColorFactor": [1, 0.5, 0.25, 1], "baseColorTexture": { "index": 0 } });
+    let media = TestMedia::default()
+        .model(
+            "lit.glb",
+            painted(json!({ "pbrMetallicRoughness": colours })),
+        )
+        .model(
+            "unlit.glb",
+            painted(json!({
+                "pbrMetallicRoughness": colours,
+                "extensions": { "KHR_materials_unlit": {} },
+            })),
+        );
+    let wired = |params: Value| {
+        render_3d_with(
+            json!({}),
+            vec![
+                material(40, json!({ "unlit": true })),
+                with_material(model(1, params), 40),
+                ortho(20, json!({})),
+                merge(30, &[1, 20], json!({})),
+            ],
+        )
+    };
+    check(vec![
+        Case::new(
+            "unlit and white",
+            wired(source("lit.glb")),
+            Expect::Probes(vec![(26, 26, WHITE), (38, 38, WHITE)]),
+        )
+        .media(media.clone()),
+        Case::new(
+            "unlit in the file's colours, as the file's material made unlit",
+            wired(json!({ "source": "lit.glb", "material_keep_color": true })),
+            Expect::Matches(view(json!({}), &[source("unlit.glb")], vec![]).into()),
+        )
+        .media(media),
+    ]);
 }
 
 /// A unit square whose one morph target moves it 1 along +X, with `weights` for its mesh, and a

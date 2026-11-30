@@ -253,7 +253,8 @@ fn a_textured_material_on_a_solid_fails_naming_the_solid() {
         let error = failure(scene);
         assert!(
             error.contains(&format!(
-                "{kind} can't show the `texture` of material_3d node 3; only a shape_3d shows one"
+                "{kind} can't show the `texture` of material_3d node 3; only a shape_3d or a model_3d \
+                 shows one"
             )) && error.contains("node 2"),
             "{error}"
         );

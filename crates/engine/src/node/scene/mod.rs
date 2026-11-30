@@ -468,6 +468,13 @@ pub struct Model3dParams {
     /// uploads, and by `modelInfo` in the browser bindings.
     #[meta()]
     pub texture_material: String,
+    /// With a `material` wired, keeps the model's own colours: each material's base colour, its
+    /// base colour texture and its vertex colours, multiplied by the wired material's `opacity`
+    /// and `texture`, and its alpha mode unless the wired material blends or masks. The rest
+    /// comes from the wired material, such as `unlit` and the shadow flags, and its `emissive` is
+    /// a multiple of each base colour. Off, the wired material's colour replaces them.
+    #[meta()]
+    pub material_keep_color: bool,
     /// Blocks light from lights that cast shadows, in the posed shape and where masked or blended
     /// materials' alpha reaches their cutoff, or half for blended ones. Unlit and glowing
     /// materials block it too, so a model of a lamp around a light needs this off.
@@ -513,6 +520,7 @@ impl Default for Model3dParams {
             animation_offset: 0.0,
             animation_loop: true,
             texture_material: String::new(),
+            material_keep_color: false,
             cast_shadows: true,
             receive_shadows: true,
             lights: false,
@@ -533,6 +541,12 @@ impl Default for Model3dParams {
 /// naming the model's only material projects a plate onto all of it. The model's own lights and a
 /// camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't
 /// drawn, with a `scene.model_primitives_skipped` warning.
+///
+/// A `material_3d` wired into `material` shades every primitive in place of the file's materials,
+/// so one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through
+/// the model's first texture coordinates; `material_keep_color` keeps the file's colours under it.
+/// The surfaces `texture_material` names still show the `texture` input, and the model's
+/// `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(
     kind = "model_3d",
@@ -550,6 +564,9 @@ pub struct Model3d {
     /// A scene whose camera projects `texture` onto the surfaces it shows on.
     #[input(scene, optional)]
     pub projector: Option<OutputRef>,
+    /// Shades every primitive in place of the file's materials.
+    #[input(material, optional)]
+    pub material: Option<OutputRef>,
 }
 
 impl Model3d {

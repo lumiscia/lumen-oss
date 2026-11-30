@@ -3096,6 +3096,12 @@ export interface Merge3dNode extends CompositionNodeBase<"merge_3d"> {
  * naming the model's only material projects a plate onto all of it. The model's own lights and a
  * camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't
  * drawn, with a `scene.model_primitives_skipped` warning.
+ * 
+ * A `material_3d` wired into `material` shades every primitive in place of the file's materials,
+ * so one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through
+ * the model's first texture coordinates; `material_keep_color` keeps the file's colours under it.
+ * The surfaces `texture_material` names still show the `texture` input, and the model's
+ * `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
  */
 export interface Model3dNode extends CompositionNodeBase<"model_3d"> {
   readonly params?: {
@@ -3134,6 +3140,14 @@ export interface Model3dNode extends CompositionNodeBase<"model_3d"> {
      * shadows, and a scene they light gets no default lights.
      */
     readonly lights?: ExpressionValue<boolean>;
+    /**
+     * With a `material` wired, keeps the model's own colours: each material's base colour, its
+     * base colour texture and its vertex colours, multiplied by the wired material's `opacity`
+     * and `texture`, and its alpha mode unless the wired material blends or masks. The rest
+     * comes from the wired material, such as `unlit` and the shadow flags, and its `emissive` is
+     * a multiple of each base colour. Off, the wired material's colour replaces them.
+     */
+    readonly material_keep_color?: ExpressionValue<boolean>;
     /**
      * The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that
      * render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or
@@ -4517,7 +4531,7 @@ export interface NodeInputPortNameByKind {
   readonly "merge": "base" | "mask" | "overlay";
   readonly "merge_2d": "clip" | "drawings";
   readonly "merge_3d": "objects";
-  readonly "model_3d": "projector" | "texture";
+  readonly "model_3d": "material" | "projector" | "texture";
   readonly "motion_blur": "source";
   readonly "offset_2d": "geometry";
   readonly "opacity": "source";
@@ -4721,7 +4735,7 @@ export interface NodeInputPortKindByKind {
   readonly "merge": { readonly "base": "raster"; readonly "overlay": "raster"; readonly "mask": "raster" };
   readonly "merge_2d": { readonly "drawings": "drawing"; readonly "clip": "geometry" };
   readonly "merge_3d": { readonly "objects": "scene" };
-  readonly "model_3d": { readonly "texture": "raster"; readonly "projector": "scene" };
+  readonly "model_3d": { readonly "texture": "raster"; readonly "projector": "scene"; readonly "material": "material" };
   readonly "motion_blur": { readonly "source": "raster" };
   readonly "offset_2d": { readonly "geometry": "geometry" };
   readonly "opacity": { readonly "source": "raster" };
@@ -5327,8 +5341,14 @@ export const nodeInputPorts = {
    * naming the model's only material projects a plate onto all of it. The model's own lights and a
    * camera are added with `lights` and `camera`. Points, lines, and triangle strips and fans aren't
    * drawn, with a `scene.model_primitives_skipped` warning.
+   * 
+   * A `material_3d` wired into `material` shades every primitive in place of the file's materials,
+   * so one model can be drawn unlit, tinted or as a shadow catcher, its `texture` showing through
+   * the model's first texture coordinates; `material_keep_color` keeps the file's colours under it.
+   * The surfaces `texture_material` names still show the `texture` input, and the model's
+   * `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
    */
-  "model_3d": { "texture": { kind: "raster", variadic: false }, "projector": { kind: "scene", variadic: false } },
+  "model_3d": { "texture": { kind: "raster", variadic: false }, "projector": { kind: "scene", variadic: false }, "material": { kind: "material", variadic: false } },
   /**
    * Blurs everything that moves in its source, including what analytic motion blur can't see:
    * animated sizes, path data, motion upstream of a transform and motion inside video. Analytic
