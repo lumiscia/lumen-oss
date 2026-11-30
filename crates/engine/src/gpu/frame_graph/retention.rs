@@ -132,6 +132,23 @@ impl Retention {
     }
 }
 
+/// The values the params reading the frame take that a node kept while they hold is recorded
+/// with: given, or those [`FrameCx::frame_values`] gives at a frame, evaluated when needed.
+enum FrameValues {
+    Given(Vec<ExpressionValue>),
+    At(FrameTime),
+}
+
+impl FrameValues {
+    /// Whether they are `values`.
+    fn same(&self, cx: &FrameCx<'_>, node: NodeId, values: &[ExpressionValue]) -> bool {
+        match self {
+            Self::Given(given) => same_values(given, values),
+            Self::At(frame) => cx.same_frame_values(node, *frame, values),
+        }
+    }
+}
+
 /// Whether `a` and `b` are the same values to every param, by [`same_value`].
 fn same_values(a: &[ExpressionValue], b: &[ExpressionValue]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
@@ -321,23 +338,23 @@ impl FrameCx<'_> {
         } else {
             Staticness::Never
         };
-        // A value that fails to evaluate fails recording, which reports it.
+        // A node kept while the params reading the frame take the same values evaluates them
+        // only as far as it needs to. A value that fails to evaluate fails recording, which
+        // reports it.
         let values = match staticness {
-            Staticness::WhileEqual => self.frame_values(node_id, self.frame),
-            _ => Some(Vec::new()),
-        };
-        let (staticness, values) = match values {
-            Some(values) => (staticness, values),
-            None => (Staticness::Never, Vec::new()),
+            Staticness::WhileEqual => FrameValues::At(self.frame),
+            _ => FrameValues::Given(Vec::new()),
         };
         let is_static = staticness == Staticness::Always;
         let tracked = matches!(staticness, Staticness::WhileHeld | Staticness::WhileEqual);
         let frame = self.frame.value();
         if staticness != Staticness::Never
+            && self.st.retained.slots.get(&slot_key).is_some_and(|slot| {
+                slot.frames.0 <= frame
+                    && frame <= slot.frames.1
+                    && values.same(self, node_id, &slot.values)
+            })
             && let Some(slot) = self.st.retained.slots.get_mut(&slot_key)
-            && slot.frames.0 <= frame
-            && frame <= slot.frames.1
-            && same_values(&slot.values, &values)
         {
             slot.last_used = self.st.tick;
             self.st.retained.skipped_passes += slot.passes;
@@ -425,7 +442,7 @@ impl FrameCx<'_> {
         raster: Raster,
         passes: u64,
         track: HoldTrack,
-        values: Vec<ExpressionValue>,
+        values: FrameValues,
     ) {
         let node = slot_key.1.node;
         self.retention.absorb(&track);
@@ -436,11 +453,21 @@ impl FrameCx<'_> {
             .insert((key, port), track.clone());
         let frame = self.frame.value();
         let at_root = self.retention.at_root();
+        let mut evaluated = None;
         let kept = track.keeps(frame, at_root, |other| {
-            self.frame_values(node, other.into())
-                .is_some_and(|elsewhere| same_values(&elsewhere, &values))
+            let values = match &values {
+                FrameValues::Given(values) => Some(values),
+                FrameValues::At(at) => evaluated
+                    .get_or_insert_with(|| self.frame_values(node, *at))
+                    .as_ref(),
+            };
+            values.is_some_and(|values| self.same_frame_values(node, other.into(), values))
         });
-        if kept {
+        let values = match values {
+            FrameValues::Given(values) => Some(values),
+            FrameValues::At(_) => evaluated.flatten(),
+        };
+        if kept && let Some(values) = values {
             self.retain(slot_key, raster, passes, track.frames, track.models, values);
         }
     }
@@ -502,9 +529,40 @@ impl FrameCx<'_> {
     /// `merge_3d` gives only that it is hidden, and its inputs give none. A node that
     /// blurs its own motion adds their values at either end of its shutter, where it evaluates
     /// them too. `None` when one fails to evaluate.
-    fn frame_values(&mut self, node: NodeId, frame: FrameTime) -> Option<Vec<ExpressionValue>> {
-        let graph = self.scope.id;
+    fn frame_values(&self, node: NodeId, frame: FrameTime) -> Option<Vec<ExpressionValue>> {
         let mut values = Vec::new();
+        self.visit_frame_values(node, frame, &mut |value| {
+            values.push(value);
+            true
+        })?;
+        Some(values)
+    }
+
+    /// Whether [`Self::frame_values`] at `frame` are `values`, evaluating them only until one
+    /// differs.
+    fn same_frame_values(
+        &self,
+        node: NodeId,
+        frame: FrameTime,
+        values: &[ExpressionValue],
+    ) -> bool {
+        let mut next = values.iter();
+        let same = self.visit_frame_values(node, frame, &mut |value| {
+            next.next()
+                .is_some_and(|expected| same_value(expected, &value))
+        });
+        same == Some(true) && next.next().is_none()
+    }
+
+    /// Gives `visit` the values [`Self::frame_values`] holds in order, until it returns false.
+    /// Whether it took all of them, or `None` when one fails to evaluate first.
+    fn visit_frame_values(
+        &self,
+        node: NodeId,
+        frame: FrameTime,
+        visit: &mut dyn FnMut(ExpressionValue) -> bool,
+    ) -> Option<bool> {
+        let graph = self.scope.id;
         let mut pending = vec![node];
         let mut seen = HashSet::default();
         while let Some(id) = pending.pop() {
@@ -518,10 +576,14 @@ impl FrameCx<'_> {
             {
                 // A merge that isn't visible reads nothing wired into it, and its own other params
                 // aren't evaluated.
-                values.push(ExpressionValue::Boolean(false));
+                if !visit(ExpressionValue::Boolean(false)) {
+                    return Some(false);
+                }
                 continue;
             }
-            self.own_values(id, frame, &mut values)?;
+            if !self.own_values(id, frame, visit)? {
+                return Some(false);
+            }
             let held = |input: &NodeId| {
                 self.st.statics.get(&(graph, *input)) == Some(&Staticness::WhileEqual)
             };
@@ -551,17 +613,18 @@ impl FrameCx<'_> {
             };
             pending.extend(inputs.into_iter().filter(held));
         }
-        Some(values)
+        Some(true)
     }
 
-    /// Adds to `values` those the params of `id` itself that read the frame take at `frame`,
-    /// which are evaluated again only once they may have changed.
+    /// Gives `visit` the values the params of `id` itself that read the frame take at `frame`,
+    /// which are evaluated again only once they may have changed, until it returns false.
+    /// Whether it took all of them, or `None` when one fails to evaluate first.
     fn own_values(
         &self,
         id: NodeId,
         frame: FrameTime,
-        values: &mut Vec<ExpressionValue>,
-    ) -> Option<()> {
+        visit: &mut dyn FnMut(ExpressionValue) -> bool,
+    ) -> Option<bool> {
         let expr = self.expr_at(frame);
         let node = self.scope.node(id)?;
         let mut contexts = vec![expr];
@@ -572,19 +635,19 @@ impl FrameCx<'_> {
         {
             contexts.extend([expr.at_subframe(-offset), expr.at_subframe(offset)]);
         }
-        let mut failed = false;
+        let (mut failed, mut taking) = (false, true);
         for expr in &contexts {
             node.for_each_expression(&mut |expression| {
-                if !expression.is_frame_dependent() {
+                if failed || !taking || !expression.is_frame_dependent() {
                     return;
                 }
                 match expression.evaluate(expr) {
-                    Ok(value) => values.push(value),
+                    Ok(value) => taking = visit(value),
                     Err(_) => failed = true,
                 }
             });
         }
-        (!failed).then_some(())
+        (!failed).then_some(taking)
     }
 
     /// Records what `read` reads stored at its full display size, for readers that read texel for
