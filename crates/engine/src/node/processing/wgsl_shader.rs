@@ -11,7 +11,8 @@
 //! | 4       | `input_sampler` | linear, clamp-to-edge `sampler`            |
 //! | 4 + i   | `input{i}`      | `texture_2d<f32>`, for `i` in `1..N`       |
 //!
-//! `LumenGlobals` holds `resolution` (`vec2<f32>`, the output's size in device pixels),
+//! `LumenGlobals` holds `resolution` (`vec2<f32>`, the output's size in device pixels: the first
+//! source's, or the canvas's with no source),
 //! `render_scale` (device pixels per composition pixel, which a shader counting in composition
 //! pixels multiplies its distances by), `time` (seconds), `frame`, and the `camera` input's camera: `view` (world to view), `projection` (view to clip,
 //! for the output's aspect ratio) and `camera_position`. Without a `camera` the matrices are the
@@ -19,7 +20,9 @@
 //!
 //! A shader may declare bindings 0 and 2 itself under its own names, and the prelude then leaves
 //! them out; bindings 3 and up belong to the prelude. The entry point is `cs_main` with
-//! `@workgroup_size(8, 8, 1)`, dispatched over input0's size.
+//! `@workgroup_size(8, 8, 1)`, dispatched over input0's size. A shader with no `source` is
+//! dispatched over the composition's canvas instead, and its `input0` is a transparent texture,
+//! so a shader can generate its picture from nothing and still declare or read `input0`.
 //!
 //! Every input holds linear light with premultiplied alpha, and the output is read the same way.
 //! Values above 1 are brighter than SDR white and are kept. The engine clamps the output's alpha
@@ -142,15 +145,18 @@ pub struct WgslShaderParams {
     pub uniforms: ShaderUniforms,
 }
 
-/// Runs a custom WGSL compute shader over one or more rasters.
+/// Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the
+/// composition's canvas, and `input0` reads as transparent.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "wgsl_shader", name = "WGSL Shader", category = "processing")]
 pub struct WgslShader {
     pub id: NodeId,
     #[params]
     pub params: WgslShaderParamsDelegate,
-    /// Bound as `input0..inputN` in connection order.
-    #[input(name = "source", variadic)]
+    /// Bound as `input0..inputN` in connection order, and the shader runs over the first one's
+    /// size. With none, the shader runs over the composition's canvas and `input0` is a
+    /// transparent texture.
+    #[input(name = "source", optional, variadic)]
     pub sources: Vec<OutputRef>,
     /// A scene whose camera the shader reads as `lumen.view`, `lumen.projection` and
     /// `lumen.camera_position`, chosen as `render_3d` would choose it. Without one they are the
@@ -1012,9 +1018,6 @@ impl WgslShader {
     }
 
     fn check_input_count(&self) -> crate::Result<()> {
-        if self.sources.is_empty() {
-            return Err(shader_error(self.id, "needs at least one input"));
-        }
         if self.sources.len() > MAX_INPUTS {
             return Err(shader_error(
                 self.id,
@@ -1070,7 +1073,7 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
     /// A source that an expression picks builds, and checks its uniforms, when a frame first
     /// picks it.
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
-        let inputs = self.sources.len();
+        let inputs = self.sources.len().max(1);
         self.check_input_count()?;
         programs.compute(&SANITISE)?;
         let (Deferred::Value(_), Some(shared)) = (&self.params.shader, &self.shared) else {
@@ -1111,13 +1114,23 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
             .map(|&source| cx.input_full(source))
             .collect::<crate::Result<Vec<_>>>()?;
         self.check_input_count()?;
-        let first = inputs[0];
-        let shader = self.cached_shader(cx, &picked, inputs.len())?;
+        let (size, domain) = match inputs.first() {
+            Some(first) => (first.domain.storage_size, first.domain),
+            None => {
+                let size = cx.canvas_size();
+                (size, lumen_gpu::TextureDomain::full_frame(size))
+            }
+        };
+        let textures: Vec<_> = if inputs.is_empty() {
+            vec![cx.transparent(size).tex]
+        } else {
+            inputs.iter().map(|input| input.tex).collect()
+        };
+        let shader = self.cached_shader(cx, &picked, textures.len())?;
         let interface = shader
             .interface
             .downcast_ref::<ShaderInterface>()
             .expect("shader interface");
-        let size = first.domain.storage_size;
         let camera = self.camera_globals(cx, size)?;
         let (uniforms, globals) = {
             let expr = cx.expr();
@@ -1155,8 +1168,8 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
             (3, globals),
             (4, Res::Sampler(sampler)),
         ];
-        for (index, input) in inputs.iter().enumerate() {
-            bindings.push((input_binding(index), Res::Tex(input.tex)));
+        for (index, &tex) in textures.iter().enumerate() {
+            bindings.push((input_binding(index), Res::Tex(tex)));
         }
         cx.dispatch(program, &bindings, dispatch_for(size));
         let sanitise = cx.program(&SANITISE)?;
@@ -1168,7 +1181,7 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
         );
         Ok(crate::gpu::frame_graph::Raster {
             tex: sanitised,
-            domain: first.domain,
+            domain,
             bounds: None,
             reduced: None,
         })

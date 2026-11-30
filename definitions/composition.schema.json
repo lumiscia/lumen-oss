@@ -11963,7 +11963,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Runs a custom WGSL compute shader over one or more rasters.",
+            "description": "Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the\ncomposition's canvas, and `input0` reads as transparent.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -12013,7 +12013,7 @@
               {
                 "kind": "raster",
                 "name": "source",
-                "optional": false,
+                "optional": true,
                 "variadic": true
               },
               {

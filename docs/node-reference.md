@@ -911,13 +911,13 @@ Params:
 
 ## `wgsl_shader`
 
-Runs a custom WGSL compute shader over one or more rasters.
+Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the composition's canvas, and `input0` reads as transparent.
 
 Category: processing. Output: raster.
 
 Inputs:
 
-- `source`: raster, required, takes several connections
+- `source`: raster, optional, takes several connections
 - `camera`: scene, optional
 
 Params:

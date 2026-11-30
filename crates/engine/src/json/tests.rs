@@ -1232,6 +1232,21 @@ fn prop_expressions_of_the_wrong_type_fail_when_evaluated() {
     );
 }
 
+#[test]
+fn a_wgsl_shader_needs_no_source() {
+    let document = serde_json::json!({
+        "timeline": { "fps": 30, "duration_frames": 1 },
+        "render_settings": { "width": 64, "height": 64 },
+        "shaders": { "gen": "@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3<u32>) { textureStore(output, vec2<i32>(id.xy), vec4<f32>(1.0, 0.0, 0.0, 1.0)); }" },
+        "nodes": [
+            { "id": 0, "type": "wgsl_shader", "params": { "shader": "shader:gen", "uniforms": {} } },
+            { "id": 1, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 0, "to_node": 1, "to_port": "source" }]
+    });
+    assert_eq!(codes_and_paths(&check_value(&document, None, None)), []);
+}
+
 fn codes_and_paths(diagnostics: &[Diagnostic]) -> Vec<(&'static str, &str, Option<u64>)> {
     diagnostics
         .iter()
