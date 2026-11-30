@@ -1603,13 +1603,18 @@ fn the_whole_budget_fits_a_worker_stack_in_the_largest_frames() {
 }
 
 #[test]
-fn clamp_with_a_nan_bound_is_an_error_instead_of_a_panic() {
-    for source in ["clamp(1, pow(-1, 0.5), 2)", "clamp(1, 0, pow(-1, 0.5))"] {
-        let error = Expression::parse(source)
+fn clamp_is_min_of_max_for_any_bounds() {
+    for (source, expected) in [
+        ("clamp(0.5, 0.1 * 3, 0.3)", 0.3),
+        ("clamp(5, 2, 1)", 1.0),
+        ("clamp(1, pow(-1, 0.5), 2)", 1.0),
+        ("clamp(1, 0, pow(-1, 0.5))", 1.0),
+    ] {
+        let value = Expression::parse(source)
             .unwrap()
             .evaluate(&test_context())
-            .expect_err("NaN bound");
-        assert!(error.to_string().contains("clamp requires min <= max"));
+            .unwrap();
+        assert_eq!(value, ExpressionValue::Number(expected), "{source}");
     }
 }
 

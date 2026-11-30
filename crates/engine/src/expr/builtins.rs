@@ -98,10 +98,7 @@ pub fn evaluate_builtin(
         }
         BuiltinFn::Clamp => {
             let (value, min, max) = (number(0)?, number(1)?, number(2)?);
-            if min.is_nan() || max.is_nan() || min > max {
-                return Err(error("clamp requires min <= max".to_string()));
-            }
-            Ok(ExpressionValue::Number(value.clamp(min, max)))
+            Ok(ExpressionValue::Number(value.max(min).min(max)))
         }
         BuiltinFn::Lerp => interpolate(&args[0], &args[1], number(2)?)
             .map_err(|error| named(error.describe(FROM_TO)))?
