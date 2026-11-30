@@ -547,6 +547,37 @@ fn uncommitted_uploads_are_repeated() {
 }
 
 #[test]
+fn a_commit_after_uncommitted_frames_makes_only_its_own_uploads_resident() {
+    let mut system = TextSystem::new();
+    let mut atlas = GlyphAtlas::new(256);
+    let [uncommitted, committed] =
+        ["Abc", "XYZ"].map(|text| system.shape(&TextLayoutRequest::new(text)).place([0.0; 2]));
+
+    atlas.begin_frame();
+    let first = prepare(
+        &mut system,
+        &mut atlas,
+        &uncommitted,
+        TextRenderMode::Raster,
+    );
+    let frame = atlas.begin_frame();
+    prepare(&mut system, &mut atlas, &committed, TextRenderMode::Raster);
+    atlas.commit(frame);
+    atlas.begin_frame();
+    let repeated = prepare(
+        &mut system,
+        &mut atlas,
+        &uncommitted,
+        TextRenderMode::Raster,
+    );
+    let resident = prepare(&mut system, &mut atlas, &committed, TextRenderMode::Raster);
+
+    assert!(!first.uploads.is_empty());
+    assert_eq!(repeated.uploads.len(), first.uploads.len());
+    assert!(resident.uploads.is_empty());
+}
+
+#[test]
 fn whitespace_draws_no_instances_at_any_subpixel_bin() {
     let mut system = TextSystem::new();
     let mut request = TextLayoutRequest::new(format!("{}ab", " ".repeat(200)));

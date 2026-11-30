@@ -474,6 +474,8 @@ pub struct GlyphAtlas {
     size: u32,
     availability: u64,
     glyphs: foldhash::HashMap<AtlasKey, AtlasGlyph>,
+    /// Placed glyphs inserted this frame, which [`Self::commit`] makes resident.
+    uploads: Vec<AtlasKey>,
     frame: u64,
     layouts_this_frame: usize,
     /// Eviction candidates for this frame, most recently used first.
@@ -556,6 +558,7 @@ impl GlyphAtlas {
             size,
             availability: 0,
             glyphs: foldhash::HashMap::default(),
+            uploads: Vec::new(),
             frame: 0,
             layouts_this_frame: 0,
             stale: None,
@@ -582,6 +585,7 @@ impl GlyphAtlas {
         self.glyphs.retain(|_, glyph| {
             glyph.last_used == previous || matches!(glyph.image, AtlasImage::Placed(_))
         });
+        self.uploads.clear();
         self.layouts_this_frame = 0;
         self.stale = None;
         self.frame += 1;
@@ -590,8 +594,16 @@ impl GlyphAtlas {
 
     /// Marks the uploads of `frame` as written to the GPU texture.
     pub fn commit(&mut self, frame: u64) {
-        for glyph in self.glyphs.values_mut() {
-            if glyph.upload_frame == frame {
+        if frame != self.frame {
+            for glyph in self.glyphs.values_mut() {
+                if glyph.upload_frame == frame {
+                    glyph.resident = true;
+                }
+            }
+            return;
+        }
+        for key in self.uploads.drain(..) {
+            if let Some(glyph) = self.glyphs.get_mut(&key) {
                 glyph.resident = true;
             }
         }
@@ -681,6 +693,7 @@ impl GlyphAtlas {
 
     fn clear(&mut self) {
         self.glyphs.clear();
+        self.uploads.clear();
         self.allocator.clear();
         self.allocations = 0;
         self.availability += 1;
@@ -691,13 +704,17 @@ impl GlyphAtlas {
         if matches!(image, AtlasImage::Oversized | AtlasImage::RasterOnly) {
             self.markers += 1;
         }
+        let placed = matches!(image, AtlasImage::Placed(_));
+        if placed {
+            self.uploads.push(key);
+        }
         self.glyphs.insert(
             key,
             AtlasGlyph {
                 image,
                 last_used: self.frame,
                 upload_frame: self.frame,
-                resident: !matches!(image, AtlasImage::Placed(_)),
+                resident: !placed,
             },
         );
     }
