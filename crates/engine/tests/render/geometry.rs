@@ -46,6 +46,9 @@ fn outline_nodes(kind: &str, params: Value) -> Vec<Value> {
         ("trim_end", "trim_end"),
         ("stroke_dash", "dash"),
         ("stroke_dash_offset", "dash_offset"),
+        ("cap", "cap"),
+        ("join", "join"),
+        ("miter_limit", "miter_limit"),
     ]);
     let enabled = |params: &mut Map<String, Value>, key: &str, default: bool| {
         params
@@ -986,6 +989,108 @@ fn dash_rows() -> Vec<Case> {
             "a dash period that underflows f32 strokes solidly",
             line(json!([1e-50, 1e-50]), json!({})),
             Expect::Matches(line(json!([]), json!({})).into()),
+        )
+        .tolerance(0),
+    ]
+}
+
+fn cap_and_join_rows() -> Vec<Case> {
+    let stroked = |data: &str, width: f64, more: Value| {
+        path(
+            (160, 80),
+            with(
+                json!({
+                    "data": data, "fill_enabled": false, "stroke_enabled": true,
+                    "stroke_width": width, "stroke_paint": WHITE
+                }),
+                more,
+            ),
+        )
+    };
+    let runs = |rows: &'static [usize], expected: Vec<(usize, usize)>| {
+        Expect::Custom(Box::new(move |frames| {
+            for &y in rows {
+                assert_eq!(opaque_runs(&frames[0], y), expected, "row {y}");
+            }
+        }))
+    };
+    let first_inked = |expected: usize| {
+        Expect::Custom(Box::new(move |frames| {
+            let runs = opaque_runs(&frames[0], 40);
+            assert_eq!(runs.first().map(|run| run.0), Some(expected));
+        }))
+    };
+    // A right angle turning down at (120, 40), whose outer corner is at (130, 30).
+    let corner = "M 40 40 L 120 40 L 120 70";
+    // A turn of about 169 degrees at (120, 40), mitred out to about (140, 38) when the limit
+    // allows its ratio of about 10.2.
+    let sharp = "M 20 40 L 120 40 L 20 60";
+    let dashed_corner = json!({
+        "stroke_dash": [20, 2], "scale": [1.5, 0.75], "rotation": 25, "position": [10, 0]
+    });
+    vec![
+        Case::new(
+            "a butt-capped dash inks just its length",
+            stroked(
+                "M 40 16 L 150 16",
+                12.0,
+                json!({ "stroke_dash": [4, 36], "cap": "butt" }),
+            ),
+            runs(&[11, 16, 20], vec![(40, 44), (80, 84), (120, 124)]),
+        ),
+        Case::new(
+            "an open path with butt caps starts at its first point",
+            stroked(corner, 20.0, json!({ "cap": "butt" })),
+            first_inked(40),
+        ),
+        Case::new(
+            "an open path with square caps starts half its width before its first point",
+            stroked(corner, 20.0, json!({ "cap": "square" })),
+            first_inked(30),
+        ),
+        Case::new(
+            "a miter join on a right angle reaches the corner",
+            stroked(corner, 20.0, json!({ "join": "miter" })),
+            Expect::Probes(vec![(129, 30, WHITE), (125, 34, WHITE), (131, 30, CLEAR)]),
+        ),
+        Case::new(
+            "a bevel join cuts across the corner",
+            stroked(corner, 20.0, json!({ "join": "bevel" })),
+            Expect::Probes(vec![(121, 33, WHITE), (125, 34, CLEAR), (129, 30, CLEAR)]),
+        ),
+        Case::new(
+            "a sharp angle past the miter limit bevels",
+            stroked(sharp, 4.0, json!({ "join": "miter" })),
+            Expect::Probes(vec![(125, 39, CLEAR)]),
+        ),
+        Case::new(
+            "a sharp angle within a raised miter limit is mitred",
+            stroked(sharp, 4.0, json!({ "join": "miter", "miter_limit": 12 })),
+            Expect::Probes(vec![(125, 39, WHITE)]),
+        ),
+        Case::new(
+            "a zero-length dash at a closed contour's start survives the dash that ends there",
+            path(
+                (200, 200),
+                json!({
+                    "data": "M 100 100 L 175 100 L 137.5 164.951905 Z", "fill_enabled": false,
+                    "stroke_enabled": true, "stroke_width": 20, "stroke_paint": WHITE,
+                    "cap": "square", "stroke_dash": [0, 20, 10, 20]
+                }),
+            ),
+            Expect::Probes(vec![(109, 91, WHITE)]),
+        ),
+        Case::new(
+            "round caps and joins are the defaults",
+            stroked(
+                corner,
+                4.0,
+                with(
+                    dashed_corner.clone(),
+                    json!({ "cap": "round", "join": "round" }),
+                ),
+            ),
+            Expect::Matches(stroked(corner, 4.0, dashed_corner).into()),
         )
         .tolerance(0),
     ]
@@ -1936,6 +2041,11 @@ fn shapes_and_paths_cover_the_pixels_they_describe() {
 #[test]
 fn dashed_strokes_draw_their_pattern_along_each_contour() {
     check(dash_rows());
+}
+
+#[test]
+fn strokes_end_and_turn_corners_as_their_caps_and_joins_say() {
+    check(cap_and_join_rows());
 }
 
 #[test]

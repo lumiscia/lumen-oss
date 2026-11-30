@@ -12,7 +12,9 @@ use foldhash::{HashMap, HashSet};
 use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
-use super::collect::{Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, Style, Use};
+use super::collect::{
+    Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, StrokeStyle, Style, Use,
+};
 use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
     hide_cancelled_edges, parse_path_points, point_bounds, set_dash_phases, style_flags,
@@ -20,7 +22,7 @@ use super::path::{
 use super::path_bands::{Drawn, GridArea, GridReach, PathBins, PathGrid, Rect, band_capacity};
 use super::sweep;
 use super::text::{TextCache, TextGlyphs};
-use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, Text2d};
+use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, StrokeCap, StrokeJoin, Text2d};
 use crate::composition::SceneId;
 use crate::error::RenderError;
 use crate::gpu::frame_graph::Timed;
@@ -92,6 +94,12 @@ pub(super) struct GpuVectorDrawable {
     pub(super) dash_start_phase: f32,
     /// Index in the paints buffer of a shadow's colour, which `paint`'s alpha scales.
     pub(super) shadow_paint: u32,
+    /// A path stroke's [`StrokeCap`] and [`StrokeJoin`], as their values.
+    pub(super) stroke_cap: u32,
+    pub(super) stroke_join: u32,
+    pub(super) miter_limit: f32,
+    /// Untransformed distance a butt or square cap reaches past the end of its piece.
+    pub(super) cap_extension: f32,
     pub(super) dash: [[f32; 4]; super::super::dash::GPU_DASH_LENGTHS / 4],
 }
 
@@ -304,6 +312,8 @@ fn measured(transform: GpuDrawableTransform) -> Measured {
 struct PathNeed {
     flags: u32,
     stroke_width: f32,
+    /// Width of the band around the outline that a stroke covers with its caps and joins.
+    reach_width: f32,
     fill_offset: f32,
     fill_feather: f32,
     /// The signed distances from the outline across which the coverage of a fill or of an
@@ -337,6 +347,7 @@ fn path_need(drawable: &Use, offset: f32, scales: [f64; 2]) -> Option<PathNeed> 
             Some(PathNeed {
                 flags: style_flags(true, false, fill.edge_antialias) | shadow,
                 stroke_width: 0.0,
+                reach_width: 0.0,
                 fill_offset,
                 fill_feather,
                 fill_span: Some([fill_offset - half, fill_offset + half]),
@@ -353,22 +364,43 @@ fn path_need(drawable: &Use, offset: f32, scales: [f64; 2]) -> Option<PathNeed> 
             let width = (f64::from(stroke.width) + 2.0 * spread + softness).max(0.0) as f32;
             let half = width * 0.5;
             let offset_stroke = offset != 0.0;
-            let offset_flag = if offset_stroke {
-                STYLE_OFFSET_STROKE
+            let (offset_flag, reach) = if offset_stroke {
+                (STYLE_OFFSET_STROKE, 1.0)
             } else {
-                0
+                (0, stroke_reach(&stroke))
             };
             Some(PathNeed {
                 flags: style_flags(false, true, true) | shadow | offset_flag,
                 stroke_width: width,
+                reach_width: width * reach,
                 fill_offset: offset,
                 fill_feather: 0.0,
                 fill_span: offset_stroke.then_some([offset - half, offset + half]),
-                extent: if offset_stroke { offset + half } else { half },
+                extent: if offset_stroke {
+                    offset + half
+                } else {
+                    half * reach
+                },
                 shadow_softness,
             })
         }
     }
+}
+
+/// How far past its outline a stroke reaches with its caps and joins, over half its width: to a
+/// square cap's corners, or to a miter's tip at the longest the limit allows.
+fn stroke_reach(stroke: &StrokeStyle) -> f32 {
+    let cap = if stroke.cap == StrokeCap::Square {
+        std::f32::consts::SQRT_2
+    } else {
+        1.0
+    };
+    let join = if stroke.join == StrokeJoin::Miter {
+        stroke.miter_limit
+    } else {
+        1.0
+    };
+    cap.max(join)
 }
 
 /// What a grid shared by `needs` is binned for: a fill whose coverage varies across every
@@ -381,7 +413,7 @@ fn path_grid<'a>(needs: impl Iterator<Item = &'a PathNeed>) -> PathGrid {
             span = Some(span.map_or([low, high], |[a, b]| [a.min(low), b.max(high)]));
         } else if need.flags & STYLE_STROKE_ENABLED != 0 {
             uniforms.flags |= STYLE_STROKE_ENABLED;
-            uniforms.stroke_width = uniforms.stroke_width.max(need.stroke_width);
+            uniforms.stroke_width = uniforms.stroke_width.max(need.reach_width);
         }
     }
     if let Some([low, high]) = span {
@@ -717,7 +749,7 @@ impl Drawing {
                 .map(|column| column.map(|value| value as f32))
         });
         let shadow_paint = self.shadow_paint(drawable);
-        self.drawables.push(GpuVectorDrawable {
+        let mut gpu = GpuVectorDrawable {
             paint_frame,
             paint_min: path.paint_box.0,
             paint_size: path.paint_box.1,
@@ -746,7 +778,22 @@ impl Drawing {
             dash: dash.lengths,
             shadow_paint,
             ..Zeroable::zeroed()
-        });
+        };
+        if let Style::Stroke(stroke) = drawable.style
+            && need.flags & STYLE_OFFSET_STROKE == 0
+        {
+            gpu.stroke_cap = stroke.cap as u32;
+            gpu.stroke_join = stroke.join as u32;
+            gpu.miter_limit = stroke.miter_limit;
+            // A shadow's stroke is wider than the one it falls from, and its flat ends reach as
+            // much farther as its sides do.
+            gpu.cap_extension = if stroke.cap == StrokeCap::Square {
+                need.stroke_width * 0.5
+            } else {
+                (need.stroke_width - stroke.width) * 0.5
+            };
+        }
+        self.drawables.push(gpu);
         Some(Shared {
             drawable: self.drawables.len() as u32 - 1,
             low,

@@ -51,6 +51,8 @@ pub(super) const POINT_END: u32 = 1;
 pub(super) const POINT_CLOSED: u32 = 2;
 /// The segment from the point is no edge of the fill, though it counts toward its crossings.
 pub(super) const POINT_FILL_HIDDEN: u32 = 4;
+/// The point starts a closed contour, so its closing segment runs on into it.
+pub(super) const POINT_CLOSED_START: u32 = 8;
 
 pub(super) fn flattening_tolerance(scale: (f64, f64)) -> f32 {
     (f64::from(PATH_FLATTENING_TOLERANCE) / largest_scale(scale)) as f32
@@ -283,6 +285,7 @@ fn flatten_path(
                     last.flags |= POINT_END;
                     if close {
                         last.flags |= POINT_CLOSED;
+                        points[contour_start as usize].flags |= POINT_CLOSED_START;
                     }
                 }
             }
@@ -304,6 +307,7 @@ pub(super) fn contour_points(contours: &[Vec<[f32; 2]>]) -> Vec<PathPoint> {
             offset: 0.0,
             dash_phase: 0.0,
         }));
+        points[contour_start as usize].flags |= POINT_CLOSED_START;
         if let Some(last) = points.last_mut() {
             last.flags |= POINT_END | POINT_CLOSED;
         }

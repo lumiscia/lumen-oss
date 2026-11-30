@@ -1171,7 +1171,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "stroke_2d",
     name: "Stroke 2D",
-    description: "Strokes its geometry's outline with a paint, as a drawing of one drawable. Caps and joins are\nround. Trim and dash apply to paths; a shape's stroke is always whole.",
+    description: "Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps\nand joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke\nof an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.",
     category: "vector",
     inputs: [
       { name: "geometry", kind: "geometry", optional: false, variadic: false },
@@ -1180,15 +1180,18 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { name: "output", kind: "drawing" },
     ],
     params: [
+      { id: "cap", name: "Cap", kind: "enum", description: "How the stroke ends: at an open contour's ends, where the trim cuts it, and at both ends\nof every dash, including where a dash ends exactly at a corner.", defaultValue: "round", enumOptions: [{ name: "round", label: "Round", value: 0 }, { name: "butt", label: "Butt", value: 1 }, { name: "square", label: "Square", value: 2 }] },
       { id: "dash", name: "Dash", kind: "dash_pattern", description: "Lengths in the geometry's untransformed pixels that the stroke alternately draws and\nskips along each contour of a path, starting with a dash.", defaultValue: [] },
       { id: "dash_offset", name: "Dash offset", kind: "float", description: "Distance in the geometry's untransformed pixels into the dash pattern at which each\ncontour starts.", defaultValue: 0, constraints: { step: 0.5 } },
+      { id: "join", name: "Join", kind: "enum", description: "How the stroke turns corners, including those within a dash. Curves are smooth, so their\njoins don't show.", defaultValue: "round", enumOptions: [{ name: "round", label: "Round", value: 0 }, { name: "miter", label: "Miter", value: 1 }, { name: "bevel", label: "Bevel", value: 2 }] },
+      { id: "miter_limit", name: "Miter limit", kind: "float", description: "Longest a miter join reaches, as a multiple of the stroke's width, measured from the inner\ncorner to the tip as in SVG. A corner sharper than that bevels; a right angle needs\nabout 1.414.", defaultValue: 4, constraints: { min: 1, step: 0.1 } },
       { id: "opacity", name: "Opacity", kind: "float", description: "Opacity multiplier.", defaultValue: 1, constraints: { min: 0, max: 1, step: 0.01 } },
       { id: "paint", name: "Paint", kind: "paint", description: "Stroke paint. Accepts a solid color or gradient, laid out in the geometry's untransformed\npixels.", defaultValue: [0, 0, 0, 255] },
       { id: "trim_end", name: "Trim end", kind: "float", description: "Normalized end of the visible stroke range for each contour of a path.", defaultValue: 1, constraints: { min: 0, max: 1, step: 0.01 } },
       { id: "trim_start", name: "Trim start", kind: "float", description: "Normalized start of the visible stroke range for each contour of a path.", defaultValue: 0, constraints: { min: 0, max: 1, step: 0.01 } },
       { id: "width", name: "Width", kind: "float", description: "Stroke width in the geometry's untransformed pixels. Under non-uniform scale the stroke\nstretches with the geometry, so it is wider across the more scaled axis.", defaultValue: 1, constraints: { min: 0, step: 0.5 } },
     ],
-    defaultParams: { dash: [], dash_offset: 0, opacity: 1, paint: [0, 0, 0, 255], trim_end: 1, trim_start: 0, width: 1 },
+    defaultParams: { cap: "round", dash: [], dash_offset: 0, join: "round", miter_limit: 4, opacity: 1, paint: [0, 0, 0, 255], trim_end: 1, trim_start: 0, width: 1 },
   },
   {
     kind: "switch",
