@@ -332,15 +332,15 @@ pub(super) struct GridArea {
 impl GridArea {
     /// The part of the area that pixels of a canvas `canvas` pixels across map back to, with
     /// the path `drawn` and its points laid out from `position`, or `None` when none do. Every
-    /// pixel the shader draws lies on the canvas.
+    /// pixel the shader draws lies on the canvas. Without a canvas, the whole area.
     pub(super) fn on_canvas(
         &self,
         drawn: &Drawn<'_>,
-        canvas: [f32; 2],
+        canvas: Option<[f32; 2]>,
         position: [f32; 2],
     ) -> Option<Rect> {
         let mut grid = self.whole;
-        if let Some((low, high)) = drawn.local_bounds(canvas) {
+        if let Some((low, high)) = canvas.and_then(|canvas| drawn.local_bounds(canvas)) {
             let largest = low
                 .iter()
                 .chain(&high)
@@ -962,7 +962,7 @@ mod tests {
         let start = bins.data.len();
         let Some(grid) = bins
             .area(&reach)
-            .and_then(|area| area.on_canvas(drawn, canvas, [0.0, 0.0]))
+            .and_then(|area| area.on_canvas(drawn, Some(canvas), [0.0, 0.0]))
         else {
             return Vec::new();
         };

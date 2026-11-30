@@ -675,10 +675,13 @@ impl FrameCx<'_> {
                         .unwrap_or(Staticness::Never),
                 )
             });
-            // A `motion_blur` mixes its source at frames other than this one, where the values
-            // its source is kept by aren't read.
+            // A `motion_blur`, or a `render_2d` that blurs, draws its input at frames other than
+            // this one, where the values its input is kept by aren't read.
             let result = match (node, result) {
                 (NodeKind::MotionBlur(_), Staticness::WhileEqual) => Staticness::Never,
+                (NodeKind::Render2d(render), Staticness::WhileEqual) if render.blurs_motion() => {
+                    Staticness::Never
+                }
                 _ => result,
             };
             self.st.statics.insert((graph, id), result);

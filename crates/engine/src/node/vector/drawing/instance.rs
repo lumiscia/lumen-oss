@@ -285,21 +285,41 @@ impl Instance2d {
         expr: &ExpressionContext<'_>,
         count: u32,
     ) -> crate::Result<Vec<(DrawableTransform, [u8; 4])>> {
+        self.evaluate(expr, count, true)
+    }
+
+    /// The placement of each of its `count` copies at `expr`, which `copies` evaluates, but
+    /// without evaluating its opacity and tint. The opacity of each is 1.
+    pub(super) fn placements(
+        &self,
+        expr: &ExpressionContext<'_>,
+        count: u32,
+    ) -> crate::Result<Vec<DrawableTransform>> {
+        let copies = self.evaluate(expr, count, false)?;
+        Ok(copies.into_iter().map(|(placed, _)| placed).collect())
+    }
+
+    fn evaluate(
+        &self,
+        expr: &ExpressionContext<'_>,
+        count: u32,
+        styled: bool,
+    ) -> crate::Result<Vec<(DrawableTransform, [u8; 4])>> {
         if let Some(copies) = self.literal_copies() {
             return Ok(copies.0.iter().map(Instance2dCopy::placed).collect());
         }
         let params = &self.params;
         let transform = &params.transform;
+        let styles = [expression(&params.opacity), expression(&params.tint)];
         let expressions = InstanceEvaluator::new(
             [
                 expression(&transform.position),
                 expression(&transform.scale),
                 expression(&transform.rotation),
                 expression(&transform.anchor),
-                expression(&params.opacity),
-                expression(&params.tint),
             ]
             .into_iter()
+            .chain(if styled { styles } else { [None; 2] })
             .flatten(),
             self.data(),
         );
@@ -315,13 +335,17 @@ impl Instance2d {
                 scoped.instance = Some(InstanceScope { index, count });
                 copy.next = 0;
                 copy.index = index;
-                let placed = DrawableTransform {
+                let mut placed = DrawableTransform {
                     position: copy.value(&scoped, "position", &transform.position)?,
                     scale: copy.value(&scoped, "scale", &transform.scale)?,
                     rotation: copy.value(&scoped, "rotation", &transform.rotation)?,
                     anchor: copy.value(&scoped, "anchor", &transform.anchor)?,
-                    opacity: copy.value(&scoped, "opacity", &params.opacity)?,
+                    opacity: 1.0,
                 };
+                if !styled {
+                    return Ok((placed, [255; 4]));
+                }
+                placed.opacity = copy.value(&scoped, "opacity", &params.opacity)?;
                 Ok((placed, copy.value(&scoped, "tint", &params.tint)?))
             })
             .collect()

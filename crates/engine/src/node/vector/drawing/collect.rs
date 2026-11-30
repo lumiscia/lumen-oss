@@ -5,18 +5,18 @@
 use foldhash::HashMap;
 
 use super::super::dash::GpuDash;
-use super::super::drawable::{DrawableTransform, GpuDrawableTransform};
+use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE};
 use super::super::paint::GpuPaint;
 use super::super::paint::Paint;
 use super::ShapeGeometryKind;
-use super::build::{identity, then};
+use super::build::{identity, scales, then};
 use super::instance::MAX_NESTING;
 use super::path::{MAX_PATH_COORDINATE, normalized_trim_range};
 use super::{CastShadow, Fill2d, Instance2d, Offset2d, Render2d, Shadow2d, Stroke2d, Text2dParams};
 use crate::error::{At, RenderError};
 use crate::expr::ExpressionContext;
 use crate::gpu::color::srgb_to_linear;
-use crate::node::{DelegateEvalContext, DelegateEvaluable, JsonNode, NodeId, NodeKind};
+use crate::node::{DelegateEvalContext, DelegateEvaluable, JsonNode, Node, NodeId, NodeKind};
 
 /// Most nodes a drawing may reach, counting a node each time it is reached.
 const MAX_DRAWING_NODES: usize = 4096;
@@ -60,13 +60,154 @@ impl Source {
 pub(super) struct Geometry {
     pub(super) source: Source,
     pub(super) position: [f32; 2],
-    pub(super) transform: GpuDrawableTransform,
+    pub(super) transform: Placement,
     pub(super) offset: f32,
+}
+
+/// Where something is placed at the frame, and the index in `Record::moves` of where it is at the
+/// shutter's open, the frame and its close, while `render_2d`'s shutter is open and it moves
+/// within it.
+#[derive(Clone, Copy)]
+pub(super) struct Placement {
+    pub(super) frame: GpuDrawableTransform,
+    pub(super) moves: Option<u32>,
+}
+
+impl Placement {
+    fn still(frame: GpuDrawableTransform) -> Self {
+        Self { frame, moves: None }
+    }
+}
+
+/// A canvas transform, and how far it turns what it places, in radians. The angle counts whole
+/// turns, which the matrix can't, and turns the other way under a mirroring transform, as the
+/// matrix does. Only the angles of one placement's poses are compared, so a still placement's is
+/// 0.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Pose {
+    pub(super) transform: GpuDrawableTransform,
+    pub(super) angle: f64,
+}
+
+impl Pose {
+    fn still(transform: GpuDrawableTransform) -> Self {
+        Self {
+            transform,
+            angle: 0.0,
+        }
+    }
+
+    /// `placed` mapped to the canvas by `gpu`, at `opacity` even where it scales to nothing.
+    fn of(
+        placed: DrawableTransform,
+        opacity: f64,
+        gpu: impl Fn(DrawableTransform) -> GpuDrawableTransform,
+    ) -> Self {
+        Self {
+            transform: GpuDrawableTransform {
+                opacity: opacity.clamp(0.0, 1.0) as f32,
+                ..gpu(placed)
+            },
+            angle: placed.rotation.to_radians(),
+        }
+    }
+
+    /// This pose, then `next`.
+    fn then(self, next: Self) -> Self {
+        Self {
+            transform: then(self.transform, next.transform),
+            angle: next.angle + handedness(&next.transform) * self.angle,
+        }
+    }
+
+    fn inverse(self) -> Self {
+        Self {
+            transform: self.transform.inverse(),
+            angle: -handedness(&self.transform) * self.angle,
+        }
+    }
+
+    /// The pose halfway from this one to `other`, at this one's opacity, or `None` when it has
+    /// no inverse.
+    fn halfway(self, other: Self) -> Option<Self> {
+        let [a, b] = [self.transform, other.transform];
+        let middle = |a: [f32; 2], b: [f32; 2]| {
+            [0, 1].map(|axis| (f64::from(a[axis]) + f64::from(b[axis])) * 0.5)
+        };
+        let transform = GpuDrawableTransform::affine(
+            [0, 1].map(|column| middle(a.linear[column], b.linear[column])),
+            middle(a.offset, b.offset),
+        );
+        (transform.opacity > 0.0).then_some(Self {
+            transform: GpuDrawableTransform {
+                opacity: a.opacity,
+                ..transform
+            },
+            angle: (self.angle + other.angle) * 0.5,
+        })
+    }
+}
+
+/// -1 for a transform that mirrors, 1 otherwise.
+fn handedness(transform: &GpuDrawableTransform) -> f64 {
+    let [[a, b], [c, d]] = transform.linear.map(|column| column.map(f64::from));
+    if a * d - b * c < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// The canvas moves that carry a drawable from where it is drawn to the shutter's open and
+/// close, and to the frame when it isn't drawn there. Moves are at full opacity.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Motion {
+    pub(super) ends: [Pose; 2],
+    pub(super) frame: Option<Pose>,
+}
+
+impl Motion {
+    /// The motion of a drawable at `poses`, at the shutter's open, the frame and its close, from
+    /// its `reference`.
+    fn of(poses: &[Pose; 3]) -> Self {
+        let from = reference(poses);
+        let back = from.transform.inverse();
+        let moved = |pose: &Pose| Pose {
+            transform: GpuDrawableTransform {
+                opacity: 1.0,
+                ..then(back, pose.transform)
+            },
+            angle: pose.angle - from.angle,
+        };
+        Self {
+            ends: [moved(&poses[0]), moved(&poses[2])],
+            frame: (from != poses[1]).then(|| moved(&poses[1])),
+        }
+    }
+}
+
+/// The pose a drawable at `poses` is drawn at, which its taps are taken from: the frame's, or
+/// when that scales it to nothing, the widest of the shutter's ends and the poses halfway from
+/// the frame to them.
+fn reference(poses: &[Pose; 3]) -> Pose {
+    let narrowest = |pose: &Pose| scales(&pose.transform)[0];
+    let [open, frame, close] = *poses;
+    if narrowest(&frame) >= MIN_SCALE {
+        return frame;
+    }
+    [
+        Some(open),
+        Some(close),
+        frame.halfway(open),
+        frame.halfway(close),
+    ]
+    .into_iter()
+    .flatten()
+    .max_by(|a, b| narrowest(a).total_cmp(&narrowest(b)))
+    .expect("the ends are candidates")
 }
 
 /// What a chain of geometry nodes outputs: the outline of its source, placed by `transform`, and
 /// the offset that its `offset_2d` nodes grow it by, in untransformed pixels.
 pub(crate) struct Outline {
+    /// The path, shape or text node the outline is drawn from.
+    pub(crate) node: NodeId,
     pub(crate) source: Source,
     /// `position` is where the source is laid out from.
     pub(crate) transform: DrawableTransform,
@@ -147,6 +288,7 @@ pub(crate) fn resolve_outline<'e, N: JsonNode, G>(
             }
         };
         return Ok(Outline {
+            node: at,
             source,
             transform,
             offset: offset.clamp(-MAX_PATH_COORDINATE, MAX_PATH_COORDINATE) as f32,
@@ -231,7 +373,7 @@ impl Cast {
 #[derive(Clone, Copy)]
 pub(super) struct Use {
     pub(super) geometry: usize,
-    pub(super) parent: GpuDrawableTransform,
+    pub(super) parent: Placement,
     pub(super) style: Style,
     /// Index in `Record::paints`.
     pub(super) paint: u32,
@@ -266,16 +408,88 @@ pub(super) struct Record {
     pub(super) clips: Vec<Clip>,
     /// The paint of each fill and stroke node, and the white of clips.
     pub(super) paints: Vec<GpuPaint>,
+    /// Where each placement that moves within the shutter is at its open, the frame and its
+    /// close.
+    moves: Vec<[Pose; 3]>,
+}
+
+impl Record {
+    /// Whether `drawable` moves within the shutter.
+    pub(super) fn moves(&self, drawable: &Use) -> bool {
+        self.geometries[drawable.geometry].transform.moves.is_some()
+            || drawable.parent.moves.is_some()
+    }
+
+    /// Where `drawable`'s outline is drawn: where it is placed at the frame, or while it moves
+    /// within the shutter, the pose its taps are taken from.
+    pub(super) fn drawn(&self, drawable: &Use) -> GpuDrawableTransform {
+        let frame = then(
+            self.geometries[drawable.geometry].transform.frame,
+            drawable.parent.frame,
+        );
+        if !self.moves(drawable) || scales(&frame)[0] >= MIN_SCALE {
+            return frame;
+        }
+        self.poses_of(drawable)
+            .map_or(frame, |poses| reference(&poses).transform)
+    }
+
+    /// The canvas motion of `drawable` from where it is drawn, or `None` when it holds still over
+    /// the shutter.
+    pub(super) fn canvas_moves(&self, drawable: &Use) -> Option<Motion> {
+        self.poses_of(drawable).map(|poses| Motion::of(&poses))
+    }
+
+    /// Where `drawable`'s outline is at the shutter's open, the frame and its close, or `None`
+    /// when it holds still.
+    fn poses_of(&self, drawable: &Use) -> Option<[Pose; 3]> {
+        if !self.moves(drawable) {
+            return None;
+        }
+        let geometry = &self.geometries[drawable.geometry].transform;
+        let [outline, parent] = [geometry, &drawable.parent].map(|placed| self.poses(placed));
+        Some([0, 1, 2].map(|time| outline[time].then(parent[time])))
+    }
+
+    fn poses(&self, placement: &Placement) -> [Pose; 3] {
+        placement
+            .moves
+            .map_or([Pose::still(placement.frame); 3], |moves| {
+                self.moves[moves as usize]
+            })
+    }
+
+    /// `child` placed by `parent`.
+    fn then(&mut self, child: &Placement, parent: &Placement) -> Placement {
+        if child.moves.is_none() && parent.moves.is_none() {
+            return Placement::still(then(child.frame, parent.frame));
+        }
+        let [child, parent] = [child, parent].map(|placed| self.poses(placed));
+        self.place([0, 1, 2].map(|time| child[time].then(parent[time])))
+    }
+
+    /// What is at `poses` at the shutter's open, the frame and its close.
+    fn place(&mut self, poses: [Pose; 3]) -> Placement {
+        let frame = poses[1].transform;
+        if poses[0] == poses[1] && poses[2] == poses[1] {
+            return Placement::still(frame);
+        }
+        self.moves.push(poses);
+        Placement {
+            frame,
+            moves: Some(self.moves.len() as u32 - 1),
+        }
+    }
 }
 
 enum Step {
-    /// Draws a node under a transform, inside as many `instance_2d` nodes, through a clip.
-    Draw(NodeId, GpuDrawableTransform, u32, Option<u32>),
+    /// Draws a node under a placement, inside as many `instance_2d` nodes, through a clip.
+    Draw(NodeId, Placement, u32, Option<u32>),
     /// Casts `node`'s shadows of the drawables from `start` on, under them, through moved copies
     /// of the clips from `clip_start` on.
     Cast {
         node: NodeId,
-        parent: GpuDrawableTransform,
+        parent: Placement,
         start: usize,
         clip_start: usize,
     },
@@ -283,7 +497,7 @@ enum Step {
     /// copies of them, placed by `node`.
     Copy {
         node: NodeId,
-        parent: GpuDrawableTransform,
+        parent: Placement,
         start: usize,
         clip_start: usize,
         count: u32,
@@ -293,6 +507,8 @@ enum Step {
 struct Collector<'a, 'e> {
     cx: &'a crate::gpu::frame_graph::FrameCx<'e>,
     expr: ExpressionContext<'a>,
+    /// The shutter's open and close, while it is open.
+    ends: Option<[ExpressionContext<'a>; 2]>,
     render_id: NodeId,
     record: Record,
     geometries: HashMap<NodeId, usize>,
@@ -309,15 +525,20 @@ struct Collector<'a, 'e> {
 
 /// Evaluates the drawing `root` outputs, walking its nodes depth first in input order so that
 /// earlier inputs are drawn lower. Each node is evaluated once, however often it is reached. The
-/// drawing is placed under the render scale, so its lengths are in canvas pixels.
+/// drawing is placed under the render scale, so its lengths are in canvas pixels. With a shutter
+/// `shutter` frames either side of the frame, placements that read the frame are evaluated at
+/// its open and close too.
 pub(super) fn collect(
     cx: &crate::gpu::frame_graph::FrameCx<'_>,
     render_id: NodeId,
     root: NodeId,
+    shutter: Option<f64>,
 ) -> crate::Result<Record> {
+    let expr = cx.expr();
     let mut collector = Collector {
         cx,
-        expr: cx.expr(),
+        expr,
+        ends: shutter.map(|offset| [expr.at_subframe(-offset), expr.at_subframe(offset)]),
         render_id,
         record: Record::default(),
         geometries: HashMap::default(),
@@ -338,7 +559,7 @@ pub(super) fn collect(
         }
         .to_gpu(),
     };
-    let mut pending = vec![Step::Draw(root, placed, 0, None)];
+    let mut pending = vec![Step::Draw(root, Placement::still(placed), 0, None)];
     while let Some(step) = pending.pop() {
         match step {
             Step::Draw(node_id, parent, nesting, clip) => {
@@ -417,10 +638,29 @@ impl<'e> Collector<'_, 'e> {
         RenderError::evaluating::<Render2d>(self.render_id, details).into()
     }
 
+    /// `frame`, and while the shutter is open, `at` evaluated at its open and close, mapped to
+    /// the canvas by `gpu`. A node that doesn't read the frame holds `frame` over the shutter.
+    fn placement(
+        &mut self,
+        node: &NodeKind,
+        frame: DrawableTransform,
+        gpu: impl Fn(DrawableTransform) -> GpuDrawableTransform,
+        at: impl Fn(&ExpressionContext<'_>) -> crate::Result<DrawableTransform>,
+    ) -> crate::Result<Placement> {
+        Ok(match &self.ends {
+            Some([open, close]) if node.is_frame_dependent() => {
+                let placed = [at(open)?, frame, at(close)?];
+                self.record
+                    .place(placed.map(|placed| Pose::of(placed, frame.opacity, &gpu)))
+            }
+            _ => Placement::still(gpu(frame)),
+        })
+    }
+
     fn draw(
         &mut self,
         node_id: NodeId,
-        (parent, clip): (GpuDrawableTransform, Option<u32>),
+        (parent, clip): (Placement, Option<u32>),
         nesting: u32,
         pending: &mut Vec<Step>,
     ) -> crate::Result<()> {
@@ -431,8 +671,19 @@ impl<'e> Collector<'_, 'e> {
                 let params = merge
                     .params
                     .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
-                let placed = params.transform.drawable().to_gpu_from((0.0, 0.0));
-                let world = then(placed, parent);
+                let own = self.placement(
+                    node,
+                    params.transform.drawable(),
+                    |placed| placed.to_gpu_from((0.0, 0.0)),
+                    |expr| {
+                        let transform = merge
+                            .params
+                            .transform
+                            .eval(&DelegateEvalContext::new(node_id, expr))?;
+                        Ok(transform.drawable())
+                    },
+                )?;
+                let world = self.record.then(&own, &parent);
                 let clip = match merge.clip {
                     Some(input) => Some(self.clip(
                         Clip {
@@ -535,7 +786,7 @@ impl<'e> Collector<'_, 'e> {
         &mut self,
         clip: Clip,
         node_id: NodeId,
-        parent: GpuDrawableTransform,
+        parent: Placement,
         inside: Option<u32>,
     ) -> crate::Result<u32> {
         if self.held() >= MAX_DRAWABLES {
@@ -601,7 +852,7 @@ impl<'e> Collector<'_, 'e> {
         let geometry = self.geometry(input.node)?;
         let drawable = Use {
             geometry,
-            parent: identity(),
+            parent: Placement::still(identity()),
             style,
             paint: self.record.paints.len() as u32,
             opacity: opacity.clamp(0.0, 1.0) as f32,
@@ -626,12 +877,29 @@ impl<'e> Collector<'_, 'e> {
             let node = reach_node(cx, reached, render_id, at)?;
             Ok((node, cx.node_times().time(node)))
         })?;
-        let (x, y) = outline.transform.position;
+        let laid_out = outline.transform.position;
+        // The outline is laid out at the frame's position, which the ends move it from.
+        let source = self
+            .cx
+            .node(outline.node)
+            .expect("the outline's source was reached");
+        let transform = self.placement(
+            source,
+            outline.transform,
+            |placed| {
+                if placed.position == laid_out {
+                    placed.to_gpu()
+                } else {
+                    placed.to_gpu_from(laid_out)
+                }
+            },
+            |expr| source_transform(outline.node, self.cx, expr),
+        )?;
         let index = self.record.geometries.len();
         self.record.geometries.push(Geometry {
             source: outline.source,
-            position: [x as f32, y as f32],
-            transform: outline.transform.to_gpu(),
+            position: [laid_out.0 as f32, laid_out.1 as f32],
+            transform,
             offset: outline.offset,
         });
         self.geometries.insert(node_id, index);
@@ -645,7 +913,7 @@ impl<'e> Collector<'_, 'e> {
     fn cast(
         &mut self,
         node_id: NodeId,
-        parent: GpuDrawableTransform,
+        parent: Placement,
         start: usize,
         clip_start: usize,
     ) -> crate::Result<()> {
@@ -658,7 +926,8 @@ impl<'e> Collector<'_, 'e> {
             .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
         let mut casts = Vec::with_capacity(params.shadows.0.len());
         for shadow in &params.shadows.0 {
-            if let Some(cast) = canvas_cast(node_id, shadow, &parent, self.cx.pixel_scale())? {
+            if let Some(cast) = canvas_cast(node_id, shadow, &parent.frame, self.cx.pixel_scale())?
+            {
                 casts.push(cast);
             }
         }
@@ -718,7 +987,7 @@ impl Collector<'_, '_> {
     fn copy(
         &mut self,
         node_id: NodeId,
-        parent: GpuDrawableTransform,
+        parent: Placement,
         (start, clip_start): (usize, usize),
         count: u32,
     ) -> crate::Result<()> {
@@ -743,49 +1012,87 @@ impl Collector<'_, '_> {
             .into());
         }
         let copies = instance.copies(&self.expr, count)?;
+        let ends = match &self.ends {
+            Some([open, close]) if node.is_frame_dependent() => Some([
+                instance.placements(open, count)?,
+                instance.placements(close, count)?,
+            ]),
+            _ => None,
+        };
         let inner: Vec<Use> = self.record.uses.drain(start..).collect();
         let inner_clips: Vec<(Clip, Use)> = self.clips.drain(clip_start..).collect();
         // Copies are placed in the pixels inside `parent`, which the drawables already include.
-        let inverse = GpuDrawableTransform {
-            linear: parent.inverse_linear,
-            inverse_linear: parent.linear,
-            offset: parent.inverse_offset,
-            inverse_offset: parent.offset,
-            opacity: 1.0,
-            ..parent
-        };
+        let within =
+            |parent: GpuDrawableTransform, local| then(then(parent.inverse(), local), parent);
+        let parents = self.record.poses(&parent);
         let mut tints: HashMap<[u8; 3], [f32; 3]> = HashMap::default();
-        for (placed, [r, g, b, _]) in copies {
-            let local = placed.to_gpu_from((0.0, 0.0));
-            if local.opacity <= 0.0 {
-                continue;
-            }
-            let world = then(then(inverse, local), parent);
+        for (index, (placed, [r, g, b, _])) in copies.into_iter().enumerate() {
+            let world = if ends.is_some() || parent.moves.is_some() {
+                let [open, close] =
+                    [0, 1].map(|end| ends.as_ref().map_or(placed, |ends| ends[end][index]));
+                let locals = [open, placed, close].map(|local| {
+                    Pose::of(local, placed.opacity, |local| local.to_gpu_from((0.0, 0.0)))
+                });
+                let world = self.record.place([0, 1, 2].map(|time| {
+                    let parent = parents[time];
+                    parent.inverse().then(locals[time]).then(parent)
+                }));
+                if world.frame.opacity <= 0.0 {
+                    continue;
+                }
+                world
+            } else {
+                let local = placed.to_gpu_from((0.0, 0.0));
+                if local.opacity <= 0.0 {
+                    continue;
+                }
+                Placement::still(within(parent.frame, local))
+            };
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0))
             });
             let base = self.clips.len();
-            self.clips.extend(inner_clips.iter().map(|&(clip, fill)| {
-                (
+            for &(clip, fill) in &inner_clips {
+                let parent = self.record.then(&fill.parent, &world);
+                self.clips.push((
                     clip,
                     Use {
-                        parent: then(fill.parent, world),
-                        shadow: fill.shadow.map(|cast| cast.copied(world.linear)),
+                        parent,
+                        shadow: fill.shadow.map(|cast| cast.copied(world.frame.linear)),
                         clip: moved_clip(fill.clip, clip_start, base),
                         ..fill
                     },
-                )
-            }));
-            self.record.uses.extend(inner.iter().map(|drawable| Use {
-                parent: then(drawable.parent, world),
-                tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
-                shadow: drawable.shadow.map(|cast| cast.copied(world.linear)),
-                clip: moved_clip(drawable.clip, clip_start, base),
-                ..*drawable
-            }));
+                ));
+            }
+            for drawable in &inner {
+                let parent = self.record.then(&drawable.parent, &world);
+                self.record.uses.push(Use {
+                    parent,
+                    tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
+                    shadow: drawable.shadow.map(|cast| cast.copied(world.frame.linear)),
+                    clip: moved_clip(drawable.clip, clip_start, base),
+                    ..*drawable
+                });
+            }
         }
         Ok(())
     }
+}
+
+/// The transform of the path, shape or text node `node_id` at `expr`.
+fn source_transform(
+    node_id: NodeId,
+    cx: &crate::gpu::frame_graph::FrameCx<'_>,
+    expr: &ExpressionContext<'_>,
+) -> crate::Result<DrawableTransform> {
+    let ctx = DelegateEvalContext::new(node_id, expr);
+    let transform = match cx.node(node_id) {
+        Some(NodeKind::Path2d(path)) => path.params.transform.eval(&ctx)?,
+        Some(NodeKind::Shape2d(shape)) => shape.params.transform.eval(&ctx)?,
+        Some(NodeKind::Text2d(text)) => text.params.transform.eval(&ctx)?,
+        _ => unreachable!("outlines are drawn from paths, shapes and texts"),
+    };
+    Ok(transform.drawable())
 }
 
 /// `shadow`, whose lengths are in the pixels `parent` maps to the device pixels of

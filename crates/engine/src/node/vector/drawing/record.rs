@@ -17,7 +17,9 @@ use crate::error::{LumenError, RenderError};
 use crate::gpu::frame_graph::{
     ComputeProgram, FrameCx, Programs, Raster, RecordNode, Staticness, held,
 };
-use crate::node::{Deferred, JsonNode, Node, required_input};
+use crate::node::{
+    Deferred, DelegateEvalContext, DelegateEvaluable, JsonNode, Node, motion, required_input,
+};
 
 fn not_a_raster<N: JsonNode>(node_id: crate::node::NodeId, outputs: &str) -> LumenError {
     RenderError::evaluating::<N>(
@@ -174,7 +176,8 @@ struct DrawingParams {
     /// Canvas pixel of the output's first texel.
     origin: [i32; 2],
     tile_columns: u32,
-    _pad: u32,
+    /// Index in the copies buffer of the first tap, which follow the drawing's copies.
+    taps_start: u32,
 }
 
 /// A storage buffer holding `items`, or one zeroed item when there are none, as a binding may
@@ -192,7 +195,15 @@ impl RecordNode for Render2d {
 
     fn record(&self, cx: &mut FrameCx<'_>) -> crate::Result<Raster> {
         let root = required_input(self.id, "drawing", self.drawing)?;
-        let record = collect(cx, self.id, root.node)?;
+        let shutter = if self.blurs_motion() && cx.analytic_motion_blur() {
+            let params = self
+                .params
+                .eval(&DelegateEvalContext::new(self.id, &cx.expr()))?;
+            motion::shutter_offset(params.motion_blur)
+        } else {
+            None
+        };
+        let record = collect(cx, self.id, root.node, shutter)?;
         let mut texts = HashMap::default();
         for geometry in &record.geometries {
             if let Source::Text { node, params } = &geometry.source
@@ -241,12 +252,18 @@ impl RecordNode for Render2d {
         let params = cx.rec.uniform(&DrawingParams {
             origin,
             tile_columns,
-            _pad: 0,
+            taps_start: drawing.copies.len() as u32,
         });
         let bindings = [
             (0, params),
             (1, storage(cx, &drawing.drawables)),
-            (2, storage(cx, &drawing.copies)),
+            (
+                2,
+                cx.rec.storage_parts(&[
+                    bytemuck::cast_slice(&drawing.copies),
+                    bytemuck::cast_slice(&drawing.taps),
+                ]),
+            ),
             (3, storage(cx, &drawing.points)),
             (4, storage(cx, &drawing.bands)),
             (5, storage(cx, &drawing.paints)),

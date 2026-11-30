@@ -528,3 +528,333 @@ fn merge_2d_clips_its_drawings() {
         ),
     ]);
 }
+
+/// A white square at `position`, with a black outline when `outline` is set, under a `render_2d`
+/// with a shutter of `motion_blur`, wrapped in a `motion_blur` of `samples` when there are any.
+fn square(position: Value, outline: bool, motion_blur: f64, samples: Option<i64>) -> Scene {
+    let mut nodes = vec![
+        json!({ "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": position } }),
+        json!({ "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } }),
+    ];
+    let mut drawing = 2;
+    if outline {
+        nodes.push(json!({ "id": 3, "type": "stroke_2d", "params": { "paint": BLACK, "width": 4 }, "in": { "geometry": 1 } }));
+        nodes.push(json!({ "id": 4, "type": "merge_2d", "in": { "drawings": [2, 3] } }));
+        drawing = 4;
+    }
+    nodes.push(json!({ "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": drawing } }));
+    if let Some(samples) = samples {
+        nodes.push(json!({ "id": 6, "type": "motion_blur", "params": { "samples": samples, "shutter": 180 }, "in": { "source": 5 } }));
+    }
+    scene((96, 48), json!(nodes)).frames(8)
+}
+
+/// A square sliding right 24 pixels a frame, at x = 56 on frame 2.
+fn sliding(motion_blur: f64, samples: Option<i64>) -> Scene {
+    square(
+        json!("=vec2(8 + frame * 24, 16)"),
+        false,
+        motion_blur,
+        samples,
+    )
+}
+
+/// An outlined square sliding right 64 pixels a frame, at x = 40 on frame 2: fast enough that
+/// `render_2d` gives it its most taps.
+fn sliding_outlined(motion_blur: f64, samples: Option<i64>) -> Scene {
+    square(
+        json!("=vec2(frame * 64 - 88, 16)"),
+        true,
+        motion_blur,
+        samples,
+    )
+}
+
+/// A white outline of node `kind` with `outline` params placed by `placement`, drawn inside the
+/// `instance_2d` and `merge_2d` nodes of `around`, innermost first, each with its params, under a
+/// `render_2d` with a shutter of `motion_blur`, wrapped in a `motion_blur` of `samples` when there
+/// are any.
+fn placed_outline(
+    kind: &str,
+    outline: Value,
+    placement: Value,
+    around: &[(&str, Value)],
+    motion_blur: f64,
+    samples: Option<i64>,
+) -> Scene {
+    let mut params = outline;
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(placement.as_object().unwrap().clone());
+    let mut nodes = vec![
+        json!({ "id": 1, "type": kind, "params": params }),
+        json!({ "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } }),
+    ];
+    let mut drawing = 2;
+    for (index, (kind, params)) in around.iter().enumerate() {
+        let id = 10 + index;
+        let input = match *kind {
+            "merge_2d" => json!({ "drawings": [drawing] }),
+            _ => json!({ "drawing": drawing }),
+        };
+        nodes.push(json!({ "id": id, "type": kind, "params": params, "in": input }));
+        drawing = id;
+    }
+    nodes.push(json!({ "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": drawing } }));
+    if let Some(samples) = samples {
+        nodes.push(json!({ "id": 6, "type": "motion_blur", "params": { "samples": samples, "shutter": 180 }, "in": { "source": 5 } }));
+    }
+    scene((96, 48), json!(nodes)).frames(8)
+}
+
+#[test]
+fn render_2d_blurs_placements_the_frame_cannot_show() {
+    // The 16 pixel square is scaled to nothing on frame 2, and flips over the shutter.
+    let flipping = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "width": 16, "height": 16 }),
+            json!({ "position": [40, 16], "scale": "=vec2((frame - 2) * 4, 1)" }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    // The bar is as wide as drawn at the frame, and flips over the shutter, so the taps halfway
+    // to either end have no width.
+    let narrowing = |motion_blur, samples| {
+        placed_outline(
+            "path_2d",
+            json!({ "data": "M 0 0 L 3.25 0 L 3.25 16 L 0 16 Z" }),
+            json!({ "position": [40, 16], "scale": "=vec2(1 - 8 * abs(frame - 2), 1)" }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    // An ellipse that turns a whole turn either side of the frame, so that it ends as it is at
+    // the frame. Its smear is sampled by at most 32 taps, so it differs from 64 samples by more
+    // than a still one does.
+    let spinning = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 6, "height": 2 }),
+            json!({ "position": [45, 23], "anchor": [3, 1], "rotation": "=1440 * frame" }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    // The opacity of the copy can't be evaluated between frames.
+    let fading = |opacity: Value, motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "width": 16, "height": 16 }),
+            json!({}),
+            &[(
+                "instance_2d",
+                json!({ "count": 1, "position": "=vec2(8 + frame * 24, 16)", "opacity": opacity }),
+            )],
+            motion_blur,
+            samples,
+        )
+    };
+    let at = |case: Case| case.frames([2.0]);
+    check(vec![
+        at(Case::new(
+            "a square scaled to nothing at the frame still blurs over the shutter",
+            flipping(180.0, None),
+            Expect::Matches(flipping(0.0, Some(64)).into()),
+        )),
+        at(Case::new(
+            "taps that scale a bar to nothing draw nothing and still count",
+            narrowing(180.0, None),
+            Expect::Matches(narrowing(0.0, Some(64)).into()),
+        )
+        .tolerance(3)),
+        at(Case::new(
+            "whole turns over the shutter blur an ellipse that ends as it started",
+            spinning(180.0, None),
+            Expect::Matches(spinning(0.0, Some(64)).into()),
+        )
+        .tolerance(6)),
+        at(Case::new(
+            "an instance's opacity is only evaluated at the frame",
+            fading(
+                json!("=if(frame == floor(frame), 1, 'unused')"),
+                180.0,
+                None,
+            ),
+            Expect::Matches(fading(json!(1), 180.0, None).into()),
+        )
+        .tolerance(0)),
+    ]);
+}
+
+#[test]
+fn render_2d_blurs_turns_and_scales_through_its_parents() {
+    // An ellipse a whole number of turns from where it is at the frame at both ends.
+    let spinning = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 6, "height": 2 }),
+            json!({ "position": [45, 23], "anchor": [3, 1], "rotation": "=45 + 1440 * frame" }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    // A square scaled to nothing at the frame and at both ends, but not between them.
+    let swapping = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "width": 16, "height": 16 }),
+            json!({
+                "position": [40, 16],
+                "scale": "=vec2(4 * abs(frame - 2), 1 - 4 * abs(frame - 2))",
+            }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    // A triangle around its middle, which a `merge_2d` turns 200 degrees after the frame.
+    let triangle = json!({ "data": "M 0 0 L 16 8 L 0 16 Z" });
+    let copied = |motion_blur, samples| {
+        placed_outline(
+            "path_2d",
+            triangle.clone(),
+            json!({ "position": [36, 16] }),
+            &[
+                ("instance_2d", json!({ "count": 1, "position": [4, 0] })),
+                (
+                    "merge_2d",
+                    json!({ "anchor": [48, 24], "rotation": "=max(0, 800 * (frame - 2))" }),
+                ),
+            ],
+            motion_blur,
+            samples,
+        )
+    };
+    // The triangle turns 100 degrees about its middle after the frame, in a mirrored `merge_2d`.
+    let mirrored = |motion_blur, samples| {
+        placed_outline(
+            "path_2d",
+            triangle.clone(),
+            json!({
+                "position": [40, 16],
+                "anchor": [8, 8],
+                "rotation": "=max(0, 400 * (frame - 2))",
+            }),
+            &[("merge_2d", json!({ "anchor": [48, 24], "scale": [-1, 1] }))],
+            motion_blur,
+            samples,
+        )
+    };
+    // A square whose scale goes from 1 at the frame to -1 at both ends, through nothing.
+    let shrinking = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "width": 16, "height": 16 }),
+            json!({
+                "position": [40, 16],
+                "anchor": [8, 8],
+                "scale": "=vec2(1 - 8 * abs(frame - 2), 1 - 8 * abs(frame - 2))",
+            }),
+            &[],
+            motion_blur,
+            samples,
+        )
+    };
+    let matches = |name: &str, picture: &dyn Fn(f64, Option<i64>) -> Scene| {
+        Case::new(
+            name,
+            picture(180.0, None),
+            Expect::Matches(picture(0.0, Some(64)).into()),
+        )
+        .frames([2.0])
+    };
+    // At most 32 taps sample each smear, which differs from 64 samples by as much as 32 samples
+    // do.
+    check(vec![
+        matches("whole turns blur when the ends match the frame", &spinning).tolerance(6),
+        matches(
+            "a square blurs between the places it can't be drawn",
+            &swapping,
+        )
+        .tolerance(4),
+        matches("a copy turns once with its merge", &copied).tolerance(6),
+        matches(
+            "a mirrored merge turns what it holds the other way",
+            &mirrored,
+        )
+        .tolerance(6),
+        matches(
+            "both scales flipping shrink a square through nothing",
+            &shrinking,
+        )
+        .tolerance(3),
+    ]);
+}
+
+#[test]
+fn render_2d_blurs_what_moves_within_its_shutter() {
+    let at = |case: Case| case.frames([2.0]);
+    check(vec![
+        at(Case::new(
+            "a sliding square matches a motion_blur of many samples",
+            sliding(180.0, None),
+            Expect::Matches(sliding(0.0, Some(64)).into()),
+        )),
+        at(Case::new(
+            "a sliding square's fill and outline blur together",
+            sliding_outlined(180.0, None),
+            Expect::Matches(sliding_outlined(0.0, Some(64)).into()),
+        )),
+        at(Case::new(
+            "a closed shutter draws the square at the frame",
+            sliding(0.0, None),
+            Expect::Matches(square(json!([56, 16]), false, 0.0, None).into()),
+        )
+        .tolerance(0)),
+        at(Case::new(
+            "a still square is unchanged",
+            square(json!([56, 16]), false, 180.0, None),
+            Expect::Matches(square(json!([56, 16]), false, 0.0, None).into()),
+        )
+        .tolerance(0)),
+        at(Case::new(
+            "the shutter is off inside a motion_blur that samples",
+            sliding(180.0, Some(4)),
+            Expect::Matches(sliding(0.0, Some(4)).into()),
+        )
+        .tolerance(0)),
+    ]);
+}
+
+#[test]
+fn render_2d_blurs_what_moves_under_a_still_clip() {
+    // The square slides across the clip's right edge, at x = 60.
+    let clipped = |motion_blur: f64, samples: Option<i64>| {
+        let mut nodes = vec![
+            json!({ "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": "=vec2(8 + frame * 24, 16)" } }),
+            json!({ "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } }),
+            json!({ "id": 3, "type": "shape_2d", "params": { "width": 60, "height": 48 } }),
+            json!({ "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } }),
+            json!({ "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": 4 } }),
+        ];
+        if let Some(samples) = samples {
+            nodes.push(json!({ "id": 6, "type": "motion_blur", "params": { "samples": samples, "shutter": 180 }, "in": { "source": 5 } }));
+        }
+        scene((96, 48), json!(nodes)).frames(8)
+    };
+    check(vec![
+        Case::new(
+            "a square sliding under a still clip matches a motion_blur of many samples",
+            clipped(180.0, None),
+            Expect::Matches(clipped(0.0, Some(64)).into()),
+        )
+        .frames([2.0]),
+    ]);
+}

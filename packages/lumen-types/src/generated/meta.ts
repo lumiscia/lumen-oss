@@ -3502,7 +3502,18 @@ export interface RasterMultimergeNode extends CompositionNodeBase<"raster_multim
  * they stay sharp under any transform.
  */
 export interface Render2dNode extends CompositionNodeBase<"render_2d"> {
-  readonly params?: Readonly<Record<string, never>>;
+  readonly params?: {
+    /**
+     * Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual
+     * film look and 360 smears over the whole frame. Only where each drawable is placed blurs:
+     * the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the
+     * `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at
+     * the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't
+     * blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose
+     * samples blur the motion instead.
+     */
+    readonly motion_blur?: ExpressionValue<number>;
+  };
 }
 
 /**

@@ -1,5 +1,7 @@
 // Rasterizes a drawing: each workgroup covers a quarter of one tile of the output, and composites
-// the copies its tile lists at every pixel, from the top down, until the pixel is opaque.
+// the copies its tile lists at every pixel, from the top down, until the pixel is opaque. A run of
+// copies that move together within the shutter is composited at each of its taps, and the average
+// over the taps is composited once; a still copy is a run of one with one tap.
 
 // One drawable: the fill or stroke of a path or a shape, or a shadow of one, which each of its
 // copies places. Paths read their points and their bands and grid from the shared buffers, at
@@ -52,6 +54,11 @@ struct VectorCopy {
     // Linear colour multiplying a fill's or stroke's paint.
     tint: vec3<f32>,
     drawable: u32,
+    // The start, counted from `drawing.taps_start`, and count of the taps a copy moving within the
+    // shutter is averaged over: the copies whose transforms it is drawn with in place of
+    // `transform`. A count of 0 draws `transform`. The copies of a run have as many taps.
+    taps: vec2<u32>,
+    _pad: vec2<u32>,
 }
 
 // The fill of a clip, in white, placed.
@@ -68,7 +75,8 @@ struct DrawingParams {
     // Canvas pixel of the output's first texel.
     origin: vec2<i32>,
     tile_columns: u32,
-    _pad: u32,
+    // Index in `copies` of the first tap, which follow the drawing's copies.
+    taps_start: u32,
 }
 
 // Values of `VectorDrawable.kind`.
@@ -84,6 +92,7 @@ const STYLE_OFFSET_STROKE: u32 = 16u;
 const DRAWABLE_SHEARED: u32 = 32u;
 const CLIP_INVERT: u32 = 64u;
 const NO_CLIP: u32 = 0xffffffffu;
+const RUN_CONTINUES: u32 = 0x80000000u;
 const TILE_SIZE: u32 = 16u;
 // Side in texels of the square a workgroup draws.
 const GROUP_SIZE: u32 = 8u;
@@ -94,7 +103,8 @@ const GROUP_SIZE: u32 = 8u;
 @group(0) @binding(3) var<storage, read> path_points: PathPoints;
 @group(0) @binding(4) var<storage, read> path_bands: PathBands;
 @group(0) @binding(5) var<storage, read> paints: array<Paint>;
-// A `(start, count)` pair per tile, then the copies each lists, topmost first.
+// A `(start, count)` pair per tile, then the copies each lists, topmost first, each marked
+// `RUN_CONTINUES` when it belongs to the run of the copy before it.
 @group(0) @binding(6) var<storage, read> tiles: array<u32>;
 @group(0) @binding(7) var output_tex: texture_storage_2d<rgba16float, write>;
 // Each clip, after the clip it shows through.
@@ -107,7 +117,6 @@ const GROUP_SIZE: u32 = 8u;
 // it being drawn.
 var<private> params: VectorDrawable;
 var<private> placed: VectorCopy;
-
 fn dash_length(index: u32) -> f32 {
     return drawables[placed.drawable].dash[index / 4u][index % 4u];
 }
@@ -245,8 +254,7 @@ fn offset_stroke(transform: DrawableTransform, p: vec2<f32>) -> OffsetStroke {
     return stroke;
 }
 
-fn draw_path(pixel: vec2<f32>) -> vec4<f32> {
-    let transform = placed.transform;
+fn draw_path(pixel: vec2<f32>, transform: DrawableTransform) -> vec4<f32> {
     let fill_enabled = (params.flags & STYLE_FILL_ENABLED) != 0u;
     let stroke_enabled = (params.flags & STYLE_STROKE_ENABLED) != 0u;
     let edge_antialias = (params.flags & STYLE_EDGE_ANTIALIAS) != 0u;
@@ -321,8 +329,7 @@ fn shape_alpha(transform: DrawableTransform, p: vec2<f32>, half_size: vec2<f32>)
     return stroke_coverage(shape.stroke, canvas_stroke_width(transform, params.stroke_width), edge_antialias);
 }
 
-fn draw_shape(pixel: vec2<f32>) -> vec4<f32> {
-    let transform = placed.transform;
+fn draw_shape(pixel: vec2<f32>, transform: DrawableTransform) -> vec4<f32> {
     let half_size = max(params.size * 0.5, vec2<f32>(0.5));
     let center = params.position + half_size;
     let p = drawable_local_offset(transform, pixel, center);
@@ -375,6 +382,13 @@ fn clip_shown(pixel: vec2<f32>, first: u32) -> f32 {
     return shown;
 }
 
+fn draw(pixel: vec2<f32>, transform: DrawableTransform) -> vec4<f32> {
+    if (params.kind == DRAWABLE_SHAPE) {
+        return draw_shape(pixel, transform);
+    }
+    return draw_path(pixel, transform);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) texel_in_group: vec3<u32>) {
     let texel = group.xy * GROUP_SIZE + texel_in_group.xy;
@@ -387,26 +401,57 @@ fn cs_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
     let start = tiles[entry];
     let end = start + tiles[entry + 1u];
     var color = vec4<f32>(0.0);
-    for (var at = start; at < end; at = at + 1u) {
-        placed = copies[tiles[at]];
+    // A moving copy is drawn at tap `tap` of the run that starts at `run`. `shares` packs, as one
+    // register live across `draw`, the pixel's alpha at the start of the tap plus the share of the
+    // pixel each tap of the run may cover, then that share.
+    var run = start;
+    var tap = 0u;
+    var shares = 0u;
+    var at = start;
+    while (at < end) {
+        let listed = tiles[at];
+        placed = copies[listed & ~RUN_CONTINUES];
         // Read before the per-pixel test, where the whole workgroup reads one record at once.
         params = drawables[placed.drawable];
+        let tap_count = placed.taps.y;
+        if (tap_count > 0u && tap == 0u && (listed & RUN_CONTINUES) == 0u) {
+            run = at;
+            let share = (1.0 - color.a) / f32(tap_count);
+            shares = pack2x16unorm(vec2<f32>(color.a + share, share));
+        }
         // Bounds that are not finite hold every pixel.
         if (!(any(pixel < placed.screen_bounds.xy) || any(pixel > placed.screen_bounds.zw))) {
-            var drawn: vec4<f32>;
-            if (params.kind == DRAWABLE_SHAPE) {
-                drawn = draw_shape(pixel);
-            } else {
-                drawn = draw_path(pixel);
+            var transform = placed.transform;
+            // Under what is above it, which is the same as drawing it first and the rest over it:
+            // it shows through as much as what is above leaves uncovered, of the tap's share in a
+            // run.
+            var uncovered = 1.0 - color.a;
+            if (tap_count > 0u) {
+                transform = copies[drawing.taps_start + placed.taps.x + tap].transform;
+                uncovered = max(unpack2x16unorm(shares).x - color.a, 0.0);
             }
-            // Under what is above it, which is the same as drawing it first and the rest over it.
-            color += drawn * (1.0 - color.a);
+            color += draw(pixel, transform) * uncovered;
+        }
+        at = at + 1u;
+        if (tap_count > 0u) {
+            if (at < end && (tiles[at] & RUN_CONTINUES) != 0u) {
+                continue;
+            }
+            tap = tap + 1u;
+            if (tap < tap_count) {
+                let share = unpack2x16unorm(shares).y;
+                shares = pack2x16unorm(vec2<f32>(color.a + share, share));
+                at = run;
+                continue;
+            }
+            tap = 0u;
         }
         if (color.a >= 1.0) {
             break;
         }
     }
-    textureStore(output_tex, vec2<i32>(texel), color);
+    // Taken from `pixel` rather than kept in registers across the loop.
+    textureStore(output_tex, vec2<i32>(floor(pixel)) - drawing.origin, color);
 }
 
 // `cs_main` for drawings with clips, which multiplies each copy by how much its clips show. It
@@ -424,25 +469,52 @@ fn cs_main_clipped(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoc
     let start = tiles[entry];
     let end = start + tiles[entry + 1u];
     var color = vec4<f32>(0.0);
-    for (var at = start; at < end; at = at + 1u) {
-        placed = copies[tiles[at]];
+    var run = start;
+    var tap = 0u;
+    var shares = 0u;
+    var at = start;
+    while (at < end) {
+        let listed = tiles[at];
+        let index = listed & ~RUN_CONTINUES;
+        placed = copies[index];
         params = drawables[placed.drawable];
+        let tap_count = placed.taps.y;
+        if (tap_count > 0u && tap == 0u && (listed & RUN_CONTINUES) == 0u) {
+            run = at;
+            let share = (1.0 - color.a) / f32(tap_count);
+            shares = pack2x16unorm(vec2<f32>(color.a + share, share));
+        }
         if (!(any(pixel < placed.screen_bounds.xy) || any(pixel > placed.screen_bounds.zw))) {
-            var drawn: vec4<f32>;
-            if (params.kind == DRAWABLE_SHAPE) {
-                drawn = draw_shape(pixel);
-            } else {
-                drawn = draw_path(pixel);
+            var transform = placed.transform;
+            var uncovered = 1.0 - color.a;
+            if (tap_count > 0u) {
+                transform = copies[drawing.taps_start + placed.taps.x + tap].transform;
+                uncovered = max(unpack2x16unorm(shares).x - color.a, 0.0);
             }
-            let clip = copy_clips[tiles[at]];
+            var drawn = draw(pixel, transform);
+            let clip = copy_clips[index];
             if (clip != NO_CLIP && drawn.a > 0.0) {
                 drawn *= clip_shown(pixel, clip);
             }
-            color += drawn * (1.0 - color.a);
+            color += drawn * uncovered;
+        }
+        at = at + 1u;
+        if (tap_count > 0u) {
+            if (at < end && (tiles[at] & RUN_CONTINUES) != 0u) {
+                continue;
+            }
+            tap = tap + 1u;
+            if (tap < tap_count) {
+                let share = unpack2x16unorm(shares).y;
+                shares = pack2x16unorm(vec2<f32>(color.a + share, share));
+                at = run;
+                continue;
+            }
+            tap = 0u;
         }
         if (color.a >= 1.0) {
             break;
         }
     }
-    textureStore(output_tex, vec2<i32>(texel), color);
+    textureStore(output_tex, vec2<i32>(floor(pixel)) - drawing.origin, color);
 }

@@ -12,12 +12,13 @@ use foldhash::{HashMap, HashSet};
 use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
-use super::collect::{Clip, Geometry, MAX_DRAWABLES, Record, Source, Style, Use};
+use super::collect::{Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, Style, Use};
 use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
     hide_cancelled_edges, parse_path_points, point_bounds, set_dash_phases, style_flags,
 };
 use super::path_bands::{Drawn, GridArea, GridReach, PathBins, PathGrid, Rect, band_capacity};
+use super::sweep;
 use super::text::{TextCache, TextGlyphs};
 use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, Text2d};
 use crate::composition::SceneId;
@@ -106,6 +107,10 @@ pub(super) struct GpuVectorCopy {
     pub(super) tint: [f32; 3],
     /// Index in the drawables buffer.
     pub(super) drawable: u32,
+    /// The start in the drawing's taps and count of the transforms a copy moving within the
+    /// shutter is averaged over, in place of `transform`. A count of 0 draws `transform`.
+    pub(super) taps: [u32; 2],
+    pub(super) _pad: [u32; 2],
 }
 
 /// The fill of a clip, placed.
@@ -134,6 +139,12 @@ pub(super) struct Drawing {
     pub(super) clips: Vec<GpuVectorClip>,
     /// Canvas-space bounds of what each clip and the clips it shows through can show.
     clip_bounds: Vec<[f32; 4]>,
+    /// The transforms moving copies are averaged over, as copies of which only the transform is
+    /// read, since the shader reads them from the buffer of copies, after the drawing's copies.
+    pub(super) taps: Vec<GpuVectorCopy>,
+    /// Runs of consecutive copies that move together within the shutter, so that they are
+    /// composited together at each tap.
+    pub(super) runs: Vec<Range<usize>>,
     /// Every path's points, each contour's start index counted from the first path's.
     pub(super) points: Vec<PathPoint>,
     /// Every path's bands and grids, each index into them or into `points` counted from the
@@ -420,9 +431,9 @@ struct BuiltPath {
 
 impl BuiltPath {
     /// Whether this path's grids are the ones binning it `drawn`, the grids' and then the
-    /// shadows' transforms, with its points laid out from `position` would bin, everything else
-    /// it was built from being the same.
-    fn fits(&self, drawn: &[Drawn<'_>; 2], canvas: [f32; 2], position: [f32; 2]) -> bool {
+    /// shadows' transforms, on `canvas`, with its points laid out from `position` would bin,
+    /// everything else it was built from being the same.
+    fn fits(&self, drawn: &[Drawn<'_>; 2], canvas: Option<[f32; 2]>, position: [f32; 2]) -> bool {
         self.areas.iter().zip(drawn).all(|(area, drawn)| {
             area.is_none_or(|(area, binned)| area.on_canvas(drawn, canvas, position) == binned)
         })
@@ -441,7 +452,7 @@ struct PathKey {
     turn: Option<[u64; 4]>,
     needs: Vec<PathNeed>,
     dash: Option<(u64, u64)>,
-    canvas: [f32; 2],
+    canvas: Option<[f32; 2]>,
 }
 
 struct KeptPath {
@@ -496,6 +507,8 @@ struct Instance {
     scales: [f64; 2],
     dash: Option<GpuDash>,
     uses: Vec<usize>,
+    /// Whether a drawable moves within the shutter, so its taps may show any of the outline.
+    moves: bool,
 }
 
 impl Instance {
@@ -859,6 +872,8 @@ impl Shared {
             ],
             tint,
             drawable: self.drawable,
+            taps: [0; 2],
+            _pad: [0; 2],
         }
     }
 }
@@ -877,6 +892,27 @@ fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
         a[2].min(b[2]),
         a[3].min(b[3]),
     ]
+}
+
+impl Drawing {
+    /// Averages the copies from `start` on over their taps along the canvas `motion`, as one run,
+    /// and bounds each by every tap.
+    fn blur(&mut self, start: usize, motion: &Motion) {
+        let run = &mut self.copies[start..];
+        let Some(taps) = sweep::taps(motion, run.iter().map(|copy| copy.screen_bounds)) else {
+            return;
+        };
+        for copy in run {
+            copy.taps = [self.taps.len() as u32, taps.len() as u32];
+            self.taps
+                .extend(taps.after(copy.transform).map(|transform| GpuVectorCopy {
+                    transform,
+                    ..Zeroable::zeroed()
+                }));
+            copy.screen_bounds = taps.bounds(copy.screen_bounds);
+        }
+        self.runs.push(start..self.copies.len());
+    }
 }
 
 /// `transform`, where `drawable`'s outline is placed, moved by its shadow's offset and at its
@@ -916,8 +952,7 @@ pub(super) fn build<'t>(
         .uses
         .iter()
         .map(|drawable| {
-            let geometry = &record.geometries[drawable.geometry];
-            let transform = then(geometry.transform, drawable.parent);
+            let transform = record.drawn(drawable);
             let visible =
                 transform.opacity * drawable.opacity > 0.0 && scales(&transform)[0] >= MIN_SCALE;
             visible.then_some(transform)
@@ -951,6 +986,8 @@ pub(super) fn build<'t>(
         let slot = (keeping.scene, keeping.render, node, *ordinal);
         *ordinal += 1;
         let text = matches!(geometry.source, Source::Text { .. }).then(|| &texts[&node]);
+        // A moving drawable's taps may show what lies off the canvas at the frame.
+        let canvas = (!instance.moves).then_some(canvas);
         let key = path_key(record, instance, canvas, text.map_or(0, |text| text.id));
         let keep = text.is_some() || keeps(node);
         let turn = instance.measured.turn;
@@ -1034,6 +1071,8 @@ pub(super) fn build<'t>(
     // The clip each of the record's clips shows through, `NO_CLIP` for none, or `None` when
     // nothing shows through it.
     let mut clips: Vec<Option<u32>> = Vec::with_capacity(record.clips.len());
+    // The first copy of the run being made, and the canvas motion its copies share.
+    let mut run: Option<(usize, Motion)> = None;
     for (index, drawable) in record.uses.iter().enumerate() {
         let clip = record.clips.get(index);
         let inside = drawable
@@ -1085,8 +1124,27 @@ pub(super) fn build<'t>(
             }
         };
         if let Some(&clip) = clip {
+            if record.moves(drawable) {
+                return Err(RenderError::evaluating::<Merge2d>(
+                    clip.node,
+                    "the `clip` moves within the render_2d's motion_blur shutter, which can't blur a clip",
+                )
+                .into());
+            }
             clips.push(drawing.push_clip(clip, &shared[range], transform, inside)?);
             continue;
+        }
+        let moves = record.canvas_moves(drawable);
+        if let Some((start, run_moves)) = run
+            && moves != Some(run_moves)
+        {
+            drawing.blur(start, &run_moves);
+            run = None;
+        }
+        if let Some(moves) = moves
+            && run.is_none()
+        {
+            run = Some((drawing.copies.len(), moves));
         }
         if record.clips.is_empty() {
             drawing.copies.extend(
@@ -1098,8 +1156,11 @@ pub(super) fn build<'t>(
             let within = drawing.clip_bounds.get(inside as usize).copied();
             for shared in &shared[range] {
                 let copy = shared.copy(transform, drawable.tint);
-                // A clip that shows none of the copy hides it.
-                if let Some(within) = within {
+                // A clip that shows none of the copy hides it. A moving copy's taps reach past
+                // its bounds at the frame.
+                if let Some(within) = within
+                    && moves.is_none()
+                {
                     let [min_x, min_y, max_x, max_y] = intersect_bounds(copy.screen_bounds, within);
                     if min_x > max_x || min_y > max_y {
                         continue;
@@ -1116,6 +1177,9 @@ pub(super) fn build<'t>(
             )
             .into());
         }
+    }
+    if let Some((start, moves)) = run {
+        drawing.blur(start, &moves);
     }
     Ok(drawing)
 }
@@ -1181,6 +1245,7 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
                 scales: scales(&measured.transform),
                 dash,
                 uses: Vec::new(),
+                moves: false,
             });
             found
                 .entry((drawable.geometry, linear, None))
@@ -1196,12 +1261,13 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
             instances[slot].transforms.push(opaque(measured.transform));
         }
         instances[slot].uses.push(index);
+        instances[slot].moves |= record.moves(drawable);
         of[index] = (slot, measured.transform);
     }
     Grouped { instances, of }
 }
 
-fn path_key(record: &Record, instance: &Instance, canvas: [f32; 2], text: u64) -> PathKey {
+fn path_key(record: &Record, instance: &Instance, canvas: Option<[f32; 2]>, text: u64) -> PathKey {
     let geometry = &record.geometries[instance.geometry];
     let uses = instance.uses.iter().map(|&index| &record.uses[index]);
     PathKey {
@@ -1263,7 +1329,8 @@ fn shadow_transforms(
 
 /// Measures and bins the outline of `instance`, `drawn` as [`Instance::drawn`] gives, for every
 /// drawable it draws, from its flattened `points`, with a paint in bounding-box units spanning
-/// `paint_bounds`, a box of untransformed points.
+/// `paint_bounds`, a box of untransformed points. The grids are cut to a `canvas` of that size,
+/// if there is one.
 fn build_path(
     record: &Record,
     instance: &Instance,
@@ -1271,7 +1338,7 @@ fn build_path(
     geometry: &Geometry,
     mut points: Vec<PathPoint>,
     paint_bounds: ([f32; 2], [f32; 2]),
-    canvas: [f32; 2],
+    canvas: Option<[f32; 2]>,
 ) -> BuiltPath {
     let needs: Vec<(bool, PathNeed)> = instance
         .uses

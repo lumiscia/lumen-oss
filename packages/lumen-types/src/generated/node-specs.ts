@@ -1002,8 +1002,10 @@ export const nodeSpecs: readonly NodeSpec[] = [
     outputs: [
       { name: "output", kind: "raster" },
     ],
-    params: [],
-    defaultParams: {},
+    params: [
+      { id: "motion_blur", name: "Motion blur", kind: "float", description: "Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual\nfilm look and 360 smears over the whole frame. Only where each drawable is placed blurs:\nthe `position`, `scale`, `rotation` and `anchor` of its geometry node and of the\n`merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at\nthe frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't\nblur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose\nsamples blur the motion instead.", defaultValue: 0, constraints: { min: 0, max: 360, step: 1 } },
+    ],
+    defaultParams: { motion_blur: 0 },
   },
   {
     kind: "render_3d",

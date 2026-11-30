@@ -1,0 +1,172 @@
+//! The taps `render_2d` averages a drawable over while it moves within the shutter.
+
+use super::super::drawable::{GpuDrawableTransform, union_bounds};
+use super::build::then;
+use super::collect::{Motion, Pose};
+use crate::node::motion::{self, Lerp, ROUNDING_ERROR_FACTOR, Shutter};
+
+/// A move of the canvas that carries the point `from` to `to`, turning by `angle` radians after
+/// the linear map `stretch` about it. Between the shutter's ends the parts move linearly, so a
+/// drawable that turns about its middle sweeps along its arc, and one whose scale changes sign
+/// shrinks through nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sweep {
+    from: [f64; 2],
+    to: [f64; 2],
+    angle: f64,
+    /// Columns of the map before the turn.
+    stretch: [[f64; 2]; 2],
+    /// Columns of the turn after the stretch.
+    linear: [[f64; 2]; 2],
+}
+
+impl Lerp for Sweep {
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        Self::new(
+            self.from,
+            [0, 1].map(|axis| motion::lerp(self.to[axis], other.to[axis], t)),
+            motion::lerp(self.angle, other.angle, t),
+            [0, 1].map(|column| {
+                [0, 1].map(|row| {
+                    motion::lerp(self.stretch[column][row], other.stretch[column][row], t)
+                })
+            }),
+        )
+    }
+}
+
+/// The sine and cosine of `angle`, exactly for no turn.
+fn sin_cos(angle: f64) -> (f64, f64) {
+    if angle == 0.0 {
+        (0.0, 1.0)
+    } else {
+        angle.sin_cos()
+    }
+}
+
+impl Sweep {
+    fn new(from: [f64; 2], to: [f64; 2], angle: f64, stretch: [[f64; 2]; 2]) -> Self {
+        let (sin, cos) = sin_cos(angle);
+        Self {
+            from,
+            to,
+            angle,
+            stretch,
+            linear: stretch.map(|[x, y]| [cos * x - sin * y, sin * x + cos * y]),
+        }
+    }
+
+    /// The canvas move `delta`, taken about `from`, turning by its angle.
+    fn of(delta: &Pose, from: [f64; 2]) -> Self {
+        let (sin, cos) = sin_cos(delta.angle);
+        let stretch = delta.transform.linear.map(|column| {
+            let [x, y] = column.map(f64::from);
+            [cos * x + sin * y, cos * y - sin * x]
+        });
+        let to = delta
+            .transform
+            .to_canvas(from.map(|value| value as f32))
+            .map(f64::from);
+        Self::new(from, to, delta.angle, stretch)
+    }
+
+    /// Whether it only moves the canvas, without turning or stretching it.
+    fn translates(&self) -> bool {
+        self.linear == [[1.0, 0.0], [0.0, 1.0]]
+    }
+
+    fn apply(&self, point: [f64; 2]) -> [f64; 2] {
+        let [column_x, column_y] = self.linear;
+        let [x, y] = [point[0] - self.from[0], point[1] - self.from[1]];
+        [
+            self.to[0] + column_x[0] * x + column_y[0] * y,
+            self.to[1] + column_x[1] * x + column_y[1] * y,
+        ]
+    }
+
+    /// `frame`, then this move.
+    fn after(&self, frame: GpuDrawableTransform) -> GpuDrawableTransform {
+        if self.translates() {
+            let shift = [0, 1].map(|axis| (self.to[axis] - self.from[axis]) as f32);
+            return frame.translated(shift);
+        }
+        then(
+            frame,
+            GpuDrawableTransform::affine(self.linear, self.apply([0.0, 0.0])),
+        )
+    }
+}
+
+/// The canvas moves that copies moving together within the shutter are averaged over.
+pub(super) struct Taps {
+    sweeps: Vec<Sweep>,
+}
+
+impl Taps {
+    pub(super) fn len(&self) -> usize {
+        self.sweeps.len()
+    }
+
+    /// The transforms a copy placed by `frame` at the frame is averaged over.
+    pub(super) fn after(
+        &self,
+        frame: GpuDrawableTransform,
+    ) -> impl Iterator<Item = GpuDrawableTransform> {
+        self.sweeps.iter().map(move |sweep| sweep.after(frame))
+    }
+
+    /// Canvas-space `[min_x, min_y, max_x, max_y]` around `bounds`, a box the copy covers at the
+    /// frame, moved by every tap, widened by the single-precision rounding of the taps' maps.
+    pub(super) fn bounds(&self, bounds: [f32; 4]) -> [f32; 4] {
+        let [x0, y0, x1, y1] = bounds.map(f64::from);
+        let corners = [[x0, y0], [x1, y1], [x1, y0], [x0, y1]];
+        let moved = self.sweeps.iter().flat_map(|sweep| {
+            // A move that translates keeps the box's first two corners its lowest and highest.
+            let corners = if sweep.translates() {
+                &corners[..2]
+            } else {
+                &corners[..]
+            };
+            corners.iter().map(|corner| sweep.apply(*corner))
+        });
+        let [min_x, min_y, max_x, max_y] = moved.fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |[min_x, min_y, max_x, max_y], [x, y]| {
+                [min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)]
+            },
+        );
+        let magnitude = [min_x, min_y, max_x, max_y]
+            .iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        let pad = ROUNDING_ERROR_FACTOR * f64::from(f32::EPSILON) * magnitude;
+        [min_x - pad, min_y - pad, max_x + pad, max_y + pad].map(|value| value as f32)
+    }
+}
+
+/// The taps copies are averaged over, given the canvas `motion` they make over the shutter and
+/// the canvas boxes `bounds` they cover where they are drawn. The moves are taken about the
+/// middle of the boxes, and there is about a tap per canvas pixel that a corner of them travels.
+/// `None` when the boxes are not finite.
+pub(super) fn taps(motion: &Motion, bounds: impl Iterator<Item = [f32; 4]>) -> Option<Taps> {
+    let [x0, y0, x1, y1] = bounds.reduce(union_bounds)?.map(f64::from);
+    if ![x0, y0, x1, y1].iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let from = [(x0 + x1) * 0.5, (y0 + y1) * 0.5];
+    let [open, close] = motion.ends.map(|end| Sweep::of(&end, from));
+    let frame = motion.frame.map_or_else(
+        || Sweep::new(from, from, 0.0, [[1.0, 0.0], [0.0, 1.0]]),
+        |frame| Sweep::of(&frame, from),
+    );
+    let shutter = Shutter { open, frame, close };
+    let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
+    // Every point travels as far under moves that only translate.
+    let travelling = if open.translates() && frame.translates() && close.translates() {
+        &corners[..1]
+    } else {
+        &corners[..]
+    };
+    Some(Taps {
+        sweeps: shutter.taps(travelling, |sweep, point| sweep.apply(point)),
+    })
+}
