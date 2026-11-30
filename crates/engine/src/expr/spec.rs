@@ -155,7 +155,7 @@ builtins! {
     Sin "sin" (1, Some(1)) [radians: Number] -> Number, "Sine of an angle in radians.";
     Cos "cos" (1, Some(1)) [radians: Number] -> Number, "Cosine of an angle in radians.";
     Clamp "clamp" (3, Some(3)) [value: Number, min: Number, max: Number] -> Number,
-        "Limits a value to `min..=max`.";
+        "Limits a value to `min..=max`, as `min(max(value, min), max)`, so bounds that cross give `max`.";
     Lerp "lerp" (3, Some(3)) [from: Same, to: Same, t: Number] -> Same,
         "Interpolates two numbers, vec2 or vec3 values, colours or path data strings by `t`. Colours mix premultiplied. Path data strings must have the same commands in the same order, and interpolate point by point.";
     Pow "pow" (2, Some(2)) [base: Number, exponent: Number] -> Number, "Raises `base` to `exponent`.";

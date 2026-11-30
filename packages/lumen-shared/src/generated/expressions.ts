@@ -150,7 +150,7 @@ export function cos(radians: Num): Expr<number> {
 }
 
 /**
- * Limits a value to `min..=max`.
+ * Limits a value to `min..=max`, as `min(max(value, min), max)`, so bounds that cross give `max`.
  */
 export function clamp(value: Num, min: Num, max: Num): Expr<number> {
   return call("clamp", [value, min, max]);

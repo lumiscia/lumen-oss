@@ -135,7 +135,7 @@ export const expressionBuiltins = [
         "name": "max"
       }
     ],
-    "doc": "Limits a value to `min..=max`.",
+    "doc": "Limits a value to `min..=max`, as `min(max(value, min), max)`, so bounds that cross give `max`.",
     "maxArgs": 3,
     "minArgs": 3,
     "name": "clamp",
