@@ -300,6 +300,11 @@ impl Expression {
     pub fn is_frame_dependent(&self) -> bool {
         self.frame_dependent
     }
+
+    /// Whether evaluating it can start another evaluation or measure text, which can load fonts.
+    pub(crate) fn reads_state(&self) -> bool {
+        self.plan.reads_state
+    }
 }
 
 fn frame_dependent(ast: &ExprNode) -> bool {

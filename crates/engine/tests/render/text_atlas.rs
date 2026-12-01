@@ -834,6 +834,87 @@ fn replacing_a_font_mid_job_leaves_no_stale_glyph_on_screen() {
     assert!(drawn(&first));
 }
 
+/// A font collection of `fonts`, each a single font file.
+fn collection(fonts: &[Vec<u8>]) -> Vec<u8> {
+    let read = |font: &[u8], at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap());
+    let mut data = b"ttcf\0\x01\0\0".to_vec();
+    data.extend((fonts.len() as u32).to_be_bytes());
+    let mut base = data.len() + 4 * fonts.len();
+    for font in fonts {
+        data.extend((base as u32).to_be_bytes());
+        base += font.len().next_multiple_of(4);
+    }
+    for font in fonts {
+        let mut font = font.clone();
+        let start = data.len() as u32;
+        let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+        for record in 0..tables {
+            let at = 12 + record * 16 + 8;
+            let offset = read(&font, at) + start;
+            font[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+        }
+        font.resize(font.len().next_multiple_of(4), 0);
+        data.extend(font);
+    }
+    data
+}
+
+#[test]
+fn kept_nodes_that_measure_text_load_fonts_in_the_order_of_their_frame_values() {
+    let gpu = gpu();
+    // Both families hold a face named "Shared", which the text draws in, so it resolves to the
+    // one loaded last. The merge is kept while its values and those of the text it reads hold,
+    // and gives its own first, so "Former" loads before "Latter" however the merge records.
+    let measure = |family: &str| format!("0 * text_width(\"W\", 32, 0, \"{family}\")");
+    let merged = |position: String, opacity: String| -> Composition {
+        scene(
+            (256, 128),
+            json!([
+                text_node(1, json!({
+                    "content": "W", "font_family": "Shared", "font_size": 32, "position": position
+                })),
+                text_node(2, json!({
+                    "content": "W", "font_family": "Shared", "font_size": 32, "position": [128, 40]
+                })),
+                { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 }, "params": {
+                    "opacity": opacity
+                } },
+            ]),
+        )
+        .frames(4)
+        .into()
+    };
+    let media = || {
+        let family = |name: &str, scale| {
+            collection(&[roboto_scaled(name, 1), roboto_scaled("Shared", scale)])
+        };
+        TestMedia::default()
+            .font("Shared", "order-shared", Vec::new())
+            .font("Former", "order-former", family("Former", 2))
+            .font("Latter", "order-latter", family("Latter", 3))
+    };
+    let [expected, swapped] = [["Former", "Latter"], ["Latter", "Former"]].map(|order| {
+        let position = format!(
+            "=vec2(16 + {} + {}, 40)",
+            measure(order[0]),
+            measure(order[1])
+        );
+        let reference = merged(position, "=1".into());
+        render(&mut gpu.renderer(), &reference, 0.0, &media()).rgba
+    });
+    assert!(expected != swapped, "the load order shows");
+
+    let composition = merged(
+        format!("=vec2(16 + {}, 40)", measure("Latter")),
+        format!("=1 + {}", measure("Former")),
+    );
+    let (mut renderer, media) = (gpu.renderer(), media());
+    for frame in 0..4 {
+        let pixels = render(&mut renderer, &composition, f64::from(frame), &media).rgba;
+        assert!(pixels == expected, "frame {frame}");
+    }
+}
+
 /// Renders `nodes` on a 128 × 64 canvas, which must not fail and must draw something.
 fn drawn_in(gpu: &Gpu, nodes: Value, media: &TestMedia) {
     let composition: Composition = scene((128, 64), nodes).into();
