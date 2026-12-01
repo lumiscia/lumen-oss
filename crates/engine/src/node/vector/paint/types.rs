@@ -145,7 +145,7 @@ pub struct GradientPaint {
     /// from it to the circle at `center` and `radius`, which gives an off-centre highlight.
     /// Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it
     /// from `center`, along the same direction.
-    #[meta()]
+    #[meta(nullable)]
     pub focal: Option<[f32; 2]>,
     /// Start angle of a conic gradient in degrees.
     #[meta(step = 1)]

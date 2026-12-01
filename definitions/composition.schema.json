@@ -556,10 +556,17 @@
         "focal": {
           "anyOf": [
             {
-              "$ref": "#/$defs/vec2"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/vec2"
+                },
+                {
+                  "$ref": "#/$defs/expression"
+                }
+              ]
             },
             {
-              "$ref": "#/$defs/expression"
+              "type": "null"
             }
           ],
           "description": "Focal point of a radial gradient, where the first stop's color sits. The gradient widens\nfrom it to the circle at `center` and `radius`, which gives an off-centre highlight.\nDefaults to `center`. A point on or outside that circle is moved to 99% of the way to it\nfrom `center`, along the same direction.",
@@ -1011,6 +1018,8 @@
                 "items": {
                   "$ref": "#/$defs/shaderUniformComponent"
                 },
+                "maxItems": 4,
+                "minItems": 3,
                 "type": "array"
               }
             ]
@@ -5159,6 +5168,7 @@
                   "count": {
                     "anyOf": [
                       {
+                        "maximum": 100000.0,
                         "minimum": 0.0,
                         "type": "integer"
                       },
@@ -5308,6 +5318,7 @@
                   "count": {
                     "anyOf": [
                       {
+                        "maximum": 100000.0,
                         "minimum": 0.0,
                         "type": "integer"
                       },
@@ -7900,9 +7911,10 @@
                       }
                     ],
                     "default": 2,
-                    "description": "Levels each value quantizes to, at least 2. 2 gives only the extremes.",
+                    "description": "Levels each value quantizes to, 2 to 65535. 2 gives only the extremes, and more than 65535\ngives 65535.",
                     "title": "Levels",
                     "x-lumen-constraints": {
+                      "max": 65535.0,
                       "min": 2.0,
                       "step": 1.0
                     },
@@ -10749,7 +10761,7 @@
                       }
                     ],
                     "default": 400,
-                    "description": "Font weight. Variable fonts render any value in their weight range.",
+                    "description": "Font weight. Variable fonts render any value in their weight range. Weights above 1000\nrender as 1000.",
                     "title": "Font Weight",
                     "x-lumen-constraints": {
                       "max": 1000.0,

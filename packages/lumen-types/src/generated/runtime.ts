@@ -23,7 +23,7 @@ export type DiagnosticCode =
   | "node.unsupported"
   /** Two nodes of one graph share an id. */
   | "graph.duplicate_node_id"
-  /** A connection's `from_port` is not `output`. */
+  /** A connection's `from_port` names a port its source node doesn't have. */
   | "connection.invalid_from_port"
   /** A connection or input reads a node that doesn't exist. */
   | "connection.missing_source_node"
@@ -129,7 +129,7 @@ export const diagnosticCodes = [
   { code: "node.invalid_param", severity: "error", foundBy: "check", meaning: "A param's value is wrong for it, including expressions that don't parse." },
   { code: "node.unsupported", severity: "error", foundBy: "check", meaning: "A node needs what this build of the engine was built without: any 3D node, without the `3d` feature." },
   { code: "graph.duplicate_node_id", severity: "error", foundBy: "check", meaning: "Two nodes of one graph share an id." },
-  { code: "connection.invalid_from_port", severity: "error", foundBy: "check", meaning: "A connection's `from_port` is not `output`." },
+  { code: "connection.invalid_from_port", severity: "error", foundBy: "check", meaning: "A connection's `from_port` names a port its source node doesn't have." },
   { code: "connection.missing_source_node", severity: "error", foundBy: "check", meaning: "A connection or input reads a node that doesn't exist." },
   { code: "connection.missing_target_node", severity: "error", foundBy: "check", meaning: "A connection writes to a node that doesn't exist." },
   { code: "connection.unknown_port", severity: "error", foundBy: "check", meaning: "A connection writes to an input its node doesn't have." },

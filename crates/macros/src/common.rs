@@ -8,6 +8,7 @@ pub(crate) struct PropertyConstraintsAttr {
     min: Option<f64>,
     enforced_min: bool,
     max: Option<f64>,
+    enforced_max: bool,
     step: Option<f64>,
     format: Option<LitStr>,
     multiline: bool,
@@ -24,6 +25,8 @@ impl PropertyConstraintsAttr {
             self.enforced_min = optional_bool(meta)?;
         } else if meta.path.is_ident("max") {
             self.max = Some(float_value(meta)?);
+        } else if meta.path.is_ident("enforced_max") {
+            self.enforced_max = optional_bool(meta)?;
         } else if meta.path.is_ident("step") {
             self.step = Some(float_value(meta)?);
         } else if meta.path.is_ident("format") {
@@ -44,6 +47,7 @@ impl PropertyConstraintsAttr {
         let min = option_f64_tokens(self.min);
         let enforced_min = self.enforced_min;
         let max = option_f64_tokens(self.max);
+        let enforced_max = self.enforced_max;
         let step = option_f64_tokens(self.step);
         let format = option_lit_str_tokens(&self.format);
         let multiline = self.multiline;
@@ -57,6 +61,7 @@ impl PropertyConstraintsAttr {
                 min: #min,
                 enforced_min: #enforced_min,
                 max: #max,
+                enforced_max: #enforced_max,
                 step: #step,
                 format: #format,
                 multiline: #multiline,

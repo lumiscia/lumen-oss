@@ -193,7 +193,7 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "connection.invalid_from_port",
         found_by: FoundBy::Check,
-        meaning: "A connection's `from_port` is not `output`.",
+        meaning: "A connection's `from_port` names a port its source node doesn't have.",
     },
     CodeDoc {
         code: "connection.missing_source_node",
