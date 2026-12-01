@@ -14,6 +14,7 @@ use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE,
 use super::super::paint::GpuPaint;
 use super::collect::{
     Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, StrokeStyle, Style, Use,
+    too_many_drawables,
 };
 use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
@@ -24,7 +25,7 @@ use super::path_bands::{
 };
 use super::sweep;
 use super::text::{TextCache, TextGlyphs};
-use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, StrokeCap, StrokeJoin, Text2d};
+use super::{Merge2d, Path2d, ShapeGeometryKind, StrokeCap, StrokeJoin, Text2d};
 use crate::composition::SceneId;
 use crate::error::RenderError;
 use crate::gpu::frame_graph::Timed;
@@ -1208,11 +1209,7 @@ pub(super) fn build<'t>(
             }
         }
         if drawing.copies.len() > MAX_DRAWABLES {
-            return Err(RenderError::evaluating::<Render2d>(
-                keeping.render,
-                format!("the drawing holds more than {MAX_DRAWABLES} drawables"),
-            )
-            .into());
+            return Err(too_many_drawables(keeping.render));
         }
     }
     if let Some((start, moves)) = run {
