@@ -1232,19 +1232,6 @@ impl WgslShader {
         }
     }
 
-    fn check_input_count(&self) -> crate::Result<()> {
-        if self.sources.len() > MAX_INPUTS {
-            return Err(shader_error(
-                self.id,
-                format!(
-                    "has {} inputs; WebGPU allows at most {MAX_INPUTS}",
-                    self.sources.len()
-                ),
-            ));
-        }
-        Ok(())
-    }
-
     /// The camera of the `camera` scene as the prelude holds it, for an output `size`.
     #[cfg_attr(not(feature = "3d"), allow(unused_variables))]
     fn camera_globals(
@@ -1288,7 +1275,6 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
     /// A source that an expression picks builds when a frame first picks it.
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         let inputs = self.sources.len().max(1);
-        self.check_input_count()?;
         programs.compute(&SANITISE)?;
         let (Deferred::Value(_), Some(shared)) = (&self.params.shader, &self.shared) else {
             return Ok(());
@@ -1320,7 +1306,6 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
             .iter()
             .map(|&source| cx.input_full(source))
             .collect::<crate::Result<Vec<_>>>()?;
-        self.check_input_count()?;
         let (size, domain) = match inputs.first() {
             Some(first) => (first.domain.storage_size, first.domain),
             None => {
@@ -1402,6 +1387,19 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
     // Shaders see the built-in time.
     fn staticness(&self, _: bool) -> Staticness {
         Staticness::Never
+    }
+
+    fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
+        if self.sources.len() <= MAX_INPUTS {
+            return Vec::new();
+        }
+        vec![(
+            "shader",
+            format!(
+                "has {} `source` inputs; WebGPU allows at most {MAX_INPUTS}",
+                self.sources.len()
+            ),
+        )]
     }
 }
 

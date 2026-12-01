@@ -22,8 +22,9 @@ use serde::{
 use serde_json::json;
 use serde_json::{Number, Value};
 
+use crate::node::count_read_problem;
 #[cfg(feature = "3d")]
-use crate::node::scene::{Instance3d, Material3d};
+use crate::node::scene::Instance3d;
 use crate::node::vector::drawing::Instance2d;
 use crate::{
     audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
@@ -1001,13 +1002,16 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
             );
             continue;
         }
-        #[cfg(feature = "3d")]
-        if let (NodeKind::Material3d(_), Some(params)) = (&node_kind, params)
-            && let Some(details) = Material3d::mask_conflict(params)
-        {
+        let count_problem = match &node_kind {
+            NodeKind::Instance2d(instance) => count_read_problem(&instance.params.count),
+            #[cfg(feature = "3d")]
+            NodeKind::Instance3d(instance) => count_read_problem(&instance.params.count),
+            _ => None,
+        };
+        if let Some(details) = count_problem {
             errors.push(
                 DocumentError::InvalidParam {
-                    at: At::param(id, "alpha_mode"),
+                    at: At::param(id, "count"),
                     details,
                 }
                 .into(),

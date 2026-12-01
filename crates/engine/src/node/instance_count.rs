@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 use crate::error::{ExpressionError, LumenError};
-use crate::expr::ExpressionValue;
+use crate::expr::{ExprNode, ExpressionValue, GlobalVar};
 use crate::node::{Deferred, Delegated, NodeParamType, ParamValue, PropertyKind, truncated_int};
 
 /// Most copies an `instance_2d` or `instance_3d` may place. It is also the most objects a frame's
@@ -84,6 +84,21 @@ pub(crate) fn copies_conflict(params: &Map<String, Value>, per_copy: &[&str]) ->
             set.join(", ")
         )
     })
+}
+
+/// What is wrong with an instance node's `count` if it reads `instance` or `instance_count`,
+/// which are the copy being placed and exist only once `count` has been evaluated.
+pub(crate) fn count_read_problem(count: &Deferred<InstanceCount>) -> Option<String> {
+    let Deferred::Expr(expression) = count else {
+        return None;
+    };
+    let mut read = None;
+    crate::expr::functions::visit(expression.ast(), &mut |node| {
+        if let ExprNode::Global(global @ (GlobalVar::Instance | GlobalVar::InstanceCount)) = node {
+            read.get_or_insert(global.name());
+        }
+    });
+    read.map(|name| format!("`count` is evaluated once for all copies, so it can't read `{name}`"))
 }
 
 /// `error`, if it locates an expression failure, saying which instance it happened in.

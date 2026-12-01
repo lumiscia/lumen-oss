@@ -162,6 +162,10 @@ fn instance_2d_copies_beside_the_params_they_replace_or_data_it_lacks_fail_check
             }),
             "can't be set together with `data`",
         ),
+        (
+            serde_json::json!({ "count": "=instance + 1" }),
+            "`count` is evaluated once for all copies, so it can't read `instance`",
+        ),
     ] {
         let error = graph_error(
             serde_json::json!([
@@ -2122,7 +2126,44 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
             serde_json::json!([
                 { "id": 4, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": true } },
                 { "id": 5, "type": "material_3d", "params": { "alpha_mode": "mask" } },
-                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } }
+                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } },
+                { "id": 7, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": 1 } }
+            ]),
+            serde_json::json!([]),
+        ),
+        None,
+        None,
+    );
+    let invalid: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "node.invalid_param")
+        .map(|diagnostic| (diagnostic.path.as_str(), diagnostic.message.as_str()))
+        .collect();
+    let masked = "node {}: a shadow catcher's alpha sets its coverage; it can't be masked";
+    assert_eq!(
+        invalid,
+        [
+            (
+                "/nodes/3/params/alpha_mode",
+                masked.replace("{}", "4").as_str()
+            ),
+            (
+                "/nodes/6/params/alpha_mode",
+                masked.replace("{}", "7").as_str()
+            ),
+        ]
+    );
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn fixed_scene_wiring_errors_fail_check_at_the_node_and_param() {
+    let diagnostics = check_value(
+        &scene_document(
+            serde_json::json!([
+                { "id": 4, "type": "instance_3d", "params": { "count": "=instance_count" } },
+                { "id": 5, "type": "render_3d", "params": { "supersample": 0, "dof_samples": 0 } },
+                { "id": 6, "type": "render_3d", "params": { "supersample": "=0" } }
             ]),
             serde_json::json!([]),
         ),
@@ -2136,9 +2177,90 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
         .collect();
     assert_eq!(
         invalid,
+        [
+            (
+                "/nodes/3/params/count",
+                "node 4: `count` is evaluated once for all copies, so it can't read `instance_count`"
+            ),
+            (
+                "/nodes/4/params/supersample",
+                "node 5: `supersample` must be at least 1, got 0"
+            ),
+            (
+                "/nodes/4/params/dof_samples",
+                "node 5: `dof_samples` must be at least 1, got 0"
+            ),
+        ]
+    );
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn a_projector_without_a_texture_fails_check_at_the_node_and_port() {
+    let diagnostics = check_value(
+        &scene_document(
+            serde_json::json!([
+                { "id": 4, "type": "material_3d" },
+                { "id": 5, "type": "camera_3d" },
+                { "id": 6, "type": "model_3d" }
+            ]),
+            serde_json::json!([
+                { "from_node": 5, "to_node": 4, "to_port": "projector" },
+                { "from_node": 5, "to_node": 6, "to_port": "projector" }
+            ]),
+        ),
+        None,
+        None,
+    );
+    let invalid: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.path.as_str(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            (
+                "/nodes/3/params/projector",
+                "node 4: a `projector` needs a `texture` to project"
+            ),
+            (
+                "/nodes/5/params/projector",
+                "node 6: a `projector` needs a `texture` to project"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_wgsl_shader_with_more_than_16_sources_fails_check() {
+    let mut nodes = vec![serde_json::json!({ "id": 99, "type": "media_output" })];
+    let mut connections =
+        vec![serde_json::json!({ "from_node": 100, "to_node": 99, "to_port": "source" })];
+    nodes.push(serde_json::json!({ "id": 100, "type": "wgsl_shader" }));
+    for id in 1..=17 {
+        nodes.push(serde_json::json!({ "id": id, "type": "background" }));
+        connections
+            .push(serde_json::json!({ "from_node": id, "to_node": 100, "to_port": "source" }));
+    }
+    let diagnostics = check_value(
+        &serde_json::json!({
+            "timeline": { "fps": 30, "duration_frames": 1 },
+            "render_settings": { "width": 16, "height": 16 },
+            "nodes": nodes,
+            "connections": connections
+        }),
+        None,
+        None,
+    );
+    let invalid: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.path.as_str(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        invalid,
         [(
-            "/nodes/3/params/alpha_mode",
-            "node 4: a shadow catcher's alpha sets its coverage; it can't be masked"
+            "/nodes/1/params/shader",
+            "node 100: has 17 `source` inputs; WebGPU allows at most 16"
         )]
     );
 }
