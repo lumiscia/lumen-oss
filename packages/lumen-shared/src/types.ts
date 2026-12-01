@@ -216,7 +216,7 @@ type TextSpanInput = {
 
 /** The `Expr` a param of type `T` takes. A vec3 param takes `vec3(..)`, never a colour. */
 type ParamExpr<T> = [T] extends [boolean]
-  ? never
+  ? Expr<boolean>
   : [T] extends [number]
     ? Expr<number>
     : [T] extends [Vec2]
