@@ -60,3 +60,25 @@ fn channels_swap() {
         Expect::Uniform(opaque([linear(40), linear(80), linear(200)])),
     )]);
 }
+
+#[test]
+fn alpha_from_a_bright_channel_stays_at_most_one() {
+    // One stop of exposure makes red 2. As alpha it covers the grey base fully, rather than
+    // subtracting it.
+    let green = 2.0 * linear(128);
+    check(vec![Case::new(
+        "source_red over 1 as alpha",
+        scene(
+            (4, 4),
+            json!([
+                { "id": 1, "type": "background", "params": { "paint": [255, 128, 0, 255] } },
+                { "id": 2, "type": "exposure", "params": { "exposure": 1 }, "in": { "source": 1 } },
+                { "id": 3, "type": "channels", "in": { "source": 2 }, "params": {
+                    "red": "source_green", "green": "source_green", "blue": "source_green", "alpha": "source_red" } },
+                { "id": 4, "type": "background", "params": { "paint": [200, 200, 200, 255] } },
+                { "id": 5, "type": "merge", "in": { "base": 4, "overlay": 3 } },
+            ]),
+        ),
+        Expect::Uniform(opaque([green; 3])),
+    )]);
+}

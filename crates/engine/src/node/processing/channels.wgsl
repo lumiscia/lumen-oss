@@ -45,7 +45,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         channels_pick(source, other, params.picks.x),
         channels_pick(source, other, params.picks.y),
         channels_pick(source, other, params.picks.z),
-        channels_pick(source, other, params.picks.w),
+        saturate(channels_pick(source, other, params.picks.w)),
     );
     textureStore(output_tex, vec2<i32>(id.xy), premultiply(picked));
 }

@@ -77,7 +77,7 @@ impl Default for ChannelsParams {
 /// either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas
 /// pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected
 /// to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the
-/// output alpha.
+/// output alpha, which is kept between 0 and 1.
 ///
 /// To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
 /// `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
