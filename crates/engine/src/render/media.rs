@@ -398,21 +398,6 @@ impl SceneFile {
             limit,
         })
     }
-
-    fn read(&self) -> Result<Vec<u8>, MediaError> {
-        use std::io::Read;
-
-        let file = std::fs::File::open(&self.path)
-            .map_err(|error| MediaFailure::from_io(&self.source, self.kind, &error))?;
-        let mut bytes = Vec::new();
-        file.take(self.limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| MediaFailure::from_io(&self.source, self.kind, &error))?;
-        if bytes.len() > self.limit {
-            return Err(too_large(&self.source, self.kind, self.limit, None).into());
-        }
-        Ok(bytes)
-    }
 }
 
 /// `kind` is larger than the `limit` bytes a file of it may be.
@@ -429,8 +414,20 @@ fn too_large(source: &str, kind: &str, limit: usize, actual: Option<u64>) -> Med
 }
 
 impl FileResolver for SceneFile {
+    /// The file's bytes, checked against the limit again, since it can grow after it is opened.
     fn data(&self) -> Result<Cow<'_, [u8]>, MediaError> {
-        self.read().map(Cow::Owned)
+        use std::io::Read;
+
+        let file = std::fs::File::open(&self.path)
+            .map_err(|error| MediaFailure::from_io(&self.source, self.kind, &error))?;
+        let mut bytes = Vec::new();
+        file.take(self.limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| MediaFailure::from_io(&self.source, self.kind, &error))?;
+        if bytes.len() > self.limit {
+            return Err(too_large(&self.source, self.kind, self.limit, None).into());
+        }
+        Ok(Cow::Owned(bytes))
     }
 }
 
