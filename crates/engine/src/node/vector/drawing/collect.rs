@@ -333,7 +333,9 @@ pub(super) enum Style {
 pub(super) struct Cast {
     pub(super) color: [u8; 4],
     pub(super) opacity: f32,
-    pub(super) offset: [f32; 2],
+    /// The offset at the shutter's open, the frame and its close, turned with the shadow node's
+    /// placement at each. It moves the drawable after the drawable's own pose.
+    pub(super) offsets: [[f32; 2]; 3],
     /// Sigma of the Gaussian the fade stands in for.
     pub(super) sigma: f64,
     pub(super) spread: f64,
@@ -345,22 +347,14 @@ impl Cast {
         SHADOW_FADE_PER_SIGMA * self.sigma
     }
 
-    /// This shadow in a copy placed by the canvas map `linear`, which scales its lengths by its
-    /// area scale and turns its offset.
-    fn copied(self, linear: [[f32; 2]; 2]) -> Cast {
-        let [column_x, column_y] = linear.map(|column| column.map(f64::from));
-        let scale = (column_x[0] * column_y[1] - column_x[1] * column_y[0])
-            .abs()
-            .sqrt();
-        let [x, y] = self.offset.map(f64::from);
-        let offset = [
-            column_x[0] * x + column_y[0] * y,
-            column_x[1] * x + column_y[1] * y,
-        ];
+    /// This shadow in a copy placed by the canvas maps `linears` at the shutter's open, the frame
+    /// and its close, which scale its lengths by the frame's area scale and turn its offsets.
+    fn copied(self, linears: [[[f32; 2]; 2]; 3]) -> Cast {
         Cast {
-            offset: offset.map(|value| value as f32),
-            sigma: self.sigma * scale,
-            spread: self.spread * scale,
+            offsets: [0, 1, 2]
+                .map(|time| mapped(linears[time], self.offsets[time].map(f64::from))),
+            sigma: self.sigma * area_scale(linears[1]),
+            spread: self.spread * area_scale(linears[1]),
             ..self
         }
     }
@@ -370,10 +364,10 @@ impl Cast {
         Cast {
             color: outer.color,
             opacity: self.opacity * outer.opacity,
-            offset: [
-                self.offset[0] + outer.offset[0],
-                self.offset[1] + outer.offset[1],
-            ],
+            offsets: [0, 1, 2].map(|time| {
+                let [inner, outer] = [self.offsets[time], outer.offsets[time]];
+                [inner[0] + outer[0], inner[1] + outer[1]]
+            }),
             sigma: self.sigma.hypot(outer.sigma),
             spread: self.spread + outer.spread,
         }
@@ -938,10 +932,10 @@ impl<'e> Collector<'_, 'e> {
         let params = node
             .params
             .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
+        let linears = self.record.poses(&parent).map(|pose| pose.transform.linear);
         let mut casts = Vec::with_capacity(params.shadows.0.len());
         for shadow in &params.shadows.0 {
-            if let Some(cast) = canvas_cast(node_id, shadow, &parent.frame, self.cx.pixel_scale())?
-            {
+            if let Some(cast) = canvas_cast(node_id, shadow, linears, self.cx.pixel_scale())? {
                 casts.push(cast);
             }
         }
@@ -1062,6 +1056,7 @@ impl Collector<'_, '_> {
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });
+            let linears = self.record.poses(&world).map(|pose| pose.transform.linear);
             let base = self.clips.len();
             for &(clip, fill) in &inner_clips {
                 let parent = self.record.then(&fill.parent, &world);
@@ -1069,7 +1064,7 @@ impl Collector<'_, '_> {
                     clip,
                     Use {
                         parent,
-                        shadow: fill.shadow.map(|cast| cast.copied(world.frame.linear)),
+                        shadow: fill.shadow.map(|cast| cast.copied(linears)),
                         clip: moved_clip(fill.clip, clip_start, base),
                         ..fill
                     },
@@ -1080,7 +1075,7 @@ impl Collector<'_, '_> {
                 self.record.uses.push(Use {
                     parent,
                     tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
-                    shadow: drawable.shadow.map(|cast| cast.copied(world.frame.linear)),
+                    shadow: drawable.shadow.map(|cast| cast.copied(linears)),
                     clip: moved_clip(drawable.clip, clip_start, base),
                     ..*drawable
                 });
@@ -1106,13 +1101,31 @@ fn source_transform(
     Ok(transform.drawable())
 }
 
-/// `shadow`, whose lengths are in the pixels `parent` maps to the device pixels of
-/// `pixel_scale`, in device pixels. `None` when it is invisible. The radius softens as it would
-/// in canvas pixels, scaled to device pixels.
+/// The area scale of the canvas map `linear`.
+fn area_scale(linear: [[f32; 2]; 2]) -> f64 {
+    let [column_x, column_y] = linear.map(|column| column.map(f64::from));
+    (column_x[0] * column_y[1] - column_x[1] * column_y[0])
+        .abs()
+        .sqrt()
+}
+
+/// `[x, y]` mapped through the canvas map `linear`.
+fn mapped(linear: [[f32; 2]; 2], [x, y]: [f64; 2]) -> [f32; 2] {
+    let [column_x, column_y] = linear.map(|column| column.map(f64::from));
+    [
+        column_x[0] * x + column_y[0] * y,
+        column_x[1] * x + column_y[1] * y,
+    ]
+    .map(|value| value as f32)
+}
+
+/// `shadow`, whose lengths are in the pixels that the maps `linears`, at the shutter's open, the
+/// frame and its close, map to the device pixels of `pixel_scale`, in device pixels. `None` when
+/// it is invisible. The radius softens as it would in canvas pixels, scaled to device pixels.
 fn canvas_cast(
     node_id: NodeId,
     shadow: &CastShadow,
-    parent: &GpuDrawableTransform,
+    linears: [[[f32; 2]; 2]; 3],
     pixel_scale: f64,
 ) -> crate::Result<Option<Cast>> {
     let [r, g, b, a] = shadow.color;
@@ -1120,11 +1133,8 @@ fn canvas_cast(
     if opacity <= 0.0 {
         return Ok(None);
     }
-    let [column_x, column_y] = parent.linear.map(|column| column.map(f64::from));
-    // Lengths scale by the parent's area scale; offsets map through it.
-    let length = (column_x[0] * column_y[1] - column_x[1] * column_y[0])
-        .abs()
-        .sqrt();
+    // Lengths scale by the frame's area scale; offsets map through each map.
+    let length = area_scale(linears[1]);
     let radius = f64::from(number::<Shadow2d>(
         node_id,
         "shadows.radius",
@@ -1137,16 +1147,12 @@ fn canvas_cast(
         shadow.spread,
         -MAX_PATH_COORDINATE,
     )?) * length;
-    let [x, y] = [shadow.offset.0, shadow.offset.1]
+    let offset = [shadow.offset.0, shadow.offset.1]
         .map(|value| value.clamp(-MAX_PATH_COORDINATE, MAX_PATH_COORDINATE));
-    let offset = [
-        column_x[0] * x + column_y[0] * y,
-        column_x[1] * x + column_y[1] * y,
-    ];
     Ok(Some(Cast {
         color: [r, g, b, 255],
         opacity,
-        offset: offset.map(|value| value as f32),
+        offsets: linears.map(|linear| mapped(linear, offset)),
         sigma: (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale,
         spread,
     }))
