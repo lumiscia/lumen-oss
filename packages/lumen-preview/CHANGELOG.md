@@ -1,5 +1,53 @@
 # @lumiscia/lumen-preview
 
+## 0.7.0-beta.1
+
+### Minor Changes
+
+- 49e4e82: Compositions can blend in sRGB space, as browsers (CSS and canvas), After Effects' default 8- and 16-bit projects and most motion templates do. Set `"blend_space": "srgb"` on the composition and every merge, opacity, blur, shadow, motion blur and antialiased edge mixes sRGB-encoded colour instead of linear light, so a design built elsewhere comes out the same: 50% `#0b0b0b` over `#f2efe8` is code 126 as in CSS, where the default gives 178, and a blur keeps the mean brightness of what it blurs instead of lifting it. `linear` stays the default and renders exactly as before; in it, translucent layers, crossfades and blurs look lighter than in a browser. One space holds for the whole render, templates included. `exposure` and `color_correct` (before its curves) still work on linear light, and `render_3d` still lights in linear light, decoding the rasters it samples and encoding what it draws back. Float outputs are premultiplied linear light in either space. `wgsl_shader` inputs, outputs and colour uniforms are in the composition's space; the prelude's `LUMEN_SRGB_WORKING` says which, and `lumen_working_to_srgb`, `lumen_srgb_to_working`, `lumen_working_to_linear`, `lumen_linear_to_working` and the premultiplied `lumen_premultiplied_working_to_linear` and `lumen_premultiplied_linear_to_working` convert.
+
+  ```json
+  {
+    "blend_space": "srgb",
+    "timeline": { "fps": 30, "duration_frames": 90 },
+    "render_settings": { "width": 1920, "height": 1080 },
+    "nodes": [
+      { "id": 1, "type": "background", "params": { "paint": "#f2efe8" } },
+      { "id": 2, "type": "background", "params": { "paint": "#0b0b0b" } },
+      { "id": 3, "type": "merge", "params": { "opacity": 0.5 } },
+      { "id": 4, "type": "media_output" }
+    ],
+    "connections": [
+      { "from_node": 1, "to_node": 3, "to_port": "base" },
+      { "from_node": 2, "to_node": 3, "to_port": "overlay" },
+      { "from_node": 3, "to_node": 4, "to_port": "source" }
+    ]
+  }
+  ```
+
+  ```ts
+  import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+
+  const composition = new Composition({
+    blendSpace: "srgb",
+    timeline: { durationSeconds: 3 },
+  }).addOutput(
+    n.merge({
+      base: n.background({ paint: "#f2efe8" }),
+      overlay: n.background({ paint: "#0b0b0b" }),
+      opacity: 0.5,
+    }),
+  );
+  ```
+
+### Patch Changes
+
+- 6e3ac55: Spend less CPU time per frame on many instanced shapes and on many animated layers. `instance_2d` evaluates its per-copy params for all copies together, one step at a time, which roughly halves its cost per copy. Nodes that are kept while their animated values stay the same now evaluate those values only as far as needed to see that they changed, instead of evaluating every layer under a `raster_multimerge` or `media_output` several times each frame. Output is unchanged.
+- e456423: Image renders (`-o dir/%d.png` or `.jpg`, stills and server zips included) now read frames back through the same ring of buffers as video renders and encode them on several threads while later frames render, so the GPU keeps working and runs at a higher clock. A 360-frame 2D PNG sequence renders about 2.3× faster, a 300-frame 3D one about 3×, and a JPEG sequence about 5.8×. Output files are byte-identical. `lumen render` now prints the same timing summary for image renders as for video.
+- e5ea0d5: `render_3d` filters soft shadows once per output pixel instead of once per supersample: the samples of a pixel split its shadow taps between them. Shadowed scenes at the default `supersample: 2` render faster, and shadows look the same. The docs now say which of `supersample` and `shadow_softness` to lower when a shadowed scene is slow.
+- Updated dependencies [49e4e82]
+  - @lumiscia/lumen-types@0.7.0-beta.1
+
 ## 0.7.0-beta.0
 
 ### Minor Changes

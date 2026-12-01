@@ -1,5 +1,13 @@
 # @lumiscia/lumen-sdk
 
+## 0.7.0-beta.1
+
+### Patch Changes
+
+- Updated dependencies [49e4e82]
+  - @lumiscia/lumen-types@0.7.0-beta.1
+  - @lumiscia/lumen-shared@0.7.0-beta.1
+
 ## 0.7.0-beta.0
 
 ### Minor Changes

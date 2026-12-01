@@ -1,6 +1,6 @@
 {
   "name": "@lumiscia/lumen-cli",
-  "version": "0.7.0-beta.0",
+  "version": "0.7.0-beta.1",
   "description": "The lumen command, and a Node, Bun and Deno API to check, render and preview Lumen compositions on a local GPU.",
   "keywords": [
     "cli",
