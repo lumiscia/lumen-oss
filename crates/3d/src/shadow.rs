@@ -582,6 +582,12 @@ mod tests {
     }
 
     #[test]
+    fn the_atlas_is_full_size_from_a_render_scale_of_one() {
+        assert_eq!(atlas_side(1.0), MAX_ATLAS_SIDE);
+        assert_eq!(atlas_side(2.0), MAX_ATLAS_SIDE);
+    }
+
+    #[test]
     fn a_directional_view_fits_what_the_camera_sees_of_a_floor_whatever_its_size() {
         let sun = aimed(LightKind::Directional, Vec3::new(2.0, 5.0, 3.0));
         let camera = Camera {

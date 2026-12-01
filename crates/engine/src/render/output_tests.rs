@@ -127,9 +127,10 @@ impl Setup {
     }
 
     fn render(&self, composition: &Composition, output: RenderOutput) -> Vec<u8> {
-        render_project(composition, &self.options(output), &mut |_| {})
-            .unwrap()
-            .bytes
+        let format = output.format;
+        let rendered = render_project(composition, &self.options(output), &mut |_| {}).unwrap();
+        assert_eq!(rendered.format, format);
+        rendered.bytes
     }
 
     fn nothing_left_behind(&self) -> bool {
