@@ -292,7 +292,7 @@ pub(super) async fn get_render_artifact(
                 .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
             );
             headers.insert(header::CONTENT_LENGTH, artifact.file.size().into());
-            Ok((StatusCode::OK, headers, file_body(file)).into_response())
+            Ok((StatusCode::OK, headers, file_body(file, 256 * 1024)).into_response())
         }
         RenderStatus::Failed { error, .. } | RenderStatus::Cancelled { error, .. } => {
             Err(ApiError::rejected(StatusCode::CONFLICT, error))
@@ -305,13 +305,12 @@ pub(super) async fn get_render_artifact(
     }
 }
 
-/// The contents of `file`, read a chunk at a time as the client takes them.
-fn file_body(file: tokio::fs::File) -> Body {
-    const CHUNK_BYTES: usize = 256 * 1024;
+/// The contents of `file`, read `chunk_bytes` at a time as the client takes them.
+pub(super) fn file_body(file: tokio::fs::File, chunk_bytes: usize) -> Body {
     Body::from_stream(futures_util::stream::try_unfold(
         file,
-        |mut file| async move {
-            let mut chunk = vec![0; CHUNK_BYTES];
+        move |mut file| async move {
+            let mut chunk = vec![0; chunk_bytes];
             let read = file.read(&mut chunk).await?;
             chunk.truncate(read);
             Ok::<_, std::io::Error>((read > 0).then(|| (Bytes::from(chunk), file)))

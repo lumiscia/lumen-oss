@@ -929,9 +929,8 @@ impl<'e> Collector<'_, 'e> {
             }
             Some(NodeKind::Stroke2d(stroke)) => {
                 let params = stroke.params.eval(&ctx)?;
-                let dash =
-                    GpuDash::named(&params.dash, params.dash_offset, ["dash", "dash_offset"])
-                        .map_err(|details| RenderError::evaluating::<Stroke2d>(node_id, details))?;
+                let dash = GpuDash::new(&params.dash, params.dash_offset)
+                    .map_err(|details| RenderError::evaluating::<Stroke2d>(node_id, details))?;
                 let style = Style::Stroke(StrokeStyle {
                     width: number::<Stroke2d>(node_id, "width", params.width, 0.0)?,
                     trim: normalized_trim_range(params.trim_start, params.trim_end),
@@ -1110,7 +1109,7 @@ impl Collector<'_, '_> {
         }
         let copies = instance.copies(&self.expr, count)?;
         let ends = match &self.ends {
-            Some([open, close]) if node.is_frame_dependent() => Some([
+            Some([open, close]) if instance.placement_reads_frame() => Some([
                 instance.placements(open, count)?,
                 instance.placements(close, count)?,
             ]),

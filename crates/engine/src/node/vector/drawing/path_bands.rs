@@ -68,11 +68,7 @@ pub(super) struct Drawn<'a> {
 impl Drawn<'_> {
     /// Whether anything is drawn.
     fn is_visible(&self) -> bool {
-        self.scales[0] > 0.0
-            && self
-                .transforms
-                .iter()
-                .any(|transform| transform.opacity > 0.0)
+        self.scales[0] > 0.0 && !self.transforms.is_empty()
     }
 
     /// The smallest absolute scale component over every transform it is drawn under.
@@ -1095,23 +1091,5 @@ mod tests {
         assert_eq!(cell(&binned, [-300.0, 500.0]), (vec![3], 0));
         // The grid reaches past the grown edge, which rounds off its corners.
         assert_eq!(cell(&binned, [-295.0, -295.0]), (vec![], CELL_FILL_DECIDED));
-    }
-
-    #[test]
-    fn invisible_paths_list_nothing() {
-        let transform = DrawableTransform {
-            opacity: 0.0,
-            ..identity()
-        };
-        let mut style = GridStyle {
-            flags: STYLE_FILL_ENABLED,
-            ..GridStyle::default()
-        };
-        let drawn = Drawn {
-            transforms: &[transform.to_gpu()],
-            scales: [1.0, 1.0],
-        };
-        let points = points_of("M 0 0 L 1 0 L 0 1 Z");
-        assert!(bin_path(&mut style, &points, &drawn, [100.0, 100.0], 4096).is_none());
     }
 }

@@ -1,4 +1,6 @@
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef,
+};
 
 /// Selects one raster input according to a controlled layer index.
 #[derive(Debug, Clone, Default, lumen_macros::Delegate)]
@@ -34,6 +36,21 @@ pub(crate) fn selected_layer(
 ) -> crate::Result<Option<usize>> {
     let params = params.eval(ctx)?;
     Ok((params.selected_layer >= 0).then_some(params.selected_layer as usize))
+}
+
+/// The inputs among `layers` that a switch with `params` can select at some frame: the one a
+/// literal selects, or every input when it is an expression.
+pub(crate) fn selectable_layers<'a>(
+    params: &SwitchParamsDelegate,
+    layers: &'a [OutputRef],
+) -> &'a [OutputRef] {
+    match &params.selected_layer {
+        Deferred::Value(layer) => usize::try_from(*layer)
+            .ok()
+            .and_then(|layer| layers.get(layer..=layer))
+            .unwrap_or_default(),
+        Deferred::Expr(_) => layers,
+    }
 }
 
 impl crate::gpu::frame_graph::RecordNode for Switch {

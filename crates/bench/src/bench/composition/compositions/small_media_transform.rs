@@ -1,7 +1,6 @@
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
-    graph::{Connection, Graph},
-    node::OutputPort,
+    graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
         media_output::MediaOutput,
@@ -13,7 +12,7 @@ use lumen_engine::{
     },
 };
 
-use super::{render_1080p, timeline};
+use super::{connect, render_1080p, timeline};
 use crate::bench::{
     CompositionFixture,
     media::{BenchmarkMediaStore, InMemoryImage},
@@ -98,35 +97,14 @@ fn build_small_media_transform(with_exposure: bool) -> Composition {
             ..MediaOutput::default()
         }),
     );
-    graph
-        .connect(Connection {
-            from_node: media,
-            from_port: OutputPort::DEFAULT,
-            to_node: transform,
-            to_port: "source".to_string(),
-        })
-        .expect("connect media -> transform");
+    connect(&mut graph, media, transform, "source");
     let output_source = if with_exposure {
-        graph
-            .connect(Connection {
-                from_node: transform,
-                from_port: OutputPort::DEFAULT,
-                to_node: exposure,
-                to_port: "source".to_string(),
-            })
-            .expect("connect transform -> exposure");
+        connect(&mut graph, transform, exposure, "source");
         exposure
     } else {
         transform
     };
-    graph
-        .connect(Connection {
-            from_node: output_source,
-            from_port: OutputPort::DEFAULT,
-            to_node: output,
-            to_port: "source".to_string(),
-        })
-        .expect("connect pipeline -> output");
+    connect(&mut graph, output_source, output, "source");
 
     CompositionBuilder::new(graph, timeline(30.0, 1_200), render_1080p())
         .build()

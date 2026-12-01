@@ -279,6 +279,24 @@ impl Instance2d {
         self.evaluate(expr, count, true)
     }
 
+    /// Whether where it places its copies may differ at another frame.
+    pub(super) fn placement_reads_frame(&self) -> bool {
+        self.placement_expressions()
+            .into_iter()
+            .flatten()
+            .any(Expression::is_frame_dependent)
+    }
+
+    fn placement_expressions(&self) -> [Option<&Expression>; 4] {
+        let transform = &self.params.transform;
+        [
+            expression(&transform.position),
+            expression(&transform.scale),
+            expression(&transform.rotation),
+            expression(&transform.anchor),
+        ]
+    }
+
     /// The placement of each of its `count` copies at `expr`, which `copies` evaluates, but
     /// without evaluating its opacity and tint. The opacity of each is 1.
     pub(super) fn placements(
@@ -303,15 +321,10 @@ impl Instance2d {
         let transform = &params.transform;
         let styles = [expression(&params.opacity), expression(&params.tint)];
         let expressions = InstanceEvaluator::new(
-            [
-                expression(&transform.position),
-                expression(&transform.scale),
-                expression(&transform.rotation),
-                expression(&transform.anchor),
-            ]
-            .into_iter()
-            .chain(if styled { styles } else { [None; 2] })
-            .flatten(),
+            self.placement_expressions()
+                .into_iter()
+                .chain(if styled { styles } else { [None; 2] })
+                .flatten(),
             self.data(),
         );
         if let Some(copies) = self.all_copies(&expressions, expr, count, styled) {

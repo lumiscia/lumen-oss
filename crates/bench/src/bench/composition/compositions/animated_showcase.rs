@@ -3,8 +3,7 @@ use lumen_engine::node::vector::drawable::DrawablePlacementDelegate;
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
     expr::Expression,
-    graph::{Connection, Graph},
-    node::OutputPort,
+    graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
         compositing::merge::{Merge, MergeParamsDelegate},
@@ -23,7 +22,7 @@ use lumen_engine::{
     },
 };
 
-use super::{insert_drawn, render_720p, timeline};
+use super::{connect, insert_drawn, render_720p, timeline};
 use crate::bench::CompositionFixture;
 
 pub struct AnimatedShowcase;
@@ -239,78 +238,15 @@ impl CompositionFixture for AnimatedShowcase {
             }),
         );
 
-        graph
-            .connect(Connection {
-                from_node: background,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_bg_glow,
-                to_port: "base".to_string(),
-            })
-            .expect("connect background -> merge");
-        graph
-            .connect(Connection {
-                from_node: glow,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_bg_glow,
-                to_port: "overlay".to_string(),
-            })
-            .expect("connect glow -> merge");
-        graph
-            .connect(Connection {
-                from_node: merge_bg_glow,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_card,
-                to_port: "base".to_string(),
-            })
-            .expect("connect merge chain");
-        graph
-            .connect(Connection {
-                from_node: card,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_card,
-                to_port: "overlay".to_string(),
-            })
-            .expect("connect card -> merge");
-        graph
-            .connect(Connection {
-                from_node: merge_card,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_headline,
-                to_port: "base".to_string(),
-            })
-            .expect("connect merge chain");
-        graph
-            .connect(Connection {
-                from_node: headline,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_headline,
-                to_port: "overlay".to_string(),
-            })
-            .expect("connect headline -> merge");
-        graph
-            .connect(Connection {
-                from_node: merge_headline,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_subhead,
-                to_port: "base".to_string(),
-            })
-            .expect("connect merge chain");
-        graph
-            .connect(Connection {
-                from_node: subhead,
-                from_port: OutputPort::DEFAULT,
-                to_node: merge_subhead,
-                to_port: "overlay".to_string(),
-            })
-            .expect("connect subhead -> merge");
-        graph
-            .connect(Connection {
-                from_node: merge_subhead,
-                from_port: OutputPort::DEFAULT,
-                to_node: output,
-                to_port: "source".to_string(),
-            })
-            .expect("connect merge -> output");
+        connect(&mut graph, background, merge_bg_glow, "base");
+        connect(&mut graph, glow, merge_bg_glow, "overlay");
+        connect(&mut graph, merge_bg_glow, merge_card, "base");
+        connect(&mut graph, card, merge_card, "overlay");
+        connect(&mut graph, merge_card, merge_headline, "base");
+        connect(&mut graph, headline, merge_headline, "overlay");
+        connect(&mut graph, merge_headline, merge_subhead, "base");
+        connect(&mut graph, subhead, merge_subhead, "overlay");
+        connect(&mut graph, merge_subhead, output, "source");
 
         CompositionBuilder::new(graph, timeline(30.0, 180), render_720p())
             .build()

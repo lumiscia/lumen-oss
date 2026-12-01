@@ -1,5 +1,5 @@
-// Rectangle and ellipse outlines measured from a pixel. `drawing.wgsl` declares the `params` it
-// reads.
+// Rounded box outlines measured from a pixel, which `drawing.wgsl` grows into shapes' fills and
+// strokes.
 
 // Signed canvas distances to the fill and to the stroke, negative inside.
 struct ShapeDistance {
@@ -25,34 +25,4 @@ fn rounded_box_distance(transform: DrawableTransform, p: vec2<f32>, half_size: v
     );
     let distance = (q - vec2<f32>(radius)) * scale;
     return max(distance.x, distance.y);
-}
-
-// The stroke is the fill grown by half its width minus the fill shrunk by half its width,
-// so each of its edges is measured against its own offset side.
-fn rect_distance(transform: DrawableTransform, p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> ShapeDistance {
-    let r = min(radius, min(half_size.x, half_size.y));
-    let half_width = params.stroke_width * 0.5;
-    let outer = rounded_box_distance(transform, p, half_size + vec2<f32>(half_width), r + half_width);
-    let inner = rounded_box_distance(transform, p, half_size - vec2<f32>(half_width), max(r - half_width, 0.0));
-    return ShapeDistance(rounded_box_distance(transform, p, half_size, r), max(outer, -inner));
-}
-
-// The fill's canvas image is an ellipse too, so it is measured exactly. The stroke is the
-// exact untransformed distance from the outline, less half the width, divided by the
-// canvas length of its gradient.
-fn ellipse_shape_distance(transform: DrawableTransform, p: vec2<f32>, half_size: vec2<f32>) -> ShapeDistance {
-    let scale = drawable_axis_scale(transform);
-    let outline = ellipse_distance(p, half_size);
-    return ShapeDistance(
-        ellipse_distance(p * scale, half_size * scale).distance,
-        (abs(outline.distance) - params.stroke_width * 0.5)
-            * drawable_distance_scale(transform, outline.normal),
-    );
-}
-
-fn shape_distance(transform: DrawableTransform, p: vec2<f32>, half_size: vec2<f32>) -> ShapeDistance {
-    if (params.geometry_kind == 1u) {
-        return ellipse_shape_distance(transform, p, half_size);
-    }
-    return rect_distance(transform, p, half_size, params.border_radius);
 }

@@ -190,6 +190,17 @@ fn shape_coverage() -> Vec<Case> {
             Expect::Probes(vec![(1, 1, CLEAR), (2, 1, RED), (3, 1, CLEAR)]),
         ),
         Case::new(
+            "a fill and stroke at opacity 0 draw nothing",
+            path(
+                (8, 4),
+                json!({
+                    "data": "M 1 0 H 7 V 4 H 1 Z", "stroke_enabled": true, "stroke_width": 2,
+                    "fill_paint": RED, "stroke_paint": GREEN, "opacity": 0
+                }),
+            ),
+            Expect::Probes(vec![(1, 1, CLEAR), (4, 2, CLEAR), (6, 3, CLEAR)]),
+        ),
+        Case::new(
             "rounded rectangle clears its corners",
             shape(
                 (20, 20),
