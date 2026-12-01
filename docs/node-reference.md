@@ -121,18 +121,24 @@ Draws its input drawing `count` times, each copy placed by `position`, `scale`, 
 
 ```json
 { "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 24, "height": 24 } },
-{ "id": 2, "type": "fill_2d", "params": { "paint": "#ee5b24" }, "in": { "geometry": 1 } },
-{ "id": 3, "type": "instance_2d", "params": { "count": 50, "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)" }, "in": { "drawing": 2 } },
-{ "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#ee5b24" } },
+{ "id": 3, "type": "instance_2d", "params": { "count": 50, "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)" } },
+{ "id": 4, "type": "render_2d" },
+{ "from_node": 1, "to_node": 2, "to_port": "geometry" },
+{ "from_node": 2, "to_node": 3, "to_port": "drawing" },
+{ "from_node": 3, "to_node": 4, "to_port": "drawing" }
 ```
 
 Numbers that differ from copy to copy without a formula, such as a bar chart's values, are listed in `data` and read with `instance_data('name')`. Bars on a baseline at y 900, scaled up from it by their heights, entering one every two frames:
 
 ```json
 { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
-{ "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
-{ "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
-{ "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" } },
+{ "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
+{ "id": 4, "type": "render_2d" },
+{ "from_node": 1, "to_node": 2, "to_port": "geometry" },
+{ "from_node": 2, "to_node": 3, "to_port": "drawing" },
+{ "from_node": 3, "to_node": 4, "to_port": "drawing" }
 ```
 
 with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame, so copies enter and leave as it changes, and `instance_count` is its value at that frame.
@@ -169,10 +175,14 @@ With a `clip` geometry, everything inside shows only where a fill of that geomet
 
 ```json
 { "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 300, "height": 300, "position": [50, 50] } },
-{ "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" }, "in": { "geometry": 1 } },
+{ "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" } },
 { "id": 3, "type": "shape_2d", "params": { "width": 400, "height": 400, "position": "=vec2(0, 400 - frame * 6)" } },
-{ "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
-{ "id": 5, "type": "render_2d", "in": { "drawing": 4 } }
+{ "id": 4, "type": "merge_2d" },
+{ "id": 5, "type": "render_2d" },
+{ "from_node": 1, "to_node": 2, "to_port": "geometry" },
+{ "from_node": 2, "to_node": 4, "to_port": "drawings" },
+{ "from_node": 3, "to_node": 4, "to_port": "clip" },
+{ "from_node": 4, "to_node": 5, "to_port": "drawing" }
 ```
 
 With `clip_invert` the clip cuts its shape out instead, as a hole through the drawings. A `shadow_2d` around a clipped merge casts the clipped drawing, its clip moved and softened with each shadow. A `text_2d` clip of more than 8192 outline points is a render error.
@@ -296,12 +306,20 @@ Draws only the input drawing at index `selected_layer`, and nothing when the ind
 { "id": 1, "type": "path_2d", "params": { "data": "M 100 100 L 500 140 L 900 100" } },
 { "id": 2, "type": "path_2d", "params": { "data": "M 100 108 L 500 128 L 900 112" } },
 { "id": 3, "type": "path_2d", "params": { "data": "M 100 94 L 500 148 L 900 98" } },
-{ "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 1 } },
-{ "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 2 } },
-{ "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 3 } },
-{ "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" }, "in": { "drawings": [4, 5, 6] } },
-{ "id": 8, "type": "merge_2d", "in": { "drawings": [7] } },
-{ "id": 9, "type": "render_2d", "in": { "drawing": 8 } }
+{ "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+{ "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+{ "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+{ "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" } },
+{ "id": 8, "type": "merge_2d" },
+{ "id": 9, "type": "render_2d" },
+{ "from_node": 1, "to_node": 4, "to_port": "geometry" },
+{ "from_node": 2, "to_node": 5, "to_port": "geometry" },
+{ "from_node": 3, "to_node": 6, "to_port": "geometry" },
+{ "from_node": 4, "to_node": 7, "to_port": "drawings" },
+{ "from_node": 5, "to_node": 7, "to_port": "drawings" },
+{ "from_node": 6, "to_node": 7, "to_port": "drawings" },
+{ "from_node": 7, "to_node": 8, "to_port": "drawings" },
+{ "from_node": 8, "to_node": 9, "to_port": "drawing" }
 ```
 
 Category: vector. Output: drawing.
@@ -320,12 +338,20 @@ The outlines of text's glyphs, without paint, so fills, strokes, offsets and sha
 
 ```json
 { "id": 1, "type": "text_2d", "params": { "content": "Lumen", "font_size": 240, "position": [960, 540], "alignment_horizontal": "center", "alignment_vertical": "middle" } },
-{ "id": 2, "type": "offset_2d", "params": { "offset": 12 }, "in": { "geometry": 1 } },
-{ "id": 3, "type": "fill_2d", "params": { "paint": "#ee5b24" }, "in": { "geometry": 2 } },
-{ "id": 4, "type": "fill_2d", "params": { "paint": "#ffffff" }, "in": { "geometry": 1 } },
-{ "id": 5, "type": "stroke_2d", "params": { "paint": "#111111", "width": 4 }, "in": { "geometry": 1 } },
-{ "id": 6, "type": "merge_2d", "in": { "drawings": [3, 4, 5] } },
-{ "id": 7, "type": "render_2d", "in": { "drawing": 6 } }
+{ "id": 2, "type": "offset_2d", "params": { "offset": 12 } },
+{ "id": 3, "type": "fill_2d", "params": { "paint": "#ee5b24" } },
+{ "id": 4, "type": "fill_2d", "params": { "paint": "#ffffff" } },
+{ "id": 5, "type": "stroke_2d", "params": { "paint": "#111111", "width": 4 } },
+{ "id": 6, "type": "merge_2d" },
+{ "id": 7, "type": "render_2d" },
+{ "from_node": 1, "to_node": 2, "to_port": "geometry" },
+{ "from_node": 2, "to_node": 3, "to_port": "geometry" },
+{ "from_node": 1, "to_node": 4, "to_port": "geometry" },
+{ "from_node": 1, "to_node": 5, "to_port": "geometry" },
+{ "from_node": 3, "to_node": 6, "to_port": "drawings" },
+{ "from_node": 4, "to_node": 6, "to_port": "drawings" },
+{ "from_node": 5, "to_node": 6, "to_port": "drawings" },
+{ "from_node": 6, "to_node": 7, "to_port": "drawing" }
 ```
 
 The text is shaped as a `text` node with the same font, size and layout shapes it, with its kerning, ligatures, font fallback and wrapping, so with left and top alignment a white fill lines up with a white `text` node at the same `position`. The outline covers what the glyphs cover by the nonzero rule, as fonts expect, so contours that overlap, as in variable fonts, and glyphs that overlap each other fill as one, and a stroke follows only the outline's edge, measuring trim and dash along each of its contours. Glyphs are shaped and outlined again only when the text, font or layout change, not when the transform or the styles animate. Text of more than 8192 outline points is drawn as several outlines one after another, glyph by glyph, which shadows and translucent paints treat as separate drawables where they overlap. Curves are flattened for the largest scale `render_2d` draws them at, coarser where a text would pass 1048576 points.
@@ -659,12 +685,13 @@ Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its 
 
 An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is and doesn't spread over its neighbours, where it is 0 the blur is as above, and in between the blur shrinks by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
 
-The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 130 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
+The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
 
 Defocusing a whole frame into hexagonal bokeh:
 
 ```json
-{ "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 }, "in": { "source": 1 } }
+{ "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+{ "from_node": 1, "to_node": 2, "to_port": "source" }
 ```
 
 ```ts
@@ -688,7 +715,9 @@ Tilt-shift, sharp across the middle of the frame and blurred towards the top and
 
 ```json
 { "id": 2, "type": "background", "params": { "paint": { "type": "linear_gradient", "interpolation": "linear_srgb", "start": [0, 0], "end": [0, 1], "stops": [{ "offset": 0, "color": [255, 255, 255, 255] }, { "offset": 0.5, "color": [0, 0, 0, 255] }, { "offset": 1, "color": [255, 255, 255, 255] }] } } },
-{ "id": 3, "type": "lens_blur", "params": { "radius": 10, "focus": 0, "focus_range": 0.1, "aperture": 1.5 }, "in": { "source": 1, "depth": 2 } }
+{ "id": 3, "type": "lens_blur", "params": { "radius": 10, "focus": 0, "focus_range": 0.1, "aperture": 1.5 } },
+{ "from_node": 1, "to_node": 3, "to_port": "source" },
+{ "from_node": 2, "to_node": 3, "to_port": "depth" }
 ```
 
 The same depth of field, keeping sharp the objects of a `render_3d`'s `mattes: ["lyrics"]`, which its `matte` output holds in its red channel:

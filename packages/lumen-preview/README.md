@@ -277,9 +277,7 @@ session.rate; // 1.5: the options in effect are readable as loop, rate, volume, 
 
 The preview object from `createLumenPreview()` is read-only for an app: it has `subscribe`, `getSnapshot`, `play`, `pause`, `seek` and `whenReady`, and only the session mounted with it changes its state. `getSnapshot()` returns the same object until the state changes, then a new one, so it works as a `useSyncExternalStore` snapshot.
 
-`/bindings` and `/node` load the wasm, as [Checking compositions](#checking-compositions) shows, and `/urls` and `/urls-2d` name the [runtime files](#runtime-files), which the remaining entry points export. The root entry, `/advanced` and `/preview` never load the wasm.
-
-`@lumiscia/lumen-preview/advanced` exports only types: the wasm bindings' shape (`LumenPreviewBindings`, `LumenPreviewControllerBinding`, `LumenMediaTarget`) and the types their messages carry (`VideoSourceRegistration`, `PreviewClock`). `/bindings` and `/node` return them, so an application doesn't need this entry.
+`/bindings` and `/node` load the wasm, as [Checking compositions](#checking-compositions) shows, and `/urls` and `/urls-2d` name the [runtime files](#runtime-files), which the remaining entry points export. The root entry and `/preview` never load the wasm.
 
 The preview draws the 3D scene nodes too. The [3D guide](https://github.com/lumiscia/lumen-oss/blob/main/docs/3d.md) covers them.
 

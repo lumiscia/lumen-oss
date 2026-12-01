@@ -93,14 +93,15 @@ impl Default for LensBlurParams {
 /// scene while a piece of it, such as its lyrics, stays crisp.
 ///
 /// The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
-/// of the source at half, a quarter or less of its resolution, so each pixel reads about 130
+/// of the source at half, a quarter or less of its resolution, so each pixel reads about 210
 /// texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
 /// widens the output past the source's area by the radius.
 ///
 /// Defocusing a whole frame into hexagonal bokeh:
 ///
 /// ```json
-/// { "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 }, "in": { "source": 1 } }
+/// { "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+/// { "from_node": 1, "to_node": 2, "to_port": "source" }
 /// ```
 ///
 /// ```ts
@@ -125,7 +126,9 @@ impl Default for LensBlurParams {
 ///
 /// ```json
 /// { "id": 2, "type": "background", "params": { "paint": { "type": "linear_gradient", "interpolation": "linear_srgb", "start": [0, 0], "end": [0, 1], "stops": [{ "offset": 0, "color": [255, 255, 255, 255] }, { "offset": 0.5, "color": [0, 0, 0, 255] }, { "offset": 1, "color": [255, 255, 255, 255] }] } } },
-/// { "id": 3, "type": "lens_blur", "params": { "radius": 10, "focus": 0, "focus_range": 0.1, "aperture": 1.5 }, "in": { "source": 1, "depth": 2 } }
+/// { "id": 3, "type": "lens_blur", "params": { "radius": 10, "focus": 0, "focus_range": 0.1, "aperture": 1.5 } },
+/// { "from_node": 1, "to_node": 3, "to_port": "source" },
+/// { "from_node": 2, "to_node": 3, "to_port": "depth" }
 /// ```
 ///
 /// The same depth of field, keeping sharp the objects of a `render_3d`'s `mattes: ["lyrics"]`,

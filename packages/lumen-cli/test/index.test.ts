@@ -17,46 +17,10 @@ vi.mock("../src/binary.js", () => ({ resolveBinary: () => stub }));
 const composition = { nodes: [], connections: [] } as unknown as LumenComposition;
 
 describe("argument mapping", () => {
-  test("render maps every option to its flag", () => {
-    expect(
-      renderArgs({
-        output: "out.mp4",
-        frames: { start: 30, end: 90 },
-        mediaRoot: "media",
-        fontDir: "fonts",
-        maxTextGlyphs: 1000,
-        codec: "hevc",
-        quality: "high",
-        qualityConfig: "quality.json",
-        bitDepth: 10,
-        alpha: false,
-        encoder: "libx265",
-        bitrate: "14M",
-        preset: "slow",
-      }),
-    ).toEqual([
-      "render",
-      "-",
-      "--output=out.mp4",
-      "--frames=30..90",
-      "--media-root=media",
-      "--font-dir=fonts",
-      "--max-text-glyphs=1000",
-      "--codec=hevc",
-      "--quality=high",
-      "--quality-config=quality.json",
-      "--bit-depth=10",
-      "--encoder=libx265",
-      "--bitrate=14M",
-      "--preset=slow",
-      "--alpha=false",
-    ]);
-  });
-
-  test("render reaches every flag the CLI takes", () => {
+  test("render maps every option to its flag and reaches every flag the CLI takes", () => {
     const args = renderArgs({
       output: "out.mp4",
-      frames: { start: 0, end: 10 },
+      frames: { start: 30, end: 90 },
       frame: 0,
       mediaRoot: "media",
       fontDir: "fonts",
@@ -65,7 +29,7 @@ describe("argument mapping", () => {
       quality: "high",
       qualityConfig: "quality.json",
       bitDepth: 10,
-      alpha: true,
+      alpha: false,
       encoder: "libx265",
       bitrate: "14M",
       crf: 20,
@@ -75,10 +39,31 @@ describe("argument mapping", () => {
       scale: 0.5,
       profileNodes: true,
     });
+    expect(args).toEqual([
+      "render",
+      "-",
+      "--output=out.mp4",
+      "--frames=30..90",
+      "--frame=0",
+      "--media-root=media",
+      "--font-dir=fonts",
+      "--max-text-glyphs=1000",
+      "--codec=hevc",
+      "--quality=high",
+      "--quality-config=quality.json",
+      "--bit-depth=10",
+      "--encoder=libx265",
+      "--bitrate=14M",
+      "--crf=20",
+      "--qp=20",
+      "--preset=slow",
+      "--jpeg-quality=90",
+      "--alpha=false",
+      "--scale=0.5",
+      "--profile-nodes",
+    ]);
     const reached = args.slice(2).map((arg) => arg.replace(/^--/, "").split("=")[0]);
     expect([...reached].sort()).toEqual([...flags.render].sort());
-    expect(args).toContain("--scale=0.5");
-    expect(args).toContain("--profile-nodes");
     expect(renderArgs({ output: "a.png", profileNodes: false })).toEqual([
       "render",
       "-",

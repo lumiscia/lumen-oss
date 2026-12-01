@@ -121,7 +121,7 @@ impl OutputFormat {
 }
 
 /// The frames of the timeline a render covers, as `start..end` with `end` not included, like the
-/// player's `range: { in, out }`. Frame numbers are the composition's, so a ranged render of frames
+/// player's `range: { start, end }`. Frame numbers are the composition's, so a ranged render of frames
 /// 30 to 60 draws what a full render draws there; its output starts at time 0.
 ///
 /// `start` defaults to 0 and `end` to the timeline's end, except for a still, whose `end` defaults

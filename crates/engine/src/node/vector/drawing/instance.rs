@@ -84,9 +84,12 @@ impl Default for Instance2dParams {
 ///
 /// ```json
 /// { "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 24, "height": 24 } },
-/// { "id": 2, "type": "fill_2d", "params": { "paint": "#ee5b24" }, "in": { "geometry": 1 } },
-/// { "id": 3, "type": "instance_2d", "params": { "count": 50, "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)" }, "in": { "drawing": 2 } },
-/// { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+/// { "id": 2, "type": "fill_2d", "params": { "paint": "#ee5b24" } },
+/// { "id": 3, "type": "instance_2d", "params": { "count": 50, "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)" } },
+/// { "id": 4, "type": "render_2d" },
+/// { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+/// { "from_node": 2, "to_node": 3, "to_port": "drawing" },
+/// { "from_node": 3, "to_node": 4, "to_port": "drawing" }
 /// ```
 ///
 /// Numbers that differ from copy to copy without a formula, such as a bar chart's values, are
@@ -95,9 +98,12 @@ impl Default for Instance2dParams {
 ///
 /// ```json
 /// { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
-/// { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" }, "in": { "geometry": 1 } },
-/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" }, "in": { "drawing": 2 } },
-/// { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+/// { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" } },
+/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
+/// { "id": 4, "type": "render_2d" },
+/// { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+/// { "from_node": 2, "to_node": 3, "to_port": "drawing" },
+/// { "from_node": 3, "to_node": 4, "to_port": "drawing" }
 /// ```
 ///
 /// with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,

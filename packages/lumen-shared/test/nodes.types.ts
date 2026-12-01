@@ -1,4 +1,4 @@
-import type { ClipNode as SchemaClipNode, NodeParamPortNameClash } from "@lumiscia/lumen-types";
+import type { NodeParamPortNameClash } from "@lumiscia/lumen-types";
 
 import { Composition } from "../src/composition.js";
 import {
@@ -16,7 +16,6 @@ import {
 } from "../src/expression.js";
 import { nodes as n } from "../src/nodes.js";
 import { defineComposition } from "../src/template.js";
-import type { ClipNode } from "../src/index.js";
 import type { NodeInput, NodeSource, NodeValue } from "../src/types.js";
 
 const composition = new Composition();
@@ -146,11 +145,6 @@ mixed.connect(eitherClip, faded, { toPort: "source" });
 // @ts-expect-error and it may output a raster, so it isn't a scene either
 n.merge_3d({ objects: [eitherClip] });
 mixed.connect(mixed.addNode(plainCard.clip()), faded, { toPort: "source" });
-
-// The package's `ClipNode` is the schema's clip node.
-const schemaClip: SchemaClipNode = { id: 1, type: "clip", params: { composition: "card" } };
-const exportedClip: ClipNode = schemaClip;
-n.opacity({ source: exportedClip.id });
 
 // No kind gives a param and an input port the same name.
 // @ts-expect-error `NodeParamPortNameClash` is `never`
