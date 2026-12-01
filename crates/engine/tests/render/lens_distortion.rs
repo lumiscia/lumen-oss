@@ -208,9 +208,19 @@ fn fill_leaves_nothing_transparent() {
         Case::new(
             "fill undistorting reads inside too",
             lensed(
-                red,
+                red.clone(),
                 &[
                     json!({ "k1": -0.1, "direction": "undistort", "edge": "transparent", "fit": "fill" }),
+                ],
+            ),
+            Expect::Custom(Box::new(opaque)),
+        ),
+        Case::new(
+            "fill undistorting a lens that folds inside the frame keeps every pixel before the fold",
+            lensed(
+                red,
+                &[
+                    json!({ "k1": -1, "direction": "undistort", "edge": "transparent", "fit": "fill" }),
                 ],
             ),
             Expect::Custom(Box::new(opaque)),
