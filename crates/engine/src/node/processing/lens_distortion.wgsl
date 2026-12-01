@@ -1,5 +1,6 @@
 struct LensParams {
-    // The radial coefficients `k1` and `k2`, the chromatic aberration, and the fit scale.
+    // The radial coefficients `k1` and `k2`, the chromatic aberration, and the fit scale that
+    // multiplies each pixel's offset before the lens.
     lens: vec4<f32>,
     // The optical centre in canvas pixels in `xy`, and the frame's half-diagonal in pixels in `z`.
     frame: vec4<f32>,
@@ -116,8 +117,8 @@ fn sample_source(position: vec2<f32>) -> vec4<f32> {
 fn shade(position: vec2<f32>) -> vec4<f32> {
     let center = params.frame.xy;
     let half_diagonal = params.frame.z;
-    let offset = (position - center) / half_diagonal;
-    let read = offset * (lens_map(offset).x * params.lens.w);
+    let offset = (position - center) / half_diagonal * params.lens.w;
+    let read = offset * lens_map(offset).x;
     let aberration = params.lens.z;
     let green = sample_source(center + read * half_diagonal);
     if (aberration == 0.0) {
@@ -135,7 +136,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let position = vec2<f32>(vec2<i32>(id.xy) + params.origins.xy) + vec2<f32>(0.5);
-    let offset = (position - params.frame.xy) / params.frame.z;
+    let offset = (position - params.frame.xy) / params.frame.z * params.lens.w;
     let minification = lens_map(offset).y * params.lens.w * (1.0 + abs(params.lens.z));
     var color: vec4<f32>;
     if (minification > MINIFY_LIMIT) {

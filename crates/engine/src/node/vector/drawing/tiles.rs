@@ -331,7 +331,8 @@ fn path_coverage(
 }
 
 /// The part of a copy of a shape whose fill covers every pixel fully: within it, clear of its
-/// rounded corners, any shrinking offset and a pixel of antialiasing, in untransformed pixels.
+/// rounded corners, any shrinking offset, its feather and a pixel of antialiasing, in
+/// untransformed pixels.
 struct ShapeCover {
     ellipse: bool,
     centre: [f32; 2],
@@ -351,13 +352,16 @@ impl ShapeCover {
             drawable.position[0] + half[0],
             drawable.position[1] + half[1],
         ];
-        let smallest = scales(&copy.transform)[0].max(1e-12) as f32;
+        let [smallest, largest] = scales(&copy.transform).map(|scale| scale.max(1e-12) as f32);
         let radius = if ellipse {
             0.0
         } else {
             drawable.border_radius.min(half[0].min(half[1]))
         };
-        let inset = radius + (-drawable.fill_offset).max(0.0) + 1.0 / smallest;
+        // The fill fades over half its feather inside the edge, in canvas pixels at the
+        // transform's mean scale, which is at most its largest.
+        let feather = 0.5 * drawable.fill_feather * largest / smallest;
+        let inset = radius + (-drawable.fill_offset).max(0.0) + feather + 1.0 / smallest;
         let inner = [half[0] - inset, half[1] - inset];
         (inner[0] > 0.0 && inner[1] > 0.0).then_some(Self {
             ellipse,

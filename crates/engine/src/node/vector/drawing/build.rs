@@ -13,7 +13,7 @@ use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
 use super::collect::{
-    Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, StrokeStyle, Style, Use,
+    Clip, Geometry, MAX_DRAWABLES, Motion, Offsets, Record, Source, StrokeStyle, Style, Use,
     too_many_drawables,
 };
 use super::path::{
@@ -934,20 +934,31 @@ fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 impl Drawing {
     /// Averages the copies from `start` on over their taps along the canvas `motion`, as one run,
-    /// and bounds each by every tap.
-    fn blur(&mut self, start: usize, motion: &Motion) {
+    /// and bounds each by every tap. A shadow's copy, with its offsets in `shifts`, moves as its
+    /// drawable does, then by its offset at each tap.
+    fn blur(&mut self, start: usize, motion: &Motion, shifts: &[Option<Offsets>]) {
         let run = &mut self.copies[start..];
-        let Some(taps) = sweep::taps(motion, run.iter().map(|copy| copy.screen_bounds)) else {
+        let unshifted = run.iter().zip(shifts).map(|(copy, shift)| {
+            let [x, y] = shift.map_or([0.0; 2], |offsets| offsets.frame());
+            let [x0, y0, x1, y1] = copy.screen_bounds;
+            [x0 - x, y0 - y, x1 - x, y1 - y]
+        });
+        let Some(taps) = sweep::taps(motion, unshifted, shifts.iter().flatten()) else {
             return;
         };
-        for copy in run {
+        for (copy, shift) in run.iter_mut().zip(shifts) {
             copy.taps = [self.taps.len() as u32, taps.len() as u32];
-            self.taps
-                .extend(taps.after(copy.transform).map(|transform| GpuVectorCopy {
-                    transform,
-                    ..Zeroable::zeroed()
-                }));
-            copy.screen_bounds = taps.bounds(copy.screen_bounds);
+            let tapped = |transform| GpuVectorCopy {
+                transform,
+                ..Zeroable::zeroed()
+            };
+            match *shift {
+                Some(offsets) => self
+                    .taps
+                    .extend(taps.shifted_after(copy.transform, offsets).map(tapped)),
+                None => self.taps.extend(taps.after(copy.transform).map(tapped)),
+            }
+            copy.screen_bounds = taps.bounds(copy.screen_bounds, shift.unwrap_or_default());
         }
         self.runs.push(start..self.copies.len());
     }
@@ -958,7 +969,7 @@ impl Drawing {
 fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDrawableTransform {
     transform.opacity *= drawable.opacity;
     if let Some(cast) = drawable.shadow {
-        transform = transform.translated(cast.offset);
+        transform = transform.translated(cast.offsets.frame());
         transform.opacity *= cast.opacity;
     }
     transform
@@ -1111,6 +1122,8 @@ pub(super) fn build<'t>(
     let mut clips: Vec<Option<u32>> = Vec::with_capacity(record.clips.len());
     // The first copy of the run being made, and the canvas motion its copies share.
     let mut run: Option<(usize, Motion)> = None;
+    // The offsets of each copy's shadow, for the copies of a run.
+    let mut shifts: Vec<Option<Offsets>> = Vec::with_capacity(record.uses.len());
     for (index, drawable) in record.uses.iter().enumerate() {
         let clip = record.clips.get(index);
         let inside = drawable
@@ -1176,7 +1189,7 @@ pub(super) fn build<'t>(
         if let Some((start, run_moves)) = run
             && moves != Some(run_moves)
         {
-            drawing.blur(start, &run_moves);
+            drawing.blur(start, &run_moves, &shifts[start..]);
             run = None;
         }
         if let Some(moves) = moves
@@ -1184,12 +1197,14 @@ pub(super) fn build<'t>(
         {
             run = Some((drawing.copies.len(), moves));
         }
+        let shift = drawable.shadow.map(|cast| cast.offsets);
         if record.clips.is_empty() {
             drawing.copies.extend(
-                shared[range]
+                shared[range.clone()]
                     .iter()
                     .map(|shared| shared.copy(transform, drawable.tint)),
             );
+            shifts.resize(shifts.len() + range.len(), shift);
         } else {
             let within = drawing.clip_bounds.get(inside as usize).copied();
             for shared in &shared[range] {
@@ -1206,6 +1221,7 @@ pub(super) fn build<'t>(
                 }
                 drawing.copies.push(copy);
                 drawing.copy_clips.push(inside);
+                shifts.push(shift);
             }
         }
         if drawing.copies.len() > MAX_DRAWABLES {
@@ -1213,7 +1229,7 @@ pub(super) fn build<'t>(
         }
     }
     if let Some((start, moves)) = run {
-        drawing.blur(start, &moves);
+        drawing.blur(start, &moves, &shifts[start..]);
     }
     Ok(drawing)
 }
@@ -1356,7 +1372,7 @@ fn shadow_transforms(
         .iter()
         .filter_map(|&index| {
             let cast = record.uses[index].shadow?;
-            Some(opaque(of[index].1.translated(cast.offset)))
+            Some(opaque(of[index].1.translated(cast.offsets.frame())))
         })
         .collect()
 }

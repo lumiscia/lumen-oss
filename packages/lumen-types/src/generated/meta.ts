@@ -1878,7 +1878,7 @@ export interface Camera3dNode extends CompositionNodeBase<"camera_3d"> {
  * either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas
  * pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected
  * to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the
- * output alpha.
+ * output alpha, which is kept between 0 and 1.
  * 
  * To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
  * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
@@ -2698,7 +2698,8 @@ export interface Lathe3dNode extends CompositionNodeBase<"lathe_3d"> {
 
 /**
  * Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a
- * polygon with `blades`, so highlights turn into bokeh rather than the soft glow of `blur`.
+ * polygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of
+ * `blur`.
  * 
  * Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp
  * within `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red
@@ -2709,11 +2710,12 @@ export interface Lathe3dNode extends CompositionNodeBase<"lathe_3d"> {
  * where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a
  * sharp subject keeps its edges in front of a blurred background.
  * 
- * An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is and doesn't spread
- * over its neighbours, where it is 0 the blur is as above, and in between the blur shrinks by
- * that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it
- * stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a
- * scene while a piece of it, such as its lyrics, stays crisp.
+ * An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread
+ * over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as
+ * above, and in between the blur and the foreground over it shrink by that share. `mask_mode`
+ * picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing
+ * a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it,
+ * such as its lyrics, stays crisp.
  * 
  * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
  * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
@@ -2723,12 +2725,12 @@ export interface Lathe3dNode extends CompositionNodeBase<"lathe_3d"> {
  * Defocusing a whole frame into hexagonal bokeh:
  * 
  * ```json
- * { "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+ * { "id": 2, "type": "lens_blur", "params": { "radius": 12, "aperture_blades": 6 } },
  * { "from_node": 1, "to_node": 2, "to_port": "source" }
  * ```
  * 
  * ```ts
- * n.lens_blur({ source: photo, radius: 12, blades: 6 });
+ * n.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });
  * ```
  * 
  * Depth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near`
@@ -2778,10 +2780,12 @@ export interface LensBlurNode extends CompositionNodeBase<"lens_blur"> {
      */
     readonly aperture?: ExpressionValue<number>;
     /**
-     * Blades of the lens's aperture, which shape a blurred highlight: 0 is a circle, and 3 to
-     * 16 a polygon with that many sides.
+     * Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a
+     * polygon with that many sides.
      */
-    readonly blades?: ExpressionValue<number>;
+    readonly aperture_blades?: ExpressionValue<number>;
+    /** Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up. */
+    readonly aperture_rotation?: ExpressionValue<number>;
     /**
      * The depth that stays sharp, in the depth raster's 0 to 1 range. For a `render_3d`'s
      * `depth`, 0 is at its `depth_near` and 1 at its `depth_far`, so a distance in world units
@@ -2797,8 +2801,6 @@ export interface LensBlurNode extends CompositionNodeBase<"lens_blur"> {
      * 0 leaves the source as it is. Radii above 4096 look the same.
      */
     readonly radius?: ExpressionValue<number>;
-    /** Turn of the polygon in degrees, clockwise. At 0 one corner points up. */
-    readonly rotation?: ExpressionValue<number>;
   };
 }
 
@@ -2816,7 +2818,10 @@ export interface LensBlurNode extends CompositionNodeBase<"lens_blur"> {
  */
 export interface LensDistortionNode extends CompositionNodeBase<"lens_distortion"> {
   readonly params?: {
-    /** The optical centre as a fraction of the frame: `[0.5, 0.5]` is the middle. */
+    /**
+     * The optical centre in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when
+     * absent.
+     */
     readonly center?: ExpressionValue<Vec2>;
     /**
      * How far red and blue scale apart from green, as a fraction of each pixel's distance from
@@ -5014,7 +5019,7 @@ export const nodeInputPorts = {
    * either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas
    * pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected
    * to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the
-   * output alpha.
+   * output alpha, which is kept between 0 and 1.
    * 
    * To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
    * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
@@ -5292,7 +5297,8 @@ export const nodeInputPorts = {
   "lathe_3d": { "geometry": { kind: "geometry", variadic: false }, "material": { kind: "material", variadic: false } },
   /**
    * Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a
-   * polygon with `blades`, so highlights turn into bokeh rather than the soft glow of `blur`.
+   * polygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of
+   * `blur`.
    * 
    * Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp
    * within `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red
@@ -5303,11 +5309,12 @@ export const nodeInputPorts = {
    * where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a
    * sharp subject keeps its edges in front of a blurred background.
    * 
-   * An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is and doesn't spread
-   * over its neighbours, where it is 0 the blur is as above, and in between the blur shrinks by
-   * that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it
-   * stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a
-   * scene while a piece of it, such as its lyrics, stays crisp.
+   * An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread
+   * over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as
+   * above, and in between the blur and the foreground over it shrink by that share. `mask_mode`
+   * picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing
+   * a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it,
+   * such as its lyrics, stays crisp.
    * 
    * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
    * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
@@ -5317,12 +5324,12 @@ export const nodeInputPorts = {
    * Defocusing a whole frame into hexagonal bokeh:
    * 
    * ```json
-   * { "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+   * { "id": 2, "type": "lens_blur", "params": { "radius": 12, "aperture_blades": 6 } },
    * { "from_node": 1, "to_node": 2, "to_port": "source" }
    * ```
    * 
    * ```ts
-   * n.lens_blur({ source: photo, radius: 12, blades: 6 });
+   * n.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });
    * ```
    * 
    * Depth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near`

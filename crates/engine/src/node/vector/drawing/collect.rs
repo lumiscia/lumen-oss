@@ -328,12 +328,110 @@ pub(super) enum Style {
     Stroke(StrokeStyle),
 }
 
+/// A shadow's offset at the shutter's open, the frame and its close, in canvas pixels, and how
+/// far the placement that maps it turns at each, in radians.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offset {
+    pub(super) at: [[f32; 2]; 3],
+    pub(super) angles: [f64; 3],
+}
+
+impl Offset {
+    /// `offset` placed by `poses`.
+    fn of(poses: &[Pose; 3], offset: [f64; 2]) -> Self {
+        Self {
+            at: poses.map(|pose| mapped(pose.transform.linear, offset)),
+            angles: poses.map(|pose| pose.angle),
+        }
+    }
+
+    /// This offset in a copy placed by `poses`.
+    fn copied(self, poses: &[Pose; 3]) -> Self {
+        Self {
+            at: [0, 1, 2]
+                .map(|time| mapped(poses[time].transform.linear, self.at[time].map(f64::from))),
+            angles: [0, 1, 2].map(|time| {
+                let pose = poses[time];
+                pose.angle + handedness(&pose.transform) * self.angles[time]
+            }),
+        }
+    }
+
+    /// How far its placement turns from the frame at the shutter's open and close, all that moves
+    /// it between them.
+    fn turns(&self) -> [f64; 2] {
+        [0, 2].map(|end| self.angles[end] - self.angles[1])
+    }
+
+    /// This offset and `other`, turning as this one does.
+    fn plus(self, other: Offset) -> Self {
+        Self {
+            at: [0, 1, 2].map(|time| {
+                let [a, b] = [self.at[time], other.at[time]];
+                [a[0] + b[0], a[1] + b[1]]
+            }),
+            ..self
+        }
+    }
+}
+
+/// The offsets that move a shadow's drawable after the drawable's own pose. A shadow of a shadow
+/// adds the offsets of both, and keeps the inner one apart when its placement turns by a different
+/// amount within the shutter. Past two that turn differently, the outer ones add to the second and
+/// turn with its placement, which is exact at the shutter's open, the frame and its close.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offsets {
+    pub(super) first: Offset,
+    pub(super) second: Option<Offset>,
+}
+
+impl Offsets {
+    /// The offset these add up to at the frame.
+    pub(super) fn frame(&self) -> [f32; 2] {
+        let [x, y] = self.first.at[1];
+        self.second.map_or([x, y], |second| {
+            let [dx, dy] = second.at[1];
+            [x + dx, y + dy]
+        })
+    }
+
+    /// These offsets in a copy placed by `poses`.
+    fn copied(self, poses: &[Pose; 3]) -> Self {
+        Self {
+            first: self.first.copied(poses),
+            second: self.second.map(|second| second.copied(poses)),
+        }
+    }
+
+    /// These offsets and `outer`'s.
+    fn under(self, outer: Offsets) -> Self {
+        let mut sum = self.with(outer.first);
+        if let Some(second) = outer.second {
+            sum = sum.with(second);
+        }
+        sum
+    }
+
+    fn with(self, offset: Offset) -> Self {
+        if self.first.turns() == offset.turns() {
+            return Self {
+                first: self.first.plus(offset),
+                ..self
+            };
+        }
+        Self {
+            second: Some(self.second.map_or(offset, |second| second.plus(offset))),
+            ..self
+        }
+    }
+}
+
 /// A shadow cast of a drawable, in canvas pixels.
 #[derive(Clone, Copy)]
 pub(super) struct Cast {
     pub(super) color: [u8; 4],
     pub(super) opacity: f32,
-    pub(super) offset: [f32; 2],
+    pub(super) offsets: Offsets,
     /// Sigma of the Gaussian the fade stands in for.
     pub(super) sigma: f64,
     pub(super) spread: f64,
@@ -345,20 +443,12 @@ impl Cast {
         SHADOW_FADE_PER_SIGMA * self.sigma
     }
 
-    /// This shadow in a copy placed by the canvas map `linear`, which scales its lengths by its
-    /// area scale and turns its offset.
-    fn copied(self, linear: [[f32; 2]; 2]) -> Cast {
-        let [column_x, column_y] = linear.map(|column| column.map(f64::from));
-        let scale = (column_x[0] * column_y[1] - column_x[1] * column_y[0])
-            .abs()
-            .sqrt();
-        let [x, y] = self.offset.map(f64::from);
-        let offset = [
-            column_x[0] * x + column_y[0] * y,
-            column_x[1] * x + column_y[1] * y,
-        ];
+    /// This shadow in a copy placed by `poses`, at the shutter's open, the frame and its close,
+    /// which scale its lengths by the frame's area scale and turn its offsets.
+    fn copied(self, poses: &[Pose; 3]) -> Cast {
+        let scale = area_scale(poses[1].transform.linear);
         Cast {
-            offset: offset.map(|value| value as f32),
+            offsets: self.offsets.copied(poses),
             sigma: self.sigma * scale,
             spread: self.spread * scale,
             ..self
@@ -370,10 +460,7 @@ impl Cast {
         Cast {
             color: outer.color,
             opacity: self.opacity * outer.opacity,
-            offset: [
-                self.offset[0] + outer.offset[0],
-                self.offset[1] + outer.offset[1],
-            ],
+            offsets: self.offsets.under(outer.offsets),
             sigma: self.sigma.hypot(outer.sigma),
             spread: self.spread + outer.spread,
         }
@@ -938,10 +1025,10 @@ impl<'e> Collector<'_, 'e> {
         let params = node
             .params
             .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
+        let poses = self.record.poses(&parent);
         let mut casts = Vec::with_capacity(params.shadows.0.len());
         for shadow in &params.shadows.0 {
-            if let Some(cast) = canvas_cast(node_id, shadow, &parent.frame, self.cx.pixel_scale())?
-            {
+            if let Some(cast) = canvas_cast(node_id, shadow, &poses, self.cx.pixel_scale())? {
                 casts.push(cast);
             }
         }
@@ -1062,6 +1149,7 @@ impl Collector<'_, '_> {
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });
+            let poses = self.record.poses(&world);
             let base = self.clips.len();
             for &(clip, fill) in &inner_clips {
                 let parent = self.record.then(&fill.parent, &world);
@@ -1069,7 +1157,7 @@ impl Collector<'_, '_> {
                     clip,
                     Use {
                         parent,
-                        shadow: fill.shadow.map(|cast| cast.copied(world.frame.linear)),
+                        shadow: fill.shadow.map(|cast| cast.copied(&poses)),
                         clip: moved_clip(fill.clip, clip_start, base),
                         ..fill
                     },
@@ -1080,7 +1168,7 @@ impl Collector<'_, '_> {
                 self.record.uses.push(Use {
                     parent,
                     tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
-                    shadow: drawable.shadow.map(|cast| cast.copied(world.frame.linear)),
+                    shadow: drawable.shadow.map(|cast| cast.copied(&poses)),
                     clip: moved_clip(drawable.clip, clip_start, base),
                     ..*drawable
                 });
@@ -1106,13 +1194,31 @@ fn source_transform(
     Ok(transform.drawable())
 }
 
-/// `shadow`, whose lengths are in the pixels `parent` maps to the device pixels of
-/// `pixel_scale`, in device pixels. `None` when it is invisible. The radius softens as it would
-/// in canvas pixels, scaled to device pixels.
+/// The area scale of the canvas map `linear`.
+fn area_scale(linear: [[f32; 2]; 2]) -> f64 {
+    let [column_x, column_y] = linear.map(|column| column.map(f64::from));
+    (column_x[0] * column_y[1] - column_x[1] * column_y[0])
+        .abs()
+        .sqrt()
+}
+
+/// `[x, y]` mapped through the canvas map `linear`.
+fn mapped(linear: [[f32; 2]; 2], [x, y]: [f64; 2]) -> [f32; 2] {
+    let [column_x, column_y] = linear.map(|column| column.map(f64::from));
+    [
+        column_x[0] * x + column_y[0] * y,
+        column_x[1] * x + column_y[1] * y,
+    ]
+    .map(|value| value as f32)
+}
+
+/// `shadow`, whose lengths are in the pixels that `poses`, at the shutter's open, the frame and
+/// its close, map to the device pixels of `pixel_scale`, in device pixels. `None` when
+/// it is invisible. The radius softens as it would in canvas pixels, scaled to device pixels.
 fn canvas_cast(
     node_id: NodeId,
     shadow: &CastShadow,
-    parent: &GpuDrawableTransform,
+    poses: &[Pose; 3],
     pixel_scale: f64,
 ) -> crate::Result<Option<Cast>> {
     let [r, g, b, a] = shadow.color;
@@ -1120,11 +1226,8 @@ fn canvas_cast(
     if opacity <= 0.0 {
         return Ok(None);
     }
-    let [column_x, column_y] = parent.linear.map(|column| column.map(f64::from));
-    // Lengths scale by the parent's area scale; offsets map through it.
-    let length = (column_x[0] * column_y[1] - column_x[1] * column_y[0])
-        .abs()
-        .sqrt();
+    // Lengths scale by the frame's area scale; offsets map through each pose.
+    let length = area_scale(poses[1].transform.linear);
     let radius = f64::from(number::<Shadow2d>(
         node_id,
         "shadows.radius",
@@ -1137,16 +1240,15 @@ fn canvas_cast(
         shadow.spread,
         -MAX_PATH_COORDINATE,
     )?) * length;
-    let [x, y] = [shadow.offset.0, shadow.offset.1]
+    let offset = [shadow.offset.0, shadow.offset.1]
         .map(|value| value.clamp(-MAX_PATH_COORDINATE, MAX_PATH_COORDINATE));
-    let offset = [
-        column_x[0] * x + column_y[0] * y,
-        column_x[1] * x + column_y[1] * y,
-    ];
     Ok(Some(Cast {
         color: [r, g, b, 255],
         opacity,
-        offset: offset.map(|value| value as f32),
+        offsets: Offsets {
+            first: Offset::of(poses, offset),
+            second: None,
+        },
         sigma: (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale,
         spread,
     }))

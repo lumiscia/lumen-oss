@@ -282,6 +282,23 @@ fn feathered_shapes_fade_as_paths_do() -> Case {
     )
 }
 
+/// A feathered square fading over an opaque one leaves none of it uncovered, as tiles it seems to
+/// cover still draw what is beneath.
+fn feathered_shapes_over_opaque_ones_show_them() -> Case {
+    let square = |position: [u32; 2], size: [u32; 2], fill: Value| Outline {
+        kind: "shape_2d",
+        geometry: json!({ "width": size[0], "height": size[1], "position": position }),
+        styles: vec![("fill_2d", fill)],
+    };
+    matches_separate_renders(
+        "a feathered square over an opaque one",
+        &[
+            square([0, 0], [160, 96], json!({ "paint": BLACK })),
+            square([31, 16], [96, 96], json!({ "paint": WHITE, "feather": 32 })),
+        ],
+    )
+}
+
 /// Transparent fills of a shape and a path cast no shadow, where an opaque one beside them does.
 fn transparent_fills_cast_no_shadow() -> Case {
     let fill = |id: u32, geometry: u32, paint: [u8; 4]| json!({ "id": id, "type": "fill_2d", "params": { "paint": paint }, "in": { "geometry": geometry } });
@@ -380,6 +397,7 @@ fn render_2d() {
     cases.push(shadows_draw_beneath_the_whole_drawing());
     cases.push(sheared_merges_draw_as_turned_paths());
     cases.push(feathered_shapes_fade_as_paths_do());
+    cases.push(feathered_shapes_over_opaque_ones_show_them());
     cases.push(transparent_fills_cast_no_shadow());
     check(cases);
 }
@@ -755,6 +773,87 @@ fn render_2d_blurs_turns_and_scales_through_its_parents() {
             samples,
         )
     };
+    // A circle turning about its middle under a still shadow, whose offset stays to its right.
+    let shadowed = |rotation: Value| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 16, "height": 16 }),
+            json!({ "position": [24, 16], "anchor": [8, 8], "rotation": rotation }),
+            &[(
+                "shadow_2d",
+                json!({ "shadows": [{ "color": [255, 0, 0, 255], "offset": [16, 0], "radius": 0, "opacity": 1 }] }),
+            )],
+            180.0,
+            None,
+        )
+    };
+    // A still circle whose shadow a `merge_2d` turns about it half a turn each way within the
+    // shutter, so it sweeps a full ring, though it is in the same place at both ends.
+    let orbiting = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 8, "height": 8 }),
+            json!({ "position": [44, 20] }),
+            &[
+                (
+                    "shadow_2d",
+                    json!({ "shadows": [{ "color": [255, 0, 0, 255], "offset": [16, 0], "radius": 0, "opacity": 1 }] }),
+                ),
+                (
+                    "merge_2d",
+                    json!({ "anchor": [48, 24], "rotation": "=720 * frame" }),
+                ),
+            ],
+            motion_blur,
+            samples,
+        )
+    };
+    // A circle that turns against its `merge_2d`, so it holds still while its shadow sweeps the
+    // ring `orbiting` does.
+    let unturned = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 8, "height": 8 }),
+            json!({ "position": [44, 20], "anchor": [4, 4], "rotation": "=-720 * frame" }),
+            &[
+                (
+                    "shadow_2d",
+                    json!({ "shadows": [{ "color": [255, 0, 0, 255], "offset": [16, 0], "radius": 0, "opacity": 1 }] }),
+                ),
+                (
+                    "merge_2d",
+                    json!({ "anchor": [48, 24], "rotation": "=720 * frame" }),
+                ),
+            ],
+            motion_blur,
+            samples,
+        )
+    };
+    // `orbiting` under a still shadow, whose shadow of the turning shadow sweeps a ring to the
+    // left of it.
+    let nested = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 8, "height": 8 }),
+            json!({ "position": [44, 20] }),
+            &[
+                (
+                    "shadow_2d",
+                    json!({ "shadows": [{ "color": [255, 0, 0, 255], "offset": [16, 0], "radius": 0, "opacity": 1 }] }),
+                ),
+                (
+                    "merge_2d",
+                    json!({ "anchor": [48, 24], "rotation": "=720 * frame" }),
+                ),
+                (
+                    "shadow_2d",
+                    json!({ "shadows": [{ "color": [0, 0, 255, 255], "offset": [-24, 0], "radius": 0, "opacity": 1 }] }),
+                ),
+            ],
+            motion_blur,
+            samples,
+        )
+    };
     let matches = |name: &str, picture: &dyn Fn(f64, Option<i64>) -> Scene| {
         Case::new(
             name,
@@ -783,6 +882,23 @@ fn render_2d_blurs_turns_and_scales_through_its_parents() {
             &shrinking,
         )
         .tolerance(3),
+        matches("a shadow's offset turns along its merge's arc", &orbiting).tolerance(6),
+        matches(
+            "a still drawable's turning shadow takes a tap per pixel it sweeps",
+            &unturned,
+        )
+        .tolerance(6),
+        matches(
+            "a shadow of a shadow turns each offset with its own merge",
+            &nested,
+        )
+        .tolerance(6),
+        Case::new(
+            "a still shadow of a turning circle stays where its offset puts it",
+            shadowed(json!("=360 * frame")),
+            Expect::Matches(shadowed(json!(0)).into()),
+        )
+        .frames([2.0]),
     ]);
 }
 

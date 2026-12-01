@@ -2,7 +2,7 @@
 
 use super::super::drawable::{GpuDrawableTransform, union_bounds};
 use super::build::then;
-use super::collect::{Motion, Pose};
+use super::collect::{Motion, Offset, Offsets, Pose};
 use crate::node::motion::{self, Lerp, ROUNDING_ERROR_FACTOR, Shutter};
 
 /// A move of the canvas that carries the point `from` to `to`, turning by `angle` radians after
@@ -42,6 +42,12 @@ fn sin_cos(angle: f64) -> (f64, f64) {
     } else {
         angle.sin_cos()
     }
+}
+
+/// `[x, y]` turned by `angle`.
+fn turned([x, y]: [f64; 2], angle: f64) -> [f64; 2] {
+    let (sin, cos) = sin_cos(angle);
+    [cos * x - sin * y, sin * x + cos * y]
 }
 
 impl Sweep {
@@ -97,14 +103,81 @@ impl Sweep {
     }
 }
 
+/// A move and when in the shutter it is taken, from -1 at its open through 0 at the frame to 1
+/// at its close.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tap {
+    sweep: Sweep,
+    time: f64,
+}
+
+impl Lerp for Tap {
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        Self {
+            sweep: self.sweep.lerp(&other.sweep, t),
+            time: motion::lerp(self.time, other.time, t),
+        }
+    }
+}
+
+impl Tap {
+    /// `offset` at this tap. Like a [`Sweep`], the offset turns by its placement's angle at the
+    /// tap, and the rest of the map that places it moves linearly.
+    fn offset(&self, offset: &Offset) -> [f64; 2] {
+        let end = if self.time < 0.0 { 0 } else { 2 };
+        let t = self.time.abs();
+        let [frame, back] = unturned(offset, end);
+        turned(
+            [0, 1].map(|axis| motion::lerp(frame[axis], back[axis], t)),
+            (offset.angles[end] - offset.angles[1]) * t,
+        )
+    }
+
+    /// What `offsets` add up to at this tap.
+    fn shift(&self, offsets: &Offsets) -> [f64; 2] {
+        let [x, y] = self.offset(&offsets.first);
+        offsets.second.map_or([x, y], |second| {
+            let [dx, dy] = self.offset(&second);
+            [x + dx, y + dy]
+        })
+    }
+}
+
+/// `offset` at the frame, and at the shutter's open (`end` 0) or close (`end` 2) turned back by
+/// the angle its placement turns from the frame.
+fn unturned(offset: &Offset, end: usize) -> [[f64; 2]; 2] {
+    let turn = offset.angles[end] - offset.angles[1];
+    [
+        offset.at[1].map(f64::from),
+        turned(offset.at[end].map(f64::from), -turn),
+    ]
+}
+
+/// At most how far in canvas pixels `offsets` move a copy over the shutter, as [`Tap::shift`]
+/// moves it: on either side of the frame, how far the unturned offset moves, plus the angle it
+/// turns times the longest it is.
+fn offset_travel(offsets: &Offsets) -> f64 {
+    std::iter::once(&offsets.first)
+        .chain(&offsets.second)
+        .flat_map(|offset| {
+            [0, 2].map(|end| {
+                let [frame, back] = unturned(offset, end);
+                let turn = (offset.angles[end] - offset.angles[1]).abs();
+                let length = frame[0].hypot(frame[1]).max(back[0].hypot(back[1]));
+                (back[0] - frame[0]).hypot(back[1] - frame[1]) + turn * length
+            })
+        })
+        .sum()
+}
+
 /// The canvas moves that copies moving together within the shutter are averaged over.
 pub(super) struct Taps {
-    sweeps: Vec<Sweep>,
+    taps: Vec<Tap>,
 }
 
 impl Taps {
     pub(super) fn len(&self) -> usize {
-        self.sweeps.len()
+        self.taps.len()
     }
 
     /// The transforms a copy placed by `frame` at the frame is averaged over.
@@ -112,22 +185,44 @@ impl Taps {
         &self,
         frame: GpuDrawableTransform,
     ) -> impl Iterator<Item = GpuDrawableTransform> {
-        self.sweeps.iter().map(move |sweep| sweep.after(frame))
+        self.taps.iter().map(move |tap| tap.sweep.after(frame))
+    }
+
+    /// The transforms a copy placed by `frame` at the frame, which holds the second of `offsets`,
+    /// is averaged over when it moves by each tap without its offset and then by its offset at
+    /// that tap.
+    pub(super) fn shifted_after(
+        &self,
+        frame: GpuDrawableTransform,
+        offsets: Offsets,
+    ) -> impl Iterator<Item = GpuDrawableTransform> {
+        let unshifted = frame.translated(offsets.frame().map(|value| -value));
+        self.taps.iter().map(move |tap| {
+            let offset = tap.shift(&offsets).map(|value| value as f32);
+            tap.sweep.after(unshifted).translated(offset)
+        })
     }
 
     /// Canvas-space `[min_x, min_y, max_x, max_y]` around `bounds`, a box the copy covers at the
-    /// frame, moved by every tap, widened by the single-precision rounding of the taps' maps.
-    pub(super) fn bounds(&self, bounds: [f32; 4]) -> [f32; 4] {
+    /// frame, moved as [`Self::shifted_after`] moves a copy with `offsets`, widened by the
+    /// single-precision rounding of the taps' maps.
+    pub(super) fn bounds(&self, bounds: [f32; 4], offsets: Offsets) -> [f32; 4] {
         let [x0, y0, x1, y1] = bounds.map(f64::from);
-        let corners = [[x0, y0], [x1, y1], [x1, y0], [x0, y1]];
-        let moved = self.sweeps.iter().flat_map(|sweep| {
+        let [back_x, back_y] = offsets.frame().map(f64::from);
+        let corners =
+            [[x0, y0], [x1, y1], [x1, y0], [x0, y1]].map(|[x, y]| [x - back_x, y - back_y]);
+        let moved = self.taps.iter().flat_map(|tap| {
             // A move that translates keeps the box's first two corners its lowest and highest.
-            let corners = if sweep.translates() {
+            let corners = if tap.sweep.translates() {
                 &corners[..2]
             } else {
                 &corners[..]
             };
-            corners.iter().map(|corner| sweep.apply(*corner))
+            let [x, y] = tap.shift(&offsets);
+            corners.iter().map(move |corner| {
+                let [moved_x, moved_y] = tap.sweep.apply(*corner);
+                [moved_x + x, moved_y + y]
+            })
         });
         let [min_x, min_y, max_x, max_y] = moved.fold(
             [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
@@ -143,11 +238,16 @@ impl Taps {
     }
 }
 
-/// The taps copies are averaged over, given the canvas `motion` they make over the shutter and
-/// the canvas boxes `bounds` they cover where they are drawn. The moves are taken about the
-/// middle of the boxes, and there is about a tap per canvas pixel that a corner of them travels.
-/// `None` when the boxes are not finite.
-pub(super) fn taps(motion: &Motion, bounds: impl Iterator<Item = [f32; 4]>) -> Option<Taps> {
+/// The taps copies are averaged over, given the canvas `motion` they make over the shutter, the
+/// canvas boxes `bounds` they cover where they are drawn without a shadow's offset, and the
+/// `offsets` of those that are shadows. The moves are taken about the middle of the boxes, and
+/// there is about a tap per canvas pixel that a corner of them travels, with the offset that
+/// travels farthest. `None` when the boxes are not finite.
+pub(super) fn taps<'o>(
+    motion: &Motion,
+    bounds: impl Iterator<Item = [f32; 4]>,
+    offsets: impl Iterator<Item = &'o Offsets>,
+) -> Option<Taps> {
     let [x0, y0, x1, y1] = bounds.reduce(union_bounds)?.map(f64::from);
     if ![x0, y0, x1, y1].iter().all(|value| value.is_finite()) {
         return None;
@@ -158,7 +258,6 @@ pub(super) fn taps(motion: &Motion, bounds: impl Iterator<Item = [f32; 4]>) -> O
         || Sweep::new(from, from, 0.0, [[1.0, 0.0], [0.0, 1.0]]),
         |frame| Sweep::of(&frame, from),
     );
-    let shutter = Shutter { open, frame, close };
     let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
     // Every point travels as far under moves that only translate.
     let travelling = if open.translates() && frame.translates() && close.translates() {
@@ -166,7 +265,23 @@ pub(super) fn taps(motion: &Motion, bounds: impl Iterator<Item = [f32; 4]>) -> O
     } else {
         &corners[..]
     };
+    let shutter = Shutter {
+        open: Tap {
+            sweep: open,
+            time: -1.0,
+        },
+        frame: Tap {
+            sweep: frame,
+            time: 0.0,
+        },
+        close: Tap {
+            sweep: close,
+            time: 1.0,
+        },
+    };
+    let travel = shutter.travel(travelling, |tap, point| tap.sweep.apply(point))
+        + offsets.map(offset_travel).fold(0.0, f64::max);
     Some(Taps {
-        sweeps: shutter.taps(travelling, |sweep, point| sweep.apply(point)),
+        taps: shutter.taps_over(travel),
     })
 }

@@ -34,7 +34,8 @@ pub enum LensFit {
     /// Keeps the scale. Pixels that read from beyond the frame follow `edge`.
     #[default]
     None = 0,
-    /// Zooms in until every pixel reads from inside the frame. It never zooms out.
+    /// Zooms the result in about the optical centre until every pixel reads from inside the
+    /// frame. It never zooms out.
     Fill = 1,
 }
 
@@ -48,9 +49,10 @@ pub struct LensDistortionParams {
     /// Radial distortion, the `r⁴` coefficient. It bends mostly toward the corners.
     #[meta(step = 0.01)]
     pub k2: f64,
-    /// The optical centre as a fraction of the frame: `[0.5, 0.5]` is the middle.
-    #[meta()]
-    pub center: (f64, f64),
+    /// The optical centre in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when
+    /// absent.
+    #[meta(pixels)]
+    pub center: Option<(f64, f64)>,
     /// Whether to apply the lens or remove it.
     #[meta()]
     pub direction: LensDirection,
@@ -72,7 +74,7 @@ impl Default for LensDistortionParams {
         Self {
             k1: 0.0,
             k2: 0.0,
-            center: (0.5, 0.5),
+            center: None,
             direction: LensDirection::Distort,
             chromatic_aberration: 0.0,
             fit: LensFit::None,
@@ -137,6 +139,11 @@ const NEWTON_ITERATIONS: usize = 32;
 const NEWTON_TOLERANCE: f64 = 1e-6;
 /// How far an output pixel's outermost subsample lies from its centre along each axis.
 const SUBSAMPLE_REACH: f64 = 0.375;
+/// Halvings of the interval that the fill scale is searched in.
+const FIT_ITERATIONS: usize = 32;
+/// How far inside the radius where the lens folds the fill keeps every undistorted pixel, so the
+/// shader's single-precision radii stay below it too.
+const FOLD_MARGIN: f64 = 1e-4;
 
 /// The radius `rho * (1 + k1 rho² + k2 rho⁴)` the lens moves `rho` to.
 fn lens_radius(rho: f64, k1: f64, k2: f64) -> f64 {
@@ -153,7 +160,8 @@ fn fold_radius(k1: f64, k2: f64) -> Option<f64> {
         (k1 < 0.0).then(|| -1.0 / (3.0 * k1))?
     } else {
         let discriminant = 9.0 * k1 * k1 - 20.0 * k2;
-        if discriminant < 0.0 {
+        // A double root only touches zero, so the lens keeps growing through it.
+        if discriminant <= 0.0 {
             return None;
         }
         // The roots as `q / a` and `c / q`, which avoids cancelling `b` against the root.
@@ -219,9 +227,10 @@ fn source_factor(r: f64, k1: f64, k2: f64, direction: LensDirection) -> Option<f
     }
 }
 
-/// The scale about the optical centre, at most 1, under which 64 points along the boundary of the
-/// frame, as far out as any output pixel's subsamples reach, read inside the frame's pixel
-/// centres, where every sample's bilinear footprint is on source pixels.
+/// The zoom about the optical centre, at most 1, that scales each pixel's offset before the lens
+/// so that 64 points along the boundary of the frame, as far out as any output pixel's subsamples
+/// reach, read inside the frame's pixel centres, where every sample's bilinear footprint is on
+/// source pixels. Undistorting, every point also stays below the radius where the lens folds.
 fn fill_scale(
     display: [f64; 2],
     center: [f64; 2],
@@ -232,10 +241,9 @@ fn fill_scale(
     let (low, high) = ([0.5; 2], [display[0] - 0.5, display[1] - 0.5]);
     let inset = 0.5 - SUBSAMPLE_REACH;
     let (out_low, out_high) = ([inset; 2], [display[0] - inset, display[1] - inset]);
-    let mut scale: f64 = 1.0;
     let steps = FIT_POINTS_PER_SIDE as f64;
-    for side in 0..4 {
-        for step in 0..FIT_POINTS_PER_SIDE {
+    let boundary = (0..4).flat_map(|side| {
+        (0..FIT_POINTS_PER_SIDE).map(move |step| {
             let t = step as f64 / steps;
             let point = match side {
                 0 => [out_low[0] + t * (out_high[0] - out_low[0]), out_low[1]],
@@ -243,23 +251,42 @@ fn fill_scale(
                 2 => [out_high[0] - t * (out_high[0] - out_low[0]), out_high[1]],
                 _ => [out_low[0], out_high[1] - t * (out_high[1] - out_low[1])],
             };
-            let offset = [point[0] - center[0], point[1] - center[1]];
-            let r = offset[0].hypot(offset[1]) / half_diagonal;
-            let Some(factor) = source_factor(r, k1, k2, direction) else {
-                continue;
-            };
-            let reach = factor * (1.0 + aberration.abs());
-            for axis in 0..2 {
-                let moved = offset[axis] * reach;
-                if moved > 0.0 {
-                    scale = scale.min((high[axis] - center[axis]) / moved);
-                } else if moved < 0.0 {
-                    scale = scale.min((center[axis] - low[axis]) / -moved);
-                }
+            [point[0] - center[0], point[1] - center[1]]
+        })
+    });
+    let valid = match (direction, fold_radius(k1, k2)) {
+        (LensDirection::Undistort, Some(fold)) => lens_radius(fold, k1, k2) * (1.0 - FOLD_MARGIN),
+        _ => f64::INFINITY,
+    };
+    let reads_inside = |scale: f64| {
+        boundary.clone().all(|offset| {
+            let r = scale * offset[0].hypot(offset[1]) / half_diagonal;
+            if r >= valid {
+                return false;
             }
+            let Some(factor) = source_factor(r, k1, k2, direction) else {
+                return false;
+            };
+            let reach = scale * factor * (1.0 + aberration.abs());
+            (0..2).all(|axis| {
+                let read = center[axis] + offset[axis] * reach;
+                read >= low[axis] && read <= high[axis]
+            })
+        })
+    };
+    if reads_inside(1.0) {
+        return 1.0;
+    }
+    let (mut inside, mut outside) = (0.0, 1.0);
+    for _ in 0..FIT_ITERATIONS {
+        let scale = 0.5 * (inside + outside);
+        if reads_inside(scale) {
+            inside = scale;
+        } else {
+            outside = scale;
         }
     }
-    scale.max(0.0)
+    inside
 }
 
 impl crate::gpu::frame_graph::RecordNode for LensDistortion {
@@ -272,17 +299,21 @@ impl crate::gpu::frame_graph::RecordNode for LensDistortion {
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,
     ) -> crate::Result<crate::gpu::frame_graph::Raster> {
         let source = cx.required(self.id, "source", self.source)?;
+        let expr = cx.expr();
+        let scale = cx.pixel_scale();
         let params = self.params.eval(&DelegateEvalContext {
             node_id: self.id,
-            expr: &cx.expr(),
-            pixel_scale: cx.pixel_scale(),
+            expr: &expr,
+            pixel_scale: scale,
         })?;
         let display = source.domain.display_size();
         let extent = [f64::from(display.width), f64::from(display.height)];
-        let center = [
-            finite(params.center.0) * extent[0],
-            finite(params.center.1) * extent[1],
+        let canvas = [
+            f64::from(expr.width) * scale,
+            f64::from(expr.height) * scale,
         ];
+        let (x, y) = params.center.unwrap_or((canvas[0] / 2.0, canvas[1] / 2.0));
+        let center = [finite(x), finite(y)];
         let half_diagonal = extent[0].hypot(extent[1]) / 2.0;
         let (k1, k2, aberration) = (
             finite(params.k1),
@@ -353,6 +384,13 @@ mod tests {
     fn undistort_keeps_a_root_it_starts_on() {
         let rho = undistort(0.5, -1e-20, 0.0).unwrap();
         assert!((rho - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_double_root_is_not_a_fold() {
+        assert_eq!(fold_radius(-5.0, 11.25), None);
+        let rho = undistort(0.5, -5.0, 11.25).expect("a root on a lens that never folds");
+        assert!((lens_radius(rho, -5.0, 11.25) - 0.5).abs() < 1e-9);
     }
 
     #[test]

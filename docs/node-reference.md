@@ -395,7 +395,7 @@ Params:
 
 ## `channels`
 
-Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the output alpha.
+Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the output alpha, which is kept between 0 and 1.
 
 To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set `alpha` to `other_green`.
 
@@ -679,23 +679,23 @@ Params:
 
 ## `lens_blur`
 
-Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a polygon with `blades`, so highlights turn into bokeh rather than the soft glow of `blur`.
+Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a polygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of `blur`.
 
 Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp within `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red channel of `depth`, read where each pixel is, and 0 where it stores nothing, so a `render_3d`'s `depth` output gives depth of field and any greyscale raster works, as a gradient that is dark in a band across the frame gives tilt-shift. `focus` is in that 0 to 1 range, not in world units. A blurred pixel nearer than its neighbours spreads over them even where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a sharp subject keeps its edges in front of a blurred background.
 
-An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is and doesn't spread over its neighbours, where it is 0 the blur is as above, and in between the blur shrinks by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
+An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as above, and in between the blur and the foreground over it shrink by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
 
 The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
 
 Defocusing a whole frame into hexagonal bokeh:
 
 ```json
-{ "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+{ "id": 2, "type": "lens_blur", "params": { "radius": 12, "aperture_blades": 6 } },
 { "from_node": 1, "to_node": 2, "to_port": "source" }
 ```
 
 ```ts
-n.lens_blur({ source: photo, radius: 12, blades: 6 });
+n.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });
 ```
 
 Depth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near` to its `depth_far`:
@@ -745,12 +745,12 @@ Inputs:
 Params:
 
 - **`aperture`** (number, at least 0; default `4`) How fast the blur grows past `focus_range`: a pixel `aperture × (|depth - focus| - focus_range)` of the way to `radius`, up to all of it. Higher is a shallower depth of field.
-- **`blades`** (integer, 0 to 16; default `0`) Blades of the lens's aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_blades`** (integer, 0 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_rotation`** (number; default `0`) Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
 - **`focus`** (number, 0 to 1; default `0.5`) The depth that stays sharp, in the depth raster's 0 to 1 range. For a `render_3d`'s `depth`, 0 is at its `depth_near` and 1 at its `depth_far`, so a distance in world units is `(distance - depth_near) / (depth_far - depth_near)`. Unused without `depth`.
 - **`focus_range`** (number, 0 to 1; default `0.05`) How far either side of `focus`, in the same range, depth stays sharp.
 - **`mask_mode`** (`"alpha"` | `"luma"` | `"red"` | `"green"` | `"blue"`; default `"alpha"`; literal only) Channel of the `mask` input that keeps pixels sharp.
 - **`radius`** (number, at least 0; default `8`) Blur radius in pixels: the blur everywhere without `depth`, and the largest blur with it. 0 leaves the source as it is. Radii above 4096 look the same.
-- **`rotation`** (number; default `0`) Turn of the polygon in degrees, clockwise. At 0 one corner points up.
 
 ## `lens_distortion`
 
@@ -766,7 +766,7 @@ Inputs:
 
 Params:
 
-- **`center`** ([number, number]; default `[0.5,0.5]`) The optical centre as a fraction of the frame: `[0.5, 0.5]` is the middle.
+- **`center`** ([number, number]) The optical centre in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when absent.
 - **`chromatic_aberration`** (number; default `0`) How far red and blue scale apart from green, as a fraction of each pixel's distance from the optical centre. Positive values magnify red and shrink blue, so red fringes lie outside blue ones and grow toward the corners.
 - **`direction`** (`"distort"` | `"undistort"`; default `"distort"`) Whether to apply the lens or remove it.
 - **`edge`** (`"clamp"` | `"transparent"`; default `"clamp"`) What the source reads as beyond its frame.

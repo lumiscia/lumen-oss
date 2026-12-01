@@ -110,6 +110,30 @@ fn zero_params_pass_the_source_through() {
 }
 
 #[test]
+fn an_absent_center_is_the_canvas_centre() {
+    // A source smaller than the canvas, whose own centre is not the canvas's.
+    let small = |params: Value| {
+        scene(
+            (SIZE, SIZE),
+            json!([
+                { "id": 1, "type": "background", "params": { "width": 64, "height": 64, "paint": WHITE } },
+                { "id": 2, "type": "lens_distortion", "params": params, "in": { "source": 1 } },
+            ]),
+        )
+    };
+    check(vec![
+        Case::new(
+            "no centre over a small source",
+            small(json!({ "k1": 0.3, "edge": "transparent" })),
+            Expect::Matches(
+                small(json!({ "k1": 0.3, "edge": "transparent", "center": [64, 64] })).into(),
+            ),
+        )
+        .tolerance(0),
+    ]);
+}
+
+#[test]
 fn undistort_inverts_distort() {
     let distort = json!({ "k1": 0.2, "k2": 0.05 });
     let undistort = json!({ "k1": 0.2, "k2": 0.05, "direction": "undistort" });
@@ -208,9 +232,19 @@ fn fill_leaves_nothing_transparent() {
         Case::new(
             "fill undistorting reads inside too",
             lensed(
-                red,
+                red.clone(),
                 &[
                     json!({ "k1": -0.1, "direction": "undistort", "edge": "transparent", "fit": "fill" }),
+                ],
+            ),
+            Expect::Custom(Box::new(opaque)),
+        ),
+        Case::new(
+            "fill undistorting a lens that folds inside the frame keeps every pixel before the fold",
+            lensed(
+                red,
+                &[
+                    json!({ "k1": -1, "direction": "undistort", "edge": "transparent", "fit": "fill" }),
                 ],
             ),
             Expect::Custom(Box::new(opaque)),
