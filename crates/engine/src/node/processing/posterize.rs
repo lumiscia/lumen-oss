@@ -83,10 +83,9 @@ pub struct Posterize {
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
 #[shader_layout(wgsl = "PosterizeParams", source = SHADER)]
 struct PosterizeUniforms {
-    /// The palette sorted by brightness, as straight colours in the working space.
+    /// The palette sorted by brightness, as straight colours in the working space with the
+    /// brightness in place of alpha.
     colors: [[f32; 4]; MAX_PALETTE_COLORS],
-    /// The brightness of each palette colour, sorted.
-    lumas: [[f32; 4]; MAX_PALETTE_COLORS / 4],
     /// Canvas pixel of the source's first texel in `xy`.
     origin: [i32; 4],
     /// The dither amount in `x`.
@@ -120,21 +119,18 @@ impl crate::gpu::frame_graph::RecordNode for Posterize {
         sorted.truncate(MAX_PALETTE_COLORS);
         sorted.sort_by(|a, b| luma(*a).total_cmp(&luma(*b)));
         let mut colors = [[0.0; 4]; MAX_PALETTE_COLORS];
-        let mut lumas = [0.0; MAX_PALETTE_COLORS];
         for (index, color) in sorted.iter().enumerate() {
             let [r, g, b, _] = cx
                 .composition()
                 .blend_space()
                 .premultiplied([color[0], color[1], color[2], 255]);
-            colors[index] = [r, g, b, 1.0];
-            lumas[index] = luma(*color);
+            colors[index] = [r, g, b, luma(*color)];
         }
         // One dither cell per composition pixel, a whole number of device pixels.
         let cell = cx.pixel_scale().round().clamp(1.0, f64::from(i32::MAX)) as i32;
         let [x, y] = source.origin();
         let uniforms = PosterizeUniforms {
             colors,
-            lumas: std::array::from_fn(|row| std::array::from_fn(|lane| lumas[row * 4 + lane])),
             origin: [x, y, cell, 0],
             dither: [params.dither.clamp(0.0, 1.0) as f32, 0.0, 0.0, 0.0],
             levels_mode_count: [
