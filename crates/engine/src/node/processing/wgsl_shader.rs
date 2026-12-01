@@ -137,6 +137,15 @@ const DEFAULT_SHADER: &str = concat!(
     include_str!("wgsl_shader.wgsl")
 );
 
+/// `source`, or `DEFAULT_SHADER` for a blank one.
+fn source_or_default(source: &str) -> &str {
+    if source.trim().is_empty() {
+        DEFAULT_SHADER
+    } else {
+        source
+    }
+}
+
 /// Runs a custom WGSL compute shader over one or more rasters.
 #[derive(Debug, Clone, Default, lumen_macros::Delegate)]
 pub struct WgslShaderParams {
@@ -288,11 +297,7 @@ pub(crate) fn resolve_shaders(
                 }
                 continue;
             }
-            let source = if literal.trim().is_empty() {
-                DEFAULT_SHADER
-            } else {
-                literal.as_str()
-            };
+            let source = source_or_default(literal);
             match inline.get(source) {
                 Some(Ok(shared)) => {
                     node.shared = Some(shared.clone());
@@ -1179,15 +1184,15 @@ impl WgslShader {
         }
         .eval_field("shader", &self.params.shader)?;
         let Some(name) = source.strip_prefix(SHADER_PREFIX) else {
-            let key = if source.trim().is_empty() {
-                DEFAULT_SHADER
-            } else {
-                source.as_str()
-            };
-            return Ok(match cx.composition().shader_with_source(key) {
-                Some(shared) => Picked::Shared(shared.clone()),
-                None => Picked::Source(source),
-            });
+            return Ok(
+                match cx
+                    .composition()
+                    .shader_with_source(source_or_default(&source))
+                {
+                    Some(shared) => Picked::Shared(shared.clone()),
+                    None => Picked::Source(source),
+                },
+            );
         };
         cx.composition()
             .shader(name)
@@ -1216,11 +1221,7 @@ impl WgslShader {
                 })
             }
             Picked::Source(source) => {
-                let source = if source.trim().is_empty() {
-                    DEFAULT_SHADER
-                } else {
-                    source.as_str()
-                };
+                let source = source_or_default(source);
                 cx.cached_shader(ShaderKey::Source(source), inputs, || {
                     let interface = ShaderInterface::parse(source)
                         .map_err(|details| shader_error(self.id, format!("shader: {details}")))?;
