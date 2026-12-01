@@ -11,10 +11,10 @@ use super::{
     held_frames, model_error, model_playback, model_seconds, open_model, placement, pose, vec3,
 };
 use crate::error::{At, RenderError};
+use crate::gpu::CameraProjection;
 use crate::gpu::frame_graph::FrameCx;
-use crate::node::scene::{
-    Camera3d, Camera3dParams, Model3d, Model3dParams, Projection3d, aperture_blades_error,
-};
+use crate::node::processing::lens_blur::blades_error;
+use crate::node::scene::{Camera3d, Camera3dParams, Model3d, Model3dParams, Projection3d};
 use crate::node::{
     DelegateEvalContext, DelegateEvaluable, JsonNode, NodeId, NodeKind, finite_or, required_input,
 };
@@ -25,7 +25,7 @@ pub(super) fn camera_3d(
     params: &Camera3dParams,
     parent: Mat4,
 ) -> crate::Result<Camera> {
-    if let Some(details) = aperture_blades_error(params.aperture_blades) {
+    if let Some(details) = blades_error("aperture_blades", params.aperture_blades) {
         return Err(RenderError::evaluating::<Camera3d>(node, details).into());
     }
     let local = if params.look_at {
@@ -33,15 +33,19 @@ pub(super) fn camera_3d(
     } else {
         pose(&params.pose).matrix()
     };
-    let near = (params.near as f32).max(1e-4);
-    let projection = match params.projection {
-        Projection3d::Perspective => Projection::Perspective {
-            fov_y: (params.fov.clamp(1.0, 179.0) as f32).to_radians(),
+    let (near, far) = (params.near as f32, params.far as f32);
+    let (projection, near, far) = held_projection(match params.projection {
+        Projection3d::Perspective => CameraProjection::Perspective {
+            fov_y_degrees: params.fov as f32,
+            near,
+            far,
         },
-        Projection3d::Orthographic => Projection::Orthographic {
-            height: (params.ortho_height as f32).max(1e-4),
+        Projection3d::Orthographic => CameraProjection::Orthographic {
+            height: params.ortho_height as f32,
+            near,
+            far,
         },
-    };
+    });
     let aperture = match projection {
         Projection::Perspective { fov_y } if params.f_stop > 0.0 => {
             lumen_3d::focal_length(fov_y) / params.f_stop as f32
@@ -52,7 +56,7 @@ pub(super) fn camera_3d(
         world: parent * local,
         projection,
         near,
-        far: (params.far as f32).max(near + 1e-3),
+        far,
         lens: Lens {
             aperture: if aperture.is_finite() { aperture } else { 0.0 },
             focus_distance: finite_or(params.focus_distance, Lens::PINHOLE.focus_distance as f64)
@@ -63,6 +67,32 @@ pub(super) fn camera_3d(
                 .to_radians() as f32,
         },
     })
+}
+
+/// `projection` held to the limits `camera_3d` keeps its params to, with its near and far planes.
+pub(super) fn held_projection(projection: CameraProjection) -> (Projection, f32, f32) {
+    let (projection, near, far) = match projection {
+        CameraProjection::Perspective {
+            fov_y_degrees,
+            near,
+            far,
+        } => (
+            Projection::Perspective {
+                fov_y: fov_y_degrees.clamp(1.0, 179.0).to_radians(),
+            },
+            near,
+            far,
+        ),
+        CameraProjection::Orthographic { height, near, far } => (
+            Projection::Orthographic {
+                height: height.max(1e-4),
+            },
+            near,
+            far,
+        ),
+    };
+    let near = near.max(1e-4);
+    (projection, near, far.max(near + 1e-3))
 }
 
 /// The camera at index `camera` of a model in `pose`, for a model placed by `root`, if the pose

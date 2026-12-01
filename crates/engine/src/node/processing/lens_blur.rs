@@ -33,6 +33,13 @@ const MAX_DEVICE_RADIUS: f64 = (1u32 << (MAX_LEVELS - 1)) as f64;
 /// Most aperture blades; more than this looks round.
 const MAX_BLADES: i64 = 16;
 
+/// What is wrong with `blades` as the count of aperture blades in `param`, if anything.
+pub(crate) fn blades_error(param: &str, blades: i64) -> Option<String> {
+    (blades != 0 && !(3..=MAX_BLADES).contains(&blades)).then(|| {
+        format!("`{param}` is {blades}; it must be 0 for a circle or from 3 to {MAX_BLADES}")
+    })
+}
+
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct LensBlurParams {
     /// Blur radius in pixels: the blur everywhere without `depth`, and the largest blur with it.
@@ -284,6 +291,16 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
         programs.compute(&RESOLVE)
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        match self.params.blades {
+            crate::node::Deferred::Value(blades) => blades_error("blades", blades)
+                .map(|details| ("blades", details))
+                .into_iter()
+                .collect(),
+            crate::node::Deferred::Expr(_) => Vec::new(),
+        }
+    }
+
     fn record(&self, cx: &mut crate::gpu::frame_graph::FrameCx<'_>) -> crate::Result<Raster> {
         let source = cx.required(self.id, "source", self.source)?;
         let params = self.params.eval(&DelegateEvalContext {
@@ -291,15 +308,8 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
-        if params.blades != 0 && !(3..=MAX_BLADES).contains(&params.blades) {
-            return Err(RenderError::evaluating::<LensBlur>(
-                self.id,
-                format!(
-                    "`blades` is {}; it must be 0 for a circle or from 3 to {MAX_BLADES}",
-                    params.blades
-                ),
-            )
-            .into());
+        if let Some(details) = blades_error("blades", params.blades) {
+            return Err(RenderError::evaluating::<LensBlur>(self.id, details).into());
         }
         let radius = finite_or(params.radius, 0.0)
             .clamp(0.0, MAX_RADIUS * cx.pixel_scale())
