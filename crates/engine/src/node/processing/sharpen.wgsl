@@ -10,15 +10,13 @@ struct SharpenParams {
 @group(0) @binding(2) var<uniform> params: SharpenParams;
 @group(0) @binding(4) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const SHARPEN_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 // The sRGB-encoded straight colour of a premultiplied working-space pixel with coverage.
 fn sharpen_straight(color: vec4<f32>) -> vec3<f32> {
     return lumen_working_to_srgb(color.rgb / max(color.a, 1e-6));
 }
 
 fn sharpen_luma(color: vec4<f32>) -> f32 {
-    return dot(sharpen_straight(color), SHARPEN_LUMA);
+    return dot(sharpen_straight(color), LUMEN_REC709_LUMA);
 }
 
 // Shifts each pixel's encoded luma away from the luma of its blur, by `amount` times the detail
@@ -36,7 +34,7 @@ fn composite_main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let rgb = sharpen_straight(source);
-    let luma = dot(rgb, SHARPEN_LUMA);
+    let luma = dot(rgb, LUMEN_REC709_LUMA);
     let blur_pixel = pixel - params.blur_offset.xy;
     var blurred = vec4<f32>(0.0);
     if (all(blur_pixel >= vec2<i32>(0)) && all(blur_pixel < vec2<i32>(textureDimensions(blur_tex)))) {

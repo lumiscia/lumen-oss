@@ -6,7 +6,9 @@ use crate::node::compositing::merge::MaskMode;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
 const SHADER: &str = concat!(
+    include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("../../gpu/shaders/sampling.wgsl"),
+    include_str!("../../gpu/shaders/matte.wgsl"),
     include_str!("lens_blur.wgsl")
 );
 

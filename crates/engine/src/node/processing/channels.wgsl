@@ -12,8 +12,6 @@ struct ChannelsParams {
 @group(0) @binding(2) var<uniform> params: ChannelsParams;
 @group(0) @binding(3) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const CHANNELS_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 // Straight colour that keeps the alpha and any colour a nearly transparent pixel still holds, since
 // a pick of `one` or of the other raster's alpha can make that pixel opaque.
 fn channels_straight(color: vec4<f32>) -> vec4<f32> {
@@ -26,9 +24,9 @@ fn channels_straight(color: vec4<f32>) -> vec4<f32> {
 fn channels_pick(source: vec4<f32>, other: vec4<f32>, pick: u32) -> f32 {
     switch (pick) {
         case 0u, 1u, 2u, 3u: { return source[pick]; }
-        case 4u: { return dot(source.rgb, CHANNELS_LUMA); }
+        case 4u: { return dot(source.rgb, LUMEN_REC709_LUMA); }
         case 5u, 6u, 7u, 8u: { return other[pick - 5u]; }
-        case 9u: { return dot(other.rgb, CHANNELS_LUMA); }
+        case 9u: { return dot(other.rgb, LUMEN_REC709_LUMA); }
         case 10u: { return 0.0; }
         default: { return 1.0; }
     }

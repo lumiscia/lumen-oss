@@ -61,7 +61,7 @@ fn hlg_to_scene(e: vec3<f32>) -> vec3<f32> {
 // The HLG OOTF for a 1000-nit display, system gamma 1.2, on BT.709 linear scene light: luminance
 // is the same in any primaries, so this follows the primaries conversion.
 fn hlg_ootf(scene: vec3<f32>) -> vec3<f32> {
-    let luminance = max(dot(scene, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0);
+    let luminance = max(dot(scene, LUMEN_REC709_LUMA), 0.0);
     return HLG_PEAK_NITS * pow(luminance, 0.2) * scene;
 }
 

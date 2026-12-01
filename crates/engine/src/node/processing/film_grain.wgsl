@@ -13,7 +13,6 @@ struct FilmGrainParams {
 @group(0) @binding(1) var<uniform> params: FilmGrainParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // A uniform value in 0..1 has a standard deviation of 1 / sqrt(12).
 const UNIFORM_SCALE: f32 = 3.4641016;
 fn pcg(value: u32) -> u32 {
@@ -140,7 +139,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let color = unpremultiply(source);
     let encoded = lumen_working_to_srgb(color.rgb);
-    let luma = clamp(dot(encoded, LUMA), 0.0, 1.0);
+    let luma = clamp(dot(encoded, LUMEN_REC709_LUMA), 0.0, 1.0);
     let weight = mix(1.0, 4.0 * luma * (1.0 - luma), params.grain.z);
     let grained = max(encoded + params.grain.x * weight * grain, vec3<f32>(0.0));
     let rgb = lumen_srgb_to_working(grained);

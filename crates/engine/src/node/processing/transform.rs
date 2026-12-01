@@ -15,6 +15,7 @@ use crate::gpu::frame_graph::ComputeProgram;
 pub(crate) const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/alpha.wgsl"),
     include_str!("transform.wgsl"),
+    include_str!("../../gpu/shaders/source_pixels.wgsl"),
     include_str!("../../gpu/shaders/minify.wgsl")
 );
 const TRANSFORM: ComputeProgram = ComputeProgram::spatial("transform", SHADER);

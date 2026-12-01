@@ -75,11 +75,6 @@ struct LensBlurParams {
 @group(0) @binding(21) var even_near: texture_2d<f32>;
 @group(0) @binding(22) var mask_tex: texture_2d<f32>;
 
-const MASK_MODE_LUMA: i32 = 1;
-const MASK_MODE_RED: i32 = 2;
-const MASK_MODE_GREEN: i32 = 3;
-const MASK_MODE_BLUE: i32 = 4;
-const REC709_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 const GATHER_TEXELS: f32 = 6.0;
 const BLEND_FROM: f32 = 5.4;
@@ -155,23 +150,7 @@ fn mask_at(pixel: vec2<i32>) -> f32 {
         return 0.0;
     }
     let texel = sample_or_transparent(mask_tex, pixel, params.mask.xy);
-    var matte = texel.a;
-    switch (params.mask.w) {
-        case MASK_MODE_LUMA: {
-            matte = dot(texel.rgb, REC709_LUMA);
-        }
-        case MASK_MODE_RED: {
-            matte = texel.r;
-        }
-        case MASK_MODE_GREEN: {
-            matte = texel.g;
-        }
-        case MASK_MODE_BLUE: {
-            matte = texel.b;
-        }
-        default: {}
-    }
-    return clamp(matte, 0.0, 1.0);
+    return clamp(lumen_matte_of(texel, u32(params.mask.w)), 0.0, 1.0);
 }
 
 @compute @workgroup_size(8, 8, 1)

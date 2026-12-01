@@ -15,8 +15,6 @@ struct GlowParams {
 @group(0) @binding(3) var bright_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const GLOW_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 fn glow_read(tex: texture_2d<f32>, pixel: vec2<i32>, origin: vec2<i32>) -> vec4<f32> {
     let coord = pixel - origin;
     let size = vec2<i32>(textureDimensions(tex));
@@ -38,7 +36,7 @@ fn bright_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let color = textureLoad(source_tex, vec2<i32>(id.xy), 0);
     let threshold = params.values.x;
-    let premultiplied_luma = dot(color.rgb, GLOW_LUMA);
+    let premultiplied_luma = dot(color.rgb, LUMEN_REC709_LUMA);
     var light = vec3<f32>(0.0);
     if (premultiplied_luma > 0.0 && color.a > 0.0) {
         let l = premultiplied_luma / color.a;
@@ -49,7 +47,7 @@ fn bright_main(@builtin(global_invocation_id) id: vec3<u32>) {
         light = color.rgb * (ramp / l);
     }
     if (params.values.z > 0.5) {
-        light = dot(light, GLOW_LUMA) * params.tint.rgb;
+        light = dot(light, LUMEN_REC709_LUMA) * params.tint.rgb;
     }
     light = light * params.values.y;
     textureStore(bright_tex, vec2<i32>(id.xy), lumen_finite(vec4<f32>(light, max(light.r, max(light.g, light.b)))));
