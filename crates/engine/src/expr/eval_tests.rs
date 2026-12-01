@@ -1722,6 +1722,62 @@ fn copies_evaluated_together_give_what_each_expression_gives_alone() {
     }
 }
 
+#[test]
+fn copies_evaluated_all_at_once_give_what_each_gives_or_nothing() {
+    let count = 70;
+    let data: Vec<DataList> = vec![
+        (
+            "phase".to_string(),
+            (0..count).map(|index| f64::from(index) * 0.37).collect(),
+        ),
+        ("short".to_string(), vec![1.0, 2.0].into()),
+    ];
+    let evaluate = |sources: &[&str]| {
+        let expressions: Vec<Expression> = sources
+            .iter()
+            .map(|source| Expression::parse(source).unwrap())
+            .collect();
+        let mut each = InstanceEvaluator::new(&expressions, &data);
+        let all = InstanceEvaluator::new(&expressions, &data).evaluate_all(&test_context(), count);
+        let mut copies = Vec::new();
+        for index in 0..count {
+            let ctx = ExpressionContext {
+                instance: Some(InstanceScope { index, count }),
+                ..test_context()
+            };
+            for at in 0..expressions.len() {
+                copies.push(each.evaluate(at, &ctx).map_err(|error| error.to_string()));
+            }
+        }
+        (all, copies)
+    };
+    let (all, copies) = evaluate(&[
+        "vec2(instance_data('phase') + cos(instance * 0.5 + time), -sin(instance_data('phase')))",
+        "instance_data('phase') * 2 + floor(time) - instance % 3",
+        "keyframes(fract(instance_data('phase')) * 4, 'hold', key(0, rgb(11, 11, 11)), key(2, rgb(238, 91, 36)))",
+        "instance_count / 2 + abs(sign(instance - 5))",
+        "instance > 3",
+        "lerp(vec2(0, 0), vec2(10, 20), instance / instance_count)",
+    ]);
+    let copies: Vec<ExpressionValue> = copies.into_iter().map(Result::unwrap).collect();
+    assert_eq!(all, Some(copies));
+    for sources in [
+        ["if(instance > 3, 1, 2)"],
+        ["instance > 3 && frame > 2"],
+        ["1 / (instance - 40)"],
+        ["instance_data('short') + instance"],
+        ["glyph + instance"],
+    ] {
+        let (all, copies) = evaluate(&sources);
+        assert_eq!(all, None, "{}", sources[0]);
+        if sources[0].starts_with("if") || sources[0].contains("&&") {
+            assert!(copies.iter().all(Result::is_ok), "{}", sources[0]);
+        } else {
+            assert!(copies.iter().any(Result::is_err), "{}", sources[0]);
+        }
+    }
+}
+
 /// Serves the bundled Roboto and Inter together for `Roboto`, and nothing for any other family.
 #[derive(Debug, Default)]
 struct RobotoWithInter {

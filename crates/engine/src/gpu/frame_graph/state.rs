@@ -45,6 +45,9 @@ pub(super) struct RecordState {
     pub(super) memo: HashMap<(MemoKey, crate::node::OutputPort), Raster>,
     pub(super) full_frames: HashMap<(TexRef, u32, u32), Raster>,
     pub(super) statics: HashMap<GraphNodeKey, Staticness>,
+    /// Whether evaluating a kept node's frame values has no effect beyond them, by
+    /// `FrameCx::pure_frame_values`.
+    pub(super) pure_values: HashMap<GraphNodeKey, bool>,
     /// The textures of external targets, by the address of the texture.
     pub(super) externals: HashMap<usize, TexRef>,
     pub(super) transparent: Option<TexRef>,
@@ -117,6 +120,7 @@ impl RecordState {
             recorder.forget(tex);
         }
         self.statics.clear();
+        self.pure_values.clear();
         self.paths.clear();
         self.drawings.clear();
         #[cfg(feature = "3d")]

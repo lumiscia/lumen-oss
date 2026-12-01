@@ -323,6 +323,9 @@ impl Instance2d {
             .flatten(),
             self.data(),
         );
+        if let Some(copies) = self.all_copies(&expressions, expr, count, styled) {
+            return Ok(copies);
+        }
         let mut copy = PerCopy {
             node_id: self.id,
             expressions,
@@ -349,6 +352,82 @@ impl Instance2d {
                 Ok((placed, copy.value(&scoped, "tint", &params.tint)?))
             })
             .collect()
+    }
+
+    /// What `evaluate` gives, from `expressions` evaluated for all copies at once. `None` when
+    /// they can't be or a param fails, which evaluating copy by copy then reports.
+    fn all_copies(
+        &self,
+        expressions: &InstanceEvaluator,
+        expr: &ExpressionContext<'_>,
+        count: u32,
+        styled: bool,
+    ) -> Option<Vec<(DrawableTransform, [u8; 4])>> {
+        let values = expressions.evaluate_all(expr, count)?;
+        let params = &self.params;
+        let transform = &params.transform;
+        let mut next = 0;
+        let position = Batched::of(&transform.position, &mut next);
+        let scale = Batched::of(&transform.scale, &mut next);
+        let rotation = Batched::of(&transform.rotation, &mut next);
+        let anchor = Batched::of(&transform.anchor, &mut next);
+        let styles = styled.then(|| {
+            (
+                Batched::of(&params.opacity, &mut next),
+                Batched::of(&params.tint, &mut next),
+            )
+        });
+        if next == 0 {
+            return None;
+        }
+        values
+            .chunks_exact(next)
+            .map(|values| {
+                let placed = DrawableTransform {
+                    position: position.value(values)?,
+                    scale: scale.value(values)?,
+                    rotation: rotation.value(values)?,
+                    anchor: anchor.value(values)?,
+                    opacity: 1.0,
+                };
+                let Some((opacity, tint)) = &styles else {
+                    return Some((placed, [255; 4]));
+                };
+                let placed = DrawableTransform {
+                    opacity: opacity.value(values)?,
+                    ..placed
+                };
+                Some((placed, tint.value(values)?))
+            })
+            .collect()
+    }
+}
+
+/// A per-copy param's value for each copy that [`InstanceEvaluator::evaluate_all`] evaluated.
+enum Batched<T> {
+    Literal(T),
+    /// The index of its expression among those evaluated.
+    Expression(usize),
+}
+
+impl<T: ParamValue + Copy> Batched<T> {
+    /// `param`, which is the `next` expression evaluated when it is one.
+    fn of(param: &Deferred<T>, next: &mut usize) -> Self {
+        match param {
+            Deferred::Expr(_) => {
+                *next += 1;
+                Self::Expression(*next - 1)
+            }
+            Deferred::Value(value) => Self::Literal(*value),
+        }
+    }
+
+    /// Its value for the copy whose expressions evaluated to `values`.
+    fn value(&self, values: &[ExpressionValue]) -> Option<T> {
+        match self {
+            Self::Literal(value) => Some(*value),
+            Self::Expression(index) => T::from_expression(values[*index].clone()).ok(),
+        }
     }
 }
 

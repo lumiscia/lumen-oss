@@ -9,7 +9,7 @@ use crate::{
     expr::{
         ExpressionContext, GlyphScope, InstanceScope,
         ast::{BinaryOp, BuiltinFn, ExprNode, Expression, ExpressionValue, GlobalVar, UnaryOp},
-        builtins::{evaluate_builtin, measure_node, unusable_result},
+        builtins::{evaluate_builtin, measure_node, number_function, unusable_result},
     },
     node::{NodeId, PropertyEval, PropertyRead},
 };
@@ -102,7 +102,142 @@ impl InstanceEvaluator {
                 .evaluate_step(self.plan.roots[index], ctx, &mut self.scratch)?,
         )
     }
+
+    /// The value of every expression for each of `count` copies of `ctx`'s scope, copy after
+    /// copy, each copy's in the order of the expressions. The plan is evaluated a step at a time
+    /// for a batch of copies, which gives what [`Self::evaluate`] gives copy by copy. `None` when
+    /// a step fails or evaluating it may depend on another step, as a conditional's branches,
+    /// `&&` and `||` do, or on a node or the template: [`Self::evaluate`] then reports the
+    /// failure or evaluates them.
+    pub(crate) fn evaluate_all(
+        &self,
+        ctx: &ExpressionContext<'_>,
+        count: u32,
+    ) -> Option<Vec<ExpressionValue>> {
+        let plan = &self.plan;
+        if !plan.batches {
+            return None;
+        }
+        for depth in &self.depths {
+            EvaluationGuard::enter(*depth).ok()?;
+        }
+        let mut values = Batch {
+            at: vec![0; plan.steps.len()],
+            shared: Vec::new(),
+            copied: Vec::new(),
+        };
+        let mut args = Vec::new();
+        let mut all = Vec::with_capacity(count as usize * plan.roots.len());
+        let mut scoped = *ctx;
+        for first in (0..count).step_by(BATCH) {
+            let batch = (count - first).min(BATCH as u32) as usize;
+            values.copied.clear();
+            for (index, step) in plan.steps.iter().enumerate() {
+                // A step every copy shares is evaluated with the first.
+                let copies = match step.copied {
+                    true => batch,
+                    false if first == 0 => 1,
+                    false => continue,
+                };
+                values.at[index] = match step.copied {
+                    true => values.copied.len(),
+                    false => values.shared.len(),
+                };
+                for copy in 0..copies {
+                    scoped.instance = Some(InstanceScope {
+                        index: first + copy as u32,
+                        count,
+                    });
+                    let operand = |step: usize| values.of(plan, step, copy);
+                    // Most steps give a number from numbers. They give it as the generic steps
+                    // would, kept in place rather than moved as a whole value.
+                    let number = match &step.op {
+                        Op::Binary(lhs, op, rhs) if is_arithmetic(*op) => {
+                            match (operand(*lhs), operand(*rhs)) {
+                                (ExpressionValue::Number(a), ExpressionValue::Number(b)) => {
+                                    Some(apply(*op, *a, *b).ok()?)
+                                }
+                                _ => None,
+                            }
+                        }
+                        Op::Builtin(builtin, operands) => {
+                            match (number_function(*builtin), &operands[..]) {
+                                (Some(function), [arg]) => match operand(*arg) {
+                                    ExpressionValue::Number(x) => Some(function(*x)),
+                                    _ => None,
+                                },
+                                _ => None,
+                            }
+                        }
+                        Op::Data(data) => plan.data[*data].1.get((first as usize) + copy).copied(),
+                        _ => None,
+                    };
+                    if let Some(number) = number {
+                        values.push(step.copied, ExpressionValue::Number(number));
+                        continue;
+                    }
+                    let value = match &step.op {
+                        Op::Literal(Literal(value)) => Ok(value.clone()),
+                        Op::Constant(index) => Ok(plan.constants[*index].clone()),
+                        Op::Global(global) => global_value(*global, &scoped),
+                        Op::Unary(op, value) => unary(*op, operand(*value).clone()),
+                        Op::Binary(lhs, op, rhs) => {
+                            binary(operand(*lhs).clone(), *op, || Ok(operand(*rhs).clone()))
+                        }
+                        Op::Builtin(builtin, operands) => {
+                            args.clear();
+                            args.extend(operands.iter().map(|arg| operand(*arg).clone()));
+                            evaluate_builtin(*builtin, &args, &scoped)
+                        }
+                        Op::Data(data) => plan.data_value(*data, &scoped),
+                        Op::Conditional(..)
+                        | Op::ReadProperty(..)
+                        | Op::NodeRef(_)
+                        | Op::MeasureNode(..) => unreachable!("a batched plan has no such step"),
+                    };
+                    values.push(step.copied, value.ok()?);
+                }
+            }
+            for copy in 0..batch {
+                for root in &plan.roots {
+                    all.push(usable(values.of(plan, *root, copy).clone()).ok()?);
+                }
+            }
+        }
+        Some(all)
+    }
 }
+
+/// The values of a plan's steps for a batch of copies: of a step every copy shares once, and of
+/// one read for each copy, which is `copied`, once for each copy of the batch.
+struct Batch {
+    /// Where in `shared` or `copied` the values of each step start.
+    at: Vec<usize>,
+    shared: Vec<ExpressionValue>,
+    copied: Vec<ExpressionValue>,
+}
+
+impl Batch {
+    #[inline]
+    fn push(&mut self, copied: bool, value: ExpressionValue) {
+        match copied {
+            true => self.copied.push(value),
+            false => self.shared.push(value),
+        }
+    }
+
+    /// The value of `step` for the `copy`th copy of the batch.
+    #[inline]
+    fn of(&self, plan: &EvalPlan, step: usize, copy: usize) -> &ExpressionValue {
+        match plan.steps[step].copied {
+            true => &self.copied[self.at[step] + copy],
+            false => &self.shared[self.at[step]],
+        }
+    }
+}
+
+/// Copies [`InstanceEvaluator::evaluate_all`] evaluates a step at a time.
+const BATCH: usize = 32;
 
 /// Most levels of evaluation that may be open at once, counting an expression's depth for each
 /// evaluation that is open. Reading another node's property or measuring its text evaluates its
@@ -222,6 +357,11 @@ pub(crate) struct EvalPlan {
     shared_slots: usize,
     /// The lists of `data` that steps read, by index.
     data: Vec<DataList>,
+    /// Whether every step evaluates all its operands before itself, and none reads a node or the
+    /// template or measures text, so the steps can be evaluated in order.
+    batches: bool,
+    /// Whether a step reads a node or the template or measures text, which can load fonts.
+    pub(super) reads_state: bool,
 }
 
 /// A named list of numbers, one for each copy of an `instance_2d`, that `instance_data('name')` reads.
@@ -236,6 +376,9 @@ pub(super) struct Step {
     /// Whether evaluating it again neither reads a node, so it starts no evaluation of its own,
     /// nor measures text.
     pub(super) repeatable: bool,
+    /// Whether it reads `instance`, `instance_count` or `instance_data`, itself or through a step
+    /// it reads.
+    copied: bool,
 }
 
 /// What an evaluation of a plan works in: the memo of its steps, and the arguments of the builtin
@@ -505,17 +648,27 @@ impl EvalPlan {
         let kept_slots = count(Slots::Kept);
         let shared_slots = kept_slots + count(Slots::Shared);
         let mut next = [0, kept_slots, shared_slots];
+        let reads_state = ops.iter().any(Op::reads_state);
+        let batches = !reads_state
+            && ops.iter().all(|op| {
+                !matches!(
+                    op,
+                    Op::Conditional(..) | Op::Binary(_, BinaryOp::And | BinaryOp::Or, _)
+                )
+            });
         let steps = ops
             .into_iter()
             .zip(&slots)
             .zip(repeatable)
-            .map(|((op, slot), repeatable)| Step {
+            .zip(copied)
+            .map(|(((op, slot), repeatable), copied)| Step {
                 op,
                 memo: slot.map(|class| {
                     next[class as usize] += 1;
                     next[class as usize] - 1
                 }),
                 repeatable,
+                copied,
             })
             .collect();
         Self {
@@ -526,6 +679,8 @@ impl EvalPlan {
             kept_slots,
             shared_slots,
             data,
+            batches,
+            reads_state,
         }
     }
 
@@ -931,6 +1086,13 @@ fn componentwise<const N: usize>(
         *component = apply(op, a[index], b[index])?;
     }
     Ok(Some(result))
+}
+
+fn is_arithmetic(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+    )
 }
 
 /// `a op b` for an arithmetic operator.
