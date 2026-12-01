@@ -1,30 +1,24 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
-const LEVEL_OFF: u8 = 0;
-const LEVEL_ERROR: u8 = 1;
-const LEVEL_WARN: u8 = 2;
-const LEVEL_INFO: u8 = 3;
-const LEVEL_DEBUG: u8 = 4;
-const LEVEL_TRACE: u8 = 5;
-
-static MAX_LEVEL: AtomicU8 = AtomicU8::new(LEVEL_OFF);
+/// Index into `FILTERS` of the most verbose level that reaches the console.
+static MAX_LEVEL: AtomicU8 = AtomicU8::new(0);
 
 /// Sets the most verbose level that reaches the browser console. Logging starts off.
 pub(crate) fn set_log_level(level: &str) -> Result<(), String> {
-    let rank = match level {
-        "off" => LEVEL_OFF,
-        "error" => LEVEL_ERROR,
-        "warn" => LEVEL_WARN,
-        "info" => LEVEL_INFO,
-        "debug" => LEVEL_DEBUG,
-        "trace" => LEVEL_TRACE,
+    let index = match level {
+        "off" => 0,
+        "error" => 1,
+        "warn" => 2,
+        "info" => 3,
+        "debug" => 4,
+        "trace" => 5,
         _ => {
             return Err(format!(
                 "invalid log level '{level}', expected off, error, warn, info, debug, or trace"
             ));
         }
     };
-    MAX_LEVEL.store(rank, Ordering::Relaxed);
+    MAX_LEVEL.store(index, Ordering::Relaxed);
     tracing::callsite::rebuild_interest_cache();
     Ok(())
 }
@@ -43,42 +37,32 @@ mod subscriber {
     use tracing::level_filters::LevelFilter;
     use tracing::{Event, Level, Metadata, Subscriber, span};
 
-    use super::{
-        LEVEL_DEBUG, LEVEL_ERROR, LEVEL_INFO, LEVEL_OFF, LEVEL_TRACE, LEVEL_WARN, MAX_LEVEL,
-    };
+    use super::MAX_LEVEL;
 
-    fn level_rank(level: &Level) -> u8 {
-        match *level {
-            Level::ERROR => LEVEL_ERROR,
-            Level::WARN => LEVEL_WARN,
-            Level::INFO => LEVEL_INFO,
-            Level::DEBUG => LEVEL_DEBUG,
-            Level::TRACE => LEVEL_TRACE,
-        }
-    }
+    const FILTERS: [LevelFilter; 6] = [
+        LevelFilter::OFF,
+        LevelFilter::ERROR,
+        LevelFilter::WARN,
+        LevelFilter::INFO,
+        LevelFilter::DEBUG,
+        LevelFilter::TRACE,
+    ];
 
-    fn rank_to_filter(rank: u8) -> LevelFilter {
-        match rank {
-            LEVEL_OFF => LevelFilter::OFF,
-            LEVEL_ERROR => LevelFilter::ERROR,
-            LEVEL_WARN => LevelFilter::WARN,
-            LEVEL_INFO => LevelFilter::INFO,
-            LEVEL_DEBUG => LevelFilter::DEBUG,
-            _ => LevelFilter::TRACE,
-        }
+    fn current_filter() -> LevelFilter {
+        FILTERS[usize::from(MAX_LEVEL.load(Ordering::Relaxed))]
     }
 
     /// Minimal `tracing::Subscriber` that filters events by `MAX_LEVEL` and writes directly to
-    /// `web_sys::console` without `tracing-subscriber` or `wasm-tracing`.
+    /// `web_sys::console`.
     pub(super) struct ConsoleSubscriber;
 
     impl Subscriber for ConsoleSubscriber {
         fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-            level_rank(metadata.level()) <= MAX_LEVEL.load(Ordering::Relaxed)
+            metadata.level() <= &current_filter()
         }
 
         fn max_level_hint(&self) -> Option<LevelFilter> {
-            Some(rank_to_filter(MAX_LEVEL.load(Ordering::Relaxed)))
+            Some(current_filter())
         }
 
         fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
