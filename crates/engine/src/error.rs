@@ -273,20 +273,6 @@ pub enum DocumentError {
         /// The node's index in `nodes`.
         index: usize,
     },
-    #[code("connection.invalid_from_port")]
-    #[error(
-        "{}connection {index}: node {from_node} has no output {port:?}; {}",
-        .at.prefix(),
-        outputs_are(outputs)
-    )]
-    InvalidFromPort {
-        at: At,
-        index: usize,
-        from_node: NodeId,
-        port: Box<str>,
-        /// The outputs the node names beside `output`.
-        outputs: &'static [OutputPortDef],
-    },
     /// A connection that could not be made, at its index in `connections`.
     #[code(transparent = error)]
     #[error("{}connecting {from_node} -> {to_node}:{to_port}: {error}", .at.prefix())]
@@ -310,7 +296,6 @@ impl DocumentError {
             | Self::UnknownParam { at }
             | Self::InvalidParam { at, .. }
             | Self::DuplicateNodeId { at, .. }
-            | Self::InvalidFromPort { at, .. }
             | Self::Connection { at, .. } => Some(at),
             Self::Syntax { .. } | Self::SchemaVersion { .. } | Self::Function { .. } => None,
         }
@@ -334,6 +319,23 @@ pub enum GraphValidationError {
     #[code("connection.missing_target_node")]
     #[error("{at} is missing as a connection target")]
     MissingTargetNode { at: At },
+    /// An output its source node doesn't have, read by connection `index` of a document or, for
+    /// a graph built in Rust, by node `at`.
+    #[code("connection.invalid_from_port")]
+    #[error(
+        "{}{}node {from_node} has no {port}; {}",
+        .at.prefix(),
+        .index.map(|index| format!("connection {index}: ")).unwrap_or_default(),
+        outputs_are(outputs)
+    )]
+    InvalidFromPort {
+        at: At,
+        index: Option<usize>,
+        from_node: NodeId,
+        port: FromPort,
+        /// The outputs the node names beside `output`.
+        outputs: &'static [OutputPortDef],
+    },
     #[code("connection.missing_source_node")]
     #[error("{at} is missing as a connection source")]
     MissingSourceNode { at: At },
@@ -399,6 +401,7 @@ impl GraphValidationError {
             Self::Cycle { at, .. }
             | Self::NodeIdMismatch { at, .. }
             | Self::MissingTargetNode { at }
+            | Self::InvalidFromPort { at, .. }
             | Self::MissingSourceNode { at }
             | Self::MissingTargetPort { at, .. }
             | Self::InputAlreadyConnected { at, .. }
@@ -430,6 +433,24 @@ fn outputs_are(named: &[OutputPortDef]) -> String {
             format!("its outputs are {} and {last}", rest.join(", "))
         }
         _ => "its only output is `output`".to_string(),
+    }
+}
+
+/// An output a connection names on its source node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromPort {
+    /// A `from_port` as a document writes it.
+    Name(Box<str>),
+    /// The output at this index of those the node kind names, as a graph built in Rust holds it.
+    Named(usize),
+}
+
+impl fmt::Display for FromPort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name(name) => write!(f, "output {name:?}"),
+            Self::Named(index) => write!(f, "named output {index}"),
+        }
     }
 }
 

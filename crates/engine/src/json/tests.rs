@@ -300,6 +300,38 @@ fn a_connection_names_an_output_its_source_has_or_none() {
         let diagnostics = check_value(&document, None, None);
         assert_eq!(diagnostics[0].code, "connection.invalid_from_port");
     }
+
+    let (background, output) = (NodeId::new(1), NodeId::new(2));
+    let mut graph = Graph::new();
+    graph.nodes.insert(
+        background,
+        NodeKind::Background(crate::node::source::background::Background {
+            id: background,
+            ..Default::default()
+        }),
+    );
+    graph.nodes.insert(
+        output,
+        NodeKind::MediaOutput(crate::node::media_output::MediaOutput {
+            id: output,
+            source: Some(crate::node::OutputRef::new(
+                background,
+                OutputPort::named(0),
+            )),
+        }),
+    );
+    let errors = graph
+        .validate(&crate::graph::TemplateOutputs::new(), false)
+        .unwrap_err();
+    let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        messages,
+        ["node 2: node 1 has no named output 0; its only output is `output`"]
+    );
+    assert!(matches!(
+        errors[0],
+        LumenError::GraphValidation(GraphValidationError::InvalidFromPort { .. })
+    ));
 }
 
 #[cfg(feature = "3d")]

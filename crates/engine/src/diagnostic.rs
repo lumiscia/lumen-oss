@@ -564,9 +564,6 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             DocumentError::DuplicateNodeId { at: place, index } => {
                 in_scene(place, &format!("/nodes/{index}"))
             }
-            DocumentError::InvalidFromPort {
-                at: place, index, ..
-            } => at(place, &format!("/connections/{index}/from_port")),
             DocumentError::Connection {
                 at: place,
                 index,
@@ -585,6 +582,11 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             }
         },
         LumenError::GraphValidation(error) => match error {
+            GraphValidationError::InvalidFromPort {
+                at: place,
+                index: Some(index),
+                ..
+            } => at(place, &format!("/connections/{index}/from_port")),
             GraphValidationError::Cycle { at: place, path } => match path.first() {
                 Some(node) => at(
                     &At {
@@ -625,6 +627,7 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             GraphValidationError::NodeIdMismatch { at: place, .. }
             | GraphValidationError::MissingTargetNode { at: place }
             | GraphValidationError::MissingSourceNode { at: place }
+            | GraphValidationError::InvalidFromPort { at: place, .. }
             | GraphValidationError::MissingTargetPort { at: place, .. }
             | GraphValidationError::InputAlreadyConnected { at: place, .. }
             | GraphValidationError::MissingRequiredInput { at: place, .. }

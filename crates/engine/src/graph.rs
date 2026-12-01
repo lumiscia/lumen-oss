@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
-    error::{At, DocumentError, GraphValidationError, LumenError, WrongInputKind},
+    error::{At, DocumentError, FromPort, GraphValidationError, LumenError, WrongInputKind},
     gpu::frame_graph::RecordNode,
     node::{
         InputPortDef, Node, NodeId, NodeKind, OutputPort, OutputPortDef, OutputRef, OutputSet,
@@ -187,19 +187,32 @@ impl Graph {
             );
 
             let node_sources = sources.entry(*key).or_default();
-            for source in node.input_ports().into_iter().flatten() {
-                let source = source.node;
+            for read in node.input_ports().into_iter().flatten() {
                 // A missing source is its own validation error, not part of a cycle.
-                if self.nodes.contains_key(&source) {
-                    node_sources.push(source);
-                } else {
+                let Some(source) = self.nodes.get(&read.node) else {
                     errors.push(
                         GraphValidationError::MissingSourceNode {
-                            at: At::node(source),
+                            at: At::node(read.node),
+                        }
+                        .into(),
+                    );
+                    continue;
+                };
+                if let Some(index) = read.port.index()
+                    && source.output_port_def(read.port).is_none()
+                {
+                    errors.push(
+                        GraphValidationError::InvalidFromPort {
+                            at: At::node(*key),
+                            index: None,
+                            from_node: read.node,
+                            port: FromPort::Named(index),
+                            outputs: source.output_port_defs(),
                         }
                         .into(),
                     );
                 }
+                node_sources.push(read.node);
             }
         }
 
