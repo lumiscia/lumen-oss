@@ -701,8 +701,9 @@ struct DirectLights {
     count: u32,
 }
 
-/// Depth and normals replace what is behind them, whatever the object's blending.
-fn data_spec(cull: Option<wgpu::Face>) -> RenderTargetSpec {
+/// Draws that replace what is behind them, whatever the object's blending: depth and normals,
+/// and shadow catchers, so the nearest of overlapping ones shows alone.
+fn replace_spec(cull: Option<wgpu::Face>) -> RenderTargetSpec {
     RenderTargetSpec {
         blend: wgpu::BlendState::REPLACE,
         ..spec(DepthTest::Write, cull)
@@ -716,14 +717,6 @@ fn cull(key: &DrawKey<GpuMesh, TexRef>) -> Option<wgpu::Face> {
         (true, _) => None,
         (false, false) => Some(wgpu::Face::Back),
         (false, true) => Some(wgpu::Face::Front),
-    }
-}
-
-/// Shadow catchers replace what is under them, so the nearest of overlapping ones shows alone.
-fn catcher_spec(cull: Option<wgpu::Face>) -> RenderTargetSpec {
-    RenderTargetSpec {
-        blend: wgpu::BlendState::REPLACE,
-        ..spec(DepthTest::Write, cull)
     }
 }
 
@@ -1055,7 +1048,7 @@ pub(crate) fn catcher_programs(
 ) -> crate::Result<()> {
     if may(shadow_catcher) {
         for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
-            programs.render(&SCENE_3D, catcher_spec(cull), CATCHER_VARIANT)?;
+            programs.render(&SCENE_3D, replace_spec(cull), CATCHER_VARIANT)?;
         }
     }
     Ok(())
@@ -1180,26 +1173,17 @@ impl Render3d {
         let depth = cx
             .rec
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        for (drawn, (run, &(rows, instances))) in draws.runs.iter().zip(&tables.runs).enumerate() {
-            let program = cx.render_program(data_program, data_spec(cull(&run.key)), 0)?;
-            let mut bindings = vec![
-                (30, instances),
-                (0, globals),
-                (1, tables.objects),
-                (2, Res::Buffer(run.key.mesh.vertices)),
-                (3, Res::Buffer(run.key.mesh.indices)),
-                (5, rows),
-                (6, Res::Tex(run.key.texture.unwrap_or(unread))),
-                (7, Res::Sampler(plain_raster_sampler(cx, &run.key, clamp))),
-                (8, tables.joints),
-                (
-                    9,
-                    Res::Buffer(run.key.mesh.data.unwrap_or(run.key.mesh.vertices)),
-                ),
-                (28, tables.weights),
-                (29, tables.map_uvs),
-                (31, tables.projectors),
-            ];
+        for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
+            let program = cx.render_program(data_program, replace_spec(cull(&run.key)), 0)?;
+            let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
+            let mut bindings = vec![(0, globals)];
+            bindings.extend(run_bindings(
+                run,
+                run_tables,
+                &tables,
+                unread,
+                raster_sampler,
+            ));
             bindings.extend_from_slice(&lit_bindings);
             let maps = &run.key.maps;
             let all_maps = [
@@ -1214,14 +1198,7 @@ impl Render3d {
                 .into_iter()
                 .filter(|&(slot, _)| shaded || slot == 0 || slot == 2);
             for (slot, map) in read_maps {
-                let (tex, map_sampler) = match map {
-                    Some(Map { texture, sampler }) => (
-                        texture,
-                        cx.rec
-                            .sampler(sampler_key(&sampler), || sampler_descriptor(&sampler)),
-                    ),
-                    None => (unread, clamp),
-                };
+                let (tex, map_sampler) = map_binding(cx, map, unread, clamp);
                 bindings.push((10 + slot, Res::Tex(tex)));
                 bindings.push((15 + slot, Res::Sampler(map_sampler)));
             }
@@ -1357,7 +1334,7 @@ impl RecordNode for Render3d {
         for output in reads {
             if let Some((data_program, _)) = data_program(output) {
                 for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
-                    programs.render(data_program, data_spec(cull), 0)?;
+                    programs.render(data_program, replace_spec(cull), 0)?;
                 }
                 programs.compute(&SCENE_3D_DATA)?;
                 continue;
@@ -1603,19 +1580,11 @@ impl Render3d {
             sampler: environment_sampler,
             brdf: environment_brdf,
         } = environment_bindings;
-        let Tables {
-            objects,
-            map_uvs,
-            weights,
-            joints,
-            projectors,
-            runs,
-        } = tables;
 
         let lens = lens_samples(&camera, params.dof_samples);
         // A pinhole records each run as it is built; a lens keeps them to record once per view.
         let mut lit_draws = Vec::with_capacity(if lens.is_empty() { 0 } else { draws.runs.len() });
-        for (drawn, (run, &(rows, instances))) in draws.runs.iter().zip(&runs).enumerate() {
+        for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
             let depth_test = if run.key.blend {
                 DepthTest::Read
             } else {
@@ -1623,7 +1592,7 @@ impl Render3d {
             };
             let cull = cull(&run.key);
             let (target, variant) = if run.key.shadow_catcher {
-                (catcher_spec(cull), CATCHER_VARIANT)
+                (replace_spec(cull), CATCHER_VARIANT)
             } else {
                 (spec(depth_test, cull), 0)
             };
@@ -1648,33 +1617,20 @@ impl Render3d {
                 maps.sheen_color,
                 maps.sheen_roughness,
             ];
+            let raster_sampler = if run.key.nearest {
+                nearest_sampler(cx)
+            } else if run
+                .key
+                .texture
+                .is_some_and(|texture| mipped.contains(&texture))
+            {
+                mipped_sampler
+            } else {
+                clamp
+            };
             let mut bindings = vec![
                 (0, globals),
-                (1, objects),
-                (2, Res::Buffer(run.key.mesh.vertices)),
-                (3, Res::Buffer(run.key.mesh.indices)),
                 (4, lights),
-                (5, rows),
-                (6, Res::Tex(run.key.texture.unwrap_or(unread))),
-                (
-                    7,
-                    Res::Sampler(if run.key.nearest {
-                        nearest_sampler(cx)
-                    } else if run
-                        .key
-                        .texture
-                        .is_some_and(|texture| mipped.contains(&texture))
-                    {
-                        mipped_sampler
-                    } else {
-                        clamp
-                    }),
-                ),
-                (8, joints),
-                (
-                    9,
-                    Res::Buffer(run.key.mesh.data.unwrap_or(run.key.mesh.vertices)),
-                ),
                 (20, shadow_views),
                 (21, Res::Tex(shadow_map)),
                 (22, Res::Sampler(shadow_sampler)),
@@ -1682,22 +1638,18 @@ impl Render3d {
                 (24, Res::Tex(environment_map)),
                 (26, Res::Sampler(environment_sampler)),
                 (27, environment_brdf),
-                (28, weights),
-                (29, map_uvs),
-                (30, instances),
-                (31, projectors),
             ];
+            bindings.extend(run_bindings(
+                run,
+                run_tables,
+                &tables,
+                unread,
+                raster_sampler,
+            ));
             // The first five maps bind their textures from 10 and samplers from 15, and the
             // sheen's from 32 and 34.
             for (slot, map) in (0..).zip(maps) {
-                let (texture, sampler) = match map {
-                    Some(Map { texture, sampler }) => (
-                        texture,
-                        cx.rec
-                            .sampler(sampler_key(&sampler), || sampler_descriptor(&sampler)),
-                    ),
-                    None => (unread, clamp),
-                };
+                let (texture, sampler) = map_binding(cx, map, unread, clamp);
                 let (texture_binding, sampler_binding) = match slot {
                     0..5 => (10 + slot, 15 + slot),
                     _ => (27 + slot, 29 + slot),
@@ -1964,14 +1916,6 @@ fn shadow_pass(
     unread: TexRef,
     clamp: lumen_gpu::SamplerRef,
 ) -> crate::Result<Shadows> {
-    let &Tables {
-        objects,
-        map_uvs,
-        weights,
-        joints,
-        projectors,
-        ref runs,
-    } = tables;
     let shadow_views = match &atlas {
         Some(atlas) => cx
             .rec
@@ -1994,38 +1938,25 @@ fn shadow_pass(
                 0,
             )?;
             let views = atlas.views.len() as u32;
-            let casting = draws.runs.iter().zip(runs);
-            for (cast, (run, &(rows, instances))) in
+            let casting = draws.runs.iter().zip(&tables.runs);
+            for (cast, (run, &run_tables)) in
                 casting.filter(|(run, _)| run.key.cast_shadows).enumerate()
             {
-                let (base_color, base_color_sampler) = match run.key.maps.base_color {
-                    Some(Map { texture, sampler }) => (
-                        texture,
-                        cx.rec
-                            .sampler(sampler_key(&sampler), || sampler_descriptor(&sampler)),
-                    ),
-                    None => (unread, clamp),
-                };
-                let bindings = [
-                    (1, objects),
-                    (2, Res::Buffer(run.key.mesh.vertices)),
-                    (3, Res::Buffer(run.key.mesh.indices)),
-                    (5, rows),
-                    (6, Res::Tex(run.key.texture.unwrap_or(unread))),
-                    (7, Res::Sampler(plain_raster_sampler(cx, &run.key, clamp))),
-                    (8, joints),
-                    (
-                        9,
-                        Res::Buffer(run.key.mesh.data.unwrap_or(run.key.mesh.vertices)),
-                    ),
+                let (base_color, base_color_sampler) =
+                    map_binding(cx, run.key.maps.base_color, unread, clamp);
+                let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
+                let mut bindings = vec![
                     (10, Res::Tex(base_color)),
                     (15, Res::Sampler(base_color_sampler)),
                     (20, shadow_views),
-                    (28, weights),
-                    (29, map_uvs),
-                    (30, instances),
-                    (31, projectors),
                 ];
+                bindings.extend(run_bindings(
+                    run,
+                    run_tables,
+                    tables,
+                    unread,
+                    raster_sampler,
+                ));
                 let load = if cast == 0 {
                     TargetLoad::Clear
                 } else {
@@ -2324,6 +2255,50 @@ fn instance_buffer(cx: &mut FrameCx<'_>, list: &super::collect::CopyList) -> cra
     }
     let records = gpu_instances(placements);
     Ok(cx.rec.storage_parts(&[bytemuck::cast_slice(&records)]))
+}
+
+/// The bindings every pass drawing `run` shares: the object tables, `run`'s mesh, its uniform
+/// `rows` and the `instances` it copies, and its raster, or `unread`, read through
+/// `raster_sampler`.
+fn run_bindings(
+    run: &lumen_3d::Run<GpuMesh, TexRef>,
+    (rows, instances): (Res, Res),
+    tables: &Tables,
+    unread: TexRef,
+    raster_sampler: lumen_gpu::SamplerRef,
+) -> [(u32, Res); 12] {
+    let mesh = &run.key.mesh;
+    [
+        (1, tables.objects),
+        (2, Res::Buffer(mesh.vertices)),
+        (3, Res::Buffer(mesh.indices)),
+        (5, rows),
+        (6, Res::Tex(run.key.texture.unwrap_or(unread))),
+        (7, Res::Sampler(raster_sampler)),
+        (8, tables.joints),
+        (9, Res::Buffer(mesh.data.unwrap_or(mesh.vertices))),
+        (28, tables.weights),
+        (29, tables.map_uvs),
+        (30, instances),
+        (31, tables.projectors),
+    ]
+}
+
+/// `map`'s texture and sampler, or `unread` and `clamp` in place of a missing map.
+fn map_binding(
+    cx: &mut FrameCx<'_>,
+    map: Option<Map<TexRef>>,
+    unread: TexRef,
+    clamp: lumen_gpu::SamplerRef,
+) -> (TexRef, lumen_gpu::SamplerRef) {
+    match map {
+        Some(Map { texture, sampler }) => (
+            texture,
+            cx.rec
+                .sampler(sampler_key(&sampler), || sampler_descriptor(&sampler)),
+        ),
+        None => (unread, clamp),
+    }
 }
 
 /// The sampler a run reads its raster with outside the colour pass: `clamp`, or the nearest
