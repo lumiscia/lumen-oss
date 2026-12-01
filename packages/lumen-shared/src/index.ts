@@ -9,7 +9,6 @@ export type {
   AudioTrackOptions,
   ClipOptions,
   ClipPropInputs,
-  ClipOutput,
   ClipReference,
   ClipValue,
   CompositionDefinition,

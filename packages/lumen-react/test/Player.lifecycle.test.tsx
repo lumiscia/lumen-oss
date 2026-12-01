@@ -104,4 +104,28 @@ describe("Player with a real session", () => {
 
     await act(async () => root.unmount());
   });
+
+  it("reports a composition that fails to serialize to the callback rendered with it", async () => {
+    const root = createRoot(document.createElement("div"));
+    const preview = createLumenPreview();
+    const first = vi.fn();
+    const second = vi.fn();
+    const broken = {
+      toJSON: () => {
+        throw new Error("cannot serialize");
+      },
+    } as never;
+
+    await act(async () => root.render(<Player preview={preview} onError={first} rate={1} />));
+    await act(async () => {
+      FakeWorker.instances[0]?.onmessage?.({ data: { type: "ready" } });
+    });
+    await act(async () =>
+      root.render(<Player preview={preview} composition={broken} onError={second} rate={2} />),
+    );
+    expect(second).toHaveBeenCalledWith(expect.objectContaining({ code: "load_failed" }));
+    expect(first).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+  });
 });

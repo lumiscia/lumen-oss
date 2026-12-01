@@ -78,7 +78,7 @@ export type TemplateOutput = "raster" | "scene";
  * What the clips of a template output. `unchecked` is a template whose `build` returned a bare
  * node id, whose kind the types can't see, so its clips fit a raster or a scene input.
  */
-export type ClipOutput = TemplateOutput | "unchecked";
+type ClipOutput = TemplateOutput | "unchecked";
 
 declare const templateOutput: unique symbol;
 
@@ -107,11 +107,13 @@ export type ClipReferenceTo<TClip extends ClipValue> = TClip extends unknown
       : ClipReference<"raster">
   : never;
 
-type ClipBrand<TOutput extends ClipOutput> = [TOutput] extends ["unchecked"]
-  ? { readonly [templateOutput]: never }
-  : TOutput extends "scene"
-    ? { readonly [templateOutput]: "scene" }
-    : { readonly [templateOutput]?: "raster" };
+type ClipBrand<TOutput extends ClipOutput> = [TOutput] extends [never]
+  ? never
+  : [TOutput] extends ["unchecked"]
+    ? { readonly [templateOutput]: never }
+    : TOutput extends "scene"
+      ? { readonly [templateOutput]: "scene" }
+      : { readonly [templateOutput]?: "raster" };
 
 /**
  * What a port reads: a node of the composition, or a node value, which becomes a node of the

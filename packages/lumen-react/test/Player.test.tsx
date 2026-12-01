@@ -26,7 +26,7 @@ const sessions = vi.hoisted(() => [] as MockSession[]);
 vi.mock("@lumiscia/lumen-preview", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@lumiscia/lumen-preview")>()),
   mountPreview: (host: HTMLElement, options: MockSession["options"]) => {
-    const session = { dispose: vi.fn(), host, options, setInputs: vi.fn(() => true) };
+    const session = { dispose: vi.fn(), host, options, setInputs: vi.fn() };
     sessions.push(session);
     return session;
   },
@@ -139,38 +139,38 @@ describe("Player", () => {
     await act(async () => root.unmount());
   });
 
-  it("sends inputs again only when their content changed, and calls the newest callback", async () => {
+  it("sends inputs again only when an input changed, callbacks included", async () => {
     const preview = createLumenPreview();
     const root = createRoot(document.createElement("div"));
     const composition = { toJSON: () => ({}) } as never;
-    const calls: string[] = [];
-    const render = (end: number, label: string) =>
+    const first = vi.fn();
+    const second = vi.fn();
+    const render = (end: number, onEnded: () => void) =>
       root.render(
         <Player
           preview={preview}
           composition={composition}
           range={{ start: 0, end }}
-          onEnded={() => calls.push(label)}
+          onEnded={onEnded}
         />,
       );
 
-    await act(async () => render(40, "first"));
+    await act(async () => render(40, first));
     const setInputs = sessions[0]?.setInputs;
-    const initial = setInputs?.mock.calls.length;
+    const initial = setInputs?.mock.calls.length ?? 0;
 
-    await act(async () => render(40, "second"));
-    expect(setInputs).toHaveBeenCalledTimes(initial ?? 0);
+    await act(async () => render(40, first));
+    expect(setInputs).toHaveBeenCalledTimes(initial);
 
-    await act(async () => render(60, "third"));
-    expect(setInputs).toHaveBeenCalledTimes((initial ?? 0) + 1);
+    await act(async () => render(60, first));
+    expect(setInputs).toHaveBeenCalledTimes(initial + 1);
     expect(setInputs).toHaveBeenLastCalledWith(
       expect.objectContaining({ composition, range: { start: 0, end: 60 } }),
     );
 
-    const onEnded = sessions[0]?.options.onEnded;
-    onEnded?.();
-    expect(calls).toEqual(["third"]);
-    expect(setInputs?.mock.lastCall?.[0]).toMatchObject({ onEnded });
+    await act(async () => render(60, second));
+    expect(setInputs).toHaveBeenCalledTimes(initial + 2);
+    expect(setInputs).toHaveBeenLastCalledWith(expect.objectContaining({ onEnded: second }));
 
     await act(async () => root.unmount());
   });
