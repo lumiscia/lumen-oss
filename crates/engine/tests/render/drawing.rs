@@ -529,45 +529,21 @@ fn merge_2d_clips_its_drawings() {
     ]);
 }
 
-/// A white square at `position`, with a black outline when `outline` is set, under a `render_2d`
-/// with a shutter of `motion_blur`, wrapped in a `motion_blur` of `samples` when there are any.
-fn square(position: Value, outline: bool, motion_blur: f64, samples: Option<i64>) -> Scene {
+/// An outlined square sliding right 64 pixels a frame, at x = 40 on frame 2: fast enough that
+/// `render_2d` gives it its most taps. A shutter of `motion_blur` is set on its `render_2d`, which
+/// is wrapped in a `motion_blur` of `samples` when there are any.
+fn sliding_outlined(motion_blur: f64, samples: Option<i64>) -> Scene {
     let mut nodes = vec![
-        json!({ "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": position } }),
+        json!({ "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": "=vec2(frame * 64 - 88, 16)" } }),
         json!({ "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } }),
+        json!({ "id": 3, "type": "stroke_2d", "params": { "paint": BLACK, "width": 4 }, "in": { "geometry": 1 } }),
+        json!({ "id": 4, "type": "merge_2d", "in": { "drawings": [2, 3] } }),
+        json!({ "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": 4 } }),
     ];
-    let mut drawing = 2;
-    if outline {
-        nodes.push(json!({ "id": 3, "type": "stroke_2d", "params": { "paint": BLACK, "width": 4 }, "in": { "geometry": 1 } }));
-        nodes.push(json!({ "id": 4, "type": "merge_2d", "in": { "drawings": [2, 3] } }));
-        drawing = 4;
-    }
-    nodes.push(json!({ "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": drawing } }));
     if let Some(samples) = samples {
         nodes.push(json!({ "id": 6, "type": "motion_blur", "params": { "samples": samples, "shutter": 180 }, "in": { "source": 5 } }));
     }
     scene((96, 48), json!(nodes)).frames(8)
-}
-
-/// A square sliding right 24 pixels a frame, at x = 56 on frame 2.
-fn sliding(motion_blur: f64, samples: Option<i64>) -> Scene {
-    square(
-        json!("=vec2(8 + frame * 24, 16)"),
-        false,
-        motion_blur,
-        samples,
-    )
-}
-
-/// An outlined square sliding right 64 pixels a frame, at x = 40 on frame 2: fast enough that
-/// `render_2d` gives it its most taps.
-fn sliding_outlined(motion_blur: f64, samples: Option<i64>) -> Scene {
-    square(
-        json!("=vec2(frame * 64 - 88, 16)"),
-        true,
-        motion_blur,
-        samples,
-    )
 }
 
 /// A white outline of node `kind` with `outline` params placed by `placement`, drawn inside the
@@ -606,6 +582,18 @@ fn placed_outline(
         nodes.push(json!({ "id": 6, "type": "motion_blur", "params": { "samples": samples, "shutter": 180 }, "in": { "source": 5 } }));
     }
     scene((96, 48), json!(nodes)).frames(8)
+}
+
+/// A white square sliding right 24 pixels a frame, at x = 56 on frame 2.
+fn sliding(motion_blur: f64, samples: Option<i64>) -> Scene {
+    placed_outline(
+        "shape_2d",
+        json!({ "width": 16, "height": 16 }),
+        json!({ "position": "=vec2(8 + frame * 24, 16)" }),
+        &[],
+        motion_blur,
+        samples,
+    )
 }
 
 #[test]
@@ -801,6 +789,16 @@ fn render_2d_blurs_turns_and_scales_through_its_parents() {
 #[test]
 fn render_2d_blurs_what_moves_within_its_shutter() {
     let at = |case: Case| case.frames([2.0]);
+    let still = |motion_blur| {
+        placed_outline(
+            "shape_2d",
+            json!({ "width": 16, "height": 16 }),
+            json!({ "position": [56, 16] }),
+            &[],
+            motion_blur,
+            None,
+        )
+    };
     check(vec![
         at(Case::new(
             "a sliding square matches a motion_blur of many samples",
@@ -815,13 +813,13 @@ fn render_2d_blurs_what_moves_within_its_shutter() {
         at(Case::new(
             "a closed shutter draws the square at the frame",
             sliding(0.0, None),
-            Expect::Matches(square(json!([56, 16]), false, 0.0, None).into()),
+            Expect::Matches(still(0.0).into()),
         )
         .tolerance(0)),
         at(Case::new(
             "a still square is unchanged",
-            square(json!([56, 16]), false, 180.0, None),
-            Expect::Matches(square(json!([56, 16]), false, 0.0, None).into()),
+            still(180.0),
+            Expect::Matches(still(0.0).into()),
         )
         .tolerance(0)),
         at(Case::new(

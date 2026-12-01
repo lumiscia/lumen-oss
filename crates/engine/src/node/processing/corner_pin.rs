@@ -478,4 +478,26 @@ mod tests {
         // The pixel at (61.5, 55.5) reads a level the corners' footprint does not reach.
         assert!(levels(quad.pin([1024.0; 2]).footprint) > levels(corners));
     }
+
+    #[test]
+    fn corners_that_are_not_a_convex_quad_are_problems() {
+        let problem = |corners: [[f64; 2]; 4]| Quad(corners).problem().expect("a problem");
+        // Top right and bottom right swapped, so the quad crosses itself.
+        let crossed = problem([[0.0, 0.0], [60.0, 60.0], [60.0, 0.0], [0.0, 60.0]]);
+        assert!(
+            crossed.contains("corner_pin")
+                && crossed.contains("convex")
+                && crossed.contains("cross"),
+            "{crossed}"
+        );
+        // The bottom right pushed in past the diagonal.
+        let bent = problem([[0.0, 0.0], [60.0, 0.0], [20.0, 20.0], [0.0, 60.0]]);
+        assert!(
+            bent.contains("convex") && bent.contains("bottom_right"),
+            "{bent}"
+        );
+        // Three corners in a line.
+        let flat = problem([[0.0, 0.0], [30.0, 0.0], [60.0, 0.0], [0.0, 60.0]]);
+        assert!(flat.contains("top_right"), "{flat}");
+    }
 }

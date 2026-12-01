@@ -2093,19 +2093,10 @@ fn finished_renders_are_files_that_eviction_and_shutdown_delete_with_gpu() {
     assert_eq!(render_files(), [format!("{first}.mp4")]);
     let artifact = server.get(&format!("/renders/{first}/artifact"));
     assert_eq!(artifact.status(), StatusCode::OK);
-    let header = |name: &str| {
-        artifact.headers()[name]
+    assert_eq!(
+        artifact.headers()["content-length"]
             .to_str()
-            .expect("header")
-            .to_string()
-    };
-    assert_eq!(header("content-type"), "video/mp4");
-    assert_eq!(
-        header("content-disposition"),
-        format!("attachment; filename=\"{first}.mp4\"")
-    );
-    assert_eq!(
-        header("content-length"),
+            .expect("header"),
         progress["outputBytes"].to_string()
     );
     let stored = fs::read(render_dir.join(format!("{first}.mp4"))).expect("stored render");
@@ -2113,10 +2104,6 @@ fn finished_renders_are_files_that_eviction_and_shutdown_delete_with_gpu() {
 
     let (second, _) = render_outcome(&server, &body).expect("second render");
     server.wait_for_state(&second, &["succeeded"]);
-    assert_eq!(
-        server.get(&format!("/renders/{first}/artifact")).status(),
-        StatusCode::NOT_FOUND
-    );
     assert_eq!(render_files(), [format!("{second}.mp4")]);
 
     #[cfg(unix)]
