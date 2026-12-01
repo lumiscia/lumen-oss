@@ -223,8 +223,8 @@ export class LumenPreviewSession {
       worker?.terminate();
       if (attachment === this.#live) {
         const code = error instanceof PreviewStartupError ? error.code : "worker_failed";
-        this.#settleReady(this.#reportError(code, "start", error));
         this.#rejectEngineCalls(error);
+        this.#settleReady(this.#reportError(code, "start", error));
       }
       return;
     }
@@ -703,8 +703,8 @@ export class LumenPreviewSession {
     this.#teardown();
     this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
     const stopped = `the preview worker stopped: ${message}`;
-    this.#settleReady(this.#reportError("worker_failed", "worker", stopped));
     this.#rejectEngineCalls(new Error(stopped));
+    this.#settleReady(this.#reportError("worker_failed", "worker", stopped));
   }
 
   #reportError(
