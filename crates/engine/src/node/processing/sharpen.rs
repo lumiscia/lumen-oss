@@ -104,26 +104,8 @@ impl crate::gpu::frame_graph::RecordNode for Sharpen {
         }
 
         let domain = source.domain;
-        let blur_domain = cx.domain_within(
-            domain.display_size(),
-            cx.bounds_of(gaussian::blur_bounds(
-                domain.data_rect,
-                [0.0; 2],
-                radius,
-                cx.pixel_scale(),
-            )),
-        );
-        let blurred = gaussian::record_passes(
-            cx,
-            source,
-            blur_domain,
-            false,
-            &gaussian::GaussianSettings {
-                radius,
-                transparent_edge: false,
-                offset: [0.0; 2],
-            },
-        )?;
+        let blurred = super::blur::blurred(cx, source, radius)?;
+        let blur_domain = blurred.domain;
         let uniform = cx.rec.uniform(&GpuSharpenParams {
             values: [
                 amount as f32,
@@ -145,7 +127,7 @@ impl crate::gpu::frame_graph::RecordNode for Sharpen {
             program,
             &[
                 (0, lumen_gpu::Res::Tex(source.tex)),
-                (1, lumen_gpu::Res::Tex(blurred)),
+                (1, lumen_gpu::Res::Tex(blurred.tex)),
                 (2, uniform),
                 (4, lumen_gpu::Res::Tex(tex)),
             ],
