@@ -320,22 +320,10 @@ pub enum GraphValidationError {
     #[error("{at} is missing as a connection target")]
     MissingTargetNode { at: At },
     /// An output its source node doesn't have, read by connection `index` of a document or, for
-    /// a graph built in Rust, by node `at`.
+    /// a graph built in Rust, by node `at`. Boxed to keep [`LumenError`] small.
     #[code("connection.invalid_from_port")]
-    #[error(
-        "{}{}node {from_node} has no {port}; {}",
-        .at.prefix(),
-        .index.map(|index| format!("connection {index}: ")).unwrap_or_default(),
-        outputs_are(outputs)
-    )]
-    InvalidFromPort {
-        at: At,
-        index: Option<usize>,
-        from_node: NodeId,
-        port: FromPort,
-        /// The outputs the node names beside `output`.
-        outputs: &'static [OutputPortDef],
-    },
+    #[error(transparent)]
+    InvalidFromPort(Box<InvalidFromPort>),
     #[code("connection.missing_source_node")]
     #[error("{at} is missing as a connection source")]
     MissingSourceNode { at: At },
@@ -401,7 +389,6 @@ impl GraphValidationError {
             Self::Cycle { at, .. }
             | Self::NodeIdMismatch { at, .. }
             | Self::MissingTargetNode { at }
-            | Self::InvalidFromPort { at, .. }
             | Self::MissingSourceNode { at }
             | Self::MissingTargetPort { at, .. }
             | Self::InputAlreadyConnected { at, .. }
@@ -413,6 +400,7 @@ impl GraphValidationError {
             | Self::InvalidPropRead { at, .. }
             | Self::InvalidSettings { at, .. }
             | Self::InvalidAudio { at, .. } => Some(at),
+            Self::InvalidFromPort(invalid) => Some(&mut invalid.at),
             Self::WrongInputKind(wrong) => Some(&mut wrong.at),
             Self::TemplateCycle { .. } => None,
         }
@@ -434,6 +422,24 @@ fn outputs_are(named: &[OutputPortDef]) -> String {
         }
         _ => "its only output is `output`".to_string(),
     }
+}
+
+/// An output its source node doesn't have.
+#[derive(Debug, Error, Clone)]
+#[error(
+    "{}{}node {from_node} has no {port}; {}",
+    .at.prefix(),
+    .index.map(|index| format!("connection {index}: ")).unwrap_or_default(),
+    outputs_are(outputs)
+)]
+pub struct InvalidFromPort {
+    pub at: At,
+    /// The connection's index in `connections`, for a document.
+    pub index: Option<usize>,
+    pub from_node: NodeId,
+    pub port: FromPort,
+    /// The outputs the node names beside `output`.
+    pub outputs: &'static [OutputPortDef],
 }
 
 /// An output a connection names on its source node.

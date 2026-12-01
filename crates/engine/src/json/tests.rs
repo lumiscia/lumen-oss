@@ -330,7 +330,7 @@ fn a_connection_names_an_output_its_source_has_or_none() {
     );
     assert!(matches!(
         errors[0],
-        LumenError::GraphValidation(GraphValidationError::InvalidFromPort { .. })
+        LumenError::GraphValidation(GraphValidationError::InvalidFromPort(_))
     ));
 }
 

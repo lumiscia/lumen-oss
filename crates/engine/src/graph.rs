@@ -3,7 +3,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
-    error::{At, DocumentError, FromPort, GraphValidationError, LumenError, WrongInputKind},
+    error::{
+        At, DocumentError, FromPort, GraphValidationError, InvalidFromPort, LumenError,
+        WrongInputKind,
+    },
     gpu::frame_graph::RecordNode,
     node::{
         InputPortDef, Node, NodeId, NodeKind, OutputPort, OutputPortDef, OutputRef, OutputSet,
@@ -206,13 +209,13 @@ impl Graph {
                     && source.output_port_def(read.port).is_none()
                 {
                     errors.push(
-                        GraphValidationError::InvalidFromPort {
+                        GraphValidationError::InvalidFromPort(Box::new(InvalidFromPort {
                             at: At::node(*key),
                             index: None,
                             from_node: read.node,
                             port: FromPort::Named(index),
                             outputs: source.output_port_defs(),
-                        }
+                        }))
                         .into(),
                     );
                 }

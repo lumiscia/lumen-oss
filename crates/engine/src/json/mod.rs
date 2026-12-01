@@ -33,7 +33,10 @@ use crate::{
         RenderSettings, Scene, TimelineSettings,
     },
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
-    error::{At, DocumentError, FromPort, GraphValidationError, LumenError, Warning, WarningKind},
+    error::{
+        At, DocumentError, FromPort, GraphValidationError, InvalidFromPort, LumenError, Warning,
+        WarningKind,
+    },
     expr::FunctionScope,
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
@@ -1050,13 +1053,13 @@ fn connect(
                 Some(port) => port,
                 None => {
                     errors.push(
-                        GraphValidationError::InvalidFromPort {
+                        GraphValidationError::InvalidFromPort(Box::new(InvalidFromPort {
                             at: At::default(),
                             index: Some(index),
                             from_node,
                             port: FromPort::Name(name.as_str().into()),
                             outputs: source.output_port_defs(),
-                        }
+                        }))
                         .into(),
                     );
                     continue;
