@@ -1,7 +1,6 @@
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
-    graph::{Connection, Graph},
-    node::OutputPort,
+    graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
         media_output::MediaOutput,
@@ -10,7 +9,7 @@ use lumen_engine::{
     },
 };
 
-use super::{render_720p, timeline};
+use super::{connect, render_720p, timeline};
 use crate::bench::CompositionFixture;
 
 pub struct SimplePipeline;
@@ -59,22 +58,8 @@ impl CompositionFixture for SimplePipeline {
             }),
         );
 
-        graph
-            .connect(Connection {
-                from_node: background,
-                from_port: OutputPort::DEFAULT,
-                to_node: exposure,
-                to_port: "source".to_string(),
-            })
-            .expect("connect background -> exposure");
-        graph
-            .connect(Connection {
-                from_node: exposure,
-                from_port: OutputPort::DEFAULT,
-                to_node: output,
-                to_port: "source".to_string(),
-            })
-            .expect("connect exposure -> output");
+        connect(&mut graph, background, exposure, "source");
+        connect(&mut graph, exposure, output, "source");
 
         CompositionBuilder::new(graph, timeline(30.0, 120), render_720p())
             .build()

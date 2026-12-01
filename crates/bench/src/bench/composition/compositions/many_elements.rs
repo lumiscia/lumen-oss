@@ -3,8 +3,7 @@ use lumen_engine::node::vector::drawable::DrawablePlacementDelegate;
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
     expr::Expression,
-    graph::{Connection, Graph},
-    node::OutputPort,
+    graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
         compositing::raster_multimerge::{RasterMultiMerge, RasterMultiMergeParamsDelegate},
@@ -24,7 +23,7 @@ use lumen_engine::{
     },
 };
 
-use super::{insert_drawn, render_1080p, timeline};
+use super::{connect, insert_drawn, render_1080p, timeline};
 use crate::bench::CompositionFixture;
 
 const COLUMNS: usize = 25;
@@ -53,17 +52,6 @@ impl CompositionFixture for ManyElements {
             next_id += 1;
             node
         };
-        let connect = |graph: &mut Graph, from: NodeId, to: NodeId, port: &str| {
-            graph
-                .connect(Connection {
-                    from_node: from,
-                    from_port: OutputPort::DEFAULT,
-                    to_node: to,
-                    to_port: port.to_string(),
-                })
-                .expect("connect many_elements node");
-        };
-
         let background = id();
         graph.nodes.insert(
             background,

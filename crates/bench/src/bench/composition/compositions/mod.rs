@@ -51,16 +51,6 @@ pub(crate) fn insert_drawn(
     fill: Fill2dParamsDelegate,
     stroke: Option<Stroke2dParamsDelegate>,
 ) {
-    let connect = |graph: &mut Graph, from_node, to_node, to_port: &str| {
-        graph
-            .connect(Connection {
-                from_node,
-                from_port: OutputPort::DEFAULT,
-                to_node,
-                to_port: to_port.to_string(),
-            })
-            .expect("connect a drawing");
-    };
     let outline = id();
     graph.nodes.insert(outline, geometry(outline));
     let filled = id();
@@ -104,6 +94,18 @@ pub(crate) fn insert_drawn(
         }),
     );
     connect(graph, drawing, render, "drawing");
+}
+
+/// Wires the default output of `from` into `to_port` of `to`.
+pub(crate) fn connect(graph: &mut Graph, from: NodeId, to: NodeId, to_port: &str) {
+    graph
+        .connect(Connection {
+            from_node: from,
+            from_port: OutputPort::DEFAULT,
+            to_node: to,
+            to_port: to_port.to_string(),
+        })
+        .unwrap_or_else(|error| panic!("connect {from} -> {to}.{to_port}: {error}"));
 }
 
 pub(crate) fn render_720p() -> RenderSettings {

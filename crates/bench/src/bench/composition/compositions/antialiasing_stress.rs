@@ -2,8 +2,7 @@ use lumen_engine::node::source::text_content::TextContentDelegate;
 use lumen_engine::node::vector::drawable::DrawablePlacementDelegate;
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
-    graph::{Connection, Graph},
-    node::OutputPort,
+    graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
         compositing::raster_multimerge::{RasterMultiMerge, RasterMultiMergeParamsDelegate},
@@ -22,7 +21,7 @@ use lumen_engine::{
     },
 };
 
-use super::{insert_drawn, render_1080p, timeline};
+use super::{connect, insert_drawn, render_1080p, timeline};
 use crate::bench::CompositionFixture;
 
 pub struct AntialiasingStress {
@@ -294,23 +293,9 @@ impl CompositionFixture for AntialiasingStress {
             hard_gradient,
             label,
         ] {
-            graph
-                .connect(Connection {
-                    from_node: layer,
-                    from_port: OutputPort::DEFAULT,
-                    to_node: merge,
-                    to_port: "layers".to_string(),
-                })
-                .expect("connect layer -> multimerge");
+            connect(&mut graph, layer, merge, "layers");
         }
-        graph
-            .connect(Connection {
-                from_node: merge,
-                from_port: OutputPort::DEFAULT,
-                to_node: output,
-                to_port: "source".to_string(),
-            })
-            .expect("connect multimerge -> output");
+        connect(&mut graph, merge, output, "source");
 
         CompositionBuilder::new(graph, timeline(30.0, 120), render_1080p())
             .build()
