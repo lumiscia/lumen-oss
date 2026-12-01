@@ -34,7 +34,8 @@ pub enum LensFit {
     /// Keeps the scale. Pixels that read from beyond the frame follow `edge`.
     #[default]
     None = 0,
-    /// Zooms in until every pixel reads from inside the frame. It never zooms out.
+    /// Zooms the result in about the optical centre until every pixel reads from inside the
+    /// frame. It never zooms out.
     Fill = 1,
 }
 
