@@ -8,7 +8,7 @@ use super::Render3d;
 use super::collect::particles_programs;
 #[cfg(feature = "3d")]
 use super::render::{catcher_programs, lens_programs, light_programs};
-use super::text_3d::{check_length, check_weight};
+use super::text_3d::check_length;
 use super::{
     Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, Material3d, Merge3d, Model3d,
     Particles3d, Shape3d, Text3d,
@@ -16,7 +16,7 @@ use super::{
 use crate::{
     error::{LumenError, RenderError},
     gpu::frame_graph::{FrameCx, Programs, Raster, RecordNode, Staticness, held},
-    node::{Deferred, NodeId},
+    node::{Deferred, NodeId, vector::drawing::literal_text_errors},
 };
 
 fn not_a_raster<N: crate::node::JsonNode>(node_id: NodeId) -> LumenError {
@@ -99,20 +99,7 @@ impl RecordNode for Text3d {
             ("depth", &params.depth, false),
             ("bevel_size", &params.bevel_size, false),
         ];
-        let mut errors = Vec::new();
-        for (param, value, signed) in lengths {
-            if let Deferred::Value(value) = value
-                && let Err(details) = check_length(param, *value, signed)
-            {
-                errors.push((param, details));
-            }
-        }
-        if let Deferred::Value(weight) = &params.font_weight
-            && let Err(details) = check_weight(*weight)
-        {
-            errors.push(("font_weight", details));
-        }
-        errors
+        literal_text_errors(&params.font_weight, &lengths, "world units")
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {

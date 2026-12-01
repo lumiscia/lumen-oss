@@ -9,9 +9,8 @@ use lumen_3d::model::{MAX_INDICES, MAX_VERTICES};
 use lumen_3d::{Bounds, ExtrudeLimit, ExtrudeLimits, Extruded, Extrusion, LimitExceeded, Mesh};
 use lumen_gpu::Recorder;
 use lumen_text::{GlyphKey, GlyphOutline, OutlineCommand, TextLayoutRequest};
+use lyon_path::PathEvent;
 use lyon_path::iterator::PathIterator;
-use lyon_path::math::point;
-use lyon_path::{Path, PathEvent};
 
 use super::collect::GpuMesh;
 use super::text_3d::{MIN_FONT_SIZE, Text3dParams};
@@ -22,6 +21,7 @@ use crate::node::NodeId;
 use crate::node::source::text::{TextAlignmentVertical, TextLayoutParams};
 use crate::node::source::text_content::TextContent;
 use crate::node::source::text_fonts::{load_font_families, text_system, used_font_families};
+use crate::node::vector::drawing::outline_path;
 
 /// Pixels to the em that text is shaped at, before its outlines are scaled to world units.
 const SHAPE_EM: f64 = 128.0;
@@ -742,41 +742,11 @@ fn flatten(
             max: limits.max_contours,
         });
     }
-    let mut builder = Path::builder();
-    let mut open = false;
-    for command in commands {
-        match *command {
-            OutlineCommand::MoveTo([x, y]) => {
-                if open {
-                    builder.end(true);
-                }
-                builder.begin(point(x, y));
-                open = true;
-            }
-            OutlineCommand::LineTo([x, y]) if open => {
-                builder.line_to(point(x, y));
-            }
-            OutlineCommand::QuadTo([cx, cy], [x, y]) if open => {
-                builder.quadratic_bezier_to(point(cx, cy), point(x, y));
-            }
-            OutlineCommand::CurveTo([ax, ay], [bx, by], [x, y]) if open => {
-                builder.cubic_bezier_to(point(ax, ay), point(bx, by), point(x, y));
-            }
-            OutlineCommand::Close if open => {
-                builder.end(true);
-                open = false;
-            }
-            _ => {}
-        }
-    }
-    if open {
-        builder.end(true);
-    }
     let mut contours = Vec::new();
     let mut current = Vec::new();
     let mut points = 0;
     let at = |p: lyon_path::math::Point| Vec2::new(p.x, p.y) * scale;
-    for event in builder.build().iter().flattened(tolerance) {
+    for event in outline_path(commands).iter().flattened(tolerance) {
         match event {
             PathEvent::Begin { at: p } => current.push(at(p)),
             PathEvent::Line { to, .. } => current.push(at(to)),

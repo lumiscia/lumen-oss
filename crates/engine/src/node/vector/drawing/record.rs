@@ -7,7 +7,7 @@ use foldhash::HashMap;
 
 use super::build::{DRAWING_SHADER, Keeping, build};
 use super::collect::{Source, collect};
-use super::text::{check_length, check_weight, shape_text};
+use super::text::{literal_text_errors, shape_text};
 use super::tiles::tile_lists;
 use super::{
     Fill2d, Instance2d, Merge2d, Offset2d, Path2d, Render2d, Shadow2d, Shape2d, Stroke2d, Switch2d,
@@ -105,20 +105,7 @@ impl RecordNode for Text2d {
             ("letter_spacing", &params.letter_spacing, true),
             ("line_height", &params.line_height, false),
         ];
-        let mut errors = Vec::new();
-        for (param, value, signed) in lengths {
-            if let Deferred::Value(value) = value
-                && let Err(details) = check_length(param, *value, signed)
-            {
-                errors.push((param, details));
-            }
-        }
-        if let Deferred::Value(weight) = &params.font_weight
-            && let Err(details) = check_weight(*weight)
-        {
-            errors.push(("font_weight", details));
-        }
-        errors
+        literal_text_errors(&params.font_weight, &lengths, "pixels")
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {
