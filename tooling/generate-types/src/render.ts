@@ -349,8 +349,9 @@ export type NodeOutputKind<TKind extends NodeKind = NodeKind> = NodeOutputKindBy
  * The outputs of a node kind, which a connection's \`from_port\` names: \`output\`, and those the
  * kind names beside it.
  */
-export type NodeOutputName<TKind extends NodeKind = NodeKind> = keyof NodeOutputPortKindByKind[TKind] &
-  string;
+export type NodeOutputName<TKind extends NodeKind = NodeKind> = TKind extends NodeKind
+  ? keyof NodeOutputPortKindByKind[TKind] & string
+  : never;
 /** What output \`TOutput\` of a node kind outputs; for a union of kinds, what any of them does. */
 export type NodeOutputPortKind<
   TKind extends NodeKind = NodeKind,

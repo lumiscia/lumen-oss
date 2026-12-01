@@ -1,3 +1,5 @@
+import type { NodeOutputName, NodeOutputPortKind } from "@lumiscia/lumen-types";
+
 import { Composition } from "../src/composition.js";
 import { nodes } from "../src/nodes.js";
 import type { NodeReference, NodeSource } from "../src/types.js";
@@ -107,3 +109,13 @@ const raster: NodeReference<"raster"> = render;
 const rasterScene: NodeReference<"raster"> = box;
 const any: NodeReference = merge;
 void [scene, sceneNode, sceneById, raster, rasterScene, any];
+
+// A union of kinds keeps the outputs of each.
+const anyOutput: NodeOutputName = "depth";
+const unionOutput: NodeOutputName<"background" | "render_3d"> = "depth";
+const unionKind: NodeOutputPortKind<"background" | "render_3d", "depth"> = "raster";
+// @ts-expect-error no node kind names a `roughness` output
+const missingOutput: NodeOutputName = "roughness";
+// @ts-expect-error background names no `depth` output
+const exactOutput: NodeOutputName<"background"> = "depth";
+void [anyOutput, unionOutput, unionKind, missingOutput, exactOutput];
