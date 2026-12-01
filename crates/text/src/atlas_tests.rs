@@ -143,7 +143,7 @@ fn atlas_contains_glyph_pixels() {
 }
 
 #[test]
-fn colour_glyphs_are_stored_premultiplied() {
+fn colour_glyphs_keep_their_premultiplied_texels() {
     let mut image = RasterImage {
         placement: zeno::Placement {
             left: 0,
@@ -152,10 +152,8 @@ fn colour_glyphs_are_stored_premultiplied() {
             height: 1,
         },
         content: RasterContent::Color,
-        source: RasterSource::ColorBitmap {
-            straight_alpha: true,
-        },
-        data: vec![255, 0, 0, 128, 0, 100, 200, 255],
+        source: RasterSource::ColorBitmap,
+        data: vec![128, 0, 0, 128, 0, 100, 200, 255],
     };
     let key = TextSystem::new()
         .shape(&TextLayoutRequest::new("A"))
@@ -168,7 +166,7 @@ fn colour_glyphs_are_stored_premultiplied() {
     image.source = RasterSource::ColorOutline;
     let outline = raster_pixels(&image, key);
 
-    assert_eq!(bitmap.pixels, [128, 0, 0, 128, 0, 100, 200, 255]);
+    assert_eq!(bitmap.pixels, image.data);
     assert_eq!(outline.pixels, image.data);
     assert_eq!(bitmap.mode, GLYPH_MODE_RASTER_COLOR);
 }
@@ -178,9 +176,7 @@ fn bitmap_glyphs_snap_to_the_nearest_pixel() {
     let mut system = TextSystem::new();
     let shaped = system.shape(&TextLayoutRequest::new("A"));
     let image = RasterImage {
-        source: RasterSource::ColorBitmap {
-            straight_alpha: true,
-        },
+        source: RasterSource::ColorBitmap,
         content: RasterContent::Color,
         placement: zeno::Placement {
             left: 1,

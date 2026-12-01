@@ -95,7 +95,7 @@ pub(crate) enum RasterContent {
 pub(crate) enum RasterSource {
     Outline,
     ColorOutline,
-    ColorBitmap { straight_alpha: bool },
+    ColorBitmap,
 }
 
 pub(crate) struct RasterImage {
@@ -461,7 +461,9 @@ fn render_color_bitmap(
     }
     let scale = size_px / bitmap.ppem_y;
     let needs_resize = (scale - 1.0).abs() > 1e-4;
-    let (mut data, mut width, mut height, mut straight_alpha) = match bitmap.data {
+    // Pixels are premultiplied, as the atlas stores them and so that resizing does not darken
+    // edges with transparent neighbours.
+    let (mut data, mut width, mut height) = match bitmap.data {
         BitmapData::Png(bytes) => {
             let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?;
             let (raw_w, raw_h) = image::ImageDecoder::dimensions(&decoder);
@@ -487,7 +489,9 @@ fn render_color_bitmap(
                 .ok()?
                 .into_rgba8();
             let (w, h) = rgba.dimensions();
-            (rgba.into_raw(), w, h, true)
+            let mut data = rgba.into_raw();
+            premultiply_rgba8(&mut data);
+            (data, w, h)
         }
         BitmapData::Bgra(bytes) => {
             if bitmap.width == 0 || bitmap.height == 0 {
@@ -516,7 +520,7 @@ fn render_color_bitmap(
             for &[b, g, r, a] in bytes[..expected].as_chunks::<4>().0 {
                 rgba.extend_from_slice(&[r, g, b, a]);
             }
-            (rgba, bitmap.width, bitmap.height, false)
+            (rgba, bitmap.width, bitmap.height)
         }
         BitmapData::Mask(_) => return None,
     };
@@ -546,12 +550,6 @@ fn render_color_bitmap(
         {
             return Some(ImageOutcome::Oversized);
         }
-        // Straight-alpha PNGs must be premultiplied before spatial filtering so transparent
-        // neighbours do not darken edges when the atlas stores premultiplied pixels.
-        if straight_alpha {
-            premultiply_rgba8(&mut data);
-            straight_alpha = false;
-        }
         data = resize_rgba8(&data, width, height, target_w, target_h);
         width = target_w;
         height = target_h;
@@ -566,7 +564,7 @@ fn render_color_bitmap(
             height,
         },
         content: RasterContent::Color,
-        source: RasterSource::ColorBitmap { straight_alpha },
+        source: RasterSource::ColorBitmap,
         data,
     }))
 }
@@ -927,11 +925,11 @@ mod tests {
     }
 
     #[test]
-    fn png_resize_premultiplies_before_filtering_transparent_edges() {
+    fn png_strikes_are_premultiplied_before_filtering_transparent_edges() {
         let mut png = Vec::new();
         {
             let mut img = image::RgbaImage::new(2, 1);
-            img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+            img.put_pixel(0, 0, image::Rgba([255, 0, 0, 128]));
             img.put_pixel(1, 0, image::Rgba([0, 0, 0, 0]));
             img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
                 .unwrap();
@@ -939,26 +937,25 @@ mod tests {
         let font_bytes = build_sbix_dupe_font(&png);
         let font_ref = skrifa::FontRef::new(&font_bytes).unwrap();
         // Strike ppem is 64; requesting 32 scales 2x1 -> 1x1.
-        let key = CacheKey {
-            font_id: fontdb::ID::dummy(),
-            glyph_id: 1,
-            font_size_bits: 32.0_f32.to_bits(),
-            x_bin: cosmic_text::SubpixelBin::Zero,
-            y_bin: cosmic_text::SubpixelBin::Zero,
-            font_weight: Weight::NORMAL,
-            flags: CacheKeyFlags::DISABLE_HINTING,
+        let render = |size: f32| {
+            let key = CacheKey {
+                font_id: fontdb::ID::dummy(),
+                glyph_id: 1,
+                font_size_bits: size.to_bits(),
+                x_bin: cosmic_text::SubpixelBin::Zero,
+                y_bin: cosmic_text::SubpixelBin::Zero,
+                font_weight: Weight::NORMAL,
+                flags: CacheKeyFlags::DISABLE_HINTING,
+            };
+            let ImageOutcome::Rendered(img) =
+                render_color_bitmap(&font_ref, key, Some(256)).expect("rendered glyph")
+            else {
+                panic!("expected a rendered glyph");
+            };
+            assert_eq!(img.source, RasterSource::ColorBitmap);
+            img.data
         };
-        let ImageOutcome::Rendered(img) =
-            render_color_bitmap(&font_ref, key, Some(256)).expect("resized glyph")
-        else {
-            panic!("expected rendered resized glyph");
-        };
-        assert_eq!(
-            img.source,
-            RasterSource::ColorBitmap {
-                straight_alpha: false
-            }
-        );
-        assert_eq!(img.data, vec![128, 0, 0, 128]);
+        assert_eq!(render(64.0), vec![128, 0, 0, 128, 0, 0, 0, 0]);
+        assert_eq!(render(32.0), vec![64, 0, 0, 64]);
     }
 }

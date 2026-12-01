@@ -798,32 +798,18 @@ pub(crate) struct GlyphPixels {
 }
 
 fn raster_pixels(image: &RasterImage, key: CacheKey) -> GlyphPixels {
-    // Colour outlines and BGRA strikes are already premultiplied; PNG bitmaps carry straight alpha.
-    let straight_color = matches!(
-        image.source,
-        RasterSource::ColorBitmap {
-            straight_alpha: true
-        }
-    );
     let texels = image.placement.width as usize * image.placement.height as usize;
     let pixels = (0..texels)
         .flat_map(|index| match image.content {
             RasterContent::Mask => [image.data[index]; 4],
-            RasterContent::Color => {
-                let [r, g, b, a] = image.data[index * 4..index * 4 + 4] else {
-                    unreachable!()
-                };
-                if straight_color {
-                    [premultiply(r, a), premultiply(g, a), premultiply(b, a), a]
-                } else {
-                    [r, g, b, a]
-                }
-            }
+            RasterContent::Color => image.data[index * 4..index * 4 + 4]
+                .try_into()
+                .expect("a colour texel has four channels"),
         })
         .collect();
     // Bitmaps are drawn without the key's subpixel bins, so they are shifted to the nearest
     // whole pixel instead.
-    let [snap_x, snap_y] = if matches!(image.source, RasterSource::ColorBitmap { .. }) {
+    let [snap_x, snap_y] = if image.source == RasterSource::ColorBitmap {
         [key.x_bin, key.y_bin].map(|bin| bin.as_float().round())
     } else {
         [0.0; 2]
@@ -839,10 +825,6 @@ fn raster_pixels(image: &RasterImage, key: CacheKey) -> GlyphPixels {
         },
         pixels,
     }
-}
-
-fn premultiply(channel: u8, alpha: u8) -> u8 {
-    ((u32::from(channel) * u32::from(alpha) + 127) / 255) as u8
 }
 
 /// Glyph pixels to write into the atlas texture.
