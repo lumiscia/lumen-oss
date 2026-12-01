@@ -299,14 +299,20 @@ impl crate::gpu::frame_graph::RecordNode for LensDistortion {
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,
     ) -> crate::Result<crate::gpu::frame_graph::Raster> {
         let source = cx.required(self.id, "source", self.source)?;
+        let expr = cx.expr();
+        let scale = cx.pixel_scale();
         let params = self.params.eval(&DelegateEvalContext {
             node_id: self.id,
-            expr: &cx.expr(),
-            pixel_scale: cx.pixel_scale(),
+            expr: &expr,
+            pixel_scale: scale,
         })?;
         let display = source.domain.display_size();
         let extent = [f64::from(display.width), f64::from(display.height)];
-        let (x, y) = params.center.unwrap_or((extent[0] / 2.0, extent[1] / 2.0));
+        let canvas = [
+            f64::from(expr.width) * scale,
+            f64::from(expr.height) * scale,
+        ];
+        let (x, y) = params.center.unwrap_or((canvas[0] / 2.0, canvas[1] / 2.0));
         let center = [finite(x), finite(y)];
         let half_diagonal = extent[0].hypot(extent[1]) / 2.0;
         let (k1, k2, aberration) = (
