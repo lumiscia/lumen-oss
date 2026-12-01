@@ -126,3 +126,8 @@ pub trait PropertyEval {
         ctx: &crate::expr::ExpressionContext<'_>,
     ) -> Option<crate::Result<serde_json::Value>>;
 }
+
+/// `value`, or `fallback` when it is NaN or infinite.
+pub(crate) fn finite_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() { value } else { fallback }
+}

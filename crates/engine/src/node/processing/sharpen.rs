@@ -1,7 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
 
 use super::gaussian;
 
@@ -78,10 +80,6 @@ const COMPOSITE: ComputeProgram = ComputeProgram {
     entry: "composite_main",
     layout: COMPOSITE_LAYOUT,
 };
-
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
-}
 
 impl crate::gpu::frame_graph::RecordNode for Sharpen {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {

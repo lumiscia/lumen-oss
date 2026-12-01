@@ -3,7 +3,9 @@ use bytemuck::{Pod, Zeroable};
 use crate::error::RenderError;
 use crate::gpu::frame_graph::{ComputeProgram, RECORD_STORAGE_TEXTURE, Raster, dispatch_for};
 use crate::node::compositing::merge::MaskMode;
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
 
 const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/color.wgsl"),
@@ -235,10 +237,6 @@ const RESOLVE: ComputeProgram = ComputeProgram {
         lumen_gpu::LayoutEntry::compute(21, lumen_gpu::LayoutKind::Texture),
     ],
 };
-
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
-}
 
 /// The level a circle of `radius` device pixels is gathered on, where it is at most
 /// [`GATHER_TEXELS`] texels.

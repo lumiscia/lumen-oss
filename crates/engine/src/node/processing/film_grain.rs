@@ -1,7 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::frame_graph::ComputeProgram;
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
 
 pub(crate) const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/alpha.wgsl"),
@@ -73,10 +75,6 @@ struct FilmGrainUniforms {
     cells: [f32; 4],
     origin: [i32; 4],
     modes: [u32; 4],
-}
-
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
 }
 
 impl crate::gpu::frame_graph::RecordNode for FilmGrain {

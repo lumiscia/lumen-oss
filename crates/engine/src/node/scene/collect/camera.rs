@@ -16,7 +16,7 @@ use crate::node::scene::{
     Camera3d, Camera3dParams, Model3d, Model3dParams, Projection3d, aperture_blades_error,
 };
 use crate::node::{
-    DelegateEvalContext, DelegateEvaluable, JsonNode, NodeId, NodeKind, required_input,
+    DelegateEvalContext, DelegateEvaluable, JsonNode, NodeId, NodeKind, finite_or, required_input,
 };
 
 /// The camera the `camera_3d` `node` with `params` gives, placed by `parent`.
@@ -63,11 +63,6 @@ pub(super) fn camera_3d(
                 .to_radians() as f32,
         },
     })
-}
-
-/// `value`, or `fallback` when it is NaN or infinite.
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
 }
 
 /// The camera at index `camera` of a model in `pose`, for a model placed by `root`, if the pose

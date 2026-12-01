@@ -1,7 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::frame_graph::{ComputeProgram, RECORD_STORAGE_TEXTURE, Raster, dispatch_for};
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
 
 const SHADER: &str = include_str!("erode_dilate.wgsl");
 
@@ -118,10 +120,6 @@ const RESOLVE: ComputeProgram = ComputeProgram {
         lumen_gpu::LayoutEntry::compute(4, RECORD_STORAGE_TEXTURE),
     ],
 };
-
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
-}
 
 /// The jump distances of a flood that finds the nearest seed within `reach` pixels: halving from
 /// the power of two that reaches it down to 1, then 1 again to repair the pixels the flood gets
