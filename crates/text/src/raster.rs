@@ -471,60 +471,48 @@ fn render_color_bitmap(
     if bitmap.ppem_y <= 0.0 {
         return None;
     }
+    let png = match bitmap.data {
+        BitmapData::Png(bytes) => {
+            Some(image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?)
+        }
+        BitmapData::Bgra(_) => None,
+        BitmapData::Mask(_) => return None,
+    };
+    let (width, height) = png.as_ref().map_or(
+        (bitmap.width, bitmap.height),
+        image::ImageDecoder::dimensions,
+    );
+    if width == 0 || height == 0 {
+        return None;
+    }
     let scale = size_px / bitmap.ppem_y;
     let needs_resize = (scale - 1.0).abs() > 1e-4;
+    let resized = |length: u32| {
+        if needs_resize {
+            ((length as f32 * scale) as u32).max(1)
+        } else {
+            length
+        }
+    };
+    let (target_width, target_height) = (resized(width), resized(height));
+    if let Some(max) = max_size
+        && (target_width > max || target_height > max)
+    {
+        return Some(ImageOutcome::Oversized);
+    }
     // Pixels are premultiplied, as the atlas stores them and so that resizing does not darken
     // edges with transparent neighbours.
-    let (mut data, mut width, mut height) = match bitmap.data {
-        BitmapData::Png(bytes) => {
-            let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?;
-            let (raw_w, raw_h) = image::ImageDecoder::dimensions(&decoder);
-            if raw_w == 0 || raw_h == 0 {
-                return None;
-            }
-            let final_w = if needs_resize {
-                ((raw_w as f32 * scale) as u32).max(1)
-            } else {
-                raw_w
-            };
-            let final_h = if needs_resize {
-                ((raw_h as f32 * scale) as u32).max(1)
-            } else {
-                raw_h
-            };
-            if let Some(max) = max_size
-                && (final_w > max || final_h > max)
-            {
-                return Some(ImageOutcome::Oversized);
-            }
-            let rgba = image::DynamicImage::from_decoder(decoder)
+    let mut data = match (png, bitmap.data) {
+        (Some(decoder), _) => {
+            let mut data = image::DynamicImage::from_decoder(decoder)
                 .ok()?
-                .into_rgba8();
-            let (w, h) = rgba.dimensions();
-            let mut data = rgba.into_raw();
+                .into_rgba8()
+                .into_raw();
             premultiply_rgba8(&mut data);
-            (data, w, h)
+            data
         }
-        BitmapData::Bgra(bytes) => {
-            if bitmap.width == 0 || bitmap.height == 0 {
-                return None;
-            }
-            let final_w = if needs_resize {
-                ((bitmap.width as f32 * scale) as u32).max(1)
-            } else {
-                bitmap.width
-            };
-            let final_h = if needs_resize {
-                ((bitmap.height as f32 * scale) as u32).max(1)
-            } else {
-                bitmap.height
-            };
-            if let Some(max) = max_size
-                && (final_w > max || final_h > max)
-            {
-                return Some(ImageOutcome::Oversized);
-            }
-            let expected = (bitmap.width as usize) * (bitmap.height as usize) * 4;
+        (None, BitmapData::Bgra(bytes)) => {
+            let expected = (width as usize) * (height as usize) * 4;
             if bytes.len() < expected {
                 return None;
             }
@@ -532,13 +520,10 @@ fn render_color_bitmap(
             for &[b, g, r, a] in bytes[..expected].as_chunks::<4>().0 {
                 rgba.extend_from_slice(&[r, g, b, a]);
             }
-            (rgba, bitmap.width, bitmap.height)
+            rgba
         }
-        BitmapData::Mask(_) => return None,
+        (None, _) => return None,
     };
-    if width == 0 || height == 0 {
-        return None;
-    }
     let upem = font_ref.head().ok().map_or(0, |head| head.units_per_em());
     let (mut left, mut top) = match bitmap.placement_origin {
         BitmapOrigin::TopLeft => (bitmap.inner_bearing_x, bitmap.inner_bearing_y),
@@ -555,16 +540,7 @@ fn render_color_bitmap(
         }
     };
     if needs_resize {
-        let target_w = ((width as f32 * scale) as u32).max(1);
-        let target_h = ((height as f32 * scale) as u32).max(1);
-        if let Some(max) = max_size
-            && (target_w > max || target_h > max)
-        {
-            return Some(ImageOutcome::Oversized);
-        }
-        data = resize_rgba8(&data, width, height, target_w, target_h);
-        width = target_w;
-        height = target_h;
+        data = resize_rgba8(&data, width, height, target_width, target_height);
         left *= scale;
         top *= scale;
     }
@@ -572,8 +548,8 @@ fn render_color_bitmap(
         placement: Placement {
             left: left as i32,
             top: top as i32,
-            width,
-            height,
+            width: target_width,
+            height: target_height,
         },
         content: RasterContent::Color,
         source: RasterSource::ColorBitmap,
