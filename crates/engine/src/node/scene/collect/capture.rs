@@ -75,8 +75,7 @@ impl Collected {
         &mut self,
         composition: &Composition,
     ) -> (Vec<CapturedObject>, Vec<CapturedCamera>) {
-        self.place_bounds();
-        let singles = self.single_bounds();
+        let singles = self.place_bounds();
         let mut found: Vec<(crate::node::NodeId, &Within, Mat4, Bounds)> = Vec::new();
         // Where in `found` each particle system's entry is, by the list that places its particles.
         let mut systems: HashMap<u32, usize> = HashMap::default();

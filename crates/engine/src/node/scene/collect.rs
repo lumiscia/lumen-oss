@@ -1091,14 +1091,14 @@ impl Collected {
     }
 
     /// Adds `object` once for each of `runs`, drawing the indices the run covers with the run's
-    /// material, or the node's default one where it has none.
+    /// material, or the node's default one where it has none, whose texture `shows` as it says.
     fn push_runs<N: crate::node::JsonNode>(
         &mut self,
         cx: &mut FrameCx<'_>,
         node_id: NodeId,
-        object: Object<GpuMesh, TexRef>,
-        extent: Extent,
+        (object, extent): (Object<GpuMesh, TexRef>, Extent),
         runs: Vec<Face>,
+        shows: Shows,
     ) -> crate::Result<()> {
         for (part, (indices, material)) in runs.into_iter().enumerate() {
             let surface = self.material_surface::<N>(
@@ -1106,7 +1106,7 @@ impl Collected {
                 node_id,
                 material,
                 Material3dParams::default(),
-                Shows::Projected,
+                shows,
             )?;
             self.push(
                 node_id,
@@ -1123,12 +1123,13 @@ impl Collected {
         Ok(())
     }
 
-    /// Sets every object's bounds in the world, which only shadows need: each skin's from the
-    /// joints that move its vertices, once for every object it moves, and an instanced object's
-    /// around all its copies.
-    pub(super) fn place_bounds(&mut self) {
+    /// Sets every object's bounds in the world, which only shadows and captures need: each skin's
+    /// from the joints that move its vertices, once for every object it moves, and an instanced
+    /// object's around all its copies. Returns what each covers before its copies place it, as
+    /// [`Self::single_bounds`] does.
+    pub(super) fn place_bounds(&mut self) -> Vec<Bounds> {
         let singles = self.single_bounds();
-        for (object, bounds) in self.scene.objects.iter_mut().zip(singles) {
+        for (object, &bounds) in self.scene.objects.iter_mut().zip(&singles) {
             object.bounds = match object.instanced {
                 None => bounds,
                 Some(copies) => self.lists[copies.list as usize]
@@ -1137,10 +1138,11 @@ impl Collected {
                     .transformed(&copies.parent),
             };
         }
+        singles
     }
 
     /// What each object covers in the world, an instanced object's before its copies place it.
-    pub(super) fn single_bounds(&self) -> Vec<Bounds> {
+    fn single_bounds(&self) -> Vec<Bounds> {
         let joints = &self.scene.joints;
         let skins: Vec<Bounds> = self
             .skins
@@ -1314,7 +1316,13 @@ impl Collected {
                 }
                 let surface = match faces {
                     Some(_) => Surface::default(),
-                    None => self.shape_surface(cx, node_id, shape.material)?,
+                    None => self.material_surface::<Shape3d>(
+                        cx,
+                        node_id,
+                        shape.material,
+                        Material3dParams::default(),
+                        Shows::Texture,
+                    )?,
                 };
                 let (rec, cache) = cx.scene_cache();
                 let (mesh, index_count) = cache.shape(rec, params.shape);
@@ -1332,24 +1340,16 @@ impl Collected {
                     instanced: None,
                     matte: None,
                 };
+                let extent = Extent::Local(UNIT_BOUNDS);
                 match faces {
-                    None => self.push(node_id, object, Extent::Local(UNIT_BOUNDS)),
-                    Some(faces) => {
-                        for (part, (indices, material)) in runs(faces).into_iter().enumerate() {
-                            let surface = self.shape_surface(cx, node_id, material)?;
-                            self.push(
-                                node_id,
-                                Object {
-                                    first_index: indices.start,
-                                    index_count: indices.len() as u32,
-                                    surface,
-                                    ..object.clone()
-                                },
-                                Extent::Local(UNIT_BOUNDS),
-                            );
-                            self.origins.last_mut().expect("just pushed").extra_part = part > 0;
-                        }
-                    }
+                    None => self.push(node_id, object, extent),
+                    Some(faces) => self.push_runs::<Shape3d>(
+                        cx,
+                        node_id,
+                        (object, extent),
+                        runs(faces),
+                        Shows::Texture,
+                    )?,
                 }
             }
             NodeKind::Text3d(text) => {
@@ -1390,14 +1390,14 @@ impl Collected {
                         Some(_) => self.push_runs::<super::Text3d>(
                             cx,
                             node_id,
-                            object,
-                            Extent::Local(local),
+                            (object, Extent::Local(local)),
                             side_runs(
                                 text.material,
                                 text.side_material,
                                 mesh.caps_start,
                                 mesh.index_count,
                             ),
+                            Shows::Projected,
                         )?,
                     }
                 }
@@ -1423,18 +1423,17 @@ impl Collected {
                     match extrude.side_material {
                         None => self.push_solid(node_id, world, surface, solid),
                         Some(_) => {
-                            let (object, extent) = solid_object(world, surface, solid);
                             self.push_runs::<super::Extrude3d>(
                                 cx,
                                 node_id,
-                                object,
-                                extent,
+                                solid_object(world, surface, solid),
                                 side_runs(
                                     extrude.material,
                                     extrude.side_material,
                                     solid.caps_start,
                                     solid.index_count,
                                 ),
+                                Shows::Projected,
                             )?;
                         }
                     }
@@ -1570,22 +1569,6 @@ impl Collected {
             }
         }
         Ok(None)
-    }
-
-    /// The surface of the `shape_3d` `node_id`, which shows its material's texture.
-    fn shape_surface(
-        &mut self,
-        cx: &mut FrameCx<'_>,
-        node_id: NodeId,
-        material: Option<OutputRef>,
-    ) -> crate::Result<Surface<TexRef>> {
-        self.material_surface::<Shape3d>(
-            cx,
-            node_id,
-            material,
-            Material3dParams::default(),
-            Shows::Texture,
-        )
     }
 
     /// Adds the primitives of `node`'s model, posed `seconds` into the composition's clip.
