@@ -11,7 +11,7 @@ use crate::support::scene::{
     CENTER, Quad, frame_of, gradient, image, material, merge, model, model_glb, plate, render_3d,
     render_3d_with, unlit,
 };
-use crate::support::{BLUE, Frame, GREEN, RED, TestMedia, gpu, render};
+use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, gpu, render};
 
 const WHITE: [u8; 4] = [255; 4];
 /// The `camera_3d` materials project from, which isn't in the scene drawn.
@@ -273,6 +273,49 @@ fn a_projector_without_a_texture_fails_naming_the_material() {
     );
 }
 
+/// A wall facing the still render camera, projected blue onto from `projector`, a scene whose
+/// camera slides from (0, 0, 5) to (5, 0, 5) over the first second, facing -Z with a 40° view. It
+/// covers the wall's middle at the start and leaves it at the end, over 16 frames at 8 a second.
+fn sliding_projector(projector: Vec<Value>) -> Scene {
+    let mut nodes = vec![
+        plate(10),
+        projected(11, json!({})),
+        wall(1, 6.0, [0.0; 3], 11),
+        camera(21, [0.0, 0.0, 5.0], [0.0; 3], 40.0),
+    ];
+    nodes.extend(projector);
+    nodes.push(merge(3, &[1, 21], json!({})));
+    render_3d(nodes).frames(16).fps(8.0)
+}
+
+/// Checks that frame 15 of `scene`, rendered after the frames before it, is the fresh render of it
+/// that shows the base colour in the middle, the projection having moved off.
+fn assert_the_projection_moves_off(scene: Scene, media: &TestMedia) {
+    let composition: Composition = scene.into();
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    let first = render(&mut renderer, &composition, 0.0, media);
+    assert_eq!(
+        first.pixel(CENTER, CENTER),
+        BLUE,
+        "the projection starts on the middle"
+    );
+    for frame in 1..15 {
+        render(&mut renderer, &composition, f64::from(frame), media);
+    }
+    let last = render(&mut renderer, &composition, 15.0, media);
+    let fresh = render(&mut gpu.reference(), &composition, 15.0, media);
+    assert_eq!(
+        fresh.pixel(CENTER, CENTER),
+        WHITE,
+        "the projection moves off"
+    );
+    assert!(
+        last.rgba == fresh.rgba,
+        "frame 15 is drawn as a fresh render draws it"
+    );
+}
+
 #[test]
 fn an_animated_model_camera_moves_its_projection_on_a_still_scene() {
     let bytes =
@@ -319,40 +362,7 @@ fn an_animated_model_camera_moves_its_projection_on_a_still_scene() {
             "animation_loop": false }),
     );
     let media = image(|_, _| BLUE).model("rig.glb", rig);
-    // A wall facing the still render camera, projected blue onto from the model's camera, which
-    // slides from (0, 0, 5) to (5, 0, 5) over the first second. It covers the wall's middle at the
-    // start and has left it by frame 2, at 4 frames a second.
-    let composition: Composition = render_3d(vec![
-        plate(10),
-        projected(11, json!({})),
-        wall(1, 6.0, [0.0; 3], 11),
-        camera(21, [0.0, 0.0, 5.0], [0.0; 3], 40.0),
-        projector,
-        merge(3, &[1, 21], json!({})),
-    ])
-    .frames(4)
-    .fps(4.0)
-    .into();
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    let first = render(&mut renderer, &composition, 0.0, &media);
-    assert_eq!(
-        first.pixel(CENTER, CENTER),
-        BLUE,
-        "the projection starts on the middle"
-    );
-    render(&mut renderer, &composition, 1.0, &media);
-    let last = render(&mut renderer, &composition, 2.0, &media);
-    let fresh = render(&mut gpu.reference(), &composition, 2.0, &media);
-    assert_eq!(
-        fresh.pixel(CENTER, CENTER),
-        WHITE,
-        "the projection moves off"
-    );
-    assert!(
-        last.rgba == fresh.rgba,
-        "frame 2 is drawn as a fresh render draws it"
-    );
+    assert_the_projection_moves_off(sliding_projector(vec![projector]), &media);
 }
 
 #[test]

@@ -484,6 +484,35 @@ fn masked_point(paint: [u8; 4], params: Value) -> Frame {
 }
 
 #[test]
+fn a_masked_point_stays_a_point_while_an_unmasked_one_becomes_a_disc() {
+    // Two points; a square mask around the left one.
+    let nodes = json!([
+        { "id": 1, "type": "background", "params": { "paint": [0, 0, 0, 255] } },
+        filled_shape(2, json!({ "position": [16, 32], "width": 1, "height": 1 }), json!({ "paint": [255, 255, 255, 255] })),
+        filled_shape(3, json!({ "position": [48, 32], "width": 1, "height": 1 }), json!({ "paint": [255, 255, 255, 255] })),
+        { "id": 4, "type": "raster_multimerge", "in": { "layers": [1, 2, 3] } },
+        { "id": 5, "type": "exposure", "params": { "exposure": 8 }, "in": { "source": 4 } },
+        filled_shape(6, json!({ "position": [8, 24], "width": 16, "height": 16 }), json!({ "paint": [255, 255, 255, 255] })),
+        { "id": 7, "type": "lens_blur", "params": { "radius": 8 }, "in": { "source": 5, "mask": 6 } },
+    ]);
+    let composition = scene((CANVAS, CANVAS), nodes).into();
+    let frame = render(
+        &mut gpu().renderer(),
+        &composition,
+        0.0,
+        &TestMedia::default(),
+    );
+    assert_eq!(frame.pixel(16, 32), [255; 4], "the masked point stays");
+    for (x, y) in [(15, 32), (17, 32), (16, 31), (16, 33), (19, 32), (13, 32)] {
+        assert_eq!(frame.pixel(x, y), [0, 0, 0, 255], "({x}, {y}) beside it");
+    }
+    for (x, y) in [(48, 32), (53, 32), (43, 32), (48, 37), (48, 27)] {
+        assert!(frame.pixel(x, y)[0] > 200, "({x}, {y}) is in the disc");
+    }
+    assert_eq!(frame.pixel(48 + 12, 32)[0], 0, "past the disc");
+}
+
+#[test]
 fn a_mask_reads_the_channel_its_mode_names() {
     // Red on the left, green on the right, all opaque.
     let stripes = |x: u32| if x < SPLIT { RED } else { GREEN };
