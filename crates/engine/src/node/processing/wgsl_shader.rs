@@ -1295,12 +1295,20 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
         use lumen_gpu::Res;
 
         let picked = self.pick(cx)?;
-        let uniform_values = DelegateEvalContext {
-            node_id: self.id,
-            expr: &cx.expr(),
-            pixel_scale: cx.pixel_scale(),
-        }
-        .eval_field("uniforms", &self.params.uniforms)?;
+        // A literal is borrowed; evaluating an expression reports that `uniforms` can't be one.
+        let evaluated;
+        let uniform_values = match &self.params.uniforms {
+            Deferred::Value(uniforms) => uniforms,
+            uniforms => {
+                evaluated = DelegateEvalContext {
+                    node_id: self.id,
+                    expr: &cx.expr(),
+                    pixel_scale: cx.pixel_scale(),
+                }
+                .eval_field("uniforms", uniforms)?;
+                &evaluated
+            }
+        };
         let inputs = self
             .sources
             .iter()
@@ -1327,14 +1335,12 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
         let (uniforms, globals) = {
             let expr = cx.expr();
             (
-                interface
-                    .uniform_bytes(
-                        self.id,
-                        &uniform_values,
-                        &expr,
-                        cx.composition().blend_space(),
-                    )?
-                    .to_vec(),
+                interface.uniform_bytes(
+                    self.id,
+                    uniform_values,
+                    &expr,
+                    cx.composition().blend_space(),
+                )?,
                 LumenGlobals {
                     view: camera.view,
                     projection: camera.projection,
