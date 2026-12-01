@@ -264,21 +264,22 @@ export class LumenPreviewSession {
    * Inputs that are unchanged do nothing, so it is safe to call with them on every render.
    * Playback options that can't be used reject the whole call, also while the worker is starting:
    * it is reported through the callbacks in effect, and everything in effect stays as it was.
+   * Returns whether the inputs were accepted.
    */
-  setInputs(inputs: LumenPreviewSessionInputs): void {
+  setInputs(inputs: LumenPreviewSessionInputs): boolean {
     const playback = this.#readPlayback(inputs);
     if (!playback) {
-      return;
+      return false;
     }
     this.#inputs = inputs;
     // A session still starting applies these once its worker is ready.
     const live = this.#live;
-    if (!live?.worker) {
-      return;
+    if (live?.worker) {
+      this.#syncOptions(live);
+      this.#applyPlayback(live, playback);
+      this.#syncInputs(live);
     }
-    this.#syncOptions(live);
-    this.#applyPlayback(live, playback);
-    this.#syncInputs(live);
+    return true;
   }
 
   /** Sets `renderScale` and keeps every other input as it is. */

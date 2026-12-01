@@ -26,7 +26,7 @@ const sessions = vi.hoisted(() => [] as MockSession[]);
 vi.mock("@lumiscia/lumen-preview", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@lumiscia/lumen-preview")>()),
   mountPreview: (host: HTMLElement, options: MockSession["options"]) => {
-    const session = { dispose: vi.fn(), host, options, setInputs: vi.fn() };
+    const session = { dispose: vi.fn(), host, options, setInputs: vi.fn(() => true) };
     sessions.push(session);
     return session;
   },

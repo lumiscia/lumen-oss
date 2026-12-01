@@ -82,4 +82,26 @@ describe("Player with a real session", () => {
 
     await act(async () => root.unmount());
   });
+
+  it("keeps the callbacks in effect when it renders inputs the session rejects", async () => {
+    const root = createRoot(document.createElement("div"));
+    const preview = createLumenPreview();
+    const first = vi.fn();
+    const second = vi.fn();
+    const third = vi.fn();
+    const render = (rate: number, onError: () => void) =>
+      root.render(<Player preview={preview} onError={onError} rate={rate} />);
+
+    await act(async () => render(1, first));
+    await act(async () => render(9, second));
+    expect(first).toHaveBeenCalledWith(expect.objectContaining({ code: "invalid_option" }));
+    expect(second).not.toHaveBeenCalled();
+
+    await act(async () => render(2, third));
+    await act(async () => render(9, second));
+    expect(third).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+  });
 });

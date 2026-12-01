@@ -46,13 +46,10 @@ function PreviewPlayer({
   // By content, so a manifest written inline doesn't restart the preview on every render.
   const runtimeKey = JSON.stringify(runtime);
 
-  // The session calls the newest callback through a function whose identity never changes, so a
-  // callback written inline doesn't count as a changed input.
+  // The session calls the newest accepted callback through a function whose identity never
+  // changes, so a callback written inline doesn't count as a changed input.
   const latestRef = useRef(inputs);
   const callbacksRef = useRef<Partial<Record<CallbackKey, Callback>>>({});
-  useEffect(() => {
-    latestRef.current = inputs;
-  });
   const stableInputs = () => withStableCallbacks(inputs, latestRef, callbacksRef.current);
 
   useEffect(() => {
@@ -68,14 +65,18 @@ function PreviewPlayer({
 
   // Reading a composition serializes it, so the session is told only when an input changed.
   const passedRef = useRef<typeof inputs | null>(null);
+  const acceptedRef = useRef(true);
   useEffect(() => {
     const next = stableInputs();
     const passed = passedRef.current;
-    if (passed !== null && sameInputs(passed, next)) {
-      return;
+    if (passed === null || !sameInputs(passed, next)) {
+      passedRef.current = next;
+      acceptedRef.current = sessionRef.current?.setInputs(next) ?? true;
     }
-    passedRef.current = next;
-    sessionRef.current?.setInputs(next);
+    // A rejection is reported to the callbacks the rejected inputs would replace.
+    if (acceptedRef.current) {
+      latestRef.current = inputs;
+    }
   });
 
   return <div ref={hostRef} className={className} style={style} />;
