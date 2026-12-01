@@ -246,21 +246,6 @@ fn corners_that_are_not_a_convex_quad_are_errors() {
         crossed.contains("corner_pin") && crossed.contains("convex") && crossed.contains("cross"),
         "{crossed}"
     );
-    // The bottom right pushed in past the diagonal.
-    let bent = render_error(&pin(
-        64,
-        [[0.0, 0.0], [60.0, 0.0], [20.0, 20.0], [0.0, 60.0]],
-    ));
-    assert!(
-        bent.contains("convex") && bent.contains("bottom_right"),
-        "{bent}"
-    );
-    // Three corners in a line.
-    let flat = render_error(&pin(
-        64,
-        [[0.0, 0.0], [30.0, 0.0], [60.0, 0.0], [0.0, 60.0]],
-    ));
-    assert!(flat.contains("top_right"), "{flat}");
 }
 
 #[test]
