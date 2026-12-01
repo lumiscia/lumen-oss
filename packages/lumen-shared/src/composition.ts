@@ -259,7 +259,9 @@ export class Composition {
       throw new Error(`Node \`${id}\` already exists.`);
     }
     const addTemplate = template === undefined ? undefined : this.#planTemplate(template);
-    const addShaders = this.#planShaders(shader === undefined ? [] : [shader]);
+    if (shader !== undefined) {
+      this.#addShader(shader);
+    }
     const nextNode = withOutputs({
       ...input,
       id,
@@ -268,7 +270,6 @@ export class Composition {
 
     // Everything that can throw is above, so a failed addition adds nothing for this node.
     addTemplate?.();
-    addShaders();
     this.#nodeIds.add(id);
     if (input.id === undefined) {
       this.#nextNodeId = id + 1;
@@ -313,7 +314,10 @@ export class Composition {
     return node.id;
   }
 
-  /** Checks that `template` fits and returns the function that registers it. */
+  /**
+   * Checks that `template` fits, registers its shaders and returns the function that registers
+   * its compositions and functions.
+   */
   #planTemplate(template: ClipTemplate): () => void {
     const added = new Map<string, ClipTemplate>();
     for (const next of [template, ...template.compositions]) {
@@ -327,7 +331,9 @@ export class Composition {
       added.set(next.name, next);
     }
     const functions = template.functions.filter((definition) => this.#isNewFunction(definition));
-    const addShaders = this.#planShaders(template.shaders);
+    for (const shader of template.shaders) {
+      this.#addShader(shader);
+    }
 
     return () => {
       for (const [name, next] of added) {
@@ -336,28 +342,19 @@ export class Composition {
       for (const definition of functions) {
         this.#functions.set(functionName(definition), definition);
       }
-      addShaders();
     };
   }
 
   /**
-   * Checks that `definitions` fit and returns the function that registers them. A different
-   * source by a name already registered throws.
+   * Registers `shader`. A different source by a name already registered throws. `addNode` removes
+   * the shaders a failed addition registered.
    */
-  #planShaders(definitions: readonly ShaderDefinition[]): () => void {
-    const added = new Map<string, string>();
-    for (const { name, source } of definitions) {
-      const existing = this.#shaders.get(name) ?? added.get(name);
-      if (existing !== undefined && existing !== source) {
-        throw new Error(`Shader \`${name}\` already exists with another source.`);
-      }
-      added.set(name, source);
+  #addShader({ name, source }: ShaderDefinition): void {
+    const existing = this.#shaders.get(name);
+    if (existing !== undefined && existing !== source) {
+      throw new Error(`Shader \`${name}\` already exists with another source.`);
     }
-    return () => {
-      for (const [name, source] of added) {
-        this.#shaders.set(name, source);
-      }
-    };
+    this.#shaders.set(name, source);
   }
 
   #nextFreeNodeId(): number {
