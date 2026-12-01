@@ -157,7 +157,8 @@ impl Graph {
                 );
             }
 
-            check_supported(node, cfg!(feature = "3d"), &mut errors);
+            #[cfg(not(feature = "3d"))]
+            check_supported(node, &mut errors);
             let template_output = in_template && matches!(node, NodeKind::MediaOutput(_));
             check_inputs(
                 node,
@@ -255,16 +256,14 @@ fn wired_inputs(node: &dyn Node) -> Vec<(&'static InputPortDef, Vec<OutputRef>)>
         .collect()
 }
 
-/// Reports `node` when it is a 3D node, one that outputs a scene or a material or takes one
-/// through a required or wired input, and the engine was built without 3D. An optional scene or
-/// material input left unconnected doesn't make a node 3D.
-fn check_supported(node: &NodeKind, supports_3d: bool, errors: &mut Vec<LumenError>) {
-    let is_3d = |kind: PortKind| matches!(kind, PortKind::Scene | PortKind::Material);
-    let scene = is_3d(node.output_kind())
-        || wired_inputs(node)
-            .iter()
-            .any(|(input, sources)| is_3d(input.kind) && (!input.optional || !sources.is_empty()));
-    if scene && !supports_3d {
+/// Reports a `wgsl_shader` with its `camera` wired in an engine built without 3D. That is the one
+/// node such a build has that can take a scene; it has no 3D nodes, and loading reports them by
+/// kind.
+#[cfg(not(feature = "3d"))]
+fn check_supported(node: &NodeKind, errors: &mut Vec<LumenError>) {
+    if let NodeKind::WgslShader(shader) = node
+        && shader.camera.is_some()
+    {
         errors.push(
             GraphValidationError::No3dSupport {
                 at: At::node(node.id()),
@@ -519,7 +518,7 @@ mod tests {
                 ..WgslShader::default()
             });
             let mut errors = Vec::new();
-            check_supported(&node, false, &mut errors);
+            check_supported(&node, &mut errors);
             errors
                 .iter()
                 .map(|error| error.code().to_string())
@@ -527,47 +526,6 @@ mod tests {
         };
         assert_eq!(shader(None), Vec::<String>::new());
         assert_eq!(shader(Some(NodeId::new(2).into())), ["node.unsupported"]);
-    }
-
-    #[cfg(feature = "3d")]
-    #[test]
-    fn nodes_that_output_or_take_a_scene_need_3d() {
-        use crate::node::{
-            processing::opacity::Opacity,
-            scene::{Merge3d, Render3d},
-        };
-
-        let unsupported = |node: NodeKind, supports_3d| {
-            let mut errors = Vec::new();
-            check_supported(&node, supports_3d, &mut errors);
-            errors
-                .iter()
-                .map(|error| format!("{}: {error}", error.code()))
-                .collect::<Vec<_>>()
-        };
-        let merge = || NodeKind::Merge3d(Merge3d::default());
-        assert_eq!(
-            unsupported(merge(), false),
-            [
-                "node.unsupported: node 0 (`merge_3d`): this build of the engine has no 3D support, as it was built without the `3d` feature"
-            ]
-        );
-        assert_eq!(
-            unsupported(NodeKind::Render3d(Render3d::default()), false).len(),
-            1
-        );
-        assert_eq!(unsupported(merge(), true), Vec::<String>::new());
-        assert_eq!(
-            unsupported(NodeKind::Opacity(Opacity::default()), false),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            unsupported(
-                NodeKind::Render2d(crate::node::vector::drawing::Render2d::default()),
-                false
-            ),
-            Vec::<String>::new()
-        );
     }
 
     #[test]
