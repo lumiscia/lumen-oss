@@ -155,14 +155,16 @@ impl<'a> ImageRender<'a> {
         };
         let total_frames = frames.len() as u32;
         let mut timing = RenderTiming::default();
-        let mut ring = ReadbackRing::new(
+        let mut ring = ReadbackRing::for_frames(
             &self.renderer.gpu_renderer().device,
             texture_bytes(self.renderer.output_size(self.composition)),
+            total_frames as usize,
         );
         let (format, jpeg_quality) = (self.format, self.jpeg_quality);
         let cancel = self.cancel.clone();
         thread::scope(|scope| -> Result<(), Error> {
-            let mut pool = EncodePool::start(scope, encode_workers(), format, jpeg_quality);
+            let workers = encode_workers(total_frames as usize);
+            let mut pool = EncodePool::start(scope, workers, format, jpeg_quality);
             let mut deliver = |pool: &mut EncodePool, timing: &mut RenderTiming| {
                 let image = pool.collect(timing)?;
                 cancel.check()?;
@@ -255,11 +257,13 @@ fn deliver_image(
     })
 }
 
-/// The encoder threads one render starts: every core but the render thread's, up to 8.
-fn encode_workers() -> usize {
+/// The encoder threads a render of `frames` frames starts: every core but the render thread's,
+/// up to 8 and to one a frame.
+fn encode_workers(frames: usize) -> usize {
     thread::available_parallelism()
         .map_or(1, |cores| cores.get() - 1)
         .clamp(1, 8)
+        .min(frames)
 }
 
 struct EncodeJob {

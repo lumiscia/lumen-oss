@@ -68,7 +68,12 @@ pub(super) struct ReadbackRing {
 impl ReadbackRing {
     /// A ring for frames of `size` bytes.
     pub(super) fn new(device: &wgpu::Device, size: u64) -> Self {
-        let free = (0..RING_SLOTS)
+        Self::for_frames(device, size, RING_SLOTS)
+    }
+
+    /// A ring for `frames` frames of `size` bytes, with a slot for each up to [`RING_SLOTS`].
+    pub(super) fn for_frames(device: &wgpu::Device, size: u64, frames: usize) -> Self {
+        let free = (0..frames.min(RING_SLOTS))
             .map(|_| {
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("lumen readback ring"),
@@ -237,6 +242,10 @@ mod tests {
             assert_eq!(bytes, pattern(frame, size), "frame {frame}");
         }
         assert_eq!(ring.free.len(), RING_SLOTS);
+        for frames in [0, 1] {
+            let ring = ReadbackRing::for_frames(&renderer.device, size, frames);
+            assert_eq!(ring.free.len(), frames, "a ring for {frames} frames");
+        }
     }
 
     #[test]
