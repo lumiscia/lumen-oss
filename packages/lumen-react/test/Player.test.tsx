@@ -139,38 +139,38 @@ describe("Player", () => {
     await act(async () => root.unmount());
   });
 
-  it("sends inputs again only when an input changed, callbacks included", async () => {
+  it("sends inputs again only when their content changed, and calls the newest callback", async () => {
     const preview = createLumenPreview();
     const root = createRoot(document.createElement("div"));
     const composition = { toJSON: () => ({}) } as never;
-    const first = vi.fn();
-    const second = vi.fn();
-    const render = (end: number, onEnded: () => void) =>
+    const calls: string[] = [];
+    const render = (end: number, label: string) =>
       root.render(
         <Player
           preview={preview}
           composition={composition}
           range={{ start: 0, end }}
-          onEnded={onEnded}
+          onEnded={() => calls.push(label)}
         />,
       );
 
-    await act(async () => render(40, first));
+    await act(async () => render(40, "first"));
     const setInputs = sessions[0]?.setInputs;
-    const initial = setInputs?.mock.calls.length ?? 0;
+    const initial = setInputs?.mock.calls.length;
 
-    await act(async () => render(40, first));
-    expect(setInputs).toHaveBeenCalledTimes(initial);
+    await act(async () => render(40, "second"));
+    expect(setInputs).toHaveBeenCalledTimes(initial ?? 0);
 
-    await act(async () => render(60, first));
-    expect(setInputs).toHaveBeenCalledTimes(initial + 1);
+    await act(async () => render(60, "third"));
+    expect(setInputs).toHaveBeenCalledTimes((initial ?? 0) + 1);
     expect(setInputs).toHaveBeenLastCalledWith(
       expect.objectContaining({ composition, range: { start: 0, end: 60 } }),
     );
 
-    await act(async () => render(60, second));
-    expect(setInputs).toHaveBeenCalledTimes(initial + 2);
-    expect(setInputs).toHaveBeenLastCalledWith(expect.objectContaining({ onEnded: second }));
+    const onEnded = sessions[0]?.options.onEnded;
+    onEnded?.();
+    expect(calls).toEqual(["third"]);
+    expect(setInputs?.mock.lastCall?.[0]).toMatchObject({ onEnded });
 
     await act(async () => root.unmount());
   });

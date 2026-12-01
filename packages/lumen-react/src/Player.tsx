@@ -46,9 +46,18 @@ function PreviewPlayer({
   // By content, so a manifest written inline doesn't restart the preview on every render.
   const runtimeKey = JSON.stringify(runtime);
 
+  // The session calls the newest callback through a function whose identity never changes, so a
+  // callback written inline doesn't count as a changed input.
+  const latestRef = useRef(inputs);
+  const callbacksRef = useRef<Partial<Record<CallbackKey, Callback>>>({});
+  useEffect(() => {
+    latestRef.current = inputs;
+  });
+  const stableInputs = () => withStableCallbacks(inputs, latestRef, callbacksRef.current);
+
   useEffect(() => {
     const session = mountPreview(hostRef.current as HTMLDivElement, {
-      ...inputs,
+      ...stableInputs(),
       preview,
       runtime,
       runtimeUrl: directory,
@@ -57,21 +66,43 @@ function PreviewPlayer({
     return () => session.dispose();
   }, [preview, runtimeKey, directory]);
 
-  // Reading a composition serializes it, so the session is told only when an input changed. The
-  // session keeps the callbacks of the last inputs it accepted.
+  // Reading a composition serializes it, so the session is told only when an input changed.
   const passedRef = useRef<typeof inputs | null>(null);
   useEffect(() => {
+    const next = stableInputs();
     const passed = passedRef.current;
-    if (passed === null || !sameInputs(passed, inputs)) {
-      passedRef.current = inputs;
-      sessionRef.current?.setInputs(inputs);
+    if (passed !== null && sameInputs(passed, next)) {
+      return;
     }
+    passedRef.current = next;
+    sessionRef.current?.setInputs(next);
   });
 
   return <div ref={hostRef} className={className} style={style} />;
 }
 
 type Inputs = LumenPreviewSessionInputs;
+type Callback = (...args: never[]) => void;
+
+const callbackKeys = ["onEnded", "onError", "onStats", "onTimeUpdate"] as const;
+type CallbackKey = (typeof callbackKeys)[number];
+
+/** Replaces each callback with a function that calls the newest one in `latest`. */
+function withStableCallbacks(
+  inputs: Inputs,
+  latest: { readonly current: Inputs },
+  callbacks: Partial<Record<CallbackKey, Callback>>,
+): Inputs {
+  const stable: Record<string, unknown> = { ...inputs };
+  for (const key of callbackKeys) {
+    if (typeof inputs[key] === "function") {
+      callbacks[key] ??= (...args) =>
+        (latest.current[key] as Callback | null | undefined)?.(...args);
+      stable[key] = callbacks[key];
+    }
+  }
+  return stable as Inputs;
+}
 
 // The composition can be large and callers keep it stable, so only its identity counts.
 function sameInputs(left: Inputs, right: Inputs): boolean {
