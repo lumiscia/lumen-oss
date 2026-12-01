@@ -807,7 +807,13 @@ mod tests {
             (image.placement.left, image.placement.top),
             (mask_placement.left, mask_placement.top)
         );
-        let alpha: Vec<u8> = image.data.chunks_exact(4).map(|px| px[3]).collect();
+        let alpha: Vec<u8> = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[3])
+            .collect();
         assert_eq!(alpha, mask);
     }
 
