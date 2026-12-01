@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use super::super::dash::GpuDash;
-use super::super::drawable::largest_scale;
+use super::super::drawable::MIN_SCALE;
 
 /// Most points a path may flatten to.
 pub(crate) const MAX_PATH_POINTS: usize = 16384;
@@ -54,8 +54,9 @@ pub(super) const POINT_FILL_HIDDEN: u32 = 4;
 /// The point starts a closed contour, so its closing segment runs on into it.
 pub(super) const POINT_CLOSED_START: u32 = 8;
 
-pub(super) fn flattening_tolerance(scale: (f64, f64)) -> f32 {
-    (f64::from(PATH_FLATTENING_TOLERANCE) / largest_scale(scale)) as f32
+/// The tolerance a path drawn at most `scale` canvas pixels per untransformed pixel flattens to.
+pub(super) fn flattening_tolerance(scale: f64) -> f32 {
+    (f64::from(PATH_FLATTENING_TOLERANCE) / scale.abs().max(MIN_SCALE)) as f32
 }
 
 /// Flattens path data, coarsening `tolerance` until it fits `max_points`, and measures its
@@ -715,13 +716,9 @@ mod tests {
             )
         };
         let count = |data: &str, scale: f64| {
-            parse_path_points(
-                data,
-                flattening_tolerance((scale, -scale * 0.5)),
-                MAX_PATH_POINTS,
-            )
-            .unwrap()
-            .len()
+            parse_path_points(data, flattening_tolerance(scale), MAX_PATH_POINTS)
+                .unwrap()
+                .len()
         };
         let scaled = count(&circle(10.0), 8.0);
         let direct = count(&circle(80.0), 1.0);

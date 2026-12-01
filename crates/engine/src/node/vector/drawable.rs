@@ -16,11 +16,6 @@ pub(super) const MIN_SCALE: f64 = 0.000001;
 const MAX_LAYER_FITS: usize = 4;
 const MIN_LAYER_FACTOR: f64 = 1.0 / 1024.0;
 
-/// The largest absolute scale component, so the most canvas pixels per local pixel.
-pub(crate) fn largest_scale(scale: (f64, f64)) -> f64 {
-    scale.0.abs().max(scale.1.abs()).max(MIN_SCALE)
-}
-
 /// Transform and opacity shared by the text node and the drawings `render_2d` draws, applied
 /// analytically by their shaders. Follows the `transform` node: rotation is in degrees, clockwise on
 /// screen, and scale and rotation pivot about `position + anchor`. A drawable therefore
@@ -218,6 +213,7 @@ impl DrawablePlacementDelegate {
 /// is drawn at the frame alone; with them it is drawn at the taps alone.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DrawableMotion {
+    /// The frame's position, which the geometry is laid out at.
     layout_position: (f64, f64),
     taps: Vec<DrawableTransform>,
 }
@@ -232,20 +228,7 @@ impl DrawableMotion {
         let Some(shutter) = shutter else {
             return Self::default();
         };
-        Self::laid_out_at(Some(shutter), shutter.frame.position, min, max)
-    }
-
-    /// Taps for geometry within the untransformed box from `min` to `max`, laid out at
-    /// `layout_position` rather than at the frame's position.
-    pub(crate) fn laid_out_at(
-        shutter: Option<&Shutter<DrawableTransform>>,
-        layout_position: (f64, f64),
-        min: [f32; 2],
-        max: [f32; 2],
-    ) -> Self {
-        let Some(shutter) = shutter else {
-            return Self::default();
-        };
+        let layout_position = shutter.frame.position;
         let corners =
             [min, [max[0], min[1]], [min[0], max[1]], max].map(|corner| corner.map(f64::from));
         let taps = shutter.taps(&corners, |transform, point| {

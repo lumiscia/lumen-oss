@@ -999,8 +999,7 @@ pub(super) fn build<'t>(
     let instances = grouped.instances;
 
     let mut parsed: HashMap<(NodeId, u32), (Vec<PathPoint>, usize)> = HashMap::default();
-    let tolerance =
-        |instance: &Instance| flattening_tolerance((instance.scales[1], instance.scales[1]));
+    let tolerance = |instance: &Instance| flattening_tolerance(instance.scales[1]);
     for instance in &instances {
         if let Source::Path { node, .. } = record.geometries[instance.geometry].source {
             parsed
