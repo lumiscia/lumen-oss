@@ -1,3 +1,4 @@
+use crate::gpu::frame_graph::{FrameCx, Raster};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
 use super::gaussian;
@@ -43,33 +44,38 @@ impl crate::gpu::frame_graph::RecordNode for Blur {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
-        let bounds = cx.bounds_of(gaussian::blur_bounds(
-            source.domain.data_rect,
-            [0.0; 2],
-            params.radius,
-            cx.pixel_scale(),
-        ));
-        let domain = cx.domain_within(source.domain.display_size(), bounds);
-        let tex = gaussian::record_passes(
-            cx,
-            source,
-            domain,
-            false,
-            &gaussian::GaussianSettings {
-                radius: params.radius,
-                transparent_edge: false,
-                offset: [0.0; 2],
-            },
-        )?;
-        Ok(crate::gpu::frame_graph::Raster {
-            tex,
-            domain,
-            bounds: None,
-            reduced: None,
-        })
+        blurred(cx, source, params.radius)
     }
 
     fn magnification(&self) -> f64 {
         1.0
     }
+}
+
+/// `source` under a Gaussian blur of `radius`, grown to hold what the blur spreads.
+pub(super) fn blurred(cx: &mut FrameCx<'_>, source: Raster, radius: f64) -> crate::Result<Raster> {
+    let bounds = cx.bounds_of(gaussian::blur_bounds(
+        source.domain.data_rect,
+        [0.0; 2],
+        radius,
+        cx.pixel_scale(),
+    ));
+    let domain = cx.domain_within(source.domain.display_size(), bounds);
+    let tex = gaussian::record_passes(
+        cx,
+        source,
+        domain,
+        false,
+        &gaussian::GaussianSettings {
+            radius,
+            transparent_edge: false,
+            offset: [0.0; 2],
+        },
+    )?;
+    Ok(Raster {
+        tex,
+        domain,
+        bounds: None,
+        reduced: None,
+    })
 }

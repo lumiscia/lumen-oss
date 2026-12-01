@@ -1,7 +1,8 @@
 //! Records `render_3d`: the scene's shadow maps, depth-tested draws of its objects into a
 //! supersampled float target, and into targets beside it for their mattes when those are read,
-//! the environment map behind them if it shows, then resolves into the node's rasters. Depth and
-//! normal output draw the objects once at the output's size, unlit, then store what they drew.
+//! the environment map behind them if it shows, then resolves into the node's rasters. Depth,
+//! normal, light and albedo output draw the objects once at the output's size, straight into the
+//! raster, but for depth, which stores what it drew over opaque white.
 
 use bytemuck::{Pod, Zeroable};
 use lumen_3d::{
@@ -31,12 +32,7 @@ const RESOLVE_SHADER: &str = concat!(
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("resolve.wgsl")
 );
-const DATA_SHADER: &str = include_str!("data.wgsl");
-const MATTE_SHADER: &str = include_str!("matte.wgsl");
-const LENS_SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("lens.wgsl")
-);
+const DEPTH_SHADER: &str = include_str!("depth.wgsl");
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// What the views through the lens are summed in, so that adding many loses no precision.
 const SUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -305,13 +301,16 @@ const SCENE_3D_ALBEDO: RenderProgram = RenderProgram {
     fragment: "fs_albedo",
     ..SCENE_3D_LIGHT
 };
-const SCENE_3D_DATA: ComputeProgram = ComputeProgram::spatial("scene-3d-data", DATA_SHADER);
-const SCENE_3D_RESOLVE: ComputeProgram =
-    ComputeProgram::spatial("scene-3d-resolve", RESOLVE_SHADER);
+const SCENE_3D_DEPTH_STORE: ComputeProgram =
+    ComputeProgram::spatial("scene-3d-depth-store", DEPTH_SHADER);
+const SCENE_3D_RESOLVE: ComputeProgram = ComputeProgram {
+    entry: "cs_color",
+    ..ComputeProgram::spatial("scene-3d-resolve", RESOLVE_SHADER)
+};
 const SCENE_3D_MATTE_RESOLVE: ComputeProgram = ComputeProgram {
     label: "scene-3d-matte-resolve",
-    shader: MATTE_SHADER,
-    entry: "cs_main",
+    shader: RESOLVE_SHADER,
+    entry: "cs_matte",
     layout: MATTE_LAYOUT,
 };
 /// Adding a view through the lens to the sums, and adding the last into the output, for colour and
@@ -319,13 +318,13 @@ const SCENE_3D_MATTE_RESOLVE: ComputeProgram = ComputeProgram {
 const LENS_COLOR: [ComputeProgram; 2] = [
     ComputeProgram {
         label: "scene-3d-lens-color-add",
-        shader: LENS_SHADER,
+        shader: RESOLVE_SHADER,
         entry: "cs_color_add",
         layout: LENS_ADD_LAYOUT,
     },
     ComputeProgram {
         label: "scene-3d-lens-color-last",
-        shader: LENS_SHADER,
+        shader: RESOLVE_SHADER,
         entry: "cs_color_last",
         layout: LENS_LAST_LAYOUT,
     },
@@ -566,41 +565,34 @@ fn gpu_instances(placements: &super::collect::Placements) -> Vec<GpuInstance> {
         .collect()
 }
 
+/// Keep in sync with `Params` in `resolve.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
 #[shader_layout(wgsl = "Params", source = RESOLVE_SHADER)]
 struct ResolveParams {
-    supersample: u32,
-    _pad: [u32; 3],
-}
-
-/// Keep in sync with `Params` in `matte.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
-#[shader_layout(wgsl = "Params", source = MATTE_SHADER)]
-struct MatteParams {
-    supersample: u32,
-    second: u32,
-    _pad: [u32; 2],
-}
-
-/// Keep in sync with `Params` in `lens.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
-#[shader_layout(wgsl = "Params", source = LENS_SHADER)]
-struct LensParams {
     supersample: u32,
     second: u32,
     first: u32,
     weight: f32,
 }
 
-/// Keep in sync with `Params` in `data.wgsl`.
+impl ResolveParams {
+    /// A pinhole's one view, with the `second` matte target when one is drawn.
+    fn pinhole(supersample: u32, second: bool) -> Self {
+        Self {
+            supersample,
+            second: u32::from(second),
+            first: 1,
+            weight: 1.0,
+        }
+    }
+}
+
+/// Keep in sync with `Params` in `depth.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
-#[shader_layout(wgsl = "Params", source = DATA_SHADER)]
-struct DataParams {
-    background: [f32; 4],
+#[shader_layout(wgsl = "Params", source = DEPTH_SHADER)]
+struct DepthParams {
     drawn: u32,
     _pad: [u32; 3],
 }
@@ -649,18 +641,14 @@ fn background_spec() -> RenderTargetSpec {
     )
 }
 
-/// The program drawing depth, normal, light or albedo output, and what the raster holds where
-/// nothing is drawn.
-type DataProgram = (&'static RenderProgram, [f32; 4]);
-
-/// How `output` is drawn, unless it is drawn lit, as colour and mattes are.
-fn data_program(output: Render3dOutput) -> Option<DataProgram> {
+/// The program drawing `output`, unless it is drawn lit, as colour and mattes are.
+fn data_program(output: Render3dOutput) -> Option<&'static RenderProgram> {
     match output {
         Render3dOutput::Color | Render3dOutput::Matte => None,
-        Render3dOutput::Depth => Some((&SCENE_3D_DEPTH, [1.0; 4])),
-        Render3dOutput::Normal => Some((&SCENE_3D_NORMAL, [0.0; 4])),
-        Render3dOutput::Light => Some((&SCENE_3D_LIGHT, [0.0; 4])),
-        Render3dOutput::Albedo => Some((&SCENE_3D_ALBEDO, [0.0; 4])),
+        Render3dOutput::Depth => Some(&SCENE_3D_DEPTH),
+        Render3dOutput::Normal => Some(&SCENE_3D_NORMAL),
+        Render3dOutput::Light => Some(&SCENE_3D_LIGHT),
+        Render3dOutput::Albedo => Some(&SCENE_3D_ALBEDO),
     }
 }
 
@@ -1068,8 +1056,10 @@ impl Render3d {
     }
 
     /// Draws `data`, depth, normals, light or albedo, of `collected`'s objects at `size` with
-    /// `program`, from [`data_program`]. Light and albedo are shaded as the lit scene is, light
-    /// with its lights and shadows, and albedo with the occlusion of its projectors.
+    /// `data_program`, from [`data_program`]. Light and albedo are shaded as the lit scene is,
+    /// light with its lights and shadows, and albedo with the occlusion of its projectors. All but
+    /// depth draw transparent where nothing is drawn, as the cleared raster is, and opaque
+    /// elsewhere, so they draw straight into it.
     fn record_data(
         &self,
         cx: &mut FrameCx<'_>,
@@ -1077,7 +1067,7 @@ impl Render3d {
         collected: &Collected,
         size: Size,
         data: Render3dOutput,
-        (data_program, background): DataProgram,
+        data_program: &'static RenderProgram,
     ) -> crate::Result<Raster> {
         let shaded = matches!(data, Render3dOutput::Light | Render3dOutput::Albedo);
         let placed;
@@ -1103,24 +1093,13 @@ impl Render3d {
         }
         let draws = Draws::new(&scene.objects, &camera.view())
             .map_err(|error| render_error(self.id, error.to_string()))?;
-        let output = cx.storage_target(size);
         let unread = cx.transparent(size).tex;
-        let data_params = DataParams {
-            background,
-            drawn: u32::from(!draws.runs.is_empty()),
-            _pad: [0; 3],
-        };
+        let depth_output = data == Render3dOutput::Depth;
         if draws.runs.is_empty() {
-            if background == [0.0; 4] {
+            if !depth_output {
                 return Ok(cx.transparent(size));
             }
-            cx.spatial_pass(&SCENE_3D_DATA, unread, &data_params, output, size)?;
-            return Ok(Raster {
-                tex: output,
-                domain: TextureDomain::full_frame(size),
-                bounds: None,
-                reduced: None,
-            });
+            return store_depth(cx, unread, false, size);
         }
         let aspect = size.width as f32 / size.height.max(1) as f32;
         let lighting = match data {
@@ -1165,11 +1144,14 @@ impl Render3d {
                 (22, Res::Sampler(shadows.sampler)),
             ];
         }
-        let target = cx.rec.acquire(
-            size,
-            COLOR_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let target = match depth_output {
+            true => cx.rec.acquire(
+                size,
+                COLOR_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            ),
+            false => cx.storage_target(size),
+        };
         let depth = cx
             .rec
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
@@ -1218,9 +1200,11 @@ impl Render3d {
                 run.instances,
             );
         }
-        cx.spatial_pass(&SCENE_3D_DATA, target, &data_params, output, size)?;
+        if depth_output {
+            return store_depth(cx, target, true, size);
+        }
         Ok(Raster {
-            tex: output,
+            tex: target,
             domain: TextureDomain::full_frame(size),
             bounds: None,
             reduced: None,
@@ -1330,13 +1314,16 @@ impl RecordNode for Render3d {
             true => self.params.mattes.0.len(),
             false => 0,
         };
+        let color = reads.contains(&Render3dOutput::Color);
         let mut lit = false;
         for output in reads {
-            if let Some((data_program, _)) = data_program(output) {
+            if let Some(data_program) = data_program(output) {
                 for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
                     programs.render(data_program, replace_spec(cull), 0)?;
                 }
-                programs.compute(&SCENE_3D_DATA)?;
+                if output == Render3dOutput::Depth {
+                    programs.compute(&SCENE_3D_DEPTH_STORE)?;
+                }
                 continue;
             }
             if std::mem::replace(&mut lit, true) {
@@ -1351,10 +1338,13 @@ impl RecordNode for Render3d {
                 programs.render(shader, target, 0)?;
             }
             crate::gpu::mips::programs(programs)?;
-            if self.may_show_background() {
-                programs.render(&SCENE_3D_BACKGROUND, background_spec(), 0)?;
+            // Mattes read alone resolve no colour and draw no background.
+            if color {
+                if self.may_show_background() {
+                    programs.render(&SCENE_3D_BACKGROUND, background_spec(), 0)?;
+                }
+                programs.compute(&SCENE_3D_RESOLVE)?;
             }
-            programs.compute(&SCENE_3D_RESOLVE)?;
             if mattes > 0 {
                 programs.compute(&SCENE_3D_MATTE_RESOLVE)?;
             }
@@ -1455,8 +1445,9 @@ impl RecordNode for Render3d {
             true => params.mattes.0.len(),
             false => 0,
         };
+        let color = both || output != Render3dOutput::Matte;
         let draw = |cx: &mut FrameCx<'_>| {
-            self.record_lit(cx, &params, collected.into_owned(), size, mattes)
+            self.record_lit(cx, &params, collected.into_owned(), size, (color, mattes))
         };
         let (color, matte) = match both {
             true => cx.shared_scene_draw(self.id, draw)?,
@@ -1471,14 +1462,16 @@ impl RecordNode for Render3d {
 
 impl Render3d {
     /// Draws the lit scene `collected` holds at `size`, with the mattes of its first `mattes`
-    /// matte names beside it, and returns the colour and the mattes, transparent for none.
+    /// matte names beside it, and returns the colour and the mattes, transparent for none. The
+    /// draws always write colour, but only `want_color` resolves it, or sums it through the lens,
+    /// and draws the environment behind it; the colour returned without it is transparent.
     fn record_lit(
         &self,
         cx: &mut FrameCx<'_>,
         params: &super::Render3dParams,
         mut collected: Collected,
         size: Size,
-        mattes: usize,
+        (want_color, mattes): (bool, usize),
     ) -> crate::Result<(Raster, Raster)> {
         let max = cx.rec.device().limits().max_texture_dimension_2d;
         if needs_bounds(&collected.scene) {
@@ -1507,6 +1500,8 @@ impl Render3d {
         let view = camera.view();
         let draws = Draws::new(&scene.objects, &view)
             .map_err(|error| render_error(self.id, error.to_string()))?;
+        // The background shows only in the colour.
+        let background = background && want_color;
         if draws.runs.is_empty() && !background {
             return Ok((cx.transparent(size), cx.transparent(size)));
         }
@@ -1685,7 +1680,10 @@ impl Render3d {
             if let Some(loaded) = background {
                 background_pass(cx, loaded, globals, &environment_bindings, color, &draws)?;
             }
-            let color = resolve(cx, color, supersample, size)?;
+            let color = match want_color {
+                true => resolve(cx, color, supersample, size)?,
+                false => cx.transparent(size),
+            };
             let matte = match targets[1..] {
                 [first, ref second @ ..] if !draws.runs.is_empty() => {
                     resolve_mattes(cx, first, second.first().copied(), supersample, size)?
@@ -1697,7 +1695,7 @@ impl Render3d {
 
         // Each view through the lens is drawn into the same targets and added to the sums.
         let drawn_mattes = !draws.runs.is_empty() && targets.len() > 1;
-        let sums = LensSums::new(cx, size, drawn_mattes);
+        let sums = LensSums::new(cx, size, want_color, drawn_mattes);
         let mut outputs = None;
         for (index, &offset) in lens.iter().enumerate() {
             let view_proj = camera.lens_view_projection(aspect, offset);
@@ -1797,17 +1795,17 @@ fn lens_samples(camera: &Camera, samples: u32) -> Vec<lumen_3d::glam::Vec2> {
     }
 }
 
-/// The sums of the views through the lens drawn so far, averaged down to the output: the colour's,
-/// and the mattes' when they are drawn. Each pair takes turns holding the sum read and the sum
+/// The sums of the views through the lens drawn so far, averaged down to the output: the colour's
+/// and the mattes', each when it is wanted. Each pair takes turns holding the sum read and the sum
 /// written.
 struct LensSums {
     size: Size,
-    color: [TexRef; 2],
+    color: Option<[TexRef; 2]>,
     mattes: Option<[TexRef; 2]>,
 }
 
 impl LensSums {
-    fn new(cx: &mut FrameCx<'_>, size: Size, mattes: bool) -> Self {
+    fn new(cx: &mut FrameCx<'_>, size: Size, color: bool, mattes: bool) -> Self {
         let mut pair = || {
             [(); 2].map(|_| {
                 cx.rec.acquire(
@@ -1817,7 +1815,7 @@ impl LensSums {
                 )
             })
         };
-        let color = pair();
+        let color = color.then(&mut pair);
         let mattes = mattes.then(pair);
         Self {
             size,
@@ -1827,7 +1825,8 @@ impl LensSums {
     }
 
     /// Adds the view numbered `index` of `count`, drawn into `targets`, colour first and then the
-    /// matte targets. The last view returns the colour and matte outputs.
+    /// matte targets. The last view returns the colour and matte outputs, transparent for a sum
+    /// not kept.
     fn add(
         &self,
         cx: &mut FrameCx<'_>,
@@ -1836,7 +1835,7 @@ impl LensSums {
         (index, count): (usize, usize),
     ) -> crate::Result<Option<(Raster, Raster)>> {
         let view = SummedView {
-            params: cx.rec.uniform(&LensParams {
+            params: cx.rec.uniform(&ResolveParams {
                 supersample,
                 second: u32::from(targets.len() > 2),
                 first: u32::from(index == 0),
@@ -1846,7 +1845,10 @@ impl LensSums {
             last: index + 1 == count,
             size: self.size,
         };
-        let color = view.add(cx, &LENS_COLOR, self.color, (targets[0], targets[0]))?;
+        let color = match self.color {
+            Some(sums) => view.add(cx, &LENS_COLOR, sums, (targets[0], targets[0]))?,
+            None => None,
+        };
         let matte = match (self.mattes, &targets[1..]) {
             (Some(sums), &[first, ref second @ ..]) => {
                 let second = second.first().copied().unwrap_or(first);
@@ -1854,10 +1856,12 @@ impl LensSums {
             }
             _ => None,
         };
-        Ok(color.map(|color| {
-            let matte = matte.unwrap_or_else(|| cx.transparent(self.size));
-            (color, matte)
-        }))
+        if !view.last {
+            return Ok(None);
+        }
+        let color = color.unwrap_or_else(|| cx.transparent(self.size));
+        let matte = matte.unwrap_or_else(|| cx.transparent(self.size));
+        Ok(Some((color, matte)))
     }
 }
 
@@ -2086,6 +2090,28 @@ fn background_pass(
     Ok(())
 }
 
+/// Stores the depth drawn into `target`, or nothing when not `drawn`, over opaque white as the
+/// depth output at `size`.
+fn store_depth(
+    cx: &mut FrameCx<'_>,
+    target: TexRef,
+    drawn: bool,
+    size: Size,
+) -> crate::Result<Raster> {
+    let output = cx.storage_target(size);
+    let params = DepthParams {
+        drawn: u32::from(drawn),
+        _pad: [0; 3],
+    };
+    cx.spatial_pass(&SCENE_3D_DEPTH_STORE, target, &params, output, size)?;
+    Ok(Raster {
+        tex: output,
+        domain: TextureDomain::full_frame(size),
+        bounds: None,
+        reduced: None,
+    })
+}
+
 /// Resolves the supersampled `color` into the output at `size`.
 fn resolve(
     cx: &mut FrameCx<'_>,
@@ -2097,10 +2123,7 @@ fn resolve(
     cx.spatial_pass(
         &SCENE_3D_RESOLVE,
         color,
-        &ResolveParams {
-            supersample,
-            _pad: [0; 3],
-        },
+        &ResolveParams::pinhole(supersample, false),
         output,
         size,
     )?;
@@ -2123,11 +2146,9 @@ fn resolve_mattes(
 ) -> crate::Result<Raster> {
     let output = cx.storage_target(size);
     let program = cx.program(&SCENE_3D_MATTE_RESOLVE)?;
-    let uniform = cx.rec.uniform(&MatteParams {
-        supersample,
-        second: u32::from(second.is_some()),
-        _pad: [0; 2],
-    });
+    let uniform = cx
+        .rec
+        .uniform(&ResolveParams::pinhole(supersample, second.is_some()));
     cx.dispatch(
         program,
         &[

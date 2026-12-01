@@ -1,8 +1,7 @@
 struct PosterizeParams {
-    // The palette sorted by brightness, as straight colours in the working space.
+    // The palette sorted by brightness, as straight colours in the working space in `rgb` and
+    // the brightness in `a`.
     colors: array<vec4<f32>, 16>,
-    // The brightness of each palette colour, sorted, four to a row.
-    lumas: array<vec4<f32>, 4>,
     // The canvas pixel of the source's first texel in `xy` and the dither cell in device pixels
     // in `z`.
     origin: vec4<i32>,
@@ -17,7 +16,7 @@ struct PosterizeParams {
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
 fn palette_luma(index: u32) -> f32 {
-    return params.lumas[index / 4u][index % 4u];
+    return params.colors[index].a;
 }
 
 // The palette colour, in the working space, for a pixel of encoded brightness `luma`. `shift`, from
