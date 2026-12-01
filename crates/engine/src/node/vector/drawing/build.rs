@@ -939,11 +939,11 @@ impl Drawing {
     fn blur(&mut self, start: usize, motion: &Motion, shifts: &[Option<Offsets>]) {
         let run = &mut self.copies[start..];
         let unshifted = run.iter().zip(shifts).map(|(copy, shift)| {
-            let [x, y] = shift.map_or([0.0; 2], |offsets| offsets.at[1]);
+            let [x, y] = shift.map_or([0.0; 2], |offsets| offsets.frame());
             let [x0, y0, x1, y1] = copy.screen_bounds;
             [x0 - x, y0 - y, x1 - x, y1 - y]
         });
-        let Some(taps) = sweep::taps(motion, unshifted) else {
+        let Some(taps) = sweep::taps(motion, unshifted, shifts.iter().flatten()) else {
             return;
         };
         for (copy, shift) in run.iter_mut().zip(shifts) {
@@ -969,7 +969,7 @@ impl Drawing {
 fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDrawableTransform {
     transform.opacity *= drawable.opacity;
     if let Some(cast) = drawable.shadow {
-        transform = transform.translated(cast.offsets.at[1]);
+        transform = transform.translated(cast.offsets.frame());
         transform.opacity *= cast.opacity;
     }
     transform
@@ -1372,7 +1372,7 @@ fn shadow_transforms(
         .iter()
         .filter_map(|&index| {
             let cast = record.uses[index].shadow?;
-            Some(opaque(of[index].1.translated(cast.offsets.at[1])))
+            Some(opaque(of[index].1.translated(cast.offsets.frame())))
         })
         .collect()
 }

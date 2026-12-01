@@ -66,10 +66,20 @@ impl<T: Lerp + PartialEq> Shutter<T> {
         points: &[[f64; 2]],
         to_canvas: impl Fn(&T, [f64; 2]) -> [f64; 2],
     ) -> Vec<T> {
+        self.taps_over(self.travel(points, to_canvas))
+    }
+
+    /// How far in canvas pixels the farthest travelling of `points` moves over the shutter.
+    /// `to_canvas` maps a point under a transform.
+    pub(crate) fn travel(
+        &self,
+        points: &[[f64; 2]],
+        to_canvas: impl Fn(&T, [f64; 2]) -> [f64; 2],
+    ) -> f64 {
         let steps: Vec<T> = (0..=2 * TRAVEL_STEPS)
             .map(|step| self.at(step as f64 / TRAVEL_STEPS as f64 - 1.0))
             .collect();
-        let travel = points
+        points
             .iter()
             .map(|&point| {
                 steps
@@ -80,7 +90,12 @@ impl<T: Lerp + PartialEq> Shutter<T> {
                     })
                     .sum::<f64>()
             })
-            .fold(0.0, f64::max);
+            .fold(0.0, f64::max)
+    }
+
+    /// Transforms at the middle of equal parts of the shutter, about one per canvas pixel of
+    /// `travel`.
+    pub(crate) fn taps_over(&self, travel: f64) -> Vec<T> {
         let count = (travel.ceil().min(MAX_MOTION_TAPS as f64) as usize).max(2);
         (0..count)
             .map(|tap| self.at((2 * tap + 1) as f64 / count as f64 - 1.0))

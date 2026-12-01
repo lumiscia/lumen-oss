@@ -329,15 +329,14 @@ pub(super) enum Style {
 }
 
 /// A shadow's offset at the shutter's open, the frame and its close, in canvas pixels, and how
-/// far the placement that maps it turns at each, in radians. It moves the drawable after the
-/// drawable's own pose.
+/// far the placement that maps it turns at each, in radians.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Offsets {
+pub(super) struct Offset {
     pub(super) at: [[f32; 2]; 3],
     pub(super) angles: [f64; 3],
 }
 
-impl Offsets {
+impl Offset {
     /// `offset` placed by `poses`.
     fn of(poses: &[Pose; 3], offset: [f64; 2]) -> Self {
         Self {
@@ -346,7 +345,7 @@ impl Offsets {
         }
     }
 
-    /// These offsets in a copy placed by `poses`.
+    /// This offset in a copy placed by `poses`.
     fn copied(self, poses: &[Pose; 3]) -> Self {
         Self {
             at: [0, 1, 2]
@@ -355,6 +354,68 @@ impl Offsets {
                 let pose = poses[time];
                 pose.angle + handedness(&pose.transform) * self.angles[time]
             }),
+        }
+    }
+
+    /// This offset and `other`, turning as this one does.
+    fn plus(self, other: Offset) -> Self {
+        Self {
+            at: [0, 1, 2].map(|time| {
+                let [a, b] = [self.at[time], other.at[time]];
+                [a[0] + b[0], a[1] + b[1]]
+            }),
+            ..self
+        }
+    }
+}
+
+/// The offsets that move a shadow's drawable after the drawable's own pose. A shadow of a shadow
+/// adds the offsets of both, and keeps the inner one apart when its placement turns differently
+/// within the shutter. Past two that turn differently, the outer ones add to the second and turn
+/// with its placement, which is exact at the shutter's open, the frame and its close.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offsets {
+    pub(super) first: Offset,
+    pub(super) second: Option<Offset>,
+}
+
+impl Offsets {
+    /// The offset these add up to at the frame.
+    pub(super) fn frame(&self) -> [f32; 2] {
+        let [x, y] = self.first.at[1];
+        self.second.map_or([x, y], |second| {
+            let [dx, dy] = second.at[1];
+            [x + dx, y + dy]
+        })
+    }
+
+    /// These offsets in a copy placed by `poses`.
+    fn copied(self, poses: &[Pose; 3]) -> Self {
+        Self {
+            first: self.first.copied(poses),
+            second: self.second.map(|second| second.copied(poses)),
+        }
+    }
+
+    /// These offsets and `outer`'s.
+    fn under(self, outer: Offsets) -> Self {
+        let mut sum = self.with(outer.first);
+        if let Some(second) = outer.second {
+            sum = sum.with(second);
+        }
+        sum
+    }
+
+    fn with(self, offset: Offset) -> Self {
+        if self.first.angles == offset.angles {
+            return Self {
+                first: self.first.plus(offset),
+                ..self
+            };
+        }
+        Self {
+            second: Some(self.second.map_or(offset, |second| second.plus(offset))),
+            ..self
         }
     }
 }
@@ -388,18 +449,12 @@ impl Cast {
         }
     }
 
-    /// The shadow `outer` casts of this one. Its offset turns with `outer`'s placement.
+    /// The shadow `outer` casts of this one.
     fn under(self, outer: Cast) -> Cast {
         Cast {
             color: outer.color,
             opacity: self.opacity * outer.opacity,
-            offsets: Offsets {
-                at: [0, 1, 2].map(|time| {
-                    let [inner, outer] = [self.offsets.at[time], outer.offsets.at[time]];
-                    [inner[0] + outer[0], inner[1] + outer[1]]
-                }),
-                angles: outer.offsets.angles,
-            },
+            offsets: self.offsets.under(outer.offsets),
             sigma: self.sigma.hypot(outer.sigma),
             spread: self.spread + outer.spread,
         }
@@ -1184,7 +1239,10 @@ fn canvas_cast(
     Ok(Some(Cast {
         color: [r, g, b, 255],
         opacity,
-        offsets: Offsets::of(poses, offset),
+        offsets: Offsets {
+            first: Offset::of(poses, offset),
+            second: None,
+        },
         sigma: (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale,
         spread,
     }))
