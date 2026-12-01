@@ -92,24 +92,13 @@ fn lens_map(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(factor, max(abs(factor), 1.0 / slope));
 }
 
-fn read_source(pixel: vec2<i32>) -> vec4<f32> {
-    return sample_or_transparent(source_tex, pixel, params.origins.zw);
-}
-
 // Sample coordinates are continuous canvas pixels, with pixel centres at integer + 0.5.
 fn sample_source(position: vec2<f32>) -> vec4<f32> {
     var coord = position;
     if (params.modes.y == 0u) {
         coord = clamp(coord, vec2<f32>(0.5), vec2<f32>(params.source.xy) - vec2<f32>(0.5));
     }
-    let base = floor(coord - vec2<f32>(0.5));
-    let frac = coord - vec2<f32>(0.5) - base;
-    let p0 = vec2<i32>(base);
-    let c00 = read_source(p0);
-    let c10 = read_source(p0 + vec2<i32>(1, 0));
-    let c01 = read_source(p0 + vec2<i32>(0, 1));
-    let c11 = read_source(p0 + vec2<i32>(1, 1));
-    return mix(mix(c00, c10, frac.x), mix(c01, c11, frac.x), frac.y);
+    return bilinear_or_transparent(source_tex, coord, params.origins.zw);
 }
 
 // The colour at the canvas position `position`. Each of red and blue reads its own premultiplied

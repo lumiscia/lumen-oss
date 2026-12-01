@@ -34,23 +34,12 @@ fn map_offset(texel: vec4<f32>, channel: u32) -> f32 {
     return (value - 128.0) * alpha;
 }
 
-fn read_source(pixel: vec2<i32>) -> vec4<f32> {
-    return sample_or_transparent(source_tex, pixel, params.source.xy);
-}
-
 // Sample coordinates are continuous, with pixel centres at integer + 0.5.
 fn sample_source(coord: vec2<f32>) -> vec4<f32> {
     if (params.modes.w == 0u) {
-        return read_source(vec2<i32>(floor(coord)));
+        return sample_or_transparent(source_tex, vec2<i32>(floor(coord)), params.source.xy);
     }
-    let base = floor(coord - vec2<f32>(0.5));
-    let frac = coord - vec2<f32>(0.5) - base;
-    let p0 = vec2<i32>(base);
-    let c00 = read_source(p0);
-    let c10 = read_source(p0 + vec2<i32>(1, 0));
-    let c01 = read_source(p0 + vec2<i32>(0, 1));
-    let c11 = read_source(p0 + vec2<i32>(1, 1));
-    return mix(mix(c00, c10, frac.x), mix(c01, c11, frac.x), frac.y);
+    return bilinear_or_transparent(source_tex, coord, params.source.xy);
 }
 
 @compute @workgroup_size(8, 8, 1)
