@@ -157,12 +157,6 @@ fn parse_curve(value: &Value, path: &str) -> Result<Vec<[Deferred<f64>; 2]>, Str
     let items = value
         .as_array()
         .ok_or_else(|| format!("`{path}` expected an array of [x, y] points, got {value}"))?;
-    if items.len() > MAX_CURVE_POINTS {
-        return Err(format!(
-            "`{path}` has {} points, more than {MAX_CURVE_POINTS}",
-            items.len()
-        ));
-    }
     let points = items
         .iter()
         .enumerate()
