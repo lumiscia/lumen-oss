@@ -24,7 +24,7 @@ use crate::{
     media::{MediaIdentity, MediaStore},
     node::{
         Deferred, MediaValue, Node, NodeId, NodeKind, OutputPort, OutputRef, OutputSet,
-        compositing::clip::Clip,
+        compositing::{clip::Clip, switch::selectable_layers},
         source::text::{TextDraw, TextInstance},
     },
     scope::{FrameTime, Routed, Scope},
@@ -678,20 +678,16 @@ impl FrameGraph {
                         ));
                     }
                 }
-                NodeKind::Switch(switch) => {
-                    let layers = match &switch.params.selected_layer {
-                        Deferred::Value(layer) => usize::try_from(*layer)
-                            .ok()
-                            .and_then(|layer| switch.layers.get(layer..=layer))
-                            .unwrap_or_default(),
-                        Deferred::Expr(_) => &switch.layers,
-                    };
-                    pending.extend(
-                        layers
-                            .iter()
-                            .map(|layer| (scene, template, graph, layer.node)),
-                    );
-                }
+                NodeKind::Switch(switch) => pending.extend(
+                    selectable_layers(&switch.params, &switch.layers)
+                        .iter()
+                        .map(|layer| (scene, template, graph, layer.node)),
+                ),
+                NodeKind::Switch2d(switch) => pending.extend(
+                    selectable_layers(&switch.params, &switch.drawings)
+                        .iter()
+                        .map(|drawing| (scene, template, graph, drawing.node)),
+                ),
                 _ => pending.extend(
                     node.input_ports()
                         .into_iter()
