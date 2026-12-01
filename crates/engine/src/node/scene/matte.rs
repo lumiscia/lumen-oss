@@ -17,6 +17,23 @@ pub(crate) static MATTE_NAMES: ParamTypeDef = ParamTypeDef {
 };
 
 impl MatteNames {
+    /// What is wrong with the names, if anything: more than [`MAX_MATTES`] of them, or one
+    /// listed twice. `path` names the param in the message.
+    pub(crate) fn problem(&self, path: &str) -> Option<String> {
+        let names = &self.0;
+        if names.len() > MAX_MATTES {
+            return Some(format!(
+                "`{path}` lists {} names, more than the {MAX_MATTES} channels of the matte output",
+                names.len()
+            ));
+        }
+        names.iter().enumerate().find_map(|(index, name)| {
+            names[..index]
+                .contains(name)
+                .then(|| format!("`{path}` lists `{name}` twice"))
+        })
+    }
+
     /// The channel objects named `name` draw into, if `name` is listed.
     pub(crate) fn channel(&self, name: &str) -> Option<u8> {
         if name.is_empty() {
@@ -52,12 +69,6 @@ impl DelegateEvaluable for MatteNames {
         let items = value
             .as_array()
             .ok_or_else(|| format!("`{path}` expected an array of names, got {value}"))?;
-        if items.len() > MAX_MATTES {
-            return Err(format!(
-                "`{path}` lists {} names, more than the {MAX_MATTES} channels of the matte output",
-                items.len()
-            ));
-        }
         let names: Vec<String> = items
             .iter()
             .enumerate()
@@ -69,12 +80,11 @@ impl DelegateEvaluable for MatteNames {
                     .ok_or_else(|| format!("`{path}` expected a name, got {item}"))
             })
             .collect::<Result<_, _>>()?;
-        if let Some((_, name)) =
-            (names.iter().enumerate()).find(|&(index, name)| names[..index].contains(name))
-        {
-            return Err(format!("`{path}` lists `{name}` twice"));
+        let names = Self(names);
+        match names.problem(path) {
+            Some(problem) => Err(problem),
+            None => Ok(names),
         }
-        Ok(Self(names))
     }
 
     fn to_json_value(&self) -> Option<Value> {

@@ -1400,6 +1400,9 @@ impl RecordNode for Render3d {
                 ),
             ));
         }
+        if let Some(problem) = params.mattes.problem("mattes") {
+            return Err(render_error(self.id, problem));
+        }
         let scene = required_input(self.id, "scene", self.scene)?.node;
         let mattes = std::sync::Arc::new(params.mattes.clone());
         let walk = |cx: &mut FrameCx<'_>| {
