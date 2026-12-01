@@ -236,25 +236,28 @@ fn blank_samples_leave_the_domain_where_the_source_draws() {
 fn a_stationary_source_comes_through_every_sample_count_unchanged() {
     // Compared as float texels, colour and alpha, which 8-bit output would round away.
     let gpu = gpu();
-    let media = TestMedia::default();
-    for color in [
+    let pixels = [
         [255, 255, 255, 255],
         [128, 128, 128, 255],
         [200, 100, 50, 128],
-    ] {
-        let source = json!({ "id": 1, "type": "background", "params": { "paint": color } });
-        let plain: Composition = canvas(json!([source.clone()])).into();
-        let expected = render_working_space(&mut gpu.renderer(), &plain, 0.0, &media);
-        let mut renderer = gpu.renderer();
-        for samples in 1..=64 {
-            let scene: Composition = blurred(samples, 180.0, source.clone()).into();
-            let texels = render_working_space(&mut renderer, &scene, 0.0, &media);
-            assert!(
-                texels == expected,
-                "{samples} samples of {color:?}: {:?}, expected {:?}",
-                texels[0],
-                expected[0]
-            );
-        }
+    ];
+    let media = TestMedia::default().straight_image("plate", 3, 1, pixels.concat());
+    let source =
+        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } });
+    let strip = |nodes: Vec<Value>| -> Composition { scene((3, 1), json!(nodes)).frames(8).into() };
+    let expected = render_working_space(
+        &mut gpu.renderer(),
+        &strip(vec![source.clone()]),
+        0.0,
+        &media,
+    );
+    let mut renderer = gpu.renderer();
+    for samples in 1..=64 {
+        let blurred = strip(vec![source.clone(), motion_blur(2, 1, samples, 180.0)]);
+        let texels = render_working_space(&mut renderer, &blurred, 0.0, &media);
+        assert!(
+            texels == expected,
+            "{samples} samples of {pixels:?}: {texels:?}, expected {expected:?}"
+        );
     }
 }

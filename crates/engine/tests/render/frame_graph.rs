@@ -174,41 +174,6 @@ fn a_bad_shader_the_output_never_reaches_still_compiles() {
     compile(&mut gpu.renderer(), &composition).unwrap();
 }
 
-#[test]
-fn building_checks_a_shaders_literal_uniforms() {
-    let shader = "struct Params { tint: vec3<f32> }\n\
-        @group(0) @binding(1) var<uniform> params: Params;\n\
-        @compute @workgroup_size(8, 8, 1)\n\
-        fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {\n\
-          textureStore(output, vec2<i32>(id.xy), vec4<f32>(params.tint, 1.0));\n\
-        }";
-    let gpu = gpu();
-    for (uniforms, expected) in [
-        (json!({ "missing": 1 }), Some("uniforms.missing")),
-        (json!({ "tint": [1, 1] }), Some("needs 3 components")),
-        (json!({ "tint": [1, "=frame"] }), Some("needs 3 components")),
-        (json!({ "tint": "=frame" }), None),
-    ] {
-        let scene = scene(
-            CANVAS,
-            json!([
-                { "id": 1, "type": "background", "params": { "paint": [40, 40, 200, 255] } },
-                { "id": 2, "type": "wgsl_shader", "in": { "source": 1 },
-                  "params": { "shader": shader, "uniforms": uniforms } },
-            ]),
-        );
-        match expected {
-            Some(expected) => {
-                let error = lumen_engine::json::parse_value(&scene.0)
-                    .expect_err(expected)
-                    .to_string();
-                assert!(error.contains(expected), "{uniforms}: {error}");
-            }
-            None => compile(&mut gpu.renderer(), &Composition::from(scene)).unwrap(),
-        }
-    }
-}
-
 fn target(renderer: &GpuCompositionRenderer, like: lumen_gpu::TextureDesc) -> wgpu::Texture {
     renderer
         .gpu_renderer()
@@ -401,7 +366,11 @@ fn a_kept_output_is_copied_to_the_target_and_stays_kept() {
     ]);
     let composition: Composition = scene(CANVAS, nodes).frames(4).into();
     let media = TestMedia::default();
-    let expected = render(&mut renderer, &composition, 0.0, &media).rgba;
+    let first = render(&mut renderer, &composition, 0.0, &media);
+    assert_eq!(first.pixel(20, 2), [200, 30, 30, 255]);
+    assert_eq!(first.pixel(8, 8), [32, 64, 220, 255]);
+    let expected = first.rgba;
+    let first_frame_passes = renderer.frame_graph_stats().recorder.passes;
     let desc = renderer.output_desc().unwrap();
     for frame in 1..4 {
         let submitted = renderer
@@ -422,11 +391,10 @@ fn a_kept_output_is_copied_to_the_target_and_stays_kept() {
     }
     let stats = renderer.frame_graph_stats();
     assert_eq!(stats.recorder.external_copies, 3);
-    // The first frame's background, shape, merge and output, and the copies.
     assert_eq!(
         stats.recorder.passes,
-        4 + 3,
-        "the first frame's passes alone"
+        first_frame_passes + 3,
+        "the first frame's passes alone, and the copies"
     );
 }
 

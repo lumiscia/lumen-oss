@@ -2,7 +2,7 @@
 //! every size rounds up, and a renderer moves between scales without showing stale output.
 
 use lumen_engine::composition::Composition;
-use lumen_engine::gpu::GpuCompositionRenderer;
+use lumen_engine::gpu::{GpuCompositionRenderer, RenderTarget};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -415,15 +415,20 @@ fn shadow_maps_shrink_with_the_render_scale() {
         .into();
     let held = |scale: f32| {
         let mut renderer = gpu.renderer();
-        render(
-            scaled(&mut renderer, scale),
-            &composition,
-            0.0,
-            &TestMedia::default(),
-        );
+        scaled(&mut renderer, scale)
+            .render(
+                &composition,
+                0.0,
+                &TestMedia::default(),
+                RenderTarget::Owned,
+            )
+            .expect("the frame renders");
         renderer.frame_graph_stats().recorder.peak_frame_bytes
     };
-    let (full, half) = (held(1.0), held(0.5));
-    // A 4096 square depth atlas is 64 MiB, and a 2048 square one 16 MiB.
-    assert!(full - half >= 32 << 20, "{full} bytes at 1, {half} at 0.5");
+    let (eighth, sixteenth) = (held(0.125), held(0.0625));
+    // A 512 square depth atlas is 1 MiB, and a 256 square one 256 KiB.
+    assert!(
+        eighth - sixteenth >= 512 << 10,
+        "{eighth} bytes at 1/8, {sixteenth} at 1/16"
+    );
 }

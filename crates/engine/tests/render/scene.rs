@@ -7,13 +7,13 @@ use lumen_engine::{
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, SIZE, covered, environment_file, flat, fox, fox_media, frame_of, framed, image, listed,
-    lit_by, material, merge, model, plane, plate, quads, render_3d, render_3d_with, sphere, unlit,
+    CENTER, SIZE, covered, environment_file, flat, fox, fox_media, framed, image, listed, lit_by,
+    material, merge, model, plane, plate, quads, render_3d, render_3d_with, sphere, unlit,
     with_material,
 };
 use crate::support::{
-    BLUE, CLEAR, Case, Expect, Frame, GREEN, RED, Scene, TestMedia, check, gpu, render,
-    render_working_space, scene,
+    BLUE, CLEAR, Case, Expect, Frame, GREEN, RED, Scene, TestMedia, check, frame_of, gpu, render,
+    render_error, render_working_space, scene,
 };
 
 /// Asserts that the white box covers `(x, y)` of `frame`, its front lit by the default key light,
@@ -397,7 +397,6 @@ fn a_merge_3d_that_is_not_visible_leaves_the_scene_with_its_camera() {
     };
     let green_alone = || Expect::Matches(render_3d(green().to_vec()).frames(2).into());
     check(vec![
-        Case::new("hidden", scene(json!({ "visible": false })), green_alone()),
         // Nothing but `visible` is evaluated while it is false.
         Case::new(
             "hidden, with a matte that fails",
@@ -666,14 +665,6 @@ fn a_material_3d_that_reads_the_frame_redraws_the_scene_and_a_static_one_keeps_i
     }
 }
 
-fn render_error(composition: &Composition) -> String {
-    gpu()
-        .renderer()
-        .render(composition, 0.0, &TestMedia::default(), RenderTarget::Owned)
-        .expect_err("the render fails")
-        .to_string()
-}
-
 #[test]
 fn a_scene_that_expands_past_the_object_limit_fails_before_expanding_it() {
     // Each merge_3d takes the one before twice, so the box is reached 2^40 times.
@@ -681,7 +672,7 @@ fn a_scene_that_expands_past_the_object_limit_fails_before_expanding_it() {
     for id in 2..=41 {
         nodes.push(merge(id, &[id - 1, id - 1], json!({})));
     }
-    let error = render_error(&render_3d(nodes).into());
+    let error = render_error(render_3d(nodes));
     assert!(
         error.contains(
             "the scene expands to more than 100000 nodes, counting a node each time it is reached"
@@ -719,9 +710,8 @@ fn an_output_larger_than_the_device_allows_fails() {
                 { "id": 1, "type": "shape_3d" },
                 { "id": 100, "type": "render_3d", "params": { "width": width, "height": 1 }, "in": { "scene": 1 } },
             ]),
-        )
-        .into();
-        let error = render_error(&composition);
+        );
+        let error = render_error(composition);
         assert!(
             error.contains(&format!(
                 "a {width}x1 output is larger than this device's {max}-pixel texture limit"
@@ -971,29 +961,7 @@ fn spill_and_reveal(frame: &Frame) -> (u32, u32) {
 }
 
 #[test]
-fn a_closed_lens_or_a_single_sample_draws_as_a_pinhole() {
-    let pinhole = || Expect::Matches(through_a_lens(json!({}), json!({})).into());
-    check(vec![
-        Case::new(
-            "an f_stop of 0, with any focus, blades and samples",
-            through_a_lens(
-                json!({ "f_stop": 0, "focus_distance": 1.5, "aperture_blades": 6 }),
-                json!({ "dof_samples": 32 }),
-            ),
-            pinhole(),
-        )
-        .tolerance(0),
-        Case::new(
-            "one sample through an open lens",
-            through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": 1 })),
-            pinhole(),
-        )
-        .tolerance(0),
-    ]);
-}
-
-#[test]
-fn an_open_lens_blurs_what_is_out_of_focus_and_sees_past_the_edge_of_what_is_near() {
+fn a_closed_lens_or_one_sample_draws_a_pinhole_and_an_open_lens_blurs_what_is_out_of_focus() {
     let sharp = |frame: &Frame| {
         assert_eq!(
             frame.pixel(CENTER - 4, CENTER),
@@ -1023,12 +991,29 @@ fn an_open_lens_blurs_what_is_out_of_focus_and_sees_past_the_edge_of_what_is_nea
     };
     // The lens opens from f/4 to f/2 between the frames.
     let opening = through_a_lens(json!({ "f_stop": "=4 - frame * 2" }), json!({})).frames(2);
+    {
+        let gpu = gpu();
+        let media = TestMedia::default();
+        let draw = |scene: Scene| render(&mut gpu.renderer(), &scene.into(), 0.0, &media);
+        let pinhole = draw(through_a_lens(json!({}), json!({})));
+        sharp(&pinhole);
+        for (name, scene) in [
+            (
+                "an f_stop of 0, with any focus, blades and samples",
+                through_a_lens(
+                    json!({ "f_stop": 0, "focus_distance": 1.5, "aperture_blades": 6 }),
+                    json!({ "dof_samples": 32 }),
+                ),
+            ),
+            (
+                "one sample through an open lens",
+                through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": 1 })),
+            ),
+        ] {
+            assert!(draw(scene).rgba == pinhole.rgba, "{name} is not a pinhole");
+        }
+    }
     check(vec![
-        Case::new(
-            "through a pinhole",
-            through_a_lens(json!({}), json!({})),
-            Expect::Custom(Box::new(move |frames| sharp(&frames[0]))),
-        ),
         Case::new(
             "through a lens opening wider",
             opening,

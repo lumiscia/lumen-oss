@@ -297,10 +297,10 @@ fn gaussian_continuity() {
             cases.push(
                 swept(
                     format!("{width} px stripe at x={x}, radius {radii:?}"),
-                    (512, 512),
-                    vec![white(f64::from(x), 0.0, width, 512), blur(by_frame(&radii))],
+                    (512, 32),
+                    vec![white(f64::from(x), 0.0, width, 32), blur(by_frame(&radii))],
                     2,
-                    continuous(vec![(x, 256)], 60.0, 6.0, vec![[0, 1]]),
+                    continuous(vec![(x, 16)], 60.0, 6.0, vec![[0, 1]]),
                 )
                 .uniform_columns(),
             );
@@ -404,7 +404,7 @@ fn animated_cases() -> Vec<Case> {
             ],
             (384, 288),
             8,
-            &[0.0, 2.0, 4.0, 7.0],
+            &[1.5, 0.0, 2.0, 4.0, 7.0],
         ),
         motion(
             "animated shadow",

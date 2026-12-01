@@ -4,11 +4,11 @@ use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    GroundView, SIZE, every_pixel, flat, fox, fox_media, frame_of, half_blue, image, light,
-    material, merge, model, plane, plate, quads, render_3d_with, with_material,
+    GroundView, SIZE, every_pixel, flat, fox, fox_media, half_blue, image, light, material, merge,
+    model, plane, plate, quads, render_3d_with, with_material,
 };
 use crate::support::{
-    CLEAR, Case, Expect, Frame, RED, Scene, TestMedia, check, gpu, render, scene,
+    CLEAR, Case, Expect, Frame, RED, Scene, TestMedia, check, frame_of, gpu, render, scene,
 };
 
 /// `params` with shadows cast or not.

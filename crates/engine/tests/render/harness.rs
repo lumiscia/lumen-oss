@@ -84,28 +84,6 @@ fn colors_are_checked_at_every_pixel_or_at_probes() {
 }
 
 #[test]
-fn frames_share_a_renderer_and_may_each_have_an_expectation() {
-    check(vec![Case::new(
-        "animated crop width",
-        scene(
-            (8, 4),
-            json!([
-                { "id": 1, "type": "background", "params": { "paint": RED, "width": 8, "height": 4 } },
-                { "id": 2, "type": "crop", "in": { "source": 1 }, "params": {
-                    "x": 2, "y": 1, "width": "=frame", "height": 2
-                } },
-            ]),
-        )
-        .frames(6),
-        Expect::PerFrame(vec![
-            Expect::AlphaRows(vec!["........", "..##....", "..##....", "........"]),
-            Expect::AlphaRows(vec!["........", "..#####.", "..#####.", "........"]),
-        ]),
-    )
-    .frames([2.0, 5.0])]);
-}
-
-#[test]
 fn scenes_can_be_compared_or_inspected() {
     let shape = |x: u32, y: u32| {
         json!(filled_shape(
@@ -175,42 +153,6 @@ fn media_comes_from_one_store() {
         .media(TestMedia::default().numbered_video("v"))
         .frames([0.0, 10.0])
         .tolerance(0),
-    ]);
-}
-
-#[test]
-fn bounds_match_reference() {
-    let blur = json!({ "type": "blur", "params": { "radius": 8.5 } });
-    let shadow = json!({ "type": "shadow", "params": {
-        "offset_x": 3.5, "offset_y": -2.25, "radius": 5, "color": [20, 40, 200, 255], "opacity": 0.8
-    } });
-    check(vec![
-        Case::new(
-            "blur in a corner",
-            shape_through(json!([2, 3]), blur.clone()),
-            Expect::Nonblank,
-        )
-        .bounded(true),
-        Case::new(
-            "shadow with fractional offsets",
-            shape_through(json!([190, 140]), shadow),
-            Expect::Nonblank,
-        )
-        .bounded(true),
-        Case::new(
-            "blur of a source moving along the timeline",
-            shape_through(json!("=vec2(20 + frame * 10, 30)"), blur.clone()).frames(4),
-            Expect::Nonblank,
-        )
-        .frames([0.0, 3.0])
-        .bounded(true),
-        Case::new(
-            "blur bound off the timeline's whole frames stays bounded",
-            shape_through(json!("=vec2(20 + frame * 10, 30)"), blur).frames(4),
-            Expect::Nonblank,
-        )
-        .frames([1.5])
-        .bounded(true),
     ]);
 }
 

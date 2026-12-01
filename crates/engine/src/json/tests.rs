@@ -2421,6 +2421,19 @@ fn shader_uniform_values_are_checked_against_their_fields() {
     let diagnostics = check(serde_json::json!({ "boxes": [[1, 2, 3, 4], [1], [2]] }));
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert!(diagnostics[0].message.contains("uniforms.boxes"));
+    for (uniforms, field) in [
+        (serde_json::json!({ "missing": 1 }), "uniforms.missing"),
+        (
+            serde_json::json!({ "tint": [1, "=frame"] }),
+            "uniforms.tint",
+        ),
+    ] {
+        let diagnostics = check(uniforms.clone());
+        assert_eq!(diagnostics.len(), 1, "{uniforms}: {diagnostics:?}");
+        assert!(diagnostics[0].message.contains(field), "{uniforms}");
+    }
+    // A whole vector given by an expression is only evaluated when it is drawn.
+    assert!(check(serde_json::json!({ "tint": "=frame" })).is_empty());
 
     let diagnostics = check(serde_json::json!({ "tint": [1] }));
     assert_eq!(

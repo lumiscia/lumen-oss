@@ -44,14 +44,11 @@ function liveController(Controller) {
   return controller;
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
-
 async function overlappingPreviews() {
   const held = holdFetches();
   const load = await bindingsLoader();
   const first = load();
   const second = load();
-  await settle();
 
   held[0].release();
   const controller = liveController((await first).LumenPreviewController);
@@ -60,7 +57,6 @@ async function overlappingPreviews() {
     fetched.release();
   }
   await second;
-  await settle();
   assert.equal(controller.durationFrames(), 90);
 }
 
@@ -69,14 +65,12 @@ async function initSyncDuringPreview() {
   const load = await bindingsLoader();
   const { initSync, LumenPreviewController } = await import("@lumiscia/lumen-preview/bindings");
   const pending = load();
-  await settle();
 
   initSync({ module: WASM });
   const controller = liveController(LumenPreviewController);
 
   held[0].release();
   await pending;
-  await settle();
   assert.equal(controller.durationFrames(), 90);
 }
 
@@ -84,12 +78,10 @@ async function retryAfterFailure() {
   const held = holdFetches();
   const load = await bindingsLoader();
   const failed = load();
-  await settle();
   held[0].fail();
   await assert.rejects(failed, /offline/);
 
   const retried = load();
-  await settle();
   held[1].release();
   liveController((await retried).LumenPreviewController);
 }

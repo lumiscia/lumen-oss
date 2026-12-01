@@ -74,7 +74,7 @@ fn amount_zero_returns_the_source_exactly() {
 }
 
 #[test]
-fn grain_has_zero_mean_and_the_amount_as_its_deviation() {
+fn grain_has_zero_mean_and_the_amount_as_its_deviation_at_any_size_and_coarsens_with_roughness() {
     let amount = 0.1;
     let params =
         |monochrome: bool| json!({ "amount": amount, "response": 0, "monochrome": monochrome });
@@ -99,13 +99,10 @@ fn grain_has_zero_mean_and_the_amount_as_its_deviation() {
         colour.rgba.chunks(4).any(|p| p[0] != p[1]),
         "per-channel grain differs between channels"
     );
-}
 
-#[test]
-fn grain_strength_does_not_depend_on_size_or_render_scale() {
     // Size 0.5 at scale 1 takes the subsampled path, and size 1 at scale 2 puts texel centres a
-    // quarter cell from the lattice.
-    for (size, scale) in [(0.5, 1.0), (1.0, 1.0), (1.5, 1.0), (1.0, 2.0)] {
+    // quarter cell from the lattice. Size 1.5 at scale 1 is the monochrome frame above.
+    for (size, scale) in [(0.5, 1.0), (1.0, 1.0), (1.0, 2.0)] {
         let params = json!({ "amount": 0.1, "size": size, "response": 0 });
         let frame = render_scene(grained(CANVAS, grey(), params), scale);
         let (_, deviation) = statistics(&frame, 0);
@@ -114,14 +111,16 @@ fn grain_strength_does_not_depend_on_size_or_render_scale() {
             "size {size}, scale {scale}: deviation {deviation}"
         );
     }
-}
 
-#[test]
-fn roughness_keeps_the_strength_and_coarsens_the_grain() {
-    let params = |roughness: f64| json!({ "amount": 0.1, "response": 0, "roughness": roughness });
-    let fine = render_scene(grained(CANVAS, grey(), params(0.0)), 1.0);
-    let rough = render_scene(grained(CANVAS, grey(), params(1.0)), 1.0);
-    let (_, fine_deviation) = statistics(&fine, 0);
+    let rough = render_scene(
+        grained(
+            CANVAS,
+            grey(),
+            json!({ "amount": 0.1, "response": 0, "roughness": 1.0 }),
+        ),
+        1.0,
+    );
+    let (_, fine_deviation) = statistics(&mono, 0);
     let (_, rough_deviation) = statistics(&rough, 0);
     assert!(
         (rough_deviation / fine_deviation - 1.0).abs() < 0.12,
@@ -138,10 +137,10 @@ fn roughness_keeps_the_strength_and_coarsens_the_grain() {
         sum / count
     };
     assert!(
-        step(&rough) * 2.0 < step(&fine),
+        step(&rough) * 2.0 < step(&mono),
         "{} {}",
         step(&rough),
-        step(&fine)
+        step(&mono)
     );
 }
 

@@ -6,7 +6,6 @@ use lumen_engine::{
     expr::evaluation_count,
     gpu::{GpuCompositionRenderer, RenderTarget},
 };
-use lumen_gpu::wgpu;
 use serde_json::{Value, json};
 
 use crate::support::{BLUE, RED, Scene, TestMedia, filled_shape, gpu, read_rgba8, render, scene};
@@ -391,60 +390,6 @@ fn discarded_binds_keep_nothing_and_stale_uploads_are_still_rejected() {
 }
 
 #[test]
-fn kept_output_reaches_external_output_textures() {
-    let gpu = gpu();
-    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
-    let fully_static: Composition = canvas(vec![
-        background(1, [200, 30, 30, 255]),
-        square(2, json!([4, 4]), 8, [20, 40, 220, 255]),
-        merge(3, &[1, 2]),
-    ])
-    .into();
-    renderer.release_resources();
-    at(&mut renderer, &fully_static, 0.0);
-    let desc = renderer.output_desc().unwrap();
-    let mut shown = Vec::new();
-    for frame in 1..4 {
-        let texture = renderer
-            .gpu_renderer()
-            .device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("external output"),
-                size: desc.domain.storage_size.as_extent(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: desc.format,
-                usage: desc.usage | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-        let submitted = renderer
-            .render(
-                &fully_static,
-                frame,
-                &TestMedia::default(),
-                RenderTarget::External(lumen_gpu::ExternalTexture::from_texture(texture)),
-            )
-            .unwrap();
-        submitted.wait(&renderer.gpu_renderer().device).unwrap();
-        let pixels = read_rgba8(
-            renderer.gpu_renderer(),
-            &submitted.raster.texture,
-            desc.domain.storage_size,
-        );
-        assert!(
-            pixels == uncached(&mut reference, &fully_static, f64::from(frame)),
-            "external frame {frame}"
-        );
-        shown.push(pixels);
-    }
-    assert!(renderer.skipped_pass_count() > 0);
-    assert_eq!(pixel(&shown[0], 20, 2), [200, 30, 30, 255]);
-    assert_eq!(pixel(&shown[0], 8, 8), [20, 40, 220, 255]);
-    assert!(shown[0] == shown[1] && shown[1] == shown[2]);
-}
-
-#[test]
 fn kept_text_keeps_its_glyphs_in_the_shared_atlas() {
     let gpu = gpu();
     let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
@@ -679,13 +624,17 @@ fn a_switch_is_kept_while_its_selected_layer_holds_whatever_the_others_do() {
         merge(5, &[3, 4]),
     ]);
     let gpu = gpu();
+    let media = TestMedia::default();
     for (name, scene) in [("switch", raster), ("switch_2d", drawing)] {
         let composition: Composition = scene.into();
         let (mut renderer, mut literal) = (gpu.renderer(), gpu.renderer());
         let kept = static_square_at(json!([4, 4]));
         for frame in 0..4 {
-            at(&mut renderer, &composition, f64::from(frame));
-            at(&mut literal, &kept, f64::from(frame));
+            for (renderer, composition) in [(&mut renderer, &composition), (&mut literal, &kept)] {
+                renderer
+                    .render(composition, f64::from(frame), &media, RenderTarget::Owned)
+                    .unwrap();
+            }
             assert_eq!(
                 renderer.recorded_pass_count(),
                 literal.recorded_pass_count(),

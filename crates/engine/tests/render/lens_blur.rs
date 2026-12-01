@@ -244,27 +244,31 @@ const BLACK: [u8; 4] = [0, 0, 0, 255];
 /// and far.
 const SPLIT: u32 = 33;
 
-/// Red and black stripes, two pixels wide, left of `SPLIT` at depth 0, and green and blue ones
-/// right of it at depth 1, through `lens_blur` with `params` when there are any.
-fn halves(lens_blur: Option<Value>) -> Frame {
-    let stripes = |x: u32| match (x < SPLIT, (x / 2).is_multiple_of(2)) {
+/// Red and black stripes, two pixels wide, left of `SPLIT`, and green and blue ones right of it.
+fn halves_color(x: u32) -> [u8; 4] {
+    match (x < SPLIT, (x / 2).is_multiple_of(2)) {
         (true, true) => RED,
         (true, false) => BLACK,
         (false, true) => GREEN,
         (false, false) => BLUE,
-    };
+    }
+}
+
+/// [`halves_color`], with depth 0 left of `SPLIT` and depth 1 right of it, through `lens_blur`
+/// with `params`.
+fn halves(params: Value) -> Frame {
     let depth = |x: u32| if x < SPLIT { BLACK } else { [255; 4] };
-    columns((64, 16), &stripes, 64, &depth, lens_blur)
+    columns((64, 16), &halves_color, 64, &depth, params)
 }
 
 /// A source of `size` coloured by column with `color`, and a depth as tall and `depth_width` wide
-/// coloured with `depth`, through `lens_blur` with `params` when there are any.
+/// coloured with `depth`, through `lens_blur` with `params`.
 fn columns(
     (width, height): (u32, u32),
     color: &dyn Fn(u32) -> [u8; 4],
     depth_width: u32,
     depth: &dyn Fn(u32) -> [u8; 4],
-    lens_blur: Option<Value>,
+    params: Value,
 ) -> Frame {
     let pixels = |width: u32, color: &dyn Fn(u32) -> [u8; 4]| -> Vec<u8> {
         (0..width * height)
@@ -274,31 +278,21 @@ fn columns(
     let media = TestMedia::default()
         .image("stripes", width, height, pixels(width, color))
         .image("depth", depth_width, height, pixels(depth_width, depth));
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } }),
-        json!({ "id": 2, "type": "media_in", "params": { "kind": "image", "source": "stripes" } }),
-    ];
-    if let Some(params) = lens_blur {
-        nodes.push(json!({ "id": 3, "type": "lens_blur", "params": params,
-            "in": { "source": 2, "depth": 1 } }));
-    }
-    let composition = scene((width, height), Value::Array(nodes)).into();
+    let nodes = json!([
+        { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } },
+        { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "stripes" } },
+        { "id": 3, "type": "lens_blur", "params": params, "in": { "source": 2, "depth": 1 } },
+    ]);
+    let composition = scene((width, height), nodes).into();
     render(&mut gpu().renderer(), &composition, 0.0, &media)
 }
 
 #[test]
 fn a_blurred_background_stays_behind_a_sharp_foreground() {
-    let source = halves(None);
-    let frame = halves(Some(
-        json!({ "radius": 8, "focus": 0, "focus_range": 0.05 }),
-    ));
+    let frame = halves(json!({ "radius": 8, "focus": 0, "focus_range": 0.05 }));
     for y in 0..16 {
         for x in 0..SPLIT {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is in focus"
-            );
+            assert_eq!(frame.pixel(x, y), halves_color(x), "({x}, {y}) is in focus");
         }
         for x in SPLIT..64 {
             let [red, green, blue, _] = frame.pixel(x, y);
@@ -316,10 +310,7 @@ fn a_blurred_background_stays_behind_a_sharp_foreground() {
 
 #[test]
 fn a_blurred_foreground_spreads_over_a_sharp_background() {
-    let source = halves(None);
-    let frame = halves(Some(
-        json!({ "radius": 8, "focus": 1, "focus_range": 0.05 }),
-    ));
+    let frame = halves(json!({ "radius": 8, "focus": 1, "focus_range": 0.05 }));
     for y in 0..16 {
         // Red spreads over the background nearly as far as the radius.
         for x in SPLIT..SPLIT + 4 {
@@ -330,11 +321,7 @@ fn a_blurred_foreground_spreads_over_a_sharp_background() {
             );
         }
         for x in SPLIT + 10..64 {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is in focus"
-            );
+            assert_eq!(frame.pixel(x, y), halves_color(x), "({x}, {y}) is in focus");
         }
         // The foreground's stripes blur into an even mix.
         for x in 4..SPLIT - 10 {
@@ -347,18 +334,12 @@ fn a_blurred_foreground_spreads_over_a_sharp_background() {
 #[test]
 fn a_blurred_foreground_spreads_over_the_sharp_background_only_where_it_is_unmasked() {
     // `halves` with the background in focus, and a mask over the top half of the background.
-    let stripes = |x: u32| match (x < SPLIT, (x / 2).is_multiple_of(2)) {
-        (true, true) => RED,
-        (true, false) => BLACK,
-        (false, true) => GREEN,
-        (false, false) => BLUE,
-    };
     let depth = |x: u32| if x < SPLIT { BLACK } else { [255; 4] };
     let pixels = |color: &dyn Fn(u32) -> [u8; 4]| -> Vec<u8> {
         (0..64 * 16).flat_map(|index| color(index % 64)).collect()
     };
     let media = TestMedia::default()
-        .image("stripes", 64, 16, pixels(&stripes))
+        .image("stripes", 64, 16, pixels(&halves_color))
         .image("depth", 64, 16, pixels(&depth));
     let nodes = json!([
         { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } },
@@ -373,14 +354,9 @@ fn a_blurred_foreground_spreads_over_the_sharp_background_only_where_it_is_unmas
         0.0,
         &media,
     );
-    let source = halves(None);
     for x in SPLIT..SPLIT + 4 {
         for y in 0..8 {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is masked"
-            );
+            assert_eq!(frame.pixel(x, y), halves_color(x), "({x}, {y}) is masked");
         }
         for y in 8..16 {
             assert!(
@@ -403,8 +379,7 @@ fn a_slightly_blurred_foreground_spreads_however_wide_the_radius() {
         (false, _) => GREEN,
     };
     let depth = |x: u32| if x < SPLIT { [112; 4] } else { [128; 4] };
-    let source = columns((64, 16), &stripes, 64, &depth, None);
-    let frame = columns((64, 16), &stripes, 64, &depth, Some(params));
+    let frame = columns((64, 16), &stripes, 64, &depth, params);
     for y in 0..16 {
         for x in SPLIT..SPLIT + 4 {
             assert!(
@@ -414,11 +389,7 @@ fn a_slightly_blurred_foreground_spreads_however_wide_the_radius() {
             );
         }
         for x in SPLIT + 12..64 {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is in focus"
-            );
+            assert_eq!(frame.pixel(x, y), stripes(x), "({x}, {y}) is in focus");
         }
     }
 }
@@ -431,8 +402,7 @@ fn a_thin_blurred_foreground_spreads_from_blocks_it_shares() {
     let color = |x: u32| if stripe(x) { RED } else { GREEN };
     let depth = |x: u32| if stripe(x) { BLACK } else { [255; 4] };
     let params = json!({ "radius": 64, "focus": 1, "focus_range": 0.05 });
-    let source = columns((256, 16), &color, 256, &depth, None);
-    let frame = columns((256, 16), &color, 256, &depth, Some(params));
+    let frame = columns((256, 16), &color, 256, &depth, params);
     for y in 0..16 {
         // The stripe covers about 8 of every 100 or so pixels of a disc this far out.
         for x in (108..150).chain(50..100) {
@@ -440,11 +410,7 @@ fn a_thin_blurred_foreground_spreads_from_blocks_it_shares() {
             assert!(red > 40, "({x}, {y}) is {red} red");
         }
         for x in (0..20).chain(190..256) {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is out of reach"
-            );
+            assert_eq!(frame.pixel(x, y), color(x), "({x}, {y}) is out of reach");
         }
     }
 }
@@ -460,16 +426,11 @@ fn a_depth_smaller_than_the_canvas_is_missing_past_its_edge() {
     };
     let white = |_| [255; 4];
     let params = json!({ "radius": 8, "focus": 1, "focus_range": 0.05 });
-    let source = columns((128, 16), &stripes, 64, &white, None);
-    let frame = columns((128, 16), &stripes, 64, &white, Some(params));
+    let frame = columns((128, 16), &stripes, 64, &white, params);
     for y in 0..16 {
         // In focus where the depth is white.
         for x in 0..50 {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is in focus"
-            );
+            assert_eq!(frame.pixel(x, y), stripes(x), "({x}, {y}) is in focus");
         }
         // Past it, depth 0 is far from the focus, so the stripes blur into an even mix.
         for x in 72..120 {
@@ -591,10 +552,9 @@ fn a_mask_reads_the_channel_its_mode_names() {
             &media,
         )
     };
-    let source = columns((64, 16), &colour, 64, &|_| BLACK, None);
-    // `source`'s stripes are blue and black, sharp where the mask is read as 1.
+    // `colour`'s stripes are blue and black, sharp where the mask is read as 1.
     let sharp = |frame: &Frame, from: u32, to: u32| {
-        (0..16).all(|y| (from..to).all(|x| frame.pixel(x, y) == source.pixel(x, y)))
+        (0..16).all(|y| (from..to).all(|x| frame.pixel(x, y) == colour(x)))
     };
     let red = render_with("red");
     assert!(sharp(&red, 0, SPLIT - 12), "red keeps the left sharp");
@@ -609,18 +569,12 @@ fn a_mask_reads_the_channel_its_mode_names() {
 #[test]
 fn a_masked_object_neither_spreads_nor_is_covered_by_the_blur_around_it() {
     // Red stripes on the left under a mask, green and blue ones on the right without.
-    let color = |x: u32| match (x < SPLIT, (x / 2).is_multiple_of(2)) {
-        (true, true) => RED,
-        (true, false) => BLACK,
-        (false, true) => GREEN,
-        (false, false) => BLUE,
-    };
     let mask = |x: u32| if x < SPLIT { [255; 4] } else { [0; 4] };
     let pixels = |color: &dyn Fn(u32) -> [u8; 4]| -> Vec<u8> {
         (0..64 * 16).flat_map(|index| color(index % 64)).collect()
     };
     let media = TestMedia::default()
-        .image("stripes", 64, 16, pixels(&color))
+        .image("stripes", 64, 16, pixels(&halves_color))
         .image("mask", 64, 16, pixels(&mask));
     let render_with = |mask: bool| {
         let mut lens = json!({ "id": 3, "type": "lens_blur", "params": { "radius": 8 },
@@ -640,15 +594,10 @@ fn a_masked_object_neither_spreads_nor_is_covered_by_the_blur_around_it() {
             &media,
         )
     };
-    let source = halves(None);
     let frame = render_with(true);
     for y in 0..16 {
         for x in 0..SPLIT {
-            assert_eq!(
-                frame.pixel(x, y),
-                source.pixel(x, y),
-                "({x}, {y}) is masked"
-            );
+            assert_eq!(frame.pixel(x, y), halves_color(x), "({x}, {y}) is masked");
         }
         // The block of 2 pixels across the mask's edge holds both, so the pixels beside it show a
         // little of the masked side.

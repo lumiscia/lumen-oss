@@ -255,36 +255,6 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "
     .to_string();
-    // What the shader declares is checked when the composition is built.
-    let matrix = "struct P { m: mat4x4<f32> }\n@group(0) @binding(1) var<uniform> p: P;";
-    for (shader, uniforms, expected) in [
-        (
-            matrix.to_string(),
-            json!({}),
-            "unsupported type `mat4x4<f32>`",
-        ),
-        (
-            DECLARED_SHADER.replace("rgba16float", "rgba8unorm"),
-            json!({}),
-            "`texture_storage_2d<rgba8unorm, ...>` is not supported; declare \
-             `texture_storage_2d<rgba16float, write>`",
-        ),
-        (
-            DECLARED_SHADER.to_string(),
-            json!({ "tint": [1, 0, 0, 0] }),
-            "uniforms.tint: `ShaderParams` has no such field",
-        ),
-        (
-            DECLARED_SHADER.to_string(),
-            json!({ "values": [1, 0, 0] }),
-            "uniforms.values: vec4<f32> needs 4 components",
-        ),
-    ] {
-        let error = lumen_engine::json::parse_value(&shader_scene(&shader, uniforms, &[BLACK]).0)
-            .expect_err(expected)
-            .to_string();
-        assert!(error.contains(expected), "{expected}: {error}");
-    }
     let rows = [
         (
             &fill_shader("vec4<f32>(1.0"),

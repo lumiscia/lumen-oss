@@ -396,39 +396,41 @@ fn routing_records_one_branch() {
 #[test]
 fn media_keeps_its_native_size_and_a_transform_stores_only_what_it_covers() {
     let composition = composition(
-        (1920, 1080),
+        (192, 108),
         json!([
             { "id": 1, "type": "background", "params": {
-                "paint": [0, 0, 0, 255], "width": 1920, "height": 1080
+                "paint": [0, 0, 0, 255], "width": 192, "height": 108
             } },
             { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
             { "id": 3, "type": "transform", "in": { "source": 2 } },
             { "id": 4, "type": "merge", "in": { "base": 1, "overlay": 3 } },
         ]),
     );
-    let media = TestMedia::default().image("plate", 320, 180, vec![255; 320 * 180 * 4]);
+    let media = TestMedia::default().image("plate", 32, 18, vec![255; 32 * 18 * 4]);
     let gpu = gpu();
     let mut renderer = gpu.renderer();
-    render(&mut renderer, &composition, 0.0, &media);
+    renderer
+        .render(&composition, 0.0, &media, RenderTarget::Owned)
+        .unwrap();
     let domain = |node| {
         renderer
             .recorded_domain(&composition, NodeId::new(node))
             .unwrap()
     };
-    assert_eq!(domain(2).storage_size, Size::new(320, 180));
+    assert_eq!(domain(2).storage_size, Size::new(32, 18));
     let transformed = domain(3);
-    assert_eq!(transformed.display_size(), Size::new(1920, 1080));
+    assert_eq!(transformed.display_size(), Size::new(192, 108));
     assert!(
-        transformed.data_rect.contains(RectI::new(0, 0, 323, 183))
-            && transformed.data_rect.width < 1920
-            && transformed.data_rect.height < 1080,
+        transformed.data_rect.contains(RectI::new(0, 0, 35, 21))
+            && transformed.data_rect.width < 192
+            && transformed.data_rect.height < 108,
         "{:?}",
         transformed.data_rect
     );
-    assert_eq!(domain(4).storage_size, Size::new(1920, 1080));
+    assert_eq!(domain(4).storage_size, Size::new(192, 108));
     assert_eq!(
         renderer.output_desc().unwrap().domain.storage_size,
-        Size::new(1920, 1080)
+        Size::new(192, 108)
     );
     assert_eq!(renderer.media_texture_upload_count(), 1);
 }
@@ -516,7 +518,7 @@ fn crop_clamps_extreme_values_to_its_source() {
 #[test]
 fn a_small_shape_records_around_its_bounds() {
     let composition = composition(
-        (1920, 1080),
+        (256, 256),
         json!([
             { "id": 2, "type": "shape_2d", "params": {
                 "width": 40, "height": 20, "position": [100, 200]
@@ -529,18 +531,25 @@ fn a_small_shape_records_around_its_bounds() {
     );
     let gpu = gpu();
     let mut renderer = gpu.renderer();
-    render(&mut renderer, &composition, 0.0, &TestMedia::default());
+    renderer
+        .render(
+            &composition,
+            0.0,
+            &TestMedia::default(),
+            RenderTarget::Owned,
+        )
+        .unwrap();
     let shape = renderer
         .recorded_domain(&composition, NodeId::new(1))
         .unwrap();
     let data = shape.data_rect;
-    assert_eq!(shape.display_size(), Size::new(1920, 1080));
+    assert_eq!(shape.display_size(), Size::new(256, 256));
     assert!(data.contains(RectI::new(99, 199, 42, 22)), "{data:?}");
     assert!(data.width <= 48 && data.height <= 32, "{data:?}");
     assert_eq!(shape.storage_size, data.size());
     assert_eq!(
         renderer.output_desc().unwrap().domain.storage_size,
-        Size::new(1920, 1080)
+        Size::new(256, 256)
     );
 }
 

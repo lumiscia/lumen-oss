@@ -4,7 +4,7 @@ use lumen_engine::{composition::Composition, gpu::RenderTarget};
 use serde_json::{Value, json};
 
 use crate::support::scene::{material, merge, ortho, render_3d};
-use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, gpu, render};
+use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, frame_without_media, gpu};
 
 fn unlit(id: u32, color: [u8; 4]) -> Value {
     material(id, json!({ "color": color, "unlit": true }))
@@ -24,15 +24,6 @@ fn from_above_in_front(object: Vec<Value>, last: u32) -> Scene {
     render_3d(nodes)
 }
 
-fn frame(scene: Scene) -> Frame {
-    render(
-        &mut gpu().renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
-    )
-}
-
 #[test]
 fn a_boxs_faces_take_their_own_materials_and_the_rest_take_material() {
     // From the right, above and in front, the top, right and front faces show, around the
@@ -50,7 +41,7 @@ fn a_boxs_faces_take_their_own_materials_and_the_rest_take_material() {
         ortho(5, json!({ "position": [4, 4, 4], "look_at": true })),
         merge(6, &[4, 5], json!({})),
     ]);
-    let frame = frame(scene);
+    let frame = frame_without_media(scene);
     assert_eq!(frame.pixel(32, 25), RED, "top");
     assert_eq!(frame.pixel(38, 35), GREEN, "right");
     assert_eq!(frame.pixel(26, 35), BLUE, "front falls back to `material`");
@@ -58,7 +49,7 @@ fn a_boxs_faces_take_their_own_materials_and_the_rest_take_material() {
 
 #[test]
 fn an_extrusions_walls_take_side_material_and_its_caps_material() {
-    let frame = frame(from_above_in_front(
+    let frame = frame_without_media(from_above_in_front(
         vec![
             node(
                 1,
@@ -83,7 +74,7 @@ fn an_extrusions_walls_take_side_material_and_its_caps_material() {
 
 #[test]
 fn each_glyph_of_a_text_keeps_its_walls_and_caps_in_their_materials() {
-    let frame = frame(from_above_in_front(
+    let frame = frame_without_media(from_above_in_front(
         vec![
             unlit(1, RED),
             unlit(2, GREEN),
@@ -157,7 +148,10 @@ fn row_of_boxes(instanced: bool) -> Scene {
 
 #[test]
 fn instanced_boxes_with_face_materials_draw_as_the_same_boxes_placed_by_hand() {
-    let (instanced, by_hand) = (frame(row_of_boxes(true)), frame(row_of_boxes(false)));
+    let (instanced, by_hand) = (
+        frame_without_media(row_of_boxes(true)),
+        frame_without_media(row_of_boxes(false)),
+    );
     let count = |frame: &Frame, color: [u8; 4]| {
         frame
             .rgba
