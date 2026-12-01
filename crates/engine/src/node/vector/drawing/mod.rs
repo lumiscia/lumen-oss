@@ -366,12 +366,20 @@ impl Default for Text2dParams {
 ///
 /// ```json
 /// { "id": 1, "type": "text_2d", "params": { "content": "Lumen", "font_size": 240, "position": [960, 540], "alignment_horizontal": "center", "alignment_vertical": "middle" } },
-/// { "id": 2, "type": "offset_2d", "params": { "offset": 12 }, "in": { "geometry": 1 } },
-/// { "id": 3, "type": "fill_2d", "params": { "paint": "#ee5b24" }, "in": { "geometry": 2 } },
-/// { "id": 4, "type": "fill_2d", "params": { "paint": "#ffffff" }, "in": { "geometry": 1 } },
-/// { "id": 5, "type": "stroke_2d", "params": { "paint": "#111111", "width": 4 }, "in": { "geometry": 1 } },
-/// { "id": 6, "type": "merge_2d", "in": { "drawings": [3, 4, 5] } },
-/// { "id": 7, "type": "render_2d", "in": { "drawing": 6 } }
+/// { "id": 2, "type": "offset_2d", "params": { "offset": 12 } },
+/// { "id": 3, "type": "fill_2d", "params": { "paint": "#ee5b24" } },
+/// { "id": 4, "type": "fill_2d", "params": { "paint": "#ffffff" } },
+/// { "id": 5, "type": "stroke_2d", "params": { "paint": "#111111", "width": 4 } },
+/// { "id": 6, "type": "merge_2d" },
+/// { "id": 7, "type": "render_2d" },
+/// { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+/// { "from_node": 2, "to_node": 3, "to_port": "geometry" },
+/// { "from_node": 1, "to_node": 4, "to_port": "geometry" },
+/// { "from_node": 1, "to_node": 5, "to_port": "geometry" },
+/// { "from_node": 3, "to_node": 6, "to_port": "drawings" },
+/// { "from_node": 4, "to_node": 6, "to_port": "drawings" },
+/// { "from_node": 5, "to_node": 6, "to_port": "drawings" },
+/// { "from_node": 6, "to_node": 7, "to_port": "drawing" }
 /// ```
 ///
 /// The text is shaped as a `text` node with the same font, size and layout shapes it, with its
@@ -643,10 +651,14 @@ pub struct Merge2dParams {
 ///
 /// ```json
 /// { "id": 1, "type": "shape_2d", "params": { "geometry_kind": "ellipse", "width": 300, "height": 300, "position": [50, 50] } },
-/// { "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" }, "in": { "geometry": 1 } },
+/// { "id": 2, "type": "fill_2d", "params": { "paint": "#ffd23f" } },
 /// { "id": 3, "type": "shape_2d", "params": { "width": 400, "height": 400, "position": "=vec2(0, 400 - frame * 6)" } },
-/// { "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
-/// { "id": 5, "type": "render_2d", "in": { "drawing": 4 } }
+/// { "id": 4, "type": "merge_2d" },
+/// { "id": 5, "type": "render_2d" },
+/// { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+/// { "from_node": 2, "to_node": 4, "to_port": "drawings" },
+/// { "from_node": 3, "to_node": 4, "to_port": "clip" },
+/// { "from_node": 4, "to_node": 5, "to_port": "drawing" }
 /// ```
 ///
 /// With `clip_invert` the clip cuts its shape out instead, as a hole through the drawings. A
@@ -680,12 +692,20 @@ pub struct Merge2d {
 /// { "id": 1, "type": "path_2d", "params": { "data": "M 100 100 L 500 140 L 900 100" } },
 /// { "id": 2, "type": "path_2d", "params": { "data": "M 100 108 L 500 128 L 900 112" } },
 /// { "id": 3, "type": "path_2d", "params": { "data": "M 100 94 L 500 148 L 900 98" } },
-/// { "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 1 } },
-/// { "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 2 } },
-/// { "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 }, "in": { "geometry": 3 } },
-/// { "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" }, "in": { "drawings": [4, 5, 6] } },
-/// { "id": 8, "type": "merge_2d", "in": { "drawings": [7] } },
-/// { "id": 9, "type": "render_2d", "in": { "drawing": 8 } }
+/// { "id": 4, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+/// { "id": 5, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+/// { "id": 6, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 4 } },
+/// { "id": 7, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 3)" } },
+/// { "id": 8, "type": "merge_2d" },
+/// { "id": 9, "type": "render_2d" },
+/// { "from_node": 1, "to_node": 4, "to_port": "geometry" },
+/// { "from_node": 2, "to_node": 5, "to_port": "geometry" },
+/// { "from_node": 3, "to_node": 6, "to_port": "geometry" },
+/// { "from_node": 4, "to_node": 7, "to_port": "drawings" },
+/// { "from_node": 5, "to_node": 7, "to_port": "drawings" },
+/// { "from_node": 6, "to_node": 7, "to_port": "drawings" },
+/// { "from_node": 7, "to_node": 8, "to_port": "drawings" },
+/// { "from_node": 8, "to_node": 9, "to_port": "drawing" }
 /// ```
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(

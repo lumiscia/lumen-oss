@@ -308,7 +308,7 @@
       },
       "FrameRange": {
         "additionalProperties": false,
-        "description": "The frames of the timeline a render covers, as `start..end` with `end` not included, like the\nplayer's `range: { in, out }`. Frame numbers are the composition's, so a ranged render of frames\n30 to 60 draws what a full render draws there; its output starts at time 0.\n\n`start` defaults to 0 and `end` to the timeline's end, except for a still, whose `end` defaults\nto the frame after `start`.",
+        "description": "The frames of the timeline a render covers, as `start..end` with `end` not included, like the\nplayer's `range: { start, end }`. Frame numbers are the composition's, so a ranged render of frames\n30 to 60 draws what a full render draws there; its output starts at time 0.\n\n`start` defaults to 0 and `end` to the timeline's end, except for a still, whose `end` defaults\nto the frame after `start`.",
         "properties": {
           "end": {
             "format": "uint32",
