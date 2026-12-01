@@ -74,31 +74,44 @@ export type NodeValue<TOutput extends NodePortKind = NodePortKind> =
 /** What a template outputs, which the clips playing it output too. */
 export type TemplateOutput = "raster" | "scene";
 
+/**
+ * What the clips of a template output. `unchecked` is a template whose `build` returned a bare
+ * node id, whose kind the types can't see, so its clips fit a raster or a scene input.
+ */
+export type ClipOutput = TemplateOutput | "unchecked";
+
 declare const templateOutput: unique symbol;
 
 /**
  * A `clip` node value playing a template that outputs `TOutput`. A scene template's clip is a
  * scene node, for `merge_3d` and `render_3d`; any other clip outputs a raster.
  */
-export type ClipValue<TOutput extends TemplateOutput = TemplateOutput> = NodeInput<"clip"> &
+export type ClipValue<TOutput extends ClipOutput = TemplateOutput> = NodeInput<"clip"> &
   ClipBrand<TOutput>;
 
 /**
  * A `clip` node of the composition, as `addNode` returned it, that outputs `TOutput`. A clip of a
  * template that may output either kind is a union of both, which fits neither kind of input.
  */
-export type ClipReference<TOutput extends TemplateOutput = TemplateOutput> = {
+export type ClipReference<TOutput extends ClipOutput = TemplateOutput> = {
   readonly id: number;
   readonly type: "clip";
 } & ClipBrand<TOutput>;
 
 /** The reference `addNode` returns for the clip value `TClip`, of the kind `TClip` outputs. */
-export type ClipReferenceTo<TClip extends ClipValue> =
-  TClip extends ClipValue<"scene"> ? ClipReference<"scene"> : ClipReference<"raster">;
+export type ClipReferenceTo<TClip extends ClipValue> = TClip extends unknown
+  ? [TClip[typeof templateOutput]] extends [never]
+    ? ClipReference<"unchecked">
+    : TClip extends ClipValue<"scene">
+      ? ClipReference<"scene">
+      : ClipReference<"raster">
+  : never;
 
-type ClipBrand<TOutput extends TemplateOutput> = TOutput extends "scene"
-  ? { readonly [templateOutput]: "scene" }
-  : { readonly [templateOutput]?: "raster" };
+type ClipBrand<TOutput extends ClipOutput> = [TOutput] extends ["unchecked"]
+  ? { readonly [templateOutput]: never }
+  : TOutput extends "scene"
+    ? { readonly [templateOutput]: "scene" }
+    : { readonly [templateOutput]?: "raster" };
 
 /**
  * What a port reads: a node of the composition, or a node value, which becomes a node of the
@@ -448,13 +461,13 @@ export type ClipPropInputs<TProps extends PropDeclarations> = [keyof TProps] ext
  * What a template whose `build` returns `TSource` outputs: either kind when `TSource` may be
  * either, so its clips fit neither kind of input.
  */
-export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource] extends [
-  NodeSource<"raster">,
-]
-  ? "raster"
-  : [TSource] extends [NodeSource<"scene">]
-    ? "scene"
-    : TemplateOutput;
+export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource] extends [number]
+  ? "unchecked"
+  : [TSource] extends [NodeSource<"raster">]
+    ? "raster"
+    : [TSource] extends [NodeSource<"scene">]
+      ? "scene"
+      : TemplateOutput;
 
 export interface CompositionDefinitionOptions<
   TProps extends PropDeclarations,
@@ -488,7 +501,7 @@ export type ClipOptions<TProps extends PropDeclarations> = Omit<
 
 export interface CompositionDefinition<
   TProps extends PropDeclarations = PropDeclarations,
-  TOutput extends TemplateOutput = "raster",
+  TOutput extends ClipOutput = "raster",
 > {
   readonly name: string;
   readonly template: CompositionTemplate;

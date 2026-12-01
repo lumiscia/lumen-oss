@@ -94,7 +94,9 @@ export function defineComposition<
           ...(values === undefined ? {} : { props: literalProps(values) }),
         },
       };
-      return Object.assign(node, { [clipTemplate]: captured }) as ClipValue<SourceOutput<TSource>>;
+      return Object.assign(node, { [clipTemplate]: captured }) as unknown as ClipValue<
+        SourceOutput<TSource>
+      >;
     },
   };
 }
