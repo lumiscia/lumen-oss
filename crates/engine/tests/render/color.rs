@@ -8,7 +8,8 @@ use lumen_engine::{
 use serde_json::{Value, json};
 
 use crate::support::{
-    CLEAR, Case, Expect, Frame, Scene, TestMedia, check, filled_shape, gpu, render, scene,
+    CLEAR, Case, Expect, Frame, Scene, TestMedia, check, filled_shape, gpu, render,
+    render_working_space, scene,
 };
 
 /// An sRGB-encoded value in `0..=1` in linear light.
@@ -746,6 +747,21 @@ fn a_float_output_is_the_working_space_without_an_output_pass() {
         bytes,
         "{float} passes to a float output, {bytes} to 8-bit"
     );
+    // An opaque output still takes the pass that puts a translucent frame over black.
+    let translucent: Composition = crate::support::scene(
+        (16, 16),
+        json!([{ "id": 1, "type": "background", "params": { "paint": [255, 0, 0, 128] } }]),
+    )
+    .into();
+    let mut renderer = gpu.renderer();
+    renderer.set_output_alpha(OutputAlpha::Opaque);
+    let red = 128.0 / 255.0;
+    for texel in render_working_space(&mut renderer, &translucent, 0.0, &TestMedia::default()) {
+        assert!(
+            texel[3] == 1.0 && (f64::from(texel[0]) - red).abs() < 2e-3,
+            "{texel:?} is not half red over black"
+        );
+    }
 }
 
 #[test]

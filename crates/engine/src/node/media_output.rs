@@ -85,13 +85,14 @@ impl crate::gpu::frame_graph::RecordNode for MediaOutput {
         let size = cx.device_size(lumen_gpu::Size::new(settings.width, settings.height));
         let format = cx.output_format();
         let encoding = cx.output_encoding();
-        // A float output takes linear light, so a linear source that fills the frame is the
-        // output.
+        // A float output takes premultiplied linear light, so a linear source that fills the
+        // frame is the output unless it goes over black.
         let written = cx.rec.usage(source.tex).intersects(
             lumen_gpu::wgpu::TextureUsages::STORAGE_BINDING
                 | lumen_gpu::wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         if format == crate::gpu::WORKING_COLOR_FORMAT
+            && encoding.alpha != crate::gpu::OutputAlpha::Opaque
             && cx.composition().blend_space() == crate::composition::BlendSpace::Linear
             && source.domain == lumen_gpu::TextureDomain::full_frame(size)
             && written
