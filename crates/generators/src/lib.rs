@@ -413,6 +413,8 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
                             { "type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$" },
                             {
                                 "type": "array",
+                                "minItems": 3,
+                                "maxItems": 4,
                                 "items": { "$ref": "#/$defs/shaderUniformComponent" }
                             }
                         ]
@@ -647,12 +649,15 @@ fn value_schema_json(property: &PropertyDef) -> Value {
 }
 
 fn number_schema_json(property: &PropertyDef, kind: &str) -> Value {
-    match property.constraints.min {
-        Some(minimum) if property.constraints.enforced_min => {
-            json!({ "type": kind, "minimum": minimum })
-        }
-        _ => json!({ "type": kind }),
+    let constraints = &property.constraints;
+    let mut schema = json!({ "type": kind });
+    if let Some(minimum) = constraints.min.filter(|_| constraints.enforced_min) {
+        schema["minimum"] = json!(minimum);
     }
+    if let Some(maximum) = constraints.max.filter(|_| constraints.enforced_max) {
+        schema["maximum"] = json!(maximum);
+    }
+    schema
 }
 
 /// The schema of an enum param, which names its Rust enum as `x-lumen-type` so that params

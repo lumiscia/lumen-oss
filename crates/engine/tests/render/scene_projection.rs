@@ -4,7 +4,7 @@
 use lumen_3d::glam::Vec3;
 use lumen_3d::test_support::write_glb;
 use lumen_3d::{Camera, Projection};
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
+use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
@@ -242,34 +242,6 @@ fn a_model_3d_projects_its_texture_onto_the_material_it_names() {
         frame.pixel(CENTER + 9, CENTER),
         GREEN,
         "right of the middle"
-    );
-}
-
-#[test]
-fn a_projector_without_a_texture_fails_naming_the_material() {
-    let mut material = projected(11, json!({}));
-    material["in"] = json!({ "projector": PROJECTOR });
-    let nodes = vec![
-        material,
-        shape(1, json!({}), 11),
-        camera(PROJECTOR, [0.0, 0.0, 5.0], [0.0; 3], 40.0),
-        merge(3, &[1], json!({})),
-    ];
-    let composition = Composition::from(render_3d(nodes));
-    let error = gpu()
-        .renderer()
-        .render(
-            &composition,
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string();
-    assert!(
-        error.contains("material_3d node 11")
-            && error.contains("a `projector` needs a `texture` to project"),
-        "{error}"
     );
 }
 

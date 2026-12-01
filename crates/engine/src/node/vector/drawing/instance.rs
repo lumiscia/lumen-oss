@@ -27,7 +27,7 @@ pub struct Instance2dParams {
     /// Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once
     /// per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded
     /// down and clamped to 0..100000. Not set together with `copies`.
-    #[meta(min = 0, enforced_min, max = 100000, step = 1)]
+    #[meta(min = 0, enforced_min, max = 100000, enforced_max, step = 1)]
     pub count: InstanceCount,
     #[meta(
         flatten,

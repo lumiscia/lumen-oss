@@ -27,8 +27,8 @@ use lumen_3d::{
 use lumen_gpu::{BufRef, Recorder, TexRef, wgpu};
 
 use super::{
-    Light3dKind, Material3dParams, MaterialAlphaMode, MatteNames, Model3d, Placement3d, Pose3d,
-    Shape3d, Shape3dKind,
+    Light3dKind, Material3dParams, MaterialAlphaMode, MatteNames, Model3d,
+    PROJECTOR_WITHOUT_TEXTURE, Placement3d, Pose3d, Shape3d, Shape3dKind,
 };
 use crate::composition::SceneId;
 use crate::error::{LumenError, MediaError, MediaFailure, RenderError};
@@ -592,9 +592,6 @@ enum Shows {
     /// None, as an image plane, which shows its own source.
     Source,
 }
-
-/// Why a `projector` input does nothing.
-const PROJECTOR_WITHOUT_TEXTURE: &str = "a `projector` needs a `texture` to project";
 
 /// The projector that the camera of the scene `projector` gives the node `node_id`, a node `N`,
 /// for projecting `raster`, at the frame.

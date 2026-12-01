@@ -10,13 +10,14 @@ use super::collect::particles_programs;
 use super::render::{catcher_programs, lens_programs, light_programs};
 use super::text_3d::check_length;
 use super::{
-    Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, Material3d, Merge3d, Model3d,
-    Particles3d, Shape3d, Text3d,
+    Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, MASKED_CATCHER, Material3d,
+    MaterialAlphaModeDelegate, Merge3d, Model3d, PROJECTOR_WITHOUT_TEXTURE, Particles3d, Shape3d,
+    Text3d,
 };
 use crate::{
     error::{LumenError, RenderError},
     gpu::frame_graph::{FrameCx, Programs, Raster, RecordNode, Staticness, held},
-    node::{Deferred, NodeId, vector::drawing::literal_text_errors},
+    node::{Deferred, NodeId, OutputRef, vector::drawing::literal_text_errors},
 };
 
 fn not_a_raster<N: crate::node::JsonNode>(node_id: NodeId) -> LumenError {
@@ -52,6 +53,30 @@ impl RecordNode for Material3d {
 
     fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
         Err(not_a_raster::<Material3d>(self.id))
+    }
+
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        match (&self.params.alpha_mode, &self.params.shadow_catcher) {
+            (MaterialAlphaModeDelegate::Mask, Deferred::Value(true)) => {
+                vec![("alpha_mode", MASKED_CATCHER.to_string())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
+        projector_errors(self.projector, self.texture)
+    }
+}
+
+/// What is wrong with a node wired to a `projector` but not a `texture` to project.
+fn projector_errors(
+    projector: Option<OutputRef>,
+    texture: Option<OutputRef>,
+) -> Vec<(&'static str, String)> {
+    match (projector, texture) {
+        (Some(_), None) => vec![("projector", PROJECTOR_WITHOUT_TEXTURE.to_string())],
+        _ => Vec::new(),
     }
 }
 
@@ -195,6 +220,10 @@ impl RecordNode for Model3d {
         } else {
             Staticness::Never
         }
+    }
+
+    fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
+        projector_errors(self.projector, self.texture)
     }
 }
 

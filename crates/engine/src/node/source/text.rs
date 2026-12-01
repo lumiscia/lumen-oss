@@ -187,7 +187,8 @@ pub struct TextLayoutParams {
     /// Font size in pixels.
     #[meta(min = 1, step = 1)]
     pub font_size: f64,
-    /// Font weight. Variable fonts render any value in their weight range.
+    /// Font weight. Variable fonts render any value in their weight range. Weights above 1000
+    /// render as 1000.
     #[meta(min = 1, max = 1000)]
     pub font_weight: i64,
     /// Font style.

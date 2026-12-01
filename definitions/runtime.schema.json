@@ -250,7 +250,7 @@
         {
           "code": "connection.invalid_from_port",
           "foundBy": "check",
-          "meaning": "A connection's `from_port` is not `output`.",
+          "meaning": "A connection's `from_port` names a port its source node doesn't have.",
           "severity": "error"
         },
         {

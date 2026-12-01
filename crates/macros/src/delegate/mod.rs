@@ -38,6 +38,8 @@ struct PropertyAttr {
     enum_type: Option<Path>,
     constraints: PropertyConstraintsAttr,
     constant: bool,
+    /// JSON `null` stands for the field being unset, for an `Option` field.
+    nullable: bool,
     /// The field must be set when parsing a `properties` struct's JSON.
     required: bool,
     docs: Vec<String>,
@@ -98,6 +100,7 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
     let mut enum_type = None;
     let mut constant = false;
     let mut required = false;
+    let mut nullable = false;
     let mut constraints = PropertyConstraintsAttr::default();
     let mut flatten = false;
     let mut doc_overrides = Vec::new();
@@ -131,6 +134,8 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
             enum_type = Some(meta.value()?.parse()?);
         } else if meta.path.is_ident("constant") {
             constant = optional_bool(&meta)?;
+        } else if meta.path.is_ident("nullable") {
+            nullable = optional_bool(&meta)?;
         } else if meta.path.is_ident("required") {
             required = optional_bool(&meta)?;
         } else if meta.path.is_ident("pixels") {
@@ -169,6 +174,7 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
         enum_type,
         constraints,
         constant,
+        nullable,
         required,
         docs: doc_lines(attrs),
         flatten,
@@ -199,7 +205,9 @@ fn property_def_tokens(
     } else {
         quote!(<#delegate as ::lumen_engine::node::DelegateEvaluable>::ACCEPTS_EXPRESSIONS)
     };
-    let nullable = quote!(<#delegate as ::lumen_engine::node::DelegateEvaluable>::NULLABLE);
+    let own_nullable = property.nullable;
+    let nullable =
+        quote!(#own_nullable || <#delegate as ::lumen_engine::node::DelegateEvaluable>::NULLABLE);
     PropertyDefTokens {
         id: &property.id,
         name: &property.name,

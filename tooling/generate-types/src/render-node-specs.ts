@@ -72,6 +72,16 @@ function enumOptions(owner: string, value: unknown): Json[] | undefined {
   });
 }
 
+/** Whether the schema lets an `=expression` stand for the whole value of a param. */
+function acceptsExpressions(param: Json): boolean {
+  const alternatives = param.anyOf;
+  if (!Array.isArray(alternatives)) return false;
+  return alternatives.some((alternative) => {
+    const item = object(alternative);
+    return item.$ref === "#/$defs/expression" || acceptsExpressions(item);
+  });
+}
+
 function paramSpec(kind: string, id: string, schema: unknown): Json {
   const owner = `\`${kind}\` param \`${id}\``;
   const param = object(schema);
@@ -80,6 +90,7 @@ function paramSpec(kind: string, id: string, schema: unknown): Json {
     name: text(owner, param, "title"),
     kind: text(owner, param, "x-lumen-kind"),
     description: text(owner, param, "description"),
+    acceptsExpressions: acceptsExpressions(param),
   };
   if ("default" in param) spec.defaultValue = param.default;
   const options = enumOptions(owner, param["x-lumen-enumOptions"]);

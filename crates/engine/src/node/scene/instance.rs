@@ -11,7 +11,7 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 pub struct Instance3dParams {
     /// Copies to place, from 0 to 100000. 0 leaves the node's scene out entirely, lights and
     /// cameras too. Not set together with `copies`.
-    #[meta(min = 0, enforced_min, max = 100000, step = 1)]
+    #[meta(min = 0, enforced_min, max = 100000, enforced_max, step = 1)]
     pub count: InstanceCount,
     #[meta(
         flatten,

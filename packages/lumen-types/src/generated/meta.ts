@@ -1537,7 +1537,7 @@ export type GradientPaint = {
    * Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it
    * from `center`, along the same direction.
    */
-  readonly focal?: ExpressionValue<Vec2>;
+  readonly focal?: ExpressionValue<Vec2> | null;
   /**
    * Color space the stops blend in: `srgb` blends the sRGB-encoded stops, `linear_srgb` blends
    * them in linear light.
@@ -1641,7 +1641,7 @@ export type ResizeMode = "stretch" | "fit" | "fill";
 export type ResizeSampling = RasterSampling;
 export type ShaderUniformComponent = ExpressionValue<number>;
 /** A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element. */
-export type ShaderUniformValue = ExpressionValue<number | readonly [ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly (ShaderUniformComponent | HexColor | readonly ShaderUniformComponent[])[] | HexColor>;
+export type ShaderUniformValue = ExpressionValue<number | readonly [ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly (ShaderUniformComponent | HexColor | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent] | readonly [ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent, ShaderUniformComponent])[] | HexColor>;
 /** Shader uniform values by field name, checked against the shader's uniform struct when the node compiles. */
 export type ShaderUniforms = Readonly<Record<string, ShaderUniformValue>>;
 /** Shadows a shadow_2d casts beneath its drawing, the first lowest. Each field takes a literal or an expression. */
@@ -3290,7 +3290,10 @@ export interface OrderedDitherNode extends CompositionNodeBase<"ordered_dither">
   readonly params?: {
     /** Color of the darkest level. Only `ink_paper` uses it. */
     readonly ink?: ExpressionValue<Color>;
-    /** Levels each value quantizes to, at least 2. 2 gives only the extremes. */
+    /**
+     * Levels each value quantizes to, 2 to 65535. 2 gives only the extremes, and more than 65535
+     * gives 65535.
+     */
     readonly levels?: ExpressionValue<number>;
     /** The threshold matrix. */
     readonly matrix?: ExpressionValue<DitherMatrix>;
@@ -3943,7 +3946,10 @@ export interface TextNode extends CompositionNodeBase<"text"> {
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
-    /** Font weight. Variable fonts render any value in their weight range. */
+    /**
+     * Font weight. Variable fonts render any value in their weight range. Weights above 1000
+     * render as 1000.
+     */
     readonly font_weight?: ExpressionValue<number>;
     /**
      * Offset of each glyph in pixels. The `glyph_*` params are evaluated for every glyph,

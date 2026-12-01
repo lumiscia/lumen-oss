@@ -71,7 +71,7 @@ Params:
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, at least 1; default `16`) Font size in pixels.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. Weights above 1000 render as 1000.
 - **`glyph_offset`** ([number, number]; default `[0,0]`) Offset of each glyph in pixels. The `glyph_*` params are evaluated for every glyph, and can read its `glyph`, `word`, `line` and `span` index and their counts.
 - **`glyph_opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each glyph, applied before `opacity`.
 - **`glyph_rotation`** (number; default `0`) Clockwise rotation of each glyph in degrees, about the middle of its advance and line.
@@ -836,7 +836,7 @@ Inputs:
 Params:
 
 - **`ink`** ([color](#type-color); default `[0,0,0,255]`) Color of the darkest level. Only `ink_paper` uses it.
-- **`levels`** (integer, at least 2; default `2`) Levels each value quantizes to, at least 2. 2 gives only the extremes.
+- **`levels`** (integer, 2 to 65535; default `2`) Levels each value quantizes to, 2 to 65535. 2 gives only the extremes, and more than 65535 gives 65535.
 - **`matrix`** (`"bayer2"` | `"bayer4"` | `"bayer8"`; default `"bayer4"`) The threshold matrix.
 - **`mode`** (`"ink_paper"` | `"source"`; default `"ink_paper"`) What the node draws.
 - **`paper`** ([color](#type-color); default `[255,255,255,255]`) Color of the lightest level. Only `ink_paper` uses it.
@@ -1552,7 +1552,7 @@ Fields:
 - **`angle`** (number; default `0`) Start angle of a conic gradient in degrees.
 - **`center`** ([number, number]; default `[0.5,0.5]`) Center of a radial or conic gradient.
 - **`end`** ([number, number]; default `[1,0]`) End point of a linear gradient.
-- **`focal`** ([number, number]) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
+- **`focal`** ([number, number] | `null`) Focal point of a radial gradient, where the first stop's color sits. The gradient widens from it to the circle at `center` and `radius`, which gives an off-centre highlight. Defaults to `center`. A point on or outside that circle is moved to 99% of the way to it from `center`, along the same direction.
 - **`interpolation`** (`"srgb"` | `"linear_srgb"` | `"linear"`; default `"srgb"`; literal only) Color space the stops blend in: `srgb` blends the sRGB-encoded stops, `linear_srgb` blends them in linear light.
 - **`radius`** (number | [number, number]; default `[0.5,0.5]`) Horizontal and vertical radius of a radial gradient. A number, or an expression that gives one, sets both.
 - **`spread`** (`"pad"` | `"repeat"` | `"reflect"`; default `"pad"`; literal only) How the gradient continues past its first and last stops.
@@ -1653,7 +1653,7 @@ Value: map from names to [shaderUniformValue](#type-shaderuniformvalue).
 
 A shader uniform field value: a number, a 2-4 component vector, an expression, or a hex colour for vec3<f32> and vec4<f32> fields. An array field takes an array of such values, one per element.
 
-Value: number | array of [shaderUniformComponent](#type-shaderuniformcomponent), at least 2, at most 4 items | array of ([shaderUniformComponent](#type-shaderuniformcomponent) | string hex colour, `#rrggbb` or `#rrggbbaa` | array of [shaderUniformComponent](#type-shaderuniformcomponent)) | string hex colour, `#rrggbb` or `#rrggbbaa` | expression.
+Value: number | array of [shaderUniformComponent](#type-shaderuniformcomponent), at least 2, at most 4 items | array of ([shaderUniformComponent](#type-shaderuniformcomponent) | string hex colour, `#rrggbb` or `#rrggbbaa` | array of [shaderUniformComponent](#type-shaderuniformcomponent), at least 3, at most 4 items) | string hex colour, `#rrggbb` or `#rrggbbaa` | expression.
 
 ### Type `shadows`
 

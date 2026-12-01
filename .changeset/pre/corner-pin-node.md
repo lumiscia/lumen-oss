@@ -7,13 +7,18 @@ New `corner_pin` node pins a raster's four corners to four points of the canvas 
 
 ```json
 {
-  "type": "corner_pin",
-  "in": { "source": 1 },
-  "params": {
-    "top_left": [412, 210],
-    "top_right": [905, 262],
-    "bottom_right": [893, 540],
-    "bottom_left": [405, 498]
-  }
+  "nodes": [
+    {
+      "id": 2,
+      "type": "corner_pin",
+      "params": {
+        "top_left": [412, 210],
+        "top_right": [905, 262],
+        "bottom_right": [893, 540],
+        "bottom_left": [405, 498]
+      }
+    }
+  ],
+  "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
 }
 ```

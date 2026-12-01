@@ -45,8 +45,9 @@ pub struct OrderedDitherParams {
     /// The threshold matrix.
     #[meta()]
     pub matrix: DitherMatrix,
-    /// Levels each value quantizes to, at least 2. 2 gives only the extremes.
-    #[meta(min = 2, step = 1)]
+    /// Levels each value quantizes to, 2 to 65535. 2 gives only the extremes, and more than 65535
+    /// gives 65535.
+    #[meta(min = 2, max = 65535, step = 1)]
     pub levels: i64,
     /// Width and height of a matrix cell in pixels. A cell is a whole number of output pixels, at
     /// least one, so the pitch rounds at render scales where it isn't.

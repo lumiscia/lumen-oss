@@ -7,9 +7,9 @@ The new `lens_distortion` node bends a raster the way a lens does, with radial c
 
 ```json
 {
-  "id": 2,
-  "type": "lens_distortion",
-  "params": { "k1": 0.15, "chromatic_aberration": 0.004 },
-  "in": { "source": 1 }
+  "nodes": [
+    { "id": 2, "type": "lens_distortion", "params": { "k1": 0.15, "chromatic_aberration": 0.004 } }
+  ],
+  "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
 }
 ```

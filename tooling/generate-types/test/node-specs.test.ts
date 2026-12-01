@@ -30,6 +30,7 @@ const tinySchema = {
                     "x-lumen-kind": "float",
                   },
                   mode: {
+                    anyOf: [{ type: "string" }, { $ref: "#/$defs/expression" }],
                     default: "soft",
                     description: "How it blurs.",
                     title: "Mode",
@@ -69,8 +70,8 @@ test("renders a node's ports, params, defaults, limits and enum options", () => 
       { name: "output", kind: "raster" },
     ],
     params: [
-      { id: "radius", name: "Radius", kind: "float", description: "Radius in pixels.", defaultValue: 4, constraints: { min: 0, max: 100, step: 0.5 } },
-      { id: "mode", name: "Mode", kind: "enum", description: "How it blurs.", defaultValue: "soft", enumOptions: [{ name: "soft", label: "Soft", value: 0 }, { name: "hard", label: "Hard", value: 1 }] },
+      { id: "radius", name: "Radius", kind: "float", description: "Radius in pixels.", acceptsExpressions: false, defaultValue: 4, constraints: { min: 0, max: 100, step: 0.5 } },
+      { id: "mode", name: "Mode", kind: "enum", description: "How it blurs.", acceptsExpressions: true, defaultValue: "soft", enumOptions: [{ name: "soft", label: "Soft", value: 0 }, { name: "hard", label: "Hard", value: 1 }] },
     ],
     defaultParams: { radius: 4, mode: "soft" },
   },

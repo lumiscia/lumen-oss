@@ -245,20 +245,11 @@ pub struct Material3d {
     pub projector: Option<OutputRef>,
 }
 
-impl Material3d {
-    /// What is wrong with a node whose JSON `params` set `alpha_mode` to `mask` and
-    /// `shadow_catcher` to true, if they do.
-    pub(crate) fn mask_conflict(
-        params: &serde_json::Map<String, serde_json::Value>,
-    ) -> Option<String> {
-        (params.get("alpha_mode").and_then(|mode| mode.as_str()) == Some("mask")
-            && params.get("shadow_catcher") == Some(&serde_json::Value::Bool(true)))
-        .then(|| MASKED_CATCHER.to_string())
-    }
-}
-
 /// Why a shadow catcher can't be masked.
 const MASKED_CATCHER: &str = "a shadow catcher's alpha sets its coverage; it can't be masked";
+
+/// Why a `projector` does nothing.
+const PROJECTOR_WITHOUT_TEXTURE: &str = "a `projector` needs a `texture` to project";
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,

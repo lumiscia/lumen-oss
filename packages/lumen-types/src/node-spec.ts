@@ -48,6 +48,8 @@ export interface NodeParamSpec {
   readonly name: string;
   readonly kind: NodeParamKind;
   readonly description: string;
+  /** Whether an `=expression` may stand for the whole value. */
+  readonly acceptsExpressions?: boolean;
   /** Absent for params that are unset unless given. */
   readonly defaultValue?: NodeLiteralValue;
   readonly enumOptions?: readonly NodeEnumOptionSpec[];

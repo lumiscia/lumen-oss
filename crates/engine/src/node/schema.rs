@@ -76,7 +76,8 @@ pub struct PropertyDef {
     /// Whether the param accepts an `"=..."` expression in place of a literal.
     #[cfg(feature = "metadata")]
     pub accepts_expressions: bool,
-    /// Whether JSON `null` is a value of its own, as for `Override` fields.
+    /// Whether JSON `null` is accepted: as a value of its own for `Override` fields, and as no
+    /// value for fields marked `nullable`.
     #[cfg(feature = "metadata")]
     pub nullable: bool,
     /// Whether a nested object must set the field. Applies to fields without a default.
@@ -92,6 +93,8 @@ pub struct PropertyConstraints {
     /// ranges are editor hints.
     pub enforced_min: bool,
     pub max: Option<f64>,
+    /// Whether the engine refuses literals above `max`, which the schema then does too.
+    pub enforced_max: bool,
     pub step: Option<f64>,
     pub format: Option<&'static str>,
     pub multiline: bool,

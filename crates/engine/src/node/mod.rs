@@ -34,6 +34,7 @@ pub use delegate::{
     PropertyRead,
 };
 pub use ids::NodeId;
+pub(crate) use instance_count::count_read_problem;
 pub use instance_count::{InstanceCount, MAX_INSTANCES};
 pub use kind::NodeKind;
 pub use media_source::{MediaParam, MediaSource, MediaValue};
