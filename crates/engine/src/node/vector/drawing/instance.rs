@@ -5,12 +5,13 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::Transform2d;
-use crate::error::{ExpressionError, LumenError};
+use crate::error::LumenError;
 use crate::expr::{
     BuiltinFn, DataList, ExprNode, Expression, ExpressionContext, ExpressionValue,
     InstanceEvaluator, InstanceScope,
 };
 use crate::json::{StringParam, classify_string, try_parse_color};
+use crate::node::instance_count::{at_instance, copies_conflict};
 use crate::node::vector::drawable::DrawableTransform;
 use crate::node::{
     Deferred, Delegated, InstanceCount, MAX_INSTANCES, NodeId, NodeParamType, NodeParams,
@@ -152,24 +153,7 @@ impl Instance2d {
     /// What is wrong with a node whose JSON `params` set `copies` beside params that it replaces,
     /// if anything is.
     pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
-        let has_copies = params
-            .get("copies")
-            .and_then(Value::as_array)
-            .is_some_and(|copies| !copies.is_empty());
-        if !has_copies {
-            return None;
-        }
-        let set: Vec<String> = PER_COPY
-            .into_iter()
-            .filter(|name| params.contains_key(*name))
-            .map(|name| format!("`{name}`"))
-            .collect();
-        (!set.is_empty()).then(|| {
-            format!(
-                "`copies` places the copies itself, so it can't be set together with {}",
-                set.join(", ")
-            )
-        })
+        copies_conflict(params, &PER_COPY)
     }
 
     /// The per-copy param that reads `data` wrongly and what is wrong, if one does: a name that
@@ -469,21 +453,6 @@ impl PerCopy {
             .evaluate(self.next - 1, scoped)
             .and_then(T::from_expression)
             .map_err(|error| at_instance(error.located(self.node_id, path), self.index))
-    }
-}
-
-/// `error`, if it locates an expression failure, saying which instance it happened in.
-fn at_instance(error: LumenError, index: u32) -> LumenError {
-    match error {
-        LumenError::Expression(ExpressionError::Located { at, failure }) => {
-            LumenError::Expression(ExpressionError::Located {
-                at,
-                failure: Box::new(ExpressionError::Evaluate {
-                    details: format!("instance {index}: {failure}"),
-                }),
-            })
-        }
-        error => error,
     }
 }
 

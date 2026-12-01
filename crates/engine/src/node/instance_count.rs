@@ -1,7 +1,9 @@
-//! How many copies an `instance_2d` or `instance_3d` places.
+//! What `instance_2d` and `instance_3d` share: how many copies they place, their `copies`
+//! conflict check and their per-copy errors.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use crate::error::{ExpressionError, LumenError};
 use crate::expr::ExpressionValue;
 use crate::node::{Deferred, Delegated, NodeParamType, ParamValue, PropertyKind, truncated_int};
 
@@ -58,5 +60,43 @@ impl Delegated for InstanceCount {
 impl NodeParamType for InstanceCount {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
+    }
+}
+
+/// What is wrong with an instance node whose JSON `params` set a non-empty `copies` list beside
+/// any of `per_copy`, the params it replaces, if anything is.
+pub(crate) fn copies_conflict(params: &Map<String, Value>, per_copy: &[&str]) -> Option<String> {
+    let has_copies = params
+        .get("copies")
+        .and_then(Value::as_array)
+        .is_some_and(|copies| !copies.is_empty());
+    if !has_copies {
+        return None;
+    }
+    let set: Vec<String> = per_copy
+        .iter()
+        .filter(|name| params.contains_key(**name))
+        .map(|name| format!("`{name}`"))
+        .collect();
+    (!set.is_empty()).then(|| {
+        format!(
+            "`copies` places the copies itself, so it can't be set together with {}",
+            set.join(", ")
+        )
+    })
+}
+
+/// `error`, if it locates an expression failure, saying which instance it happened in.
+pub(crate) fn at_instance(error: LumenError, index: u32) -> LumenError {
+    match error {
+        LumenError::Expression(ExpressionError::Located { at, failure }) => {
+            LumenError::Expression(ExpressionError::Located {
+                at,
+                failure: Box::new(ExpressionError::Evaluate {
+                    details: format!("instance {index}: {failure}"),
+                }),
+            })
+        }
+        error => error,
     }
 }
