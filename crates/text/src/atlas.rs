@@ -322,58 +322,24 @@ impl TextSystem {
 
     fn render_glyph(&mut self, key: AtlasKey, max_size: u32) -> RenderedGlyph {
         match key {
-            AtlasKey::Raster(key) => {
-                if self.is_plain_outline(key)
-                    && let Some(path) = self.rasterizer.scale_outline(&mut self.font_system, key)
-                {
-                    let dx = key.x_bin.as_float();
-                    let dy = key.y_bin.as_float();
-                    let offset = if key.flags.contains(cosmic_text::CacheKeyFlags::PIXEL_FONT) {
-                        zeno::Vector::new(dx.round(), dy.round())
+            AtlasKey::Raster(key) => match self.rasterizer.render_image_within(
+                &mut self.font_system,
+                key,
+                Some(max_size),
+            ) {
+                ImageOutcome::Oversized => RenderedGlyph::Oversized,
+                ImageOutcome::Empty => RenderedGlyph::Empty,
+                ImageOutcome::Rendered(image) => {
+                    if image.placement.width == 0
+                        || image.placement.height == 0
+                        || !image.data.iter().any(|&byte| byte != 0)
+                    {
+                        RenderedGlyph::Empty
                     } else {
-                        zeno::Vector::new(dx, dy)
-                    };
-                    return match self.rasterizer.rasterize_mask_within(
-                        &path,
-                        zeno::Style::default(),
-                        offset,
-                        max_size,
-                    ) {
-                        MaskOutcome::Oversized => RenderedGlyph::Oversized,
-                        MaskOutcome::Empty => RenderedGlyph::Empty,
-                        MaskOutcome::Rendered(data, placement) => {
-                            if !data.iter().any(|&byte| byte != 0) {
-                                return RenderedGlyph::Empty;
-                            }
-                            let image = RasterImage {
-                                placement,
-                                content: RasterContent::Mask,
-                                source: RasterSource::Outline,
-                                data,
-                            };
-                            RenderedGlyph::Pixels(raster_pixels(&image, key))
-                        }
-                    };
-                }
-                match self.rasterizer.render_image_within(
-                    &mut self.font_system,
-                    key,
-                    Some(max_size),
-                ) {
-                    ImageOutcome::Oversized => RenderedGlyph::Oversized,
-                    ImageOutcome::Empty => RenderedGlyph::Empty,
-                    ImageOutcome::Rendered(image) => {
-                        if image.placement.width == 0
-                            || image.placement.height == 0
-                            || !image.data.iter().any(|&byte| byte != 0)
-                        {
-                            RenderedGlyph::Empty
-                        } else {
-                            RenderedGlyph::Pixels(raster_pixels(&image, key))
-                        }
+                        RenderedGlyph::Pixels(raster_pixels(&image, key))
                     }
                 }
-            }
+            },
             AtlasKey::RasterStroke(key, half_width) => {
                 self.render_stroke(key, f32::from_bits(half_width), max_size)
             }
