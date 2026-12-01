@@ -5,6 +5,8 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
 };
 
+use super::displacement_map::grown;
+
 const SHADER: &str = include_str!("erode_dilate.wgsl");
 
 /// Where a distance is measured from, and so the shape a grown or shrunk edge takes.
@@ -162,18 +164,7 @@ impl crate::gpu::frame_graph::RecordNode for ErodeDilate {
             source.domain
         } else {
             let grow = f64::from(reach);
-            cx.domain_within(
-                display,
-                cx.bounds_of(Some(
-                    [
-                        f64::from(src.x) - grow,
-                        f64::from(src.y) - grow,
-                        f64::from(src.x) + f64::from(src.width) + grow,
-                        f64::from(src.y) + f64::from(src.height) + grow,
-                    ]
-                    .map(|value| value as f32),
-                )),
-            )
+            cx.domain_within(display, cx.bounds_of(Some(grown(src, [grow; 2]))))
         };
         let size = domain.storage_size;
         let edges = [

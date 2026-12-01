@@ -7,6 +7,8 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
 };
 
+use super::displacement_map::grown;
+
 const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("../../gpu/shaders/sampling.wgsl"),
@@ -334,18 +336,7 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
         let reach = radius + f64::from(1u32 << top) / 2.0 + 1.0;
         let data = source.domain.data_rect;
         let display = source.domain.display_size();
-        let domain = cx.domain_within(
-            display,
-            cx.bounds_of(Some(
-                [
-                    f64::from(data.x) - reach,
-                    f64::from(data.y) - reach,
-                    f64::from(data.x) + f64::from(data.width) + reach,
-                    f64::from(data.y) + f64::from(data.height) + reach,
-                ]
-                .map(|value| value as f32),
-            )),
-        );
+        let domain = cx.domain_within(display, cx.bounds_of(Some(grown(data, [reach; 2]))));
         let region = domain.data_rect;
 
         // Level 0 has textures of its own; odd and even levels above it are stacked down one

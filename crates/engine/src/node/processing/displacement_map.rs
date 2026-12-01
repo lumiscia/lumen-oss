@@ -134,7 +134,7 @@ fn amount(value: f64) -> f64 {
 }
 
 /// `rect` grown by `reach` pixels on each axis, as the box `FrameCx::bounds_of` takes.
-fn grown(rect: lumen_gpu::RectI, reach: [f64; 2]) -> [f32; 4] {
+pub(super) fn grown(rect: lumen_gpu::RectI, reach: [f64; 2]) -> [f32; 4] {
     let (x, y) = (f64::from(rect.x), f64::from(rect.y));
     [
         x - reach[0],
