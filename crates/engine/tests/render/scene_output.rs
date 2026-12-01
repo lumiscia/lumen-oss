@@ -588,6 +588,35 @@ fn an_output_only_an_unselected_switch_layer_reads_is_not_drawn() {
 }
 
 #[test]
+fn an_output_only_a_node_the_output_does_not_reach_reads_is_not_drawn() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let passes = |scene: Scene| {
+        let mut renderer = gpu.renderer();
+        let frame = render(&mut renderer, &scene.into(), 0.0, &media);
+        (frame.rgba, renderer.submitted_pass_count())
+    };
+    let planes = || {
+        let mut nodes = two_planes(None);
+        nodes[0]["params"]["matte"] = json!("left");
+        nodes
+    };
+    let params = json!({ "mattes": ["left"] });
+    let mut nodes = planes();
+    nodes.extend([
+        json!({ "id": 12, "type": "blur" }),
+        json!({ "id": 7, "type": "render_3d", "params": params, "in": { "scene": 4 } }),
+    ]);
+    let unread = scene(SIZE, json!(nodes)).connect([
+        json!({ "from_node": 7, "from_port": "matte", "to_node": 12, "to_port": "source" }),
+    ]);
+    let (unread, unread_passes) = passes(unread);
+    let (color, color_passes) = passes(output(params, planes()));
+    assert_eq!(unread_passes, color_passes);
+    assert!(unread == color, "the colour is drawn as alone");
+}
+
+#[test]
 fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing_else() {
     // The colour render fails on the missing environment map, so the edited merge, which reads
     // only normals and depth, renders only if nothing draws colour.
