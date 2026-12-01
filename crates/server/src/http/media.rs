@@ -1,20 +1,18 @@
 use axum::{
     Json,
-    body::{Body, Bytes},
+    body::Body,
     extract::{Path, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use futures_util::stream;
 use lumen_server_api::{
     CompleteMultipartRequest, CreateMediaRequest, ErrorCode, MediaKind, MediaResponse,
     MultipartUploadResponse, PartResponse, UploadTargetResponse, UrlMediaRequest,
 };
-use tokio::io::AsyncReadExt;
 
 use crate::assets::{NewUpload, StoreError};
 
-use super::{errors::ApiError, state::AppState};
+use super::{errors::ApiError, routes::file_body, state::AppState};
 
 const MAX_FILE_NAME_CHARS: usize = 255;
 const MAX_CONTENT_TYPE_CHARS: usize = 255;
@@ -269,16 +267,6 @@ pub(super) async fn get_content(
         .await
         .map_err(|_| StoreError::NotFound)?;
     let length = file.metadata().await.map_err(StoreError::from)?.len();
-    let body = stream::try_unfold(file, |mut file| async move {
-        let mut buffer = vec![0; 64 * 1024];
-        let read = file.read(&mut buffer).await?;
-        if read == 0 {
-            return Ok::<_, std::io::Error>(None);
-        }
-        buffer.truncate(read);
-        Ok(Some((Bytes::from(buffer), file)))
-    });
-
     let content_type = media
         .kind
         .filter(|kind| declares_kind(&media.content_type, *kind))
@@ -291,7 +279,7 @@ pub(super) async fn get_content(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    Ok((StatusCode::OK, headers, Body::from_stream(body)).into_response())
+    Ok((StatusCode::OK, headers, file_body(file, 64 * 1024)).into_response())
 }
 
 fn declares_kind(content_type: &str, kind: MediaKind) -> bool {
