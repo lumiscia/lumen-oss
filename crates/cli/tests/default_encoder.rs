@@ -42,16 +42,8 @@ fn lumen(icd: &Path, args: &[&str], configure: impl FnOnce(&mut Command)) -> Out
     command.output().expect("run lumen")
 }
 
-fn background(paint: [u8; 3]) -> Value {
-    json!({
-        "id": 1,
-        "type": "background",
-        "params": {
-            "paint": [paint[0], paint[1], paint[2], 255],
-            "width": WIDTH,
-            "height": HEIGHT,
-        },
-    })
+fn hex([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
 /// Orange for the first half, then blue, so a dropped or reordered frame shows up in its colour.
@@ -60,26 +52,19 @@ fn two_colour_composition() -> Value {
         "timeline": { "fps": 30, "duration_frames": FRAMES },
         "render_settings": { "width": WIDTH, "height": HEIGHT },
         "nodes": [
-            background(ORANGE),
-            { "id": 5, "type": "shape_2d", "params": { "width": WIDTH, "height": HEIGHT } },
             {
-                "id": 6,
-                "type": "fill_2d",
+                "id": 1,
+                "type": "background",
                 "params": {
-                    "paint": [BLUE[0], BLUE[1], BLUE[2], 255],
-                    "opacity": format!("=tween(0, 1, {}, {})", FRAMES / 2 - 1, 1),
+                    "paint": format!("=tween({}, {}, {}, 1)", hex(ORANGE), hex(BLUE), FRAMES / 2 - 1),
+                    "width": WIDTH,
+                    "height": HEIGHT,
                 },
             },
-            { "id": 2, "type": "render_2d" },
-            { "id": 3, "type": "merge" },
-            { "id": 4, "type": "media_output" },
+            { "id": 2, "type": "media_output" },
         ],
         "connections": [
-            { "from_node": 5, "to_node": 6, "to_port": "geometry" },
-            { "from_node": 6, "to_node": 2, "to_port": "drawing" },
-            { "from_node": 1, "from_port": "output", "to_node": 3, "to_port": "base" },
-            { "from_node": 2, "from_port": "output", "to_node": 3, "to_port": "overlay" },
-            { "from_node": 3, "from_port": "output", "to_node": 4, "to_port": "source" },
+            { "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" },
         ],
     })
 }

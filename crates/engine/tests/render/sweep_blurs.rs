@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::support::{
-    Case, Expect, Frame, Scene, TestMedia, check, filled_path, filled_shape, gpu, render, scene,
+    Case, Expect, Scene, check, filled_path, filled_shape, frame_without_media, scene,
 };
 
 fn blurred(canvas: (u32, u32), source: Value, kind: &str, params: Value) -> Scene {
@@ -339,16 +339,6 @@ fn sweeps_past_what_they_store() {
     check(cases);
 }
 
-fn render_scene(scene: Scene) -> Frame {
-    let gpu = gpu();
-    render(
-        &mut gpu.renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
-    )
-}
-
 /// The same params render the same pixels, and a step that changes the tap count moves the
 /// output only as far as the step does.
 #[test]
@@ -371,7 +361,8 @@ fn sweeps_are_deterministic_and_smooth_across_tap_counts() {
             json!({ "center": [20, 30], "amount": 0.252 }),
         ),
     ] {
-        let at = |params: &Value| render_scene(blurred((96, 64), source(), kind, params.clone()));
+        let at =
+            |params: &Value| frame_without_media(blurred((96, 64), source(), kind, params.clone()));
         let base = at(&params);
         assert_eq!(base.rgba, at(&params).rgba, "{kind} is not deterministic");
         let jump = (base.rgba.iter().zip(&at(&stepped).rgba))
@@ -389,7 +380,7 @@ fn sweeps_crossfade_between_two_passes_and_every_tap() {
     let noise =
         || json!({ "id": 1, "type": "fractal_noise", "params": { "scale": 1, "contrast": 3 } });
     let on = |canvas: (u32, u32), center: [f64; 2], amount: f64| {
-        render_scene(blurred(
+        frame_without_media(blurred(
             canvas,
             noise(),
             "zoom_blur",
@@ -428,7 +419,7 @@ fn sweeps_crossfade_between_two_passes_and_every_tap() {
         .collect();
     let amount = 32.0 / 63.0;
     let thin = |amount: f64| {
-        render_scene(blurred(
+        frame_without_media(blurred(
             (1024, 4),
             json!(filled_path(
                 1,

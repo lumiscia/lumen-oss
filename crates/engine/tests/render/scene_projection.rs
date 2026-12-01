@@ -8,10 +8,10 @@ use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, Quad, frame_of, gradient, image, material, merge, model, model_glb, plate, render_3d,
+    CENTER, Quad, gradient, image, material, merge, model, model_glb, plate, render_3d,
     render_3d_with, unlit,
 };
-use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, gpu, render};
+use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, frame_of, gpu, render};
 
 const WHITE: [u8; 4] = [255; 4];
 /// The `camera_3d` materials project from, which isn't in the scene drawn.

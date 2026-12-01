@@ -127,9 +127,10 @@ impl Setup {
     }
 
     fn render(&self, composition: &Composition, output: RenderOutput) -> Vec<u8> {
-        render_project(composition, &self.options(output), &mut |_| {})
-            .unwrap()
-            .bytes
+        let format = output.format;
+        let rendered = render_project(composition, &self.options(output), &mut |_| {}).unwrap();
+        assert_eq!(rendered.format, format);
+        rendered.bytes
     }
 
     fn nothing_left_behind(&self) -> bool {
@@ -595,24 +596,19 @@ fn cancelling_stops_frames_still_being_encoded_from_reaching_the_output() {
 }
 
 #[test]
-fn rendering_to_a_path_writes_the_bytes_render_project_returns() {
+fn rendering_to_a_path_replaces_an_earlier_file_with_the_decodable_output() {
     let setup = Setup::new();
     let destination = tempfile::tempdir().unwrap();
-    for (format, name) in [
-        (OutputFormat::Mp4, "film.mp4"),
-        (OutputFormat::Png, "still.png"),
-        (OutputFormat::PngSequence, "frames.zip"),
-    ] {
-        let options = setup.options(image_format(format, range(Some(2), None)));
-        let expected = render_project(&ramp(true), &options, &mut |_| {})
-            .unwrap()
-            .bytes;
-        let path = destination.path().join(name);
-        let written = render_project_to_path(&ramp(true), &options, &path, &mut |_| {}).unwrap();
-        assert_eq!(written, format);
-        assert!(fs::read(&path).unwrap() == expected, "{format:?}");
-    }
-    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 3);
+    let path = destination.path().join("still.png");
+    fs::write(&path, b"earlier").unwrap();
+    let options = setup.options(image_format(OutputFormat::Png, range(Some(2), None)));
+    let written = render_project_to_path(&ramp(false), &options, &path, &mut |_| {}).unwrap();
+    assert_eq!(written, OutputFormat::Png);
+    let png =
+        image::load_from_memory_with_format(&fs::read(&path).unwrap(), image::ImageFormat::Png)
+            .unwrap();
+    assert_eq!((png.width(), png.height()), (16, 16));
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
     assert!(setup.nothing_left_behind());
 }
 

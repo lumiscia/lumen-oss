@@ -1,10 +1,9 @@
 //! `instance_2d`: copies of a drawing placed by per-instance expressions, drawn as the same
 //! drawing placed by hand by `merge_2d` nodes would be.
 
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
 use serde_json::{Value, json};
 
-use crate::support::{CLEAR, Case, Expect, Scene, TestMedia, check, gpu, scene};
+use crate::support::{CLEAR, Case, Expect, Scene, check, scene};
 
 const SIZE: (u32, u32) = (160, 96);
 const STAR: &str = "M 0 -14 L 4 -4 L 14 -4 L 6 3 L 9 13 L 0 7 L -9 13 L -6 3 L -14 -4 L -4 -4 Z";
@@ -186,17 +185,7 @@ fn rendered(mut nodes: Vec<Value>) -> Scene {
 }
 
 fn render_error(nodes: Vec<Value>) -> String {
-    let composition: Composition = rendered(nodes).into();
-    gpu()
-        .renderer()
-        .render(
-            &composition,
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string()
+    crate::support::render_error(rendered(nodes))
 }
 
 #[test]

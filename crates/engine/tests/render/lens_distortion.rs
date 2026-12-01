@@ -1,11 +1,10 @@
 //! `lens_distortion` on known shapes: a grid for the round trip, small squares whose shift has a
 //! closed form, and a white square whose colour fringes sit at known edges.
 
-use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::{
-    BLACK, CLEAR, Case, Expect, Frame, Scene, TestMedia, WHITE, check, filled_shape, gpu, render,
+    BLACK, CLEAR, Case, Expect, Frame, Scene, WHITE, check, filled_shape, frame_without_media,
     scene,
 };
 
@@ -73,16 +72,6 @@ fn lensed(mut nodes: Vec<Value>, lenses: &[Value]) -> Scene {
     scene((SIZE, SIZE), Value::Array(nodes))
 }
 
-fn render_scene(scene: Scene) -> Frame {
-    let composition: Composition = scene.into();
-    render(
-        &mut gpu().renderer(),
-        &composition,
-        0.0,
-        &TestMedia::default(),
-    )
-}
-
 /// The mean difference per colour byte over pixels at most `radius` half-diagonals from the middle.
 fn mean_difference(a: &Frame, b: &Frame, radius: f64) -> f64 {
     let (mut total, mut count) = (0.0, 0.0);
@@ -137,9 +126,9 @@ fn an_absent_center_is_the_canvas_centre() {
 fn undistort_inverts_distort() {
     let distort = json!({ "k1": 0.2, "k2": 0.05 });
     let undistort = json!({ "k1": 0.2, "k2": 0.05, "direction": "undistort" });
-    let original = render_scene(lensed(grid(), &[]));
-    let distorted = render_scene(lensed(grid(), std::slice::from_ref(&distort)));
-    let round_trip = render_scene(lensed(grid(), &[distort, undistort]));
+    let original = frame_without_media(lensed(grid(), &[]));
+    let distorted = frame_without_media(lensed(grid(), std::slice::from_ref(&distort)));
+    let round_trip = frame_without_media(lensed(grid(), &[distort, undistort]));
     let moved = mean_difference(&original, &distorted, 0.7);
     let restored = mean_difference(&original, &round_trip, 0.7);
     assert!(moved > 20.0, "distorting changed the grid by only {moved}");
@@ -187,7 +176,7 @@ fn barrel_moves_corners_in_more_than_edges() {
         rect(2, [118, 62], [3, 3], WHITE),
         rect(3, [118, 118], [3, 3], WHITE),
     ]);
-    let frame = render_scene(lensed(nodes, &[json!({ "k1": K1 })]));
+    let frame = frame_without_media(lensed(nodes, &[json!({ "k1": K1 })]));
     let shift = |window: [std::ops::Range<u32>; 2], from: [f64; 2]| {
         let [x, y] = window;
         let found = centroid(&frame, x, y);
@@ -255,7 +244,7 @@ fn fill_leaves_nothing_transparent() {
 #[test]
 fn chromatic_aberration_puts_red_outside_blue() {
     let nodes = stacked(vec![background(BLACK), rect(2, [84, 52], [24, 24], WHITE)]);
-    let frame = render_scene(lensed(nodes, &[json!({ "chromatic_aberration": 0.1 })]));
+    let frame = frame_without_media(lensed(nodes, &[json!({ "chromatic_aberration": 0.1 })]));
     // The square's right edge, on the far side of the middle, shows only red where red is
     // magnified past green, and its left edge only blue where blue is shrunk past it.
     assert_eq!(frame.pixel(110, 64), [255, 0, 0, 255]);

@@ -4,7 +4,9 @@
 use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
-use crate::support::{Case, Expect, Frame, Scene, TestMedia, check, gpu, render, scene};
+use crate::support::{
+    Case, Expect, Frame, Scene, TestMedia, check, frame_without_media, gpu, render, scene,
+};
 
 const CANVAS: (u32, u32) = (64, 8);
 
@@ -22,16 +24,6 @@ fn sharpened(source: Value, params: Value) -> Scene {
     scene(
         CANVAS,
         json!([source, { "id": 2, "type": "sharpen", "params": params, "in": { "source": 1 } }]),
-    )
-}
-
-fn render_scene(scene: Scene) -> Frame {
-    let gpu = gpu();
-    render(
-        &mut gpu.renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
     )
 }
 
@@ -64,9 +56,9 @@ fn steepest(row: &[u8]) -> u8 {
 #[test]
 fn nothing_to_sharpen_is_unchanged() {
     let soft = || ramp(0, 255, 0.25, 0.75);
-    let source = render_scene(scene(CANVAS, json!([soft()])));
+    let source = frame_without_media(scene(CANVAS, json!([soft()])));
     let untouched = |params: Value| {
-        let frame = render_scene(sharpened(soft(), params));
+        let frame = frame_without_media(sharpened(soft(), params));
         within_one(&frame.rgba, &source.rgba)
     };
     assert_eq!(untouched(json!({ "amount": 0, "radius": 3 })), Ok(()));
@@ -77,7 +69,7 @@ fn nothing_to_sharpen_is_unchanged() {
         Ok(())
     );
     assert_ne!(
-        render_scene(sharpened(soft(), json!({ "amount": 4, "radius": 3 }))).rgba,
+        frame_without_media(sharpened(soft(), json!({ "amount": 4, "radius": 3 }))).rgba,
         source.rgba
     );
     check(vec![Case::new(
@@ -94,8 +86,8 @@ fn nothing_to_sharpen_is_unchanged() {
 #[test]
 fn hard_edges_get_no_halos() {
     let step = || ramp(64, 192, 0.5, 0.5);
-    let source = render_scene(scene(CANVAS, json!([step()])));
-    let frame = render_scene(sharpened(step(), json!({ "amount": 10, "radius": 3 })));
+    let source = frame_without_media(scene(CANVAS, json!([step()])));
+    let frame = frame_without_media(sharpened(step(), json!({ "amount": 10, "radius": 3 })));
     assert_eq!(within_one(&frame.rgba, &source.rgba), Ok(()));
 }
 
@@ -103,8 +95,8 @@ fn hard_edges_get_no_halos() {
 #[test]
 fn soft_edges_get_steeper() {
     let soft = || ramp(0, 255, 0.4, 0.6);
-    let before = row(&render_scene(scene(CANVAS, json!([soft()]))));
-    let after = row(&render_scene(sharpened(
+    let before = row(&frame_without_media(scene(CANVAS, json!([soft()]))));
+    let after = row(&frame_without_media(sharpened(
         soft(),
         json!({ "amount": 2, "radius": 2 }),
     )));

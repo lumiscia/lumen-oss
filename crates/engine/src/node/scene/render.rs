@@ -2521,3 +2521,26 @@ fn globals(
         depth_far,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_depth_distance_that_is_negative_not_a_number_or_past_a_float_names_its_param() {
+        let camera = Camera::default();
+        for (near, far, named) in [
+            (-3.0, 11.0, "depth_near (-3)"),
+            (f64::NAN, 11.0, "depth_near (NaN)"),
+            (3.0, 1e40, "depth_far (1000000"),
+        ] {
+            let params = super::super::Render3dParams {
+                depth_near: near,
+                depth_far: far,
+                ..Default::default()
+            };
+            let error = depth_range(&camera, &params).expect_err(named);
+            assert!(error.contains(named), "{named}: {error}");
+        }
+    }
+}

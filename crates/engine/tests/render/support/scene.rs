@@ -5,7 +5,7 @@ use lumen_3d::glam::Vec3;
 use lumen_3d::test_support::write_glb;
 use serde_json::{Value, json};
 
-use super::{BLUE, CLEAR, Frame, Scene, TestMedia, gpu, render, scene};
+use super::{BLUE, CLEAR, Frame, Scene, TestMedia, scene};
 
 pub const SIZE: (u32, u32) = (64, 64);
 
@@ -375,10 +375,6 @@ impl GroundView {
 
 pub fn light(id: u32, params: Value) -> Value {
     json!({ "id": id, "type": "light_3d", "params": params })
-}
-
-pub fn frame_of(scene: Scene, media: &TestMedia) -> Frame {
-    render(&mut gpu().renderer(), &scene.into(), 0.0, media)
 }
 
 pub fn every_pixel() -> impl Iterator<Item = (u32, u32)> {

@@ -1,10 +1,12 @@
 //! `extrude_3d` and `lathe_3d`: 2D outlines turned into solids drawn by a `render_3d`.
 
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
+use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{SIZE, material, merge, ortho, render_3d_with};
-use crate::support::{Frame, GREEN, Scene, TestMedia, gpu, render};
+use crate::support::{
+    Frame, GREEN, Scene, TestMedia, frame_without_media, gpu, render, render_error,
+};
 
 /// Frame pixels to a world unit under the orthographic camera `ortho` makes, which sees 4 units
 /// across the canvas.
@@ -42,15 +44,6 @@ fn from_above() -> Value {
     )
 }
 
-fn frame(scene: Scene) -> Frame {
-    render(
-        &mut gpu().renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
-    )
-}
-
 fn covered(frame: &Frame, x: u32, y: u32) -> bool {
     frame.pixel(x, y)[3] == 255
 }
@@ -64,7 +57,7 @@ fn at(x: f32, y: f32) -> (u32, u32) {
 #[test]
 fn an_extruded_shape_covers_its_footprint_with_y_flipped_about_pixel_zero() {
     // 200 by 100 pixels centred on the origin, so 2 by 1 units.
-    let centred = frame(extrude(
+    let centred = frame_without_media(extrude(
         shape_2d(json!({ "width": 200, "height": 100, "position": [-100, -50] })),
         json!({}),
     ));
@@ -88,7 +81,7 @@ fn an_extruded_shape_covers_its_footprint_with_y_flipped_about_pixel_zero() {
     }
 
     // At position (0, 0) the shape lies right of the origin, and below it: 2D Y points down.
-    let corner = frame(extrude(
+    let corner = frame_without_media(extrude(
         shape_2d(json!({ "width": 100, "height": 100 })),
         json!({}),
     ));
@@ -99,7 +92,7 @@ fn an_extruded_shape_covers_its_footprint_with_y_flipped_about_pixel_zero() {
     }
 
     // Each pixel is `units_per_pixel` across, and an ellipse is round.
-    let ellipse = frame(extrude(
+    let ellipse = frame_without_media(extrude(
         shape_2d(json!({
             "geometry_kind": "ellipse", "width": 100, "height": 100, "position": [-50, -50],
         })),
@@ -118,7 +111,7 @@ fn an_extruded_path_keeps_its_holes_and_rotates_with_its_own_transform() {
     // A square with a square hole wound against it, which both fill rules leave open.
     let data =
         "M -100 -100 L 100 -100 L 100 100 L -100 100 Z M -40 -40 L -40 40 L 40 40 L 40 -40 Z";
-    let holed = frame(extrude(
+    let holed = frame_without_media(extrude(
         json!({ "id": 1, "type": "path_2d", "params": { "data": data } }),
         json!({}),
     ));
@@ -130,7 +123,7 @@ fn an_extruded_path_keeps_its_holes_and_rotates_with_its_own_transform() {
 
     // Turned a quarter about its middle, a wide bar becomes a tall one.
     let bar = |rotation: f64| {
-        frame(extrude(
+        frame_without_media(extrude(
             shape_2d(json!({
                 "width": 200, "height": 40, "position": [-100, -20], "anchor": [100, 20],
                 "rotation": rotation,
@@ -150,7 +143,7 @@ fn depth_shows_as_side_walls_when_the_solid_is_turned() {
             shape_2d(json!({ "width": 200, "height": 100, "position": [-100, -50] })),
             json!({ "depth": depth, "rotation": [70, 0, 0] }),
         );
-        let frame = frame(turned);
+        let frame = frame_without_media(turned);
         (0..SIZE.1)
             .flat_map(|y| (0..SIZE.0).map(move |x| (x, y)))
             .filter(|&(x, y)| covered(&frame, x, y))
@@ -164,7 +157,7 @@ fn depth_shows_as_side_walls_when_the_solid_is_turned() {
 fn a_lathed_rectangle_is_a_ring_seen_from_above() {
     // 1 to 2 units from the axis, and 0 to 1 high.
     let profile = shape_2d(json!({ "width": 100, "height": 100, "position": [100, -100] }));
-    let ring = frame(solid_scene(
+    let ring = frame_without_media(solid_scene(
         "lathe_3d",
         profile.clone(),
         json!({}),
@@ -187,7 +180,7 @@ fn a_lathed_rectangle_is_a_ring_seen_from_above() {
     }
 
     // Half a turn from +X towards -Z leaves a wedge on one side.
-    let half = frame(solid_scene(
+    let half = frame_without_media(solid_scene(
         "lathe_3d",
         profile,
         json!({ "sweep": 180 }),
@@ -197,19 +190,6 @@ fn a_lathed_rectangle_is_a_ring_seen_from_above() {
     assert!(covered(&half, x, y), "the -Z side is spun");
     let (x, y) = pixel(0.0, 1.5);
     assert!(!covered(&half, x, y), "the +Z side is left open");
-}
-
-fn failure(scene: Scene) -> String {
-    gpu()
-        .renderer()
-        .render(
-            &Composition::from(scene),
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string()
 }
 
 #[test]
@@ -227,7 +207,7 @@ fn an_offset_2d_in_the_geometry_names_the_solid() {
         connections.retain(|c| c["to_node"] != 2 || c["to_port"] != "geometry");
         connections.push(json!({ "from_node": 1, "to_node": 6, "to_port": "geometry" }));
         connections.push(json!({ "from_node": 6, "to_node": 2, "to_port": "geometry" }));
-        let error = failure(scene);
+        let error = render_error(scene);
         assert!(
             error.contains(&format!(
                 "{kind} can't {verb} an offset_2d outline yet; remove the offset_2d"
@@ -248,8 +228,9 @@ fn a_textured_material_on_a_solid_fails_naming_the_solid() {
         );
         let nodes = scene.0["nodes"].as_array_mut().expect("nodes");
         nodes.push(json!({ "id": 6, "type": "background", "params": {} }));
-        let error =
-            failure(scene.connect([json!({ "from_node": 6, "to_node": 3, "to_port": "texture" })]));
+        let error = render_error(
+            scene.connect([json!({ "from_node": 6, "to_node": 3, "to_port": "texture" })]),
+        );
         assert!(
             error.contains(&format!(
                 "{kind} can't show the `texture` of material_3d node 3; only a shape_3d or a model_3d \
@@ -263,7 +244,7 @@ fn a_textured_material_on_a_solid_fails_naming_the_solid() {
 #[test]
 fn extruded_text_is_a_solid_with_its_counters_open() {
     // An `o` about a unit across, its box centred on the origin.
-    let text = frame(extrude(
+    let text = frame_without_media(extrude(
         json!({ "id": 1, "type": "text_2d", "params": {
             "content": "o", "font_size": 200,
             "alignment_horizontal": "center", "alignment_vertical": "middle",
@@ -288,7 +269,7 @@ fn a_solid_past_its_limits_fails_naming_the_node() {
         .map(|i| format!("{} {} {}", if i == 0 { "M" } else { "L" }, 100 + i % 7, i))
         .collect::<Vec<_>>()
         .join(" ");
-    let error = failure(solid_scene(
+    let error = render_error(solid_scene(
         "lathe_3d",
         json!({ "id": 1, "type": "path_2d", "params": { "data": data } }),
         json!({ "segments": 512 }),
@@ -299,7 +280,7 @@ fn a_solid_past_its_limits_fails_naming_the_node() {
         "{error}"
     );
 
-    let error = failure(extrude(
+    let error = render_error(extrude(
         json!({ "id": 1, "type": "path_2d", "params": { "data": "M 0 0 L 1 0 L" } }),
         json!({}),
     ));

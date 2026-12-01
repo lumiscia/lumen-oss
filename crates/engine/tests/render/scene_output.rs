@@ -155,49 +155,24 @@ fn depth_is_the_distance_along_the_view_between_depth_near_and_depth_far() {
         "{error}"
     );
 
-    // A distance that is negative, not a number or past what a float holds names its param,
-    // on the frame it becomes one.
-    for (params, frame, named) in [
-        (
-            json!({ "depth_near": -3, "depth_far": 11 }),
+    // A distance that goes negative on a later frame names its param on the frame it does.
+    let composition = output(
+        json!({ "output": "depth", "depth_near": 3, "depth_far": "=11 - frame * 20" }),
+        two_planes(None),
+    );
+    let mut renderer = gpu().renderer();
+    renderer
+        .render(
+            &Scene(composition.0.clone()).into(),
             0.0,
-            "depth_near (-3)",
-        ),
-        (
-            json!({ "depth_near": "=pow(-1, 0.5)", "depth_far": 11 }),
-            0.0,
-            "depth_near (NaN)",
-        ),
-        (
-            json!({ "depth_near": 3, "depth_far": 1e40 }),
-            0.0,
-            "depth_far (1000000",
-        ),
-        (
-            json!({ "depth_near": 3, "depth_far": "=11 - frame * 20" }),
-            1.0,
-            "depth_far (-9)",
-        ),
-    ] {
-        let mut params = params;
-        params["output"] = json!("depth");
-        let composition = output(params, two_planes(None));
-        let mut renderer = gpu().renderer();
-        if frame > 0.0 {
-            renderer
-                .render(
-                    &Scene(composition.0.clone()).into(),
-                    0.0,
-                    &media,
-                    RenderTarget::Owned,
-                )
-                .expect("the range is good on the first frame");
-        }
-        let error = renderer
-            .render(&composition.into(), frame, &media, RenderTarget::Owned)
-            .expect_err("a distance that can't be one fails");
-        assert!(error.to_string().contains(named), "{named}: {error}");
-    }
+            &media,
+            RenderTarget::Owned,
+        )
+        .expect("the range is good on the first frame");
+    let error = renderer
+        .render(&composition.into(), 1.0, &media, RenderTarget::Owned)
+        .expect_err("a distance that can't be one fails");
+    assert!(error.to_string().contains("depth_far (-9)"), "{error}");
 }
 
 #[test]
@@ -659,43 +634,12 @@ fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing
 }
 
 #[test]
-fn light_is_shadowed_under_an_unlit_occluder_on_an_unlit_ground() {
-    let view = GroundView::WHOLE;
-    let objects = vec![
-        material(61, json!({ "unlit": true })),
-        with_material(
-            json!({ "id": 1, "type": "shape_3d", "params": {
-                "shape": "sphere", "position": [0, 0.5, 0] } }),
-            61,
-        ),
-        light(
-            60,
-            json!({ "intensity": 3, "rotation": [-45, -90, 0], "cast_shadows": true }),
-        ),
-    ];
-    let mut nodes = view.nodes(objects, json!({ "output": "light" }));
-    nodes[0]["params"]["unlit"] = json!(true);
-    nodes[2]["params"]["near"] = json!(1);
-    let texels = render_working_space(
-        &mut gpu().renderer(),
-        &scene(SIZE, json!(nodes)).into(),
-        0.0,
-        &TestMedia::default(),
-    );
-    let (x, y) = view.pixel(0.9, 0.0);
-    let shadowed = texels[(y * SIZE.0 + x) as usize];
-    assert!(
-        shadowed[..3].iter().all(|&channel| channel < 0.01),
-        "in the unlit sphere's shadow on the unlit ground: {shadowed:?}"
-    );
-}
-
-#[test]
 fn light_is_the_direct_light_after_shadows_and_albedo_the_base_colour() {
     let view = GroundView::WHOLE;
-    // A sphere resting on the ground, lit from 45° above -X, so its shadow falls towards +X.
+    // An unlit sphere resting on unlit ground, lit from 45° above -X, so its shadow falls towards
+    // +X. Unlit surfaces still cast and receive the light that the `light` output holds.
     let objects = vec![
-        material(61, json!({ "color": [255, 128, 0, 255] })),
+        material(61, json!({ "color": [255, 128, 0, 255], "unlit": true })),
         with_material(
             json!({ "id": 1, "type": "shape_3d", "params": {
                 "shape": "sphere", "position": [0, 0.5, 0] } }),
@@ -708,6 +652,7 @@ fn light_is_the_direct_light_after_shadows_and_albedo_the_base_colour() {
     ];
     let texels = |output: &str| {
         let mut nodes = view.nodes(objects.clone(), json!({ "output": output }));
+        nodes[0]["params"]["unlit"] = json!(true);
         // Near enough to see the sphere.
         nodes[2]["params"]["near"] = json!(1);
         let scene = scene(SIZE, json!(nodes));

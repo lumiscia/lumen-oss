@@ -1,7 +1,10 @@
 //! Every JSON composition in `docs/3d.md` passes `lumen check`, with no warnings either.
 
-use std::process::Command;
-
+use lumen_engine::{
+    json::check_value,
+    media::{AssetKind, MediaStore},
+    render::{LocalMediaStore, RenderConfig},
+};
 use serde_json::{Value, json};
 
 fn json_blocks(markdown: &str) -> Vec<Value> {
@@ -31,24 +34,16 @@ fn the_3d_guides_compositions_pass_check() {
     assert!(!blocks.is_empty(), "the guide has JSON blocks");
 
     let dir = tempfile::tempdir().expect("temp dir");
+    let store = LocalMediaStore::new(dir.path().to_path_buf(), &RenderConfig::default());
+    let known_font = |family: &str| store.resolve(family, AssetKind::Font).is_ok();
     for (index, mut block) in blocks.into_iter().enumerate() {
         // The guide shows `nodes` and `connections`; the rest is the same for every example.
         block["timeline"] = json!({ "duration_frames": 30 });
         block["render_settings"] = json!({ "width": 64, "height": 36 });
-        let path = dir.path().join(format!("block-{index}.json"));
-        std::fs::write(&path, block.to_string()).expect("write composition");
-        let output = Command::new(env!("CARGO_BIN_EXE_lumen"))
-            .args(["check", "--format", "json"])
-            .arg(&path)
-            .args(["--media-root", dir.path().to_str().unwrap()])
-            .env_remove("LUMEN_FONT_DIR")
-            .output()
-            .expect("run lumen");
-        let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
-        assert_eq!(
-            report,
-            json!({ "ok": true, "diagnostics": [] }),
-            "JSON block {index} of docs/3d.md:\n{block:#}"
+        let diagnostics = check_value(&block, Some(&known_font), Some(store.assets()));
+        assert!(
+            diagnostics.is_empty(),
+            "JSON block {index} of docs/3d.md:\n{block:#}\n{diagnostics:?}"
         );
     }
 }

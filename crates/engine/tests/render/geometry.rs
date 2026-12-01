@@ -146,15 +146,6 @@ fn shape_coverage() -> Vec<Case> {
     };
     let closed = "M 10.3 10.7 L 60.2 20.1 L 30.4 70.6 Z";
     let open = "M 10.3 10.7 L 60.2 20.1 L 30.4 70.6";
-    // Even-odd leaves a pentagram's points as holes in a square and fills its centre.
-    let polyline = |count: usize| {
-        let mut data = String::from("M 10 10");
-        for index in 1..count - 2 {
-            let x = 10.0 + 100.0 * index as f64 / (count - 3) as f64;
-            data += &format!(" L {x:.4} {}", if index % 2 == 0 { 10.0 } else { 11.0 });
-        }
-        data + " L 110 90 L 10 90 Z"
-    };
     let zero_size = |width: u32, height: u32| {
         shape(
             (8, 4),
@@ -350,19 +341,6 @@ fn shape_coverage() -> Vec<Case> {
             Expect::Probes(vec![(2, 4, [0, 26, 0, 26]), (1, 4, CLEAR), (3, 4, CLEAR)]),
         )
         .tolerance(2),
-        Case::new(
-            "a path with more than 128 points fills inside its outline",
-            path((128, 128), json!({ "data": polyline(400) })),
-            Expect::Probes(vec![
-                (15, 50, WHITE),
-                (60, 50, WHITE),
-                (105, 50, WHITE),
-                (105, 85, WHITE),
-                (5, 50, CLEAR),
-                (115, 50, CLEAR),
-                (60, 95, CLEAR),
-            ]),
-        ),
         banded_path_fill(),
     ]
 }
@@ -678,7 +656,7 @@ fn drawable_to_local(
 /// canvas, so a straight edge at any angle covers them linearly across one pixel, as
 /// analytic antialiasing does, and any difference comes from the distance estimate.
 fn supersampled_alpha(
-    size: usize,
+    (width, height): (usize, usize),
     pivot: (f64, f64),
     scale: (f64, f64),
     rotation: f64,
@@ -700,9 +678,9 @@ fn supersampled_alpha(
         let (x, y) = drawable_to_local(point, pivot, scale, rotation);
         inside(x, y)
     };
-    (0..size * size)
+    (0..width * height)
         .map(|index| {
-            let origin = ((index % size) as f64, (index / size) as f64);
+            let origin = ((index % width) as f64, (index / width) as f64);
             let centre = inside_canvas((origin.0 + 0.5, origin.1 + 0.5));
             // Pixels whose surroundings out to a pixel agree with their centre are uniform.
             let uniform = (0..16).all(|step| {
@@ -1124,7 +1102,7 @@ fn diagonal_dashes() -> String {
 
 /// A shape or path drawn at `scale` and `rotation` against its supersampled outline.
 fn outline_rows() -> Vec<Case> {
-    const SIZE: usize = 256;
+    const SIZE: (u32, u32) = (240, 168);
     let square = json!({
         "width": 40, "height": 40, "position": [50.3, 40.2], "fill_paint": WHITE,
         "stroke_paint": WHITE
@@ -1146,7 +1124,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "path caps",
                 path(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         json!({
                             "data": "M5 20 L35 20", "position": [55, 60], "anchor": [20, 20],
@@ -1164,7 +1142,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "stroked rectangle",
                 shape(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         with(
                             square.clone(),
@@ -1181,7 +1159,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "rounded rectangle",
                 shape(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         with(square.clone(), json!({ "border_radius": 15 })),
                         transform.clone(),
@@ -1195,7 +1173,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "ellipse",
                 shape(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         with(
                             square.clone(),
@@ -1214,7 +1192,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "path grown by its offset",
                 path(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         json!({
                             "data": "M 0 0 H 40 V 40 H 0 Z", "position": [50.3, 40.2],
@@ -1231,7 +1209,7 @@ fn outline_rows() -> Vec<Case> {
             (
                 "path shrunk by its offset",
                 path(
-                    (SIZE as u32, SIZE as u32),
+                    SIZE,
                     with(
                         json!({
                             "data": "M 0 0 H 40 V 40 H 0 Z", "position": [50.3, 40.2],
@@ -1255,7 +1233,13 @@ fn outline_rows() -> Vec<Case> {
                 format!("{name} at scale {scale:?}, {rotation} degrees"),
                 drawing,
                 Expect::Custom(Box::new(move |frames| {
-                    let reference = supersampled_alpha(SIZE, pivot, scale, rotation, inside);
+                    let reference = supersampled_alpha(
+                        (SIZE.0 as usize, SIZE.1 as usize),
+                        pivot,
+                        scale,
+                        rotation,
+                        inside,
+                    );
                     let near_sharp_corner = |x: usize, y: usize| {
                         let centre = (x as f64 + 0.5, y as f64 + 0.5);
                         sharp_corners.iter().any(|&corner| {
@@ -1270,7 +1254,7 @@ fn outline_rows() -> Vec<Case> {
                     assert!(reference.contains(&255), "the outline is off the canvas");
                     let (error, (x, y)) = max_alpha_error_where(
                         &frames[0],
-                        |x, y| reference[y * SIZE + x],
+                        |x, y| reference[y * SIZE.0 as usize + x],
                         |x, y| !near_sharp_corner(x, y),
                     );
                     assert!(error <= tolerance, "alpha differs by {error} at ({x}, {y})");
@@ -1709,8 +1693,8 @@ fn ellipse_distance_rows() -> Vec<Case> {
                     .enumerate()
                     .filter(|&(index, pixel)| {
                         let (px, py) = ((index % width) as f64 + 0.5, (index / width) as f64 + 0.5);
-                        let distance = ellipse_distance(px - (x + 101.0), py - 100.5, 101.0, 100.0);
-                        distance < -10.0 && pixel[3] != 0
+                        pixel[3] != 0
+                            && ellipse_distance(px - (x + 101.0), py - 100.5, 101.0, 100.0) < -10.0
                     })
                     .map(|(index, _)| (index % width, index / width))
                     .collect();

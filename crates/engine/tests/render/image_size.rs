@@ -354,21 +354,21 @@ fn warnings_of_reduced_images_stop_at_32_sources() {
 #[test]
 fn an_image_shown_at_a_tenth_by_a_literal_resize_is_decoded_at_a_fifth() {
     let gpu = gpu();
-    let media = photo(4000, 3000);
+    let media = photo(1600, 1200);
     let literal = shown_at(
-        (400, 300),
-        json!([photo_in(), resized(2, json!(400), json!(300))]),
+        (160, 120),
+        json!([photo_in(), resized(2, json!(160), json!(120))]),
     );
     let mut renderer = gpu.renderer();
     let reduced = render(&mut renderer, &literal, 0.0, &media);
-    assert_eq!(renderer.frame_graph_stats().adopted_bytes, 800 * 600 * 4);
+    assert_eq!(renderer.frame_graph_stats().adopted_bytes, 320 * 240 * 4);
 
     // A scale an expression sets could magnify the image, which keeps it at its own size.
     let scaled = shown_at(
-        (400, 300),
+        (160, 120),
         json!([
             photo_in(),
-            resized(2, json!(400), json!(300)),
+            resized(2, json!(160), json!(120)),
             { "id": 3, "type": "transform", "in": { "source": 2 },
               "params": { "scale_x": "=1", "scale_y": "=1" } },
         ]),
@@ -377,7 +377,7 @@ fn an_image_shown_at_a_tenth_by_a_literal_resize_is_decoded_at_a_fifth() {
     let native = render(&mut renderer, &scaled, 0.0, &media);
     assert_eq!(
         renderer.frame_graph_stats().adopted_bytes,
-        4000 * 3000 * 4 + mip_bytes(4000, 3000, 5)
+        1600 * 1200 * 4 + mip_bytes(1600, 1200, 5)
     );
 
     let difference = largest_channel_difference(&reduced.rgba, &native.rgba);

@@ -6,9 +6,11 @@ use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, light, material, merge, model, ortho, render_3d_with, with_material,
+    CENTER, light, material, merge, model, ortho, render_3d_with, rgba_png, with_material,
 };
-use crate::support::{BLUE, Case, Expect, GREEN, RED, Scene, TestMedia, WHITE, check, gpu, render};
+use crate::support::{
+    BLUE, Case, Expect, GREEN, RED, Scene, TestMedia, WHITE, check, frame_of, gpu, render,
+};
 
 const FLOAT: u32 = 5126;
 const UNSIGNED_BYTE: u32 = 5121;
@@ -153,54 +155,6 @@ fn source(name: &str) -> Value {
     json!({ "source": name })
 }
 
-/// An uncompressed PNG of `rgba`, `width` texels across.
-fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let crc = |bytes: &[u8]| {
-        let mut crc = !0u32;
-        for &byte in bytes {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
-            }
-        }
-        !crc
-    };
-    let chunk = |kind: &[u8; 4], data: &[u8]| {
-        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
-        chunk.extend(kind);
-        chunk.extend(data);
-        chunk.extend(crc(&chunk[4..]).to_be_bytes());
-        chunk
-    };
-    let mut raw = Vec::new();
-    for row in rgba.chunks(width as usize * 4) {
-        raw.push(0);
-        raw.extend(row);
-    }
-    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), &byte| {
-        let a = (a + u32::from(byte)) % 65521;
-        (a, (b + a) % 65521)
-    });
-    let mut zlib = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
-    for (index, block) in blocks.iter().enumerate() {
-        zlib.push(u8::from(index + 1 == blocks.len()));
-        let length = block.len() as u16;
-        zlib.extend(length.to_le_bytes());
-        zlib.extend((!length).to_le_bytes());
-        zlib.extend(*block);
-    }
-    zlib.extend(((b << 16) | a).to_be_bytes());
-    let mut header = width.to_be_bytes().to_vec();
-    header.extend(height.to_be_bytes());
-    header.extend([8, 6, 0, 0, 0]);
-    let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-    png.extend(chunk(b"IHDR", &header));
-    png.extend(chunk(b"IDAT", &zlib));
-    png.extend(chunk(b"IEND", &[]));
-    png
-}
-
 #[test]
 fn vertex_colours_multiply_the_base_colour_in_linear_light() {
     let coloured = |kind: &str, component: u32, bytes: &[u8], material: Value| {
@@ -288,7 +242,7 @@ fn vertex_colours_multiply_the_base_colour_in_linear_light() {
 #[test]
 fn maps_read_the_texture_coordinates_and_transforms_their_slots_name() {
     // Red, green, blue and white quarters, top left first.
-    let texture = png(2, 2, &[RED, GREEN, BLUE, WHITE].concat());
+    let texture = rgba_png(2, 2, &[RED, GREEN, BLUE, WHITE].concat());
     let card = |info: Value| {
         let mut gltf = square(json!([{
             "pbrMetallicRoughness": { "baseColorTexture": info },
@@ -345,7 +299,7 @@ fn maps_read_the_texture_coordinates_and_transforms_their_slots_name() {
 #[test]
 fn a_wired_material_shades_a_model_in_place_of_its_own_and_can_keep_its_colours() {
     // Red, green, blue and white quarters, top left first.
-    let texture = png(2, 2, &[RED, GREEN, BLUE, WHITE].concat());
+    let texture = rgba_png(2, 2, &[RED, GREEN, BLUE, WHITE].concat());
     let painted = |material: Value| {
         let mut gltf = square(json!([material]));
         let grey = [128u8, 128, 128, 255].repeat(4);
@@ -514,7 +468,7 @@ fn morphed_normals_light_a_surface_as_vertex_normals_tilted_the_same_way_do() {
             vec![light(10, json!({ "rotation": [0, 40, 0] }))],
         )
     };
-    let flat = crate::support::scene::frame_of(lit("flat.glb"), &media);
+    let flat = frame_of(lit("flat.glb"), &media);
     check(vec![
         Case::new(
             "the morphed normal",
@@ -703,8 +657,8 @@ fn run_frames(
 
 /// Checks that a clip of one second at 4 frames a second, playing from frame 0, is drawn as it
 /// is without keeping anything, and that from frame 6 on its last pose is kept: pixel for pixel
-/// the frame it ended on, and recording no passes.
-fn assert_the_last_pose_is_kept(composition: &Composition, media: &TestMedia) {
+/// the frame it ended on, and recording no passes. Returns the kept frames.
+fn assert_the_last_pose_is_kept(composition: &Composition, media: &TestMedia) -> Vec<Vec<u8>> {
     let (kept, passes) = run_frames(composition, media, 10, true);
     let (drawn, _) = run_frames(composition, media, 10, false);
     for (frame, (kept, drawn)) in kept.iter().zip(&drawn).enumerate() {
@@ -714,6 +668,7 @@ fn assert_the_last_pose_is_kept(composition: &Composition, media: &TestMedia) {
         assert!(kept[frame] == kept[4], "the pose holds at frame {frame}");
         assert_eq!(passes[frame], 0, "frame {frame} records {passes:?}");
     }
+    kept
 }
 
 #[test]
@@ -750,8 +705,7 @@ fn a_morph_clip_that_has_ended_is_kept_as_the_shape_its_weights_left() {
         .frames(10)
         .fps(4.0)
         .into();
-    assert_the_last_pose_is_kept(&composition, &media);
-    let (frames, _) = run_frames(&composition, &media, 10, true);
+    let frames = assert_the_last_pose_is_kept(&composition, &media);
     assert!(
         frames[1] != frames[3],
         "the square slides while the clip plays"
@@ -792,8 +746,7 @@ fn a_clip_that_has_ended_keeps_the_lights_and_camera_it_moved() {
         .frames(10)
         .fps(4.0)
         .into();
-    assert_the_last_pose_is_kept(&composition, &media);
-    let (frames, _) = run_frames(&composition, &media, 10, true);
+    let frames = assert_the_last_pose_is_kept(&composition, &media);
     assert!(
         frames[1] != frames[3],
         "the light and camera move while the clip plays"
@@ -845,12 +798,12 @@ fn a_models_lights_light_the_scene_in_the_units_the_extension_defines() {
         light(10, params)
     };
     // 12 candela 2 metres away is 3 lux.
-    let point = crate::support::scene::frame_of(lit("point.glb", true, vec![]), &media);
-    let sun = crate::support::scene::frame_of(
+    let point = frame_of(lit("point.glb", true, vec![]), &media);
+    let sun = frame_of(
         lit("point.glb", false, vec![facing(json!({ "intensity": 3 }))]),
         &media,
     );
-    let unlit = crate::support::scene::frame_of(lit("point.glb", false, vec![]), &media);
+    let unlit = frame_of(lit("point.glb", false, vec![]), &media);
     let (a, b) = (point.pixel(CENTER, CENTER), sun.pixel(CENTER, CENTER));
     assert!(
         (0..3).all(|c| a[c].abs_diff(b[c]) <= 1),

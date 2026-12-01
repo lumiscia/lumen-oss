@@ -552,17 +552,7 @@ fn parse_error(nodes: Vec<Value>) -> String {
 }
 
 fn render_error(nodes: Vec<Value>) -> String {
-    let composition: Composition = render_3d(nodes).into();
-    gpu()
-        .renderer()
-        .render(
-            &composition,
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string()
+    crate::support::render_error(render_3d(nodes))
 }
 
 #[test]

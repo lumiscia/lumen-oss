@@ -378,7 +378,11 @@ fn with_no_budget_only_a_frames_textures_are_held() {
         ..renderer.cache_budgets()
     });
     let bytes = renderer.held_bytes();
-    for frame in 1..512_u32 {
+    // Both sides of every power-of-two transition, alternating bits, all shaders on, and a revisit.
+    let frames = (0..9_u32)
+        .flat_map(|bit| [(1 << bit) - 1, 1 << bit])
+        .chain([0b010_101_010, 0b101_010_101, 0b111_111_111, 2]);
+    for frame in frames {
         let rendered = render(&mut renderer, &composition, f64::from(frame), &media);
         assert_uniform(
             &rendered.rgba,

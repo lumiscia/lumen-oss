@@ -1,10 +1,12 @@
 //! `particles_3d`: copies of a scene scattered over a surface and emitted over time, placed on the
 //! GPU from the seed and the time alone.
 
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
+use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
-use crate::support::{CLEAR, Case, Expect, Frame, TestMedia, check, gpu, render, scene};
+use crate::support::{
+    CLEAR, Case, Expect, Frame, TestMedia, check, gpu, render, render_error, scene,
+};
 
 const SIZE: (u32, u32) = (96, 96);
 
@@ -341,20 +343,6 @@ fn bind_time_is_flat_in_the_count() {
         )
     };
     assert_eq!(moving(1000), moving(100_000));
-}
-
-fn render_error(scene: crate::support::Scene) -> String {
-    let composition: Composition = scene.into();
-    gpu()
-        .renderer()
-        .render(
-            &composition,
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string()
 }
 
 #[test]

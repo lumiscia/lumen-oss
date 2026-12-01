@@ -73,11 +73,11 @@ fn a_flat_colour_gives_dots_of_one_size_on_a_rotated_grid() {
     }
 }
 
-/// The mean ink coverage of whole cells of a flat grey `value` halftone.
+/// The mean ink coverage of one cell of a flat grey `value` halftone, which is the whole frame.
 fn grey_coverage(value: u8) -> f64 {
     let composition: Composition = through(
         "halftone",
-        128,
+        16,
         [value, value, value, 255],
         json!({ "pitch": 16, "angle": 0 }),
     )
@@ -90,12 +90,12 @@ fn grey_coverage(value: u8) -> f64 {
         &TestMedia::default(),
     );
     let mut total = 0.0;
-    for y in 16..112 {
-        for x in 16..112 {
+    for y in 0..16 {
+        for x in 0..16 {
             total += 1.0 - decode(f64::from(frame.pixel(x, y)[0]) / 255.0);
         }
     }
-    total / (96.0 * 96.0)
+    total / (16.0 * 16.0)
 }
 
 #[test]

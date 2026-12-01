@@ -213,7 +213,8 @@ fn the_side_facing_away_from_a_small_sun_gets_little_of_its_light() {
 }
 
 #[test]
-fn the_brdf_table_matches_the_lights_brdf_over_a_uniform_environment() {
+fn the_brdf_table_matches_the_lights_brdf_over_a_uniform_environment_and_its_sheen_the_integrated_albedo()
+ {
     let table = brdf_table();
     let n = BRDF_TABLE_SIZE;
     // A mirror reflects all of the light, split between scale and bias by Fresnel.
@@ -255,6 +256,16 @@ fn the_brdf_table_matches_the_lights_brdf_over_a_uniform_environment() {
                 "n·v {n_dot_v}, roughness {roughness}, f0 {f0}: {error}"
             );
         }
+    }
+    for (index, cell) in table.iter().enumerate() {
+        let roughness = (index / n) as f32 / (n - 1) as f32;
+        let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
+        let expected = sheen_albedo(n_dot_v, roughness);
+        assert!(
+            (cell[2] - expected).abs() < 1e-4,
+            "sheen at cell {index}: {} vs {expected}",
+            cell[2]
+        );
     }
 }
 
@@ -430,19 +441,4 @@ fn regenerate_sheen_albedo() {
         "/src/environment/sheen_albedo.bin"
     );
     std::fs::write(path, bytes).unwrap();
-}
-
-#[test]
-fn the_brdf_tables_sheen_channel_is_the_integrated_sheen_albedo() {
-    let n = BRDF_TABLE_SIZE;
-    for (index, cell) in brdf_table().iter().enumerate() {
-        let roughness = (index / n) as f32 / (n - 1) as f32;
-        let n_dot_v = ((index % n) as f32 + 0.5) / n as f32;
-        let expected = sheen_albedo(n_dot_v, roughness);
-        assert!(
-            (cell[2] - expected).abs() < 1e-4,
-            "cell {index}: {} vs {expected}",
-            cell[2]
-        );
-    }
 }

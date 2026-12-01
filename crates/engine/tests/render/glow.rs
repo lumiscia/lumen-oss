@@ -5,9 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::color::{decode, encode, linear};
-use crate::support::{
-    Case, Expect, Frame, Scene, TestMedia, check, filled_shape, gpu, render, scene,
-};
+use crate::support::{Case, Expect, Scene, check, filled_shape, frame_without_media, scene};
 
 const CANVAS: (u32, u32) = (96, 64);
 const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
@@ -153,27 +151,17 @@ fn glow_edges_clamp_or_fade() {
     ]);
 }
 
-fn render_scene(scene: Scene) -> Frame {
-    let gpu = gpu();
-    render(
-        &mut gpu.renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
-    )
-}
-
 /// White is its own light at threshold 0, so its glow is its blur, which is added to it.
 #[test]
 fn white_glows_as_it_blurs() {
     for radius in [3.0, 25.0, 120.0] {
         let source = || square(json!([30, 20]), 24, [255; 4]);
-        let blurred = render_scene(scene(
+        let blurred = frame_without_media(scene(
             CANVAS,
             json!([source(), { "id": 2, "type": "blur", "params": { "radius": radius },
                 "in": { "source": 1 } }]),
         ));
-        let plain = render_scene(scene(CANVAS, json!([source()])));
+        let plain = frame_without_media(scene(CANVAS, json!([source()])));
         for (glow_only, expected) in [
             (true, blurred.rgba.clone()),
             (
@@ -183,7 +171,7 @@ fn white_glows_as_it_blurs() {
                     .collect(),
             ),
         ] {
-            let glowed = render_scene(glowing(
+            let glowed = frame_without_media(glowing(
                 CANVAS,
                 source(),
                 json!({ "threshold": 0, "radius": radius, "glow_only": glow_only }),
@@ -199,7 +187,7 @@ fn white_glows_as_it_blurs() {
 #[test]
 fn glow_is_deterministic_and_continuous_in_threshold() {
     let at = |threshold: f64| {
-        render_scene(glowing(
+        frame_without_media(glowing(
             CANVAS,
             square(json!([20.5, 14.25]), 30, [255, 180, 40, 230]),
             json!({ "threshold": threshold, "radius": 10, "intensity": 2 }),
@@ -220,7 +208,7 @@ fn glow_is_deterministic_and_continuous_in_threshold() {
 #[test]
 fn intensity_past_the_cap_glows_as_the_cap() {
     let at = |intensity: f64| {
-        render_scene(glowing(
+        frame_without_media(glowing(
             (32, 32),
             square(json!([8, 8]), 1, [255; 4]),
             json!({ "threshold": 0, "radius": 4, "intensity": intensity, "glow_only": true }),

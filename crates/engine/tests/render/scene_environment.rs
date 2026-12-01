@@ -6,10 +6,10 @@ use lumen_engine::{composition::Composition, gpu::RenderTarget};
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, GroundView, environment_file, every_pixel, frame_of, light, lit_by, material,
-    render_3d_with, sphere, with_material,
+    CENTER, GroundView, environment_file, every_pixel, light, lit_by, material, render_3d_with,
+    sphere, with_material,
 };
-use crate::support::{CLEAR, Case, Expect, Frame, TestMedia, check, gpu, render};
+use crate::support::{CLEAR, Case, Expect, Frame, TestMedia, check, frame_of, gpu, render};
 
 /// Linear `value` as an 8-bit sRGB channel.
 fn srgb8(value: f32) -> u8 {

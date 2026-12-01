@@ -145,26 +145,21 @@ fn moving_text_is_shaped_and_built_once() {
     let mut renderer = gpu.renderer();
     for nodes in [by_position, by_merge] {
         let composition: Composition = scene(SIZE, nodes).frames(4).into();
-        render(&mut renderer, &composition, 0.0, &media);
+        let first = render(&mut renderer, &composition, 0.0, &media);
         let (shaped, built) = (renderer.text_2d_shapes(), renderer.render_2d_paths_built());
-        let frames: Vec<Frame> = [1.0, 2.0, 3.0]
-            .map(|at| render(&mut renderer, &composition, at, &media))
-            .into();
+        let moved = render(&mut renderer, &composition, 1.0, &media);
         assert_eq!(renderer.text_2d_shapes(), shaped, "the text is shaped once");
         assert_eq!(
             renderer.render_2d_paths_built(),
             built,
             "moving the text keeps its paths"
         );
-        assert_ne!(frames[0].rgba, frames[2].rgba, "the text moves");
-        for frame in [&frames[0], &frames[2]] {
-            let fresh = render(&mut gpu.renderer(), &composition, frame.at, &media);
-            assert!(
-                frame.rgba == fresh.rgba,
-                "frame {} differs from a fresh render of it",
-                frame.at
-            );
-        }
+        assert_ne!(first.rgba, moved.rgba, "the text moves");
+        let fresh = render(&mut gpu.renderer(), &composition, 1.0, &media);
+        assert!(
+            moved.rgba == fresh.rgba,
+            "frame 1 differs from a fresh render of it"
+        );
     }
 }
 

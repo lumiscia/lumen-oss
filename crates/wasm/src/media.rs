@@ -989,81 +989,53 @@ mod tests {
     }
 
     #[test]
-    fn a_model_serves_the_set_bytes_with_an_identity_each_set_changes() {
-        let store = WasmMediaStore::default();
-        let resolve = |store: &WasmMediaStore| {
-            let model = resolver::<ModelFile>(store, "fox");
-            (
-                identity(store, "fox", AssetKind::Model),
-                model.data().unwrap().into_owned(),
-            )
-        };
-        assert!(store.resolve("fox", AssetKind::Model).is_err());
+    fn a_file_serves_the_set_bytes_with_an_identity_each_set_changes_until_it_is_removed() {
+        type Read = fn(&WasmMediaStore, &str) -> Vec<u8>;
+        let rows: [(AssetKind, &str, Read); 3] = [
+            (AssetKind::Model, "fox", |store, source| {
+                resolver::<ModelFile>(store, source)
+                    .data()
+                    .unwrap()
+                    .into_owned()
+            }),
+            (AssetKind::Lut, "warm.cube", |store, source| {
+                resolver::<LutFile>(store, source)
+                    .data()
+                    .unwrap()
+                    .into_owned()
+            }),
+            (AssetKind::Environment, "sky.hdr", |store, source| {
+                resolver::<EnvironmentFile>(store, source)
+                    .data()
+                    .unwrap()
+                    .into_owned()
+            }),
+        ];
+        for (kind, source, read) in rows {
+            let store = WasmMediaStore::default();
+            let missing = store
+                .resolve(source, kind)
+                .err()
+                .and_then(|error| error.failure().cloned())
+                .expect("a missing file is a media failure");
+            assert_eq!(missing.code(), "media.not_found", "{source}");
 
-        store
-            .set_file(AssetKind::Model, "fox".to_string(), vec![1, 2])
-            .unwrap();
-        let (first, data) = resolve(&store);
-        assert_eq!(*data, [1, 2]);
-        assert_eq!(resolve(&store).0, first);
+            store
+                .set_file(kind, source.to_string(), vec![1, 2])
+                .unwrap();
+            let first = identity(&store, source, kind);
+            assert_eq!(read(&store, source), [1, 2], "{source}");
+            assert!(store.has_file(kind, source));
+            assert_eq!(identity(&store, source, kind), first, "{source}");
 
-        store
-            .set_file(AssetKind::Model, "fox".to_string(), vec![3])
-            .unwrap();
-        let (second, data) = resolve(&store);
-        assert_eq!(*data, [3]);
-        assert_ne!(second, first);
+            store.set_file(kind, source.to_string(), vec![3]).unwrap();
+            assert_eq!(read(&store, source), [3], "{source}");
+            assert_ne!(identity(&store, source, kind), first, "{source}");
 
-        store.remove_file(AssetKind::Model, "fox").unwrap();
-        assert!(!store.has_file(AssetKind::Model, "fox"));
-        assert!(store.resolve("fox", AssetKind::Model).is_err());
-    }
-
-    #[test]
-    fn a_lut_serves_the_set_bytes_until_it_is_removed() {
-        let store = WasmMediaStore::default();
-        assert!(store.resolve("warm.cube", AssetKind::Lut).is_err());
-
-        store
-            .set_file(AssetKind::Lut, "warm.cube".to_string(), vec![7, 8])
-            .unwrap();
-        let lut = resolver::<LutFile>(&store, "warm.cube");
-        assert_eq!(*lut.data().unwrap(), [7, 8]);
-        assert!(store.has_file(AssetKind::Lut, "warm.cube"));
-
-        store.remove_file(AssetKind::Lut, "warm.cube").unwrap();
-        assert!(!store.has_file(AssetKind::Lut, "warm.cube"));
-        assert!(store.resolve("warm.cube", AssetKind::Lut).is_err());
-    }
-
-    #[test]
-    fn an_environment_map_serves_the_set_bytes_until_it_is_removed() {
-        let store = WasmMediaStore::default();
-        let missing = store
-            .resolve("sky.hdr", AssetKind::Environment)
-            .err()
-            .and_then(|error| error.failure().cloned())
-            .expect("a missing environment map is a media failure");
-        assert_eq!(missing.code(), "media.not_found");
-
-        store
-            .set_file(AssetKind::Environment, "sky.hdr".to_string(), vec![7, 8])
-            .unwrap();
-        let first = identity(&store, "sky.hdr", AssetKind::Environment);
-        let environment = resolver::<EnvironmentFile>(&store, "sky.hdr");
-        assert_eq!(*environment.data().unwrap(), [7, 8]);
-        assert!(store.has_file(AssetKind::Environment, "sky.hdr"));
-
-        store
-            .set_file(AssetKind::Environment, "sky.hdr".to_string(), vec![9])
-            .unwrap();
-        assert_ne!(identity(&store, "sky.hdr", AssetKind::Environment), first);
-
-        store
-            .remove_file(AssetKind::Environment, "sky.hdr")
-            .unwrap();
-        assert!(!store.has_file(AssetKind::Environment, "sky.hdr"));
-        assert!(store.resolve("sky.hdr", AssetKind::Environment).is_err());
+            store.remove_file(kind, source).unwrap();
+            assert!(!store.has_file(kind, source));
+            assert!(store.resolve(source, kind).is_err());
+        }
     }
 
     #[test]

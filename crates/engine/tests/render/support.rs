@@ -754,6 +754,30 @@ pub fn render_inspecting(
     }
 }
 
+/// Renders `scene` at frame 0 on a fresh renderer and reads back its output.
+pub fn frame_of(scene: Scene, media: &TestMedia) -> Frame {
+    render(&mut gpu().renderer(), &scene.into(), 0.0, media)
+}
+
+/// [`frame_of`] with no media.
+pub fn frame_without_media(scene: Scene) -> Frame {
+    frame_of(scene, &TestMedia::default())
+}
+
+/// The message of the error that rendering `scene` at frame 0 fails with.
+pub fn render_error(scene: impl Into<Composition>) -> String {
+    gpu()
+        .renderer()
+        .render(
+            &scene.into(),
+            0.0,
+            &TestMedia::default(),
+            RenderTarget::Owned,
+        )
+        .expect_err("the render fails")
+        .to_string()
+}
+
 pub fn read_rgba8(
     gpu: &lumen_gpu::Renderer,
     texture: &wgpu::Texture,
