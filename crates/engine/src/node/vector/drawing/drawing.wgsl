@@ -57,7 +57,7 @@ struct VectorDrawable {
 struct VectorCopy {
     transform: DrawableTransform,
     screen_bounds: vec4<f32>,
-    // Linear colour multiplying a fill's or stroke's paint.
+    // Colour in the composition's working space multiplying a fill's or stroke's paint.
     tint: vec3<f32>,
     drawable: u32,
     // The start, counted from `drawing.taps_start`, and count of the taps a copy moving within the
