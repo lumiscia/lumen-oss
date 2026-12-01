@@ -19,7 +19,9 @@ use super::path::{
     MAX_PATH_POINTS, PathPoint, STYLE_FILL_ENABLED, STYLE_STROKE_ENABLED, flattening_tolerance,
     hide_cancelled_edges, parse_path_points, point_bounds, set_dash_phases, style_flags,
 };
-use super::path_bands::{Drawn, GridArea, GridReach, PathBins, PathGrid, Rect, band_capacity};
+use super::path_bands::{
+    Drawn, GridArea, GridFields, GridReach, GridStyle, PathBins, Rect, band_capacity,
+};
 use super::sweep;
 use super::text::{TextCache, TextGlyphs};
 use super::{Merge2d, Path2d, Render2d, ShapeGeometryKind, StrokeCap, StrokeJoin, Text2d};
@@ -405,35 +407,23 @@ fn stroke_reach(stroke: &StrokeStyle) -> f32 {
 
 /// What a grid shared by `needs` is binned for: a fill whose coverage varies across every
 /// need's span, and a stroke as wide as the widest.
-fn path_grid<'a>(needs: impl Iterator<Item = &'a PathNeed>) -> PathGrid {
-    let mut uniforms = PathGrid::default();
+fn grid_style<'a>(needs: impl Iterator<Item = &'a PathNeed>) -> GridStyle {
+    let mut style = GridStyle::default();
     let mut span: Option<[f32; 2]> = None;
     for need in needs {
         if let Some([low, high]) = need.fill_span {
             span = Some(span.map_or([low, high], |[a, b]| [a.min(low), b.max(high)]));
         } else if need.flags & STYLE_STROKE_ENABLED != 0 {
-            uniforms.flags |= STYLE_STROKE_ENABLED;
-            uniforms.stroke_width = uniforms.stroke_width.max(need.reach_width);
+            style.flags |= STYLE_STROKE_ENABLED;
+            style.stroke_width = style.stroke_width.max(need.reach_width);
         }
     }
     if let Some([low, high]) = span {
-        uniforms.flags |= STYLE_FILL_ENABLED;
-        uniforms.fill_offset = (low + high) * 0.5;
-        uniforms.fill_feather = high - low;
+        style.flags |= STYLE_FILL_ENABLED;
+        style.fill_offset = (low + high) * 0.5;
+        style.fill_feather = high - low;
     }
-    uniforms
-}
-
-/// The fields drawables read a grid by.
-#[derive(Clone, Copy)]
-struct GridFields {
-    band_origin: f32,
-    band_scale: f32,
-    band_count: u32,
-    grid_origin: [f32; 2],
-    grid_scale: [f32; 2],
-    grid_size: [u32; 2],
-    reach: f32,
+    style
 }
 
 /// A grid binned over a path's bands: its fields, its pair count and its buffer.
@@ -1412,19 +1402,19 @@ fn build_path(
     let position = turned(turn, geometry.position);
     let bounds = point_bounds(&points);
 
-    let mut grids = [false, true].map(|shadow| {
+    let mut styles = [false, true].map(|shadow| {
         let mut needs = needs
             .iter()
             .filter(|(cast, _)| *cast == shadow)
             .map(|(_, need)| need)
             .peekable();
         needs.peek()?;
-        Some(path_grid(needs))
+        Some(grid_style(needs))
     });
-    let reaches: Vec<Option<GridReach>> = grids
+    let reaches: Vec<Option<GridReach>> = styles
         .iter_mut()
         .zip(drawn)
-        .map(|(uniforms, drawn)| GridReach::new(uniforms.as_mut()?, bounds, drawn))
+        .map(|(style, drawn)| GridReach::new(style.as_mut()?, bounds, drawn))
         .collect();
     let draws = reaches
         .iter()
@@ -1443,7 +1433,7 @@ fn build_path(
     let bins = PathBins::new(&points, bounds, draws, pixel, reach, capacity);
     let (mut built_grids, mut areas) = ([None, None], [None, None]);
     for (slot, built) in built_grids.iter_mut().enumerate() {
-        let (Some(uniforms), Some(reach)) = (grids[slot].as_mut(), reaches[slot].as_ref()) else {
+        let (Some(style), Some(reach)) = (styles[slot].as_ref(), reaches[slot].as_ref()) else {
             continue;
         };
         let Some(area) = bins.area(reach) else {
@@ -1454,18 +1444,10 @@ fn build_path(
         let Some(grid) = on_canvas else {
             continue;
         };
-        let (size, data) = bins.grid(uniforms, reach, &points, &drawn[slot], grid, 0, capacity);
+        let (fields, data) = bins.grid(style, reach, &points, &drawn[slot], grid, capacity);
         *built = Some(BuiltGrid {
-            fields: GridFields {
-                band_origin: uniforms.band_origin,
-                band_scale: uniforms.band_scale,
-                band_count: uniforms.band_count,
-                grid_origin: uniforms.grid_origin,
-                grid_scale: uniforms.grid_scale,
-                grid_size: uniforms.grid_size,
-                reach: uniforms.reach,
-            },
-            pairs: 2 * (size[0] * size[1]) as usize,
+            pairs: 2 * (fields.grid_size[0] * fields.grid_size[1]) as usize,
+            fields,
             data,
         });
     }
