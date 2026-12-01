@@ -177,15 +177,10 @@ fn masked_by(mask: &str, mask_mode: &str) -> Scene {
         json!({ "id": 9, "type": "background", "params": { "paint": [255, 255, 255, 255] } }),
         json!({ "id": 10, "type": "merge", "params": { "mask_mode": mask_mode }, "in": { "overlay": 9 } }),
     ]);
-    let mut composition = scene(SIZE, json!(nodes));
-    composition.0["connections"]
-        .as_array_mut()
-        .expect("connections")
-        .extend([
-            json!({ "from_node": 100, "from_port": "color", "to_node": 10, "to_port": "base" }),
-            json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
-        ]);
-    composition
+    scene(SIZE, json!(nodes)).connect([
+        json!({ "from_node": 100, "from_port": "color", "to_node": 10, "to_port": "base" }),
+        json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
+    ])
 }
 
 #[test]

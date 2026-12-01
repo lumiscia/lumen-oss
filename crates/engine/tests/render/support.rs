@@ -178,6 +178,15 @@ impl Scene {
         self.0["timeline"]["fps"] = json!(fps);
         self
     }
+
+    /// The scene with `connections` beside those its nodes' `in` makes.
+    pub fn connect(mut self, connections: impl IntoIterator<Item = Value>) -> Self {
+        self.0["connections"]
+            .as_array_mut()
+            .expect("connections")
+            .extend(connections);
+        self
+    }
 }
 
 impl From<Scene> for Composition {

@@ -360,15 +360,13 @@ fn colour_and_depth_of_one_render_are_one_capture_a_frame() {
         json!({ "id": 10, "type": "merge", "params": { "mask_mode": "luma" },
                "in": { "overlay": 9 } }),
     ];
-    let mut composition = scene(SIZE, json!(nodes)).frames(2);
-    composition.0["connections"]
-        .as_array_mut()
-        .expect("connections")
-        .extend([
+    let composition: Composition = scene(SIZE, json!(nodes))
+        .frames(2)
+        .connect([
             json!({ "from_node": 7, "from_port": "color", "to_node": 10, "to_port": "base" }),
             json!({ "from_node": 7, "from_port": "depth", "to_node": 10, "to_port": "mask" }),
-        ]);
-    let composition: Composition = composition.into();
+        ])
+        .into();
     let gpu = gpu();
     let mut renderer = gpu.renderer();
     renderer.set_scene_capture(true);
