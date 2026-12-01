@@ -101,15 +101,16 @@ impl Default for Instance2dParams {
 /// ```json
 /// { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
 /// { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" } },
-/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
+/// { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 3)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
 /// { "id": 4, "type": "render_2d" },
 /// { "from_node": 1, "to_node": 2, "to_port": "geometry" },
 /// { "from_node": 2, "to_node": 3, "to_port": "drawing" },
 /// { "from_node": 3, "to_node": 4, "to_port": "drawing" }
 /// ```
 ///
-/// with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
-/// so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+/// with `height` holding a number for each bar, so `count` stops at 3, its length: a copy past
+/// the end of a list fails the render. `count` is evaluated once per frame, so copies enter and
+/// leave as it changes, and `instance_count` is its value at that frame.
 ///
 /// A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
 /// vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /

@@ -59,7 +59,8 @@ impl Default for HalftoneParams {
 /// cell takes the darkness, 1 minus the luma of the sRGB-encoded colour, at its centre, and
 /// covers that fraction of its area, so a flat colour gives uniform dots and black fills the
 /// whole cell. The grid is anchored to the canvas origin, so the pattern stays put when the
-/// source moves, and the source's alpha is kept.
+/// source moves. The output's alpha is the source's times the alpha of the `ink` and `paper` mix,
+/// so opaque colours keep the source's alpha and a transparent `paper` leaves only the marks.
 ///
 /// For example, `{ "pitch": 55, "angle": -19, "ink": [110, 28, 38, 255], "paper": [120, 134, 150, 255] }`
 /// over a flat colour gives oxblood dots on a grey-blue ground, on a grid rotated -19 degrees.
