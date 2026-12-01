@@ -119,20 +119,16 @@ impl GpuDash {
         lengths: [[0.0; 4]; GPU_DASH_LENGTHS / 4],
     };
 
-    /// Checks `pattern` and `offset`, naming the pattern and offset params `names` in errors. A
-    /// pattern that is empty or all zeros in f32 strokes solidly, as in SVG.
-    pub(super) fn named(
-        pattern: &DashPattern,
-        offset: f64,
-        [pattern_name, offset_name]: [&str; 2],
-    ) -> Result<Self, String> {
+    /// Checks the `dash` pattern and `dash_offset` params. A pattern that is empty or all zeros
+    /// in f32 strokes solidly, as in SVG.
+    pub(super) fn new(pattern: &DashPattern, offset: f64) -> Result<Self, String> {
         let lengths = &pattern.0;
-        check_count(lengths.len(), pattern_name)?;
+        check_count(lengths.len(), "dash")?;
         for (index, &length) in lengths.iter().enumerate() {
-            check_length(length, &format!("{pattern_name}[{index}]"))?;
+            check_length(length, &format!("dash[{index}]"))?;
         }
         if !offset.is_finite() {
-            return Err(format!("`{offset_name}` must be finite, got {offset}"));
+            return Err(format!("`dash_offset` must be finite, got {offset}"));
         }
         let count = lengths.len() * if lengths.len() % 2 == 1 { 2 } else { 1 };
         let mut gpu = Self {
@@ -174,11 +170,7 @@ mod tests {
     use super::*;
 
     fn gpu(lengths: &[f64], offset: f64) -> Result<GpuDash, String> {
-        GpuDash::named(
-            &DashPattern(lengths.to_vec()),
-            offset,
-            ["dash", "dash_offset"],
-        )
+        GpuDash::new(&DashPattern(lengths.to_vec()), offset)
     }
 
     #[test]
