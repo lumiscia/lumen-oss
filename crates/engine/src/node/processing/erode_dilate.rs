@@ -1,7 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::frame_graph::{ComputeProgram, RECORD_STORAGE_TEXTURE, Raster, dispatch_for};
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
+
+use super::displacement_map::grown;
 
 const SHADER: &str = include_str!("erode_dilate.wgsl");
 
@@ -119,10 +123,6 @@ const RESOLVE: ComputeProgram = ComputeProgram {
     ],
 };
 
-fn finite_or(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() { value } else { fallback }
-}
-
 /// The jump distances of a flood that finds the nearest seed within `reach` pixels: halving from
 /// the power of two that reaches it down to 1, then 1 again to repair the pixels the flood gets
 /// wrong.
@@ -164,18 +164,7 @@ impl crate::gpu::frame_graph::RecordNode for ErodeDilate {
             source.domain
         } else {
             let grow = f64::from(reach);
-            cx.domain_within(
-                display,
-                cx.bounds_of(Some(
-                    [
-                        f64::from(src.x) - grow,
-                        f64::from(src.y) - grow,
-                        f64::from(src.x) + f64::from(src.width) + grow,
-                        f64::from(src.y) + f64::from(src.height) + grow,
-                    ]
-                    .map(|value| value as f32),
-                )),
-            )
+            cx.domain_within(display, cx.bounds_of(Some(grown(src, [grow; 2]))))
         };
         let size = domain.storage_size;
         let edges = [

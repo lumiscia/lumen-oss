@@ -13,8 +13,6 @@ struct DitherParams {
 @group(0) @binding(1) var<uniform> params: DitherParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const DITHER_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 // The entry of the Bayer matrix of `size` cells, a power of two, at `cell`: each bit of the
 // coordinates, lowest first, adds a base-4 digit, from the most significant down.
 fn bayer(cell: vec2<u32>, size: u32) -> u32 {
@@ -56,7 +54,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let encoded = clamp(lumen_working_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     var result: vec4<f32>;
     if (params.levels_mode.y == 0u) {
-        let level = quantize(vec3<f32>(1.0 - dot(encoded, DITHER_LUMA)), threshold).x;
+        let level = quantize(vec3<f32>(1.0 - dot(encoded, LUMEN_REC709_LUMA)), threshold).x;
         result = mix(params.paper, params.ink, level);
     } else {
         result = vec4<f32>(lumen_srgb_to_working(quantize(encoded, threshold)), 1.0);

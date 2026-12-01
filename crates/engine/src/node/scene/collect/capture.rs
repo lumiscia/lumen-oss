@@ -15,32 +15,12 @@ use crate::gpu::{
 
 /// The camera `camera` gives, held to the limits `camera_3d` keeps its params to.
 pub(crate) fn override_camera(camera: &SceneCamera) -> Camera {
-    let (projection, near, far) = match camera.projection {
-        CameraProjection::Perspective {
-            fov_y_degrees,
-            near,
-            far,
-        } => (
-            Projection::Perspective {
-                fov_y: fov_y_degrees.clamp(1.0, 179.0).to_radians(),
-            },
-            near,
-            far,
-        ),
-        CameraProjection::Orthographic { height, near, far } => (
-            Projection::Orthographic {
-                height: height.max(1e-4),
-            },
-            near,
-            far,
-        ),
-    };
-    let near = near.max(1e-4);
+    let (projection, near, far) = super::camera::held_projection(camera.projection);
     Camera {
         world: Mat4::from_cols_array(&camera.world),
         projection,
         near,
-        far: far.max(near + 1e-3),
+        far,
         lens: Lens::PINHOLE,
     }
 }

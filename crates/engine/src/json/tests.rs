@@ -703,6 +703,21 @@ fn out_of_range_int_param_keeps_range_message() {
     );
 }
 
+#[cfg(feature = "3d")]
+#[test]
+fn mattes_listing_more_than_four_names_or_a_name_twice_fail_at_load() {
+    for (mattes, expected) in [
+        (
+            r#"["a", "b", "c", "d", "e"]"#,
+            "`mattes` lists 5 names, more than the 4 channels",
+        ),
+        (r#"["a", "b", "a"]"#, "`mattes` lists `a` twice"),
+    ] {
+        let err = param_error("render_3d", &format!(r#"{{ "mattes": {mattes} }}"#));
+        assert!(err.contains(expected), "{err}");
+    }
+}
+
 #[test]
 fn unknown_node_type_errors() {
     let json = r#"{

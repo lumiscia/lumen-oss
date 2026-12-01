@@ -18,19 +18,19 @@ pub(crate) static MATTE_NAMES: ParamTypeDef = ParamTypeDef {
 
 impl MatteNames {
     /// What is wrong with the names, if anything: more than [`MAX_MATTES`] of them, or one
-    /// listed twice.
-    pub(crate) fn problem(&self) -> Option<String> {
+    /// listed twice. `path` names the param in the message.
+    pub(crate) fn problem(&self, path: &str) -> Option<String> {
         let names = &self.0;
         if names.len() > MAX_MATTES {
             return Some(format!(
-                "`mattes` lists {} names, more than the {MAX_MATTES} channels of the matte output",
+                "`{path}` lists {} names, more than the {MAX_MATTES} channels of the matte output",
                 names.len()
             ));
         }
         names.iter().enumerate().find_map(|(index, name)| {
             names[..index]
                 .contains(name)
-                .then(|| format!("`mattes` lists `{name}` twice"))
+                .then(|| format!("`{path}` lists `{name}` twice"))
         })
     }
 
@@ -63,13 +63,13 @@ impl DelegateEvaluable for MatteNames {
 
     fn for_each_expression(&self, _: &mut dyn FnMut(&Expression)) {}
 
-    /// Parses an array of literal strings.
+    /// Parses an array of at most [`MAX_MATTES`] distinct literal strings.
     fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
         crate::json::reject_expression(value, path)?;
         let items = value
             .as_array()
             .ok_or_else(|| format!("`{path}` expected an array of names, got {value}"))?;
-        items
+        let names: Vec<String> = items
             .iter()
             .enumerate()
             .map(|(index, item)| {
@@ -79,8 +79,12 @@ impl DelegateEvaluable for MatteNames {
                     .map(str::to_string)
                     .ok_or_else(|| format!("`{path}` expected a name, got {item}"))
             })
-            .collect::<Result<_, _>>()
-            .map(Self)
+            .collect::<Result<_, _>>()?;
+        let names = Self(names);
+        match names.problem(path) {
+            Some(problem) => Err(problem),
+            None => Ok(names),
+        }
     }
 
     fn to_json_value(&self) -> Option<Value> {

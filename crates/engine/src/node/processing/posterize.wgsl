@@ -16,8 +16,6 @@ struct PosterizeParams {
 @group(0) @binding(1) var<uniform> params: PosterizeParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const POSTERIZE_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 fn palette_luma(index: u32) -> f32 {
     return params.lumas[index / 4u][index % 4u];
 }
@@ -67,7 +65,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let quantized = clamp(floor(encoded * steps + vec3<f32>(0.5 + shift)) / steps, vec3<f32>(0.0), vec3<f32>(1.0));
         rgb = lumen_srgb_to_working(quantized);
     } else {
-        rgb = palette_color(dot(encoded, POSTERIZE_LUMA), shift);
+        rgb = palette_color(dot(encoded, LUMEN_REC709_LUMA), shift);
     }
     textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(vec4<f32>(rgb * color.a, color.a)));
 }

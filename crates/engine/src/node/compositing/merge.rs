@@ -11,6 +11,7 @@ pub(crate) const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/alpha.wgsl"),
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("../../gpu/shaders/sampling.wgsl"),
+    include_str!("../../gpu/shaders/matte.wgsl"),
     include_str!("blend.wgsl"),
     include_str!("merge.wgsl")
 );

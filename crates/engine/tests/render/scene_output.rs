@@ -481,16 +481,6 @@ fn color_output_ignores_the_depth_range() {
     assert_eq!(color.rgba, explicit.rgba);
 }
 
-/// `nodes` with `connections` beside those their `in` makes.
-fn connected(nodes: Vec<Value>, connections: Vec<Value>) -> Scene {
-    let mut composition = scene(SIZE, json!(nodes));
-    composition.0["connections"]
-        .as_array_mut()
-        .expect("connections")
-        .extend(connections);
-    composition
-}
-
 /// `nodes` with the `merge` node 10 reading its base and mask from outputs `base` and `mask` of
 /// node 7.
 fn reading(mut nodes: Vec<Value>, base: &str, mask: &str) -> Scene {
@@ -499,13 +489,10 @@ fn reading(mut nodes: Vec<Value>, base: &str, mask: &str) -> Scene {
             node["in"] = json!({ "overlay": 9 });
         }
     }
-    connected(
-        nodes,
-        vec![
-            json!({ "from_node": 7, "from_port": base, "to_node": 10, "to_port": "base" }),
-            json!({ "from_node": 7, "from_port": mask, "to_node": 10, "to_port": "mask" }),
-        ],
-    )
+    scene(SIZE, json!(nodes)).connect([
+        json!({ "from_node": 7, "from_port": base, "to_node": 10, "to_port": "base" }),
+        json!({ "from_node": 7, "from_port": mask, "to_node": 10, "to_port": "mask" }),
+    ])
 }
 
 /// `nodes` with the `merge` node 10 reading its base and mask from node 7's `color` and `depth`.
@@ -591,13 +578,10 @@ fn an_output_only_an_unselected_switch_layer_reads_is_not_drawn() {
         json!({ "id": 7, "type": "render_3d", "params": { "depth_near": 2, "depth_far": 1 }, "in": { "scene": 4 } }),
         json!({ "id": 11, "type": "switch", "params": { "selected_layer": 0 } }),
     ]);
-    let switched = connected(
-        nodes,
-        vec![
-            json!({ "from_node": 7, "from_port": "color", "to_node": 11, "to_port": "layers" }),
-            json!({ "from_node": 7, "from_port": "depth", "to_node": 11, "to_port": "layers" }),
-        ],
-    );
+    let switched = scene(SIZE, json!(nodes)).connect([
+        json!({ "from_node": 7, "from_port": "color", "to_node": 11, "to_port": "layers" }),
+        json!({ "from_node": 7, "from_port": "depth", "to_node": 11, "to_port": "layers" }),
+    ]);
     let media = TestMedia::default();
     let color = frame(output(json!({}), two_planes(None)), &media);
     assert_eq!(frame(switched, &media).rgba, color.rgba);

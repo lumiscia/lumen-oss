@@ -248,9 +248,8 @@ fn a_textured_material_on_a_solid_fails_naming_the_solid() {
         );
         let nodes = scene.0["nodes"].as_array_mut().expect("nodes");
         nodes.push(json!({ "id": 6, "type": "background", "params": {} }));
-        let connections = scene.0["connections"].as_array_mut().expect("connections");
-        connections.push(json!({ "from_node": 6, "to_node": 3, "to_port": "texture" }));
-        let error = failure(scene);
+        let error =
+            failure(scene.connect([json!({ "from_node": 6, "to_node": 3, "to_port": "texture" })]));
         assert!(
             error.contains(&format!(
                 "{kind} can't show the `texture` of material_3d node 3; only a shape_3d or a model_3d \

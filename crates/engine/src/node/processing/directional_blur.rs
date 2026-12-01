@@ -10,7 +10,9 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::frame_graph::{self, ComputeProgram, dispatch_for};
 use crate::node::motion::MAX_BOUNDED_MAGNITUDE;
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
+use crate::node::{
+    DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
+};
 
 use super::displacement_map::EdgeMode;
 
@@ -172,10 +174,6 @@ fn enclosing(points: impl IntoIterator<Item = [f64; 2]>) -> Bounds {
         ],
         |[x0, y0, x1, y1], [x, y]| [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
     )
-}
-
-fn finite_or_zero(value: f64) -> f64 {
-    if value.is_finite() { value } else { 0.0 }
 }
 
 /// The moves a blur averages over, each a function of one parameter `u`.
@@ -617,16 +615,16 @@ $(
 /// `center`, or the middle of a render of `render` pixels when it is absent.
 fn center(center: Option<(f64, f64)>, render: [f64; 2]) -> [f64; 2] {
     let (x, y) = center.unwrap_or((render[0] / 2.0, render[1] / 2.0));
-    [x, y].map(|axis| finite_or_zero(axis).clamp(-MAX_BOUNDED_MAGNITUDE, MAX_BOUNDED_MAGNITUDE))
+    [x, y].map(|axis| finite_or(axis, 0.0).clamp(-MAX_BOUNDED_MAGNITUDE, MAX_BOUNDED_MAGNITUDE))
 }
 
 sweep_node!(DirectionalBlur, magnification = 1.0, |params, _render| {
-    let (sin, cos) = finite_or_zero(params.angle).to_radians().sin_cos();
+    let (sin, cos) = finite_or(params.angle, 0.0).to_radians().sin_cos();
     Sweep {
         path: Path::Line {
             direction: [cos, sin],
         },
-        span: finite_or_zero(params.distance)
+        span: finite_or(params.distance, 0.0)
             .abs()
             .min(MAX_BOUNDED_MAGNITUDE),
         edge: params.edge,
@@ -637,7 +635,7 @@ sweep_node!(RadialBlur, |params, render| Sweep {
     path: Path::Spin {
         center: center(params.center, render),
     },
-    span: finite_or_zero(params.amount).abs().min(360.0).to_radians(),
+    span: finite_or(params.amount, 0.0).abs().min(360.0).to_radians(),
     edge: params.edge,
 });
 
@@ -646,7 +644,7 @@ sweep_node!(ZoomBlur, |params, render| Sweep {
         center: center(params.center, render),
     },
     // A span of `2 asinh(amount / 2)` in log scale reaches `amount` times the distance.
-    span: 2.0 * (finite_or_zero(params.amount).abs().min(1e3) / 2.0).asinh(),
+    span: 2.0 * (finite_or(params.amount, 0.0).abs().min(1e3) / 2.0).asinh(),
     edge: params.edge,
 });
 

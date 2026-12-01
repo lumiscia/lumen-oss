@@ -222,10 +222,12 @@ impl RecordNode for Camera3d {
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
         match self.params.aperture_blades {
-            Deferred::Value(blades) => super::aperture_blades_error(blades)
-                .map(|details| ("aperture_blades", details))
-                .into_iter()
-                .collect(),
+            Deferred::Value(blades) => {
+                crate::node::processing::lens_blur::blades_error("aperture_blades", blades)
+                    .map(|details| ("aperture_blades", details))
+                    .into_iter()
+                    .collect()
+            }
             Deferred::Expr(_) => Vec::new(),
         }
     }

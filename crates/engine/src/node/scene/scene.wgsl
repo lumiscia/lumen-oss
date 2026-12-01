@@ -1490,7 +1490,7 @@ fn fs_albedo(in: VsOut) -> Shaded {
 }
 
 fn luminance(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return dot(c, LUMEN_REC709_LUMA);
 }
 
 // How much of a surface at `world` shows through the fog.

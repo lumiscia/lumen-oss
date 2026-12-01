@@ -8,6 +8,9 @@
 // composition's value.
 override LUMEN_SRGB_WORKING: bool = false;
 
+// Rec. 709 weights of red, green and blue in luminance, or in luma for encoded colour.
+const LUMEN_REC709_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+
 fn lumen_srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
     let c = abs(encoded);
     let linear = select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));

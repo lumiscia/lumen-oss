@@ -1,7 +1,7 @@
 //! `render_3d`'s `matte` output: which objects' coverage each channel holds, how surfaces in front
 //! hide it, its antialiasing, that it draws with the colour, and `merge` reading one channel.
 
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
+use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{SIZE, material, merge, with_material};
@@ -177,15 +177,10 @@ fn masked_by(mask: &str, mask_mode: &str) -> Scene {
         json!({ "id": 9, "type": "background", "params": { "paint": [255, 255, 255, 255] } }),
         json!({ "id": 10, "type": "merge", "params": { "mask_mode": mask_mode }, "in": { "overlay": 9 } }),
     ]);
-    let mut composition = scene(SIZE, json!(nodes));
-    composition.0["connections"]
-        .as_array_mut()
-        .expect("connections")
-        .extend([
-            json!({ "from_node": 100, "from_port": "color", "to_node": 10, "to_port": "base" }),
-            json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
-        ]);
-    composition
+    scene(SIZE, json!(nodes)).connect([
+        json!({ "from_node": 100, "from_port": "color", "to_node": 10, "to_port": "base" }),
+        json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
+    ])
 }
 
 #[test]
@@ -226,28 +221,4 @@ fn colour_and_matte_read_from_one_render_share_its_walk_and_draw() {
     let (red, _, _) = draw(masked_by("matte", "red"));
     assert_eq!(red.pixel(15, 32), white, "red selects box a");
     assert_eq!(red.pixel(45, 32), colour.pixel(45, 32), "and leaves box b");
-}
-
-#[test]
-fn mattes_listing_more_than_four_names_or_a_name_twice_fail_the_render() {
-    for (mattes, expected) in [
-        (
-            json!(["a", "b", "c", "d", "e"]),
-            "`mattes` lists 5 names, more than the 4 channels",
-        ),
-        (json!(["a", "b", "a"]), "`mattes` lists `a` twice"),
-    ] {
-        let nodes = rendered(json!({ "mattes": mattes }), three_cubes());
-        let composition: Composition = scene(SIZE, json!(nodes)).into();
-        let error = gpu()
-            .renderer()
-            .render(
-                &composition,
-                0.0,
-                &TestMedia::default(),
-                RenderTarget::Owned,
-            )
-            .expect_err("the render fails");
-        assert!(error.to_string().contains(expected), "{error}");
-    }
 }

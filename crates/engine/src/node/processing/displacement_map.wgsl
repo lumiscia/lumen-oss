@@ -14,8 +14,6 @@ struct DisplacementParams {
 @group(0) @binding(2) var<uniform> params: DisplacementParams;
 @group(0) @binding(3) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const DISPLACE_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
-
 // A map texel's sRGB code's distance from 128, scaled by the map's alpha so that transparent
 // areas, and everything outside the map, displace nothing. The straight colour is encoded and
 // rounded to whole codes, so a neutral grey of 128 stays exactly neutral at any alpha.
@@ -31,7 +29,7 @@ fn map_offset(texel: vec4<f32>, channel: u32) -> f32 {
         case 0u: { value = rgb.r; }
         case 1u: { value = rgb.g; }
         case 2u: { value = rgb.b; }
-        default: { value = dot(rgb, DISPLACE_LUMA); }
+        default: { value = dot(rgb, LUMEN_REC709_LUMA); }
     }
     return (value - 128.0) * alpha;
 }

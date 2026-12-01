@@ -123,11 +123,7 @@ fn particles_are_born_one_by_one_and_rise_and_fall_by_the_formula() {
                             connection["from_node"] = json!(5);
                         }
                     });
-                scene.0["connections"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({ "from_node": 2, "to_node": 5, "to_port": "scene" }));
-                scene
+                scene.connect([json!({ "from_node": 2, "to_node": 5, "to_port": "scene" })])
             },
             Expect::Matches({
                 let mut scene = boxes_at(&[0.0, 1.0, 2.0]);

@@ -12,7 +12,6 @@ struct HalftoneParams {
 @group(0) @binding(1) var<uniform> params: HalftoneParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const HALFTONE_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 const HALFTONE_TOUCHING: f32 = 0.7853981633974483;
 const HALFTONE_FULL_RADIUS: f32 = 0.7071067811865476;
 
@@ -33,7 +32,7 @@ fn sample_linear(coord: vec2<f32>) -> vec4<f32> {
 // 1 minus the Rec. 709 luma of the sRGB-encoded straight colour `rgb`.
 fn darkness_of(rgb: vec3<f32>) -> f32 {
     let encoded = clamp(lumen_working_to_srgb(rgb), vec3<f32>(0.0), vec3<f32>(1.0));
-    return clamp(1.0 - dot(encoded, HALFTONE_LUMA), 0.0, 1.0);
+    return clamp(1.0 - dot(encoded, LUMEN_REC709_LUMA), 0.0, 1.0);
 }
 
 // The fraction of a unit cell that discs of radius `radius` centred on every cell cover, for a

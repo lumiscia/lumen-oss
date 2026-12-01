@@ -965,7 +965,7 @@ fn spill_and_reveal(frame: &Frame) -> (u32, u32) {
 }
 
 #[test]
-fn a_pinhole_camera_draws_as_it_did_before_it_had_a_lens() {
+fn a_closed_lens_or_a_single_sample_draws_as_a_pinhole() {
     let pinhole = || Expect::Matches(through_a_lens(json!({}), json!({})).into());
     check(vec![
         Case::new(

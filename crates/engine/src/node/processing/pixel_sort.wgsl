@@ -14,7 +14,6 @@ struct PixelSortParams {
 @group(0) @binding(1) var<uniform> params: PixelSortParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 
-const SORT_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 const SLOTS: u32 = 1024u;
 const LANES: u32 = 256u;
 const PER_LANE: u32 = 4u;
@@ -37,7 +36,7 @@ fn texel(line: i32, along: i32) -> vec2<i32> {
 // The key of the straight sRGB-encoded colour `rgb`, 0 to 1.
 fn key_of(rgb: vec3<f32>) -> f32 {
     if (params.mode.z == 0u) {
-        return dot(rgb, SORT_LUMA);
+        return dot(rgb, LUMEN_REC709_LUMA);
     }
     let high = max(rgb.r, max(rgb.g, rgb.b));
     let span = high - min(rgb.r, min(rgb.g, rgb.b));

@@ -669,19 +669,6 @@ impl Default for Camera3dParams {
     }
 }
 
-/// Most blades of a camera's aperture.
-const MAX_APERTURE_BLADES: i64 = 16;
-
-/// What is wrong with `blades` as a `camera_3d`'s `aperture_blades`, if anything.
-pub(crate) fn aperture_blades_error(blades: i64) -> Option<String> {
-    (blades != 0 && !(3..=MAX_APERTURE_BLADES).contains(&blades)).then(|| {
-        format!(
-            "`aperture_blades` is {blades}; it must be 0 for a circle or from 3 to \
-             {MAX_APERTURE_BLADES}"
-        )
-    })
-}
-
 /// The viewpoint `render_3d` draws from, looking down its -Z. The first camera in a scene wins;
 /// without one, `render_3d` views from 5 units along +Z with a 40° field of view.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
