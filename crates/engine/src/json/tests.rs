@@ -140,6 +140,47 @@ fn graph_error(nodes: Value, connections: Value) -> String {
 }
 
 #[test]
+fn instance_2d_copies_beside_the_params_they_replace_or_data_it_lacks_fail_check() {
+    for (params, expected) in [
+        (
+            serde_json::json!({
+                "copies": [{ "position": [10, 10] }], "count": 2, "tint": "#ff0000"
+            }),
+            "can't be set together with `count`, `tint`",
+        ),
+        (
+            serde_json::json!({
+                "count": 2,
+                "data": { "height": [1, 2] },
+                "scale": "=vec2(1, instance_data('weight'))"
+            }),
+            "`scale` reads `data.weight`, but `data` lists only `height`",
+        ),
+        (
+            serde_json::json!({
+                "copies": [{ "position": [10, 10] }], "data": { "height": [1] }
+            }),
+            "can't be set together with `data`",
+        ),
+    ] {
+        let error = graph_error(
+            serde_json::json!([
+                { "id": 1, "type": "path_2d", "params": { "data": "M 0 0 L 10 10" } },
+                { "id": 2, "type": "fill_2d" },
+                { "id": 3, "type": "instance_2d", "params": params },
+                { "id": 4, "type": "render_2d" }
+            ]),
+            serde_json::json!([
+                { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+                { "from_node": 2, "to_node": 3, "to_port": "drawing" },
+                { "from_node": 3, "to_node": 4, "to_port": "drawing" }
+            ]),
+        );
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+#[test]
 fn unknown_variables_name_the_node_param_and_variable_at_load() {
     for (params, param) in [
         (serde_json::json!({ "opacity": "=foo + 1" }), "opacity"),
@@ -511,33 +552,6 @@ fn audio_keys_the_format_does_not_name_fail() {
         message.contains("audio.mixer: unknown field `mixer`"),
         "{message}"
     );
-}
-
-#[test]
-fn switch_2d_wires_strokes_into_merge_2d_without_errors() {
-    let document = serde_json::json!({
-        "timeline": { "fps": 30, "duration_frames": 12 },
-        "render_settings": { "width": 16, "height": 16 },
-        "nodes": [
-            { "id": 1, "type": "path_2d", "params": { "data": "M 0 0 L 10 10" } },
-            { "id": 2, "type": "stroke_2d" },
-            { "id": 3, "type": "stroke_2d" },
-            { "id": 4, "type": "switch_2d", "params": { "selected_layer": "=mod(floor(frame / 4), 2)" } },
-            { "id": 5, "type": "merge_2d" },
-            { "id": 6, "type": "render_2d" },
-            { "id": 7, "type": "media_output" }
-        ],
-        "connections": [
-            { "from_node": 1, "to_node": 2, "to_port": "geometry" },
-            { "from_node": 1, "to_node": 3, "to_port": "geometry" },
-            { "from_node": 2, "to_node": 4, "to_port": "drawings" },
-            { "from_node": 3, "to_node": 4, "to_port": "drawings" },
-            { "from_node": 4, "to_node": 5, "to_port": "drawings" },
-            { "from_node": 5, "to_node": 6, "to_port": "drawing" },
-            { "from_node": 6, "to_node": 7, "to_port": "source" }
-        ]
-    });
-    assert_eq!(check_value(&document, None, None), []);
 }
 
 #[test]

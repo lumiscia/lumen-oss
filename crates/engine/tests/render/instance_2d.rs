@@ -185,27 +185,6 @@ fn rendered(mut nodes: Vec<Value>) -> Scene {
     scene(SIZE, json!(nodes))
 }
 
-#[test]
-fn copies_beside_the_params_they_replace_fail_check_naming_them() {
-    let scene = rendered(vec![
-        star(1),
-        fill(2, [255, 255, 255, 255], 1.0),
-        instance(
-            3,
-            2,
-            json!({ "copies": [{ "position": [10, 10] }], "count": 2, "tint": "#ff0000" }),
-        ),
-    ]);
-    let error = match lumen_engine::json::parse_value(&scene.0) {
-        Ok(_) => panic!("the composition parses"),
-        Err(error) => format!("{error:#}"),
-    };
-    assert!(
-        error.contains("can't be set together with `count`, `tint`"),
-        "{error}"
-    );
-}
-
 fn render_error(nodes: Vec<Value>) -> String {
     let composition: Composition = rendered(nodes).into();
     gpu()
@@ -316,36 +295,4 @@ fn a_count_of_the_frame_places_more_copies_as_frames_pass() {
         )
         .frames([3.0, 9.0]),
     ]);
-}
-
-#[test]
-fn reading_data_it_lacks_or_setting_it_beside_copies_fails_check_naming_the_param() {
-    let error = |params: Value| {
-        let scene = rendered(vec![
-            star(1),
-            fill(2, [255, 255, 255, 255], 1.0),
-            instance(3, 2, params),
-        ]);
-        match lumen_engine::json::parse_value(&scene.0) {
-            Ok(_) => panic!("the composition parses"),
-            Err(error) => format!("{error:#}"),
-        }
-    };
-    let unknown = error(json!({
-        "count": 2,
-        "data": { "height": [1, 2] },
-        "scale": "=vec2(1, instance_data('weight'))"
-    }));
-    assert!(
-        unknown.contains("`scale` reads `data.weight`, but `data` lists only `height`"),
-        "{unknown}"
-    );
-    let beside = error(json!({
-        "copies": [{ "position": [10, 10] }],
-        "data": { "height": [1] }
-    }));
-    assert!(
-        beside.contains("can't be set together with `data`"),
-        "{beside}"
-    );
 }
