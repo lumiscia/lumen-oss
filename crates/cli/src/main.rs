@@ -201,6 +201,7 @@ fn render_images(
             report.frames
         ),
     }
+    println!("{}", render_summary(&report));
     print_node_timing(&report);
     Ok(())
 }

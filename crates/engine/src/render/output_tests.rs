@@ -572,6 +572,29 @@ fn cancelling_a_sequence_stops_it_and_leaves_nothing_behind() {
 }
 
 #[test]
+fn cancelling_stops_frames_still_being_encoded_from_reaching_the_output() {
+    // Fewer frames than encoder threads, so every frame is handed over after the last renders.
+    let setup = Setup::new();
+    let cancel = CancelToken::new();
+    let mut options = setup.options(image_format(
+        OutputFormat::PngSequence,
+        range(Some(0), Some(3)),
+    ));
+    options.cancel = cancel.clone();
+
+    let mut rendered = 0;
+    let error = render_project(&ramp(false), &options, &mut |progress| {
+        rendered = progress.frame;
+        cancel.cancel();
+    })
+    .unwrap_err();
+
+    assert_eq!(error.code(), ErrorCode::Cancelled, "{error}");
+    assert_eq!(rendered, 1);
+    assert!(setup.nothing_left_behind());
+}
+
+#[test]
 fn rendering_to_a_path_writes_the_bytes_render_project_returns() {
     let setup = Setup::new();
     let destination = tempfile::tempdir().unwrap();
