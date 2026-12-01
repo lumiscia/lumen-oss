@@ -59,6 +59,10 @@ pub(super) struct ProgramEntry {
     dynamic: bool,
 }
 
+/// Values of pipeline-overridable constants by name. A program is built with those its shader
+/// declares, and one that declares none of them is the same program under every set.
+pub type PipelineOverrides = &'static [(&'static str, f64)];
+
 /// What a program is cached by: a static shader's identity, which needs no hashing per pass, or
 /// the hash of a runtime source, plus entry points and whatever else varies its pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,6 +74,7 @@ pub(super) struct ProgramKey {
     depth: Option<DepthTest>,
     cull: Option<wgpu::Face>,
     extra_targets: u32,
+    overrides: (usize, usize),
 }
 
 /// The format of every depth attachment a render pass draws with.
@@ -126,6 +131,25 @@ impl RenderTargetSpec {
 }
 
 impl Recorder {
+    /// Sets the values later programs are built with for the pipeline-overridable constants their
+    /// shaders declare. Programs built with other values stay cached.
+    pub fn set_overrides(&mut self, overrides: PipelineOverrides) {
+        self.overrides = overrides;
+    }
+
+    fn overrides_key(&self) -> (usize, usize) {
+        (self.overrides.as_ptr() as usize, self.overrides.len())
+    }
+
+    /// The overrides `source` declares, which its pipeline must be given and no others.
+    fn declared_overrides(&self, source: &str) -> Vec<(&'static str, f64)> {
+        self.overrides
+            .iter()
+            .filter(|(name, _)| source.contains(&format!("override {name}")))
+            .copied()
+            .collect()
+    }
+
     /// A program built from a `'static` shader, cached by that shader's identity.
     pub fn compute_program(
         &mut self,
@@ -142,6 +166,7 @@ impl Recorder {
             depth: None,
             cull: None,
             extra_targets: 0,
+            overrides: self.overrides_key(),
         };
         self.compute_with_key(key, label, || shader.to_string(), entry, layout, false)
     }
@@ -164,6 +189,7 @@ impl Recorder {
             depth: None,
             cull: None,
             extra_targets: 0,
+            overrides: self.overrides_key(),
         };
         self.compute_with_key(key, label, shader, entry, layout, true)
     }
@@ -185,7 +211,8 @@ impl Recorder {
             return Ok(program);
         }
         let source = shader();
-        let contents = (!dynamic).then(|| format!("{entry}{layout:?}{source}"));
+        let constants = self.declared_overrides(&source);
+        let contents = (!dynamic).then(|| format!("{entry}{layout:?}{constants:?}{source}"));
         if let Some(contents) = &contents
             && let Some(&program) = self.program_contents.get(contents)
         {
@@ -214,7 +241,10 @@ impl Recorder {
                 layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
                 cache: None,
             });
         scope.finish()?;
@@ -251,6 +281,7 @@ impl Recorder {
             depth: target.depth,
             cull: target.cull,
             extra_targets: target.extra_targets,
+            overrides: self.overrides_key(),
         };
         if let Some(&program) = self.program_keys.get(&key) {
             return Ok(program);
@@ -271,8 +302,9 @@ impl Recorder {
                 target.extra_targets
             )));
         }
+        let constants = self.declared_overrides(shader);
         let contents = format!(
-            "{vertex}{fragment}{variant}{:?}{:?}{:?}{:?}{}{layout:?}{shader}",
+            "{vertex}{fragment}{variant}{:?}{:?}{:?}{:?}{}{layout:?}{constants:?}{shader}",
             target.format, target.blend, target.depth, target.cull, target.extra_targets
         );
         if let Some(&program) = self.program_contents.get(&contents) {
@@ -312,7 +344,10 @@ impl Recorder {
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some(vertex),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
                     buffers: &[],
                 },
                 primitive: wgpu::PrimitiveState {
@@ -330,7 +365,10 @@ impl Recorder {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fragment),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
                     targets: &color_targets,
                 }),
                 multiview_mask: None,

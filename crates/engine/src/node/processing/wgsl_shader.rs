@@ -24,17 +24,22 @@
 //! dispatched over the composition's canvas instead, and its `input0` is a transparent texture,
 //! so a shader can generate its picture from nothing and still declare or read `input0`.
 //!
-//! Every input holds linear light with premultiplied alpha, and the output is read the same way.
-//! Values above 1 are brighter than SDR white and are kept. The engine clamps the output's alpha
-//! to `0..=1` and its colour to the half-float range, and makes a NaN channel 0. A shader that works on sRGB-encoded
-//! colour converts with the prelude's `lumen_srgb_to_linear` and `lumen_linear_to_srgb`, which
-//! take and return `vec3<f32>`. A shader that declares `output` itself must declare it
-//! `rgba16float`.
+//! Every input holds the working space with premultiplied alpha, and the output is read the same
+//! way: linear light, or sRGB-encoded colour when the composition's `blend_space` is `srgb`, which
+//! the prelude's `LUMEN_SRGB_WORKING` says. Values above 1 are brighter than SDR white and are
+//! kept. The engine clamps the output's alpha to `0..=1` and its colour to the half-float range,
+//! and makes a NaN channel 0. The prelude converts straight `vec3<f32>` colour:
+//! `lumen_working_to_srgb` and `lumen_srgb_to_working` for a shader that works on sRGB-encoded
+//! colour, `lumen_working_to_linear` and `lumen_linear_to_working` for one that works on light,
+//! and `lumen_srgb_to_linear` and `lumen_linear_to_srgb` between the two whatever the working
+//! space. `lumen_premultiplied_working_to_linear` and `lumen_premultiplied_linear_to_working`
+//! convert premultiplied colour, taking its alpha. A shader that declares `output` itself must
+//! declare it `rgba16float`.
 //!
 //! Uniform fields are read from the struct behind the shader's single `var<uniform>`, laid out
 //! with WGSL's uniform rules, and set by name through `uniforms`. Unset fields are zero. Colour
-//! values (`#rrggbb`, `rgb(...)`) arrive as linear light, premultiplied by their alpha; numbers
-//! and vectors arrive as written.
+//! values (`#rrggbb`, `rgb(...)`) arrive in the working space, premultiplied by their alpha;
+//! numbers and vectors arrive as written.
 //!
 //! A field may be a fixed-size array, `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (of any
 //! scalar), with `N` an integer literal of 1 or more. WGSL's uniform layout gives array elements a
@@ -51,7 +56,7 @@ use std::{
 };
 
 use crate::{
-    composition::CompositionBuilder,
+    composition::{BlendSpace, CompositionBuilder},
     error::{At, DocumentError, LumenError, RenderError},
     expr::{Expression, ExpressionContext, ExpressionValue},
     node::{
@@ -73,7 +78,7 @@ const OUTPUT_BINDING: u32 = 2;
 pub const PRELUDE: &str = concat!(
     "
 // wgsl_shader prelude
-// Every input is linear light with premultiplied alpha, and `output` is read the same way.
+// Every input is the working space with premultiplied alpha, and `output` is read the same way.
 ",
     include_str!("../../gpu/shaders/color.wgsl"),
     "struct LumenGlobals {
@@ -626,11 +631,12 @@ impl ShaderInterface {
         node_id: NodeId,
         uniforms: &ShaderUniforms,
         ctx: &ExpressionContext<'_>,
+        space: BlendSpace,
     ) -> crate::Result<Vec<u8>> {
         let mut bytes = vec![0; self.uniform_size];
         for (name, value) in &uniforms.0 {
             let field = self.field(node_id, name)?;
-            for (lane, value) in uniform_components(node_id, field, value, Some(ctx))?
+            for (lane, value) in uniform_components(node_id, field, value, Some(ctx), space)?
                 .into_iter()
                 .enumerate()
             {
@@ -654,7 +660,14 @@ impl ShaderInterface {
         name: &str,
         value: &ShaderUniformValue,
     ) -> crate::Result<()> {
-        uniform_components(node_id, self.field(node_id, name)?, value, None).map(drop)
+        uniform_components(
+            node_id,
+            self.field(node_id, name)?,
+            value,
+            None,
+            BlendSpace::default(),
+        )
+        .map(drop)
     }
 
     fn field(&self, node_id: NodeId, name: &str) -> crate::Result<&UniformField> {
@@ -681,18 +694,25 @@ impl ShaderInterface {
 /// Resolves one uniform value into the components that fit `field`: exactly `field.lanes` of
 /// `field.scalar`, or for an array field, `ARRAY_STRIDE / 4` for each element given. Without `ctx`
 /// no expression is evaluated: a whole-value expression is left unchecked and has no components,
-/// and a vector's expression components count as zero, which fits every field.
+/// and a vector's expression components count as zero, which fits every field. Colours are given in
+/// the working space of `space`.
 fn uniform_components(
     node_id: NodeId,
     field: &UniformField,
     value: &ShaderUniformValue,
     ctx: Option<&ExpressionContext<'_>>,
+    space: BlendSpace,
 ) -> crate::Result<Vec<f64>> {
-    let Some(count) = field.count else {
-        return Slot::new(node_id, field, None).components(value, ctx);
+    let slot = |index| Slot {
+        node_id,
+        field,
+        index,
+        space,
     };
-    let whole = Slot::new(node_id, field, None);
-    let slot = |index| Slot::new(node_id, field, Some(index));
+    let Some(count) = field.count else {
+        return slot(None).components(value, ctx);
+    };
+    let whole = slot(None);
     let given = match value {
         ShaderUniformValue::List(items) => items.len(),
         ShaderUniformValue::Vector(components) => components.len(),
@@ -713,15 +733,15 @@ fn uniform_components(
         ShaderUniformValue::List(items) => items
             .iter()
             .enumerate()
-            .map(|(index, item)| slot(index).components(item, ctx))
+            .map(|(index, item)| slot(Some(index)).components(item, ctx))
             .collect::<crate::Result<Vec<_>>>()?,
         ShaderUniformValue::Vector(components) => components
             .iter()
             .enumerate()
             .map(|(index, component)| match (component, ctx) {
-                (Deferred::Value(value), _) => slot(index).fit(vec![*value]),
+                (Deferred::Value(value), _) => slot(Some(index)).fit(vec![*value]),
                 (Deferred::Expr(expr), Some(ctx)) => {
-                    let slot = slot(index);
+                    let slot = slot(Some(index));
                     slot.fit(slot.expression(expr, ctx)?)
                 }
                 (Deferred::Expr(_), None) => Ok(Vec::new()),
@@ -743,17 +763,10 @@ struct Slot<'a> {
     node_id: NodeId,
     field: &'a UniformField,
     index: Option<usize>,
+    space: BlendSpace,
 }
 
-impl<'a> Slot<'a> {
-    fn new(node_id: NodeId, field: &'a UniformField, index: Option<usize>) -> Self {
-        Self {
-            node_id,
-            field,
-            index,
-        }
-    }
-
+impl Slot<'_> {
     fn path(&self) -> String {
         match self.index {
             Some(index) => format!("uniforms.{}[{index}]", self.field.name),
@@ -803,7 +816,7 @@ impl<'a> Slot<'a> {
                     if lanes == 3 && rgba[3] != 1.0 {
                         return Err(self.invalid("vec3<f32> colours must be opaque".to_string()));
                     }
-                    linear_color(rgba, lanes)
+                    working_color(rgba, lanes, self.space)
                 }
                 value => vec![self.number(value)?],
             },
@@ -845,7 +858,7 @@ impl<'a> Slot<'a> {
                 }
                 let [r, g, b] = rgb.map(|channel| f64::from(channel) / 255.0);
                 let a = alpha.map_or(1.0, |alpha| f64::from(alpha) / 255.0);
-                linear_color([r, g, b, a], self.field.lanes)
+                working_color([r, g, b, a], self.field.lanes, self.space)
             }
             ShaderUniformValue::List(_) => {
                 return Err(self.invalid(format!(
@@ -897,12 +910,13 @@ impl<'a> Slot<'a> {
     }
 }
 
-/// A straight sRGB-encoded colour as `lanes` components of linear light, premultiplied by its alpha.
-fn linear_color(rgba: [f64; 4], lanes: usize) -> Vec<f64> {
+/// A straight sRGB-encoded colour as `lanes` components in the working space, premultiplied by
+/// its alpha.
+fn working_color(rgba: [f64; 4], lanes: usize, space: BlendSpace) -> Vec<f64> {
     let alpha = rgba[3];
     let mut values: Vec<f64> = rgba[..3]
         .iter()
-        .map(|&channel| f64::from(crate::gpu::color::srgb_to_linear(channel as f32)) * alpha)
+        .map(|&channel| f64::from(space.working_channel(channel as f32)) * alpha)
         .collect();
     if lanes == 4 {
         values.push(alpha);
@@ -1034,8 +1048,7 @@ fn check_storage_formats(tokens: &[&str]) -> Result<(), String> {
         {
             return Err(format!(
                 "`texture_storage_2d<{format}, ...>` is not supported; declare \
-                 `texture_storage_2d<rgba16float, write>`, the format of every raster, which holds \
-                 linear light"
+                 `texture_storage_2d<rgba16float, write>`, the format of every raster"
             ));
         }
     }
@@ -1328,7 +1341,12 @@ impl crate::gpu::frame_graph::RecordNode for WgslShader {
             let expr = cx.expr();
             (
                 interface
-                    .uniform_bytes(self.id, &uniform_values, &expr)?
+                    .uniform_bytes(
+                        self.id,
+                        &uniform_values,
+                        &expr,
+                        cx.composition().blend_space(),
+                    )?
                     .to_vec(),
                 LumenGlobals {
                     view: camera.view,
@@ -1451,6 +1469,7 @@ mod tests {
                 NodeId::new(1),
                 &uniforms(json!({ "points": [[1, 2, 3], "=vec3(4, 5, 6)"] })),
                 &context(),
+                BlendSpace::Linear,
             )
             .unwrap();
         let floats: &[f32] = bytemuck::cast_slice(&bytes);
@@ -1473,7 +1492,12 @@ mod tests {
             (json!({ "points": 1 }), "takes a list of at most 3 elements"),
         ] {
             let error = interface
-                .uniform_bytes(NodeId::new(1), &uniforms(value.clone()), &context())
+                .uniform_bytes(
+                    NodeId::new(1),
+                    &uniforms(value.clone()),
+                    &context(),
+                    BlendSpace::Linear,
+                )
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(expected), "{value}: {error}");
@@ -1524,6 +1548,7 @@ mod tests {
                 NodeId::new(1),
                 &uniforms(json!({ "tint": [0.5, 0.25, 1], "alpha": 1 })),
                 &context(),
+                BlendSpace::Linear,
             )
             .unwrap();
         assert_eq!(
@@ -1546,6 +1571,7 @@ mod tests {
                 node_id,
                 &uniforms(json!({ "tint": "#ff0033", "count": 3, "offset": ["=1 + 1", 0.5] })),
                 &ctx,
+                BlendSpace::Linear,
             )
             .unwrap();
         let floats: &[f32] = bytemuck::cast_slice(&bytes);
@@ -1559,6 +1585,7 @@ mod tests {
                 node_id,
                 &uniforms(json!({ "amount": "=frame + 0.5", "offset": "=vec2(3, 4)" })),
                 &ctx,
+                BlendSpace::Linear,
             )
             .unwrap();
         let floats: &[f32] = bytemuck::cast_slice(&bytes);
@@ -1568,6 +1595,7 @@ mod tests {
                 node_id,
                 &uniforms(json!({ "tint": "=rgb(255, 0, 51)" })),
                 &ctx,
+                BlendSpace::Linear,
             )
             .unwrap();
         let floats: &[f32] = bytemuck::cast_slice(&bytes);
@@ -1577,6 +1605,7 @@ mod tests {
                 node_id,
                 &uniforms(json!({ "tint": "=vec3(0.5, 0.25, 2)" })),
                 &ctx,
+                BlendSpace::Linear,
             )
             .unwrap();
         let floats: &[f32] = bytemuck::cast_slice(&bytes);
@@ -1584,7 +1613,12 @@ mod tests {
         // A number a rounding error off a whole one fills an integer field with that whole one.
         let bytes_for = |value| {
             interface
-                .uniform_bytes(node_id, &uniforms(json!({ "count": value })), &ctx)
+                .uniform_bytes(
+                    node_id,
+                    &uniforms(json!({ "count": value })),
+                    &ctx,
+                    BlendSpace::Linear,
+                )
                 .unwrap()
         };
         assert_eq!(
@@ -1648,7 +1682,7 @@ mod tests {
             ),
         ] {
             let error = interface
-                .uniform_bytes(node_id, &uniforms(value.clone()), &ctx)
+                .uniform_bytes(node_id, &uniforms(value.clone()), &ctx, BlendSpace::Linear)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(expected), "{value}: {error}");
@@ -1656,7 +1690,12 @@ mod tests {
 
         let error = ShaderInterface::parse("")
             .unwrap()
-            .uniform_bytes(node_id, &uniforms(json!({ "amount": 1 })), &ctx)
+            .uniform_bytes(
+                node_id,
+                &uniforms(json!({ "amount": 1 })),
+                &ctx,
+                BlendSpace::Linear,
+            )
             .unwrap_err()
             .to_string();
         assert!(error.contains("declares no `var<uniform>`"), "{error}");

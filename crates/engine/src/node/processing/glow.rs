@@ -130,7 +130,7 @@ impl crate::gpu::frame_graph::RecordNode for Glow {
             pixel_scale: cx.pixel_scale(),
         })?;
         let tint = if evaluated.tint_enabled {
-            let [r, g, b, _] = crate::gpu::color::linear_premultiplied(evaluated.tint);
+            let [r, g, b, _] = cx.composition().blend_space().premultiplied(evaluated.tint);
             [r, g, b]
         } else {
             [0.0; 3]

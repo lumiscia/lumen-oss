@@ -83,7 +83,7 @@ pub struct Posterize {
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
 #[shader_layout(wgsl = "PosterizeParams", source = SHADER)]
 struct PosterizeUniforms {
-    /// The palette sorted by brightness, as straight linear colours.
+    /// The palette sorted by brightness, as straight colours in the working space.
     colors: [[f32; 4]; MAX_PALETTE_COLORS],
     /// The brightness of each palette colour, sorted.
     lumas: [[f32; 4]; MAX_PALETTE_COLORS / 4],
@@ -122,8 +122,10 @@ impl crate::gpu::frame_graph::RecordNode for Posterize {
         let mut colors = [[0.0; 4]; MAX_PALETTE_COLORS];
         let mut lumas = [0.0; MAX_PALETTE_COLORS];
         for (index, color) in sorted.iter().enumerate() {
-            let [r, g, b, _] =
-                crate::gpu::color::linear_premultiplied([color[0], color[1], color[2], 255]);
+            let [r, g, b, _] = cx
+                .composition()
+                .blend_space()
+                .premultiplied([color[0], color[1], color[2], 255]);
             colors[index] = [r, g, b, 1.0];
             lumas[index] = luma(*color);
         }

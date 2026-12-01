@@ -20,9 +20,9 @@ pub struct RasterMultiMergeParams {
     /// Opacity of each layer above the first, which is the base and is used as is.
     #[meta(min = 0, max = 1, step = 0.05)]
     pub opacity: f64,
-    /// Blend mode used for each layer in the stack. `normal` composites in linear light; every
-    /// other mode applies its formula to the sRGB-encoded colours and composites the result in
-    /// linear light.
+    /// Blend mode used for each layer in the stack. `normal` composites in the composition's
+    /// `blend_space`; every other mode applies its formula to the sRGB-encoded colours and
+    /// composites the result in the blend space.
     #[meta()]
     pub blend_mode: BlendMode,
 }

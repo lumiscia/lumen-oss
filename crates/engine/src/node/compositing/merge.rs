@@ -26,8 +26,8 @@ pub enum MaskMode {
     /// Uses the mask's alpha channel.
     #[default]
     Alpha = 0,
-    /// Uses the mask's Rec. 709 luminance in linear light over black, so transparent areas are
-    /// fully masked out, and white lets everything through.
+    /// Uses the mask's Rec. 709 luminance in the blend space over black, so transparent areas
+    /// are fully masked out, and white lets everything through.
     Luma = 1,
     /// Uses the mask's red channel as it is stored, premultiplied, such as a channel of
     /// `render_3d`'s `matte` output.
@@ -41,12 +41,14 @@ pub enum MaskMode {
 /// Composites an overlay raster over a base raster.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct MergeParams {
-    /// Overlay opacity applied before compositing.
+    /// Overlay opacity applied before compositing. Like every blend, it mixes in the
+    /// composition's `blend_space`: in the default `linear`, a translucent overlay looks lighter
+    /// than the same opacity in a browser.
     #[meta(min = 0, max = 1, step = 0.05)]
     pub opacity: f64,
     /// Blend mode used when combining the overlay with the base raster. `normal` composites in
-    /// linear light; every other mode applies its formula to the sRGB-encoded colours and
-    /// composites the result in linear light.
+    /// the composition's `blend_space`; every other mode applies its formula to the sRGB-encoded
+    /// colours and composites the result in the blend space.
     #[meta()]
     pub blend_mode: BlendMode,
     /// Channel of the `mask` input that controls overlay visibility.

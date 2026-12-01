@@ -112,6 +112,13 @@
       "type": "object",
       "x-lumen-type": "AudioTrack"
     },
+    "blendSpace": {
+      "default": "linear",
+      "description": "The space every blend, fade, blur and shadow works in, for the whole render, templates included. `linear`, the default, mixes linear light, so translucent layers, crossfades and blurs look lighter than in a browser. `srgb` mixes sRGB-encoded colour, as CSS, canvas and After Effects' default projects do, to match designs made there; `render_3d` still lights in linear light.",
+      "enum": ["linear", "srgb"],
+      "type": "string",
+      "x-lumen-type": "BlendSpace"
+    },
     "castShadow": {
       "additionalProperties": false,
       "properties": {
@@ -1636,6 +1643,9 @@
     "audio": {
       "$ref": "#/$defs/audio"
     },
+    "blend_space": {
+      "$ref": "#/$defs/blendSpace"
+    },
     "compositions": {
       "additionalProperties": {
         "$ref": "#/$defs/compositionTemplate"
@@ -1762,7 +1772,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Applies a separable Gaussian blur to a raster.",
+            "description": "Applies a separable Gaussian blur to a raster. It averages colour in the composition's\n`blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter\nthan the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -2557,7 +2567,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Removes a green or blue screen from a raster, in linear light.\n\nEach pixel's chromaticity, its colour divided by its brightness, is compared with the key\ncolor's, so a screen keys evenly from its shadows to its highlights. Pixels within\n`tolerance` of the key are removed, kept in full beyond `tolerance + softness`, and fade\nbetween. Near-black pixels have no reliable hue and are always kept. Then `spill` pulls the\nkey's dominant channel down to the larger of the other two on the pixels that remain, which\ntakes the green or blue cast out of edges and reflections. The result keeps the source's\nalpha times the matte. With `matte_only`, the output is white with that alpha instead, which\ncan feed `merge`'s mask or `channels`.\n\nFor example, `{ \"key_color\": [0, 177, 64, 255], \"tolerance\": 0.1, \"softness\": 0.1 }` on\nfootage shot against a green screen leaves the subject over transparency.",
+            "description": "Removes a green or blue screen from a raster, in the composition's `blend_space`.\n\nEach pixel's chromaticity, its colour divided by its brightness, is compared with the key\ncolor's, so a screen keys evenly from its shadows to its highlights. Pixels within\n`tolerance` of the key are removed, kept in full beyond `tolerance + softness`, and fade\nbetween. Near-black pixels have no reliable hue and are always kept. Then `spill` pulls the\nkey's dominant channel down to the larger of the other two on the pixels that remain, which\ntakes the green or blue cast out of edges and reflections. The result keeps the source's\nalpha times the matte. With `matte_only`, the output is white with that alpha instead, which\ncan feed `merge`'s mask or `channels`.\n\nFor example, `{ \"key_color\": [0, 177, 64, 255], \"tolerance\": 0.1, \"softness\": 0.1 }` on\nfootage shot against a green screen leaves the subject over transparency.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -2830,7 +2840,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Corrects the colour of a raster. Each step works on the straight colour in linear light, in\nthis order, and the alpha is untouched, so the defaults leave the raster unchanged.\n\n1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and\n`2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey\nkeeps its brightness.\n\n2. Lift, gain and offset: `gain * (x + lift * (1 - x)) + offset` on each channel.\n\n3. Gamma: `max(x, 0) ^ (1 / gamma)` on each channel.\n\n4. Contrast: `pivot * (max(x, 0) / pivot) ^ contrast` on each channel.\n\n5. Curves act on the sRGB-encoded colour, clamped to 0..1: `master` on every channel, then\n`red`, `green` and `blue` on theirs. Each is a smooth monotone curve through its points, flat\nbefore the first and after the last. With no curves set, values above 1 pass through.\n\nEach channel param is `[red, green, blue]`; an expression for one is a `vec3`. A curve is up\nto 16 `[x, y]` points of numbers or expressions, with `x` increasing, all in 0..1:\n`\"curves\": { \"master\": [[0, 0], [0.5, 0.65], [1, 1]] }` brightens the midtones.",
+            "description": "Corrects the colour of a raster. Each step works on the straight colour in linear light, in\neither blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.\n\n1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and\n`2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey\nkeeps its brightness.\n\n2. Lift, gain and offset: `gain * (x + lift * (1 - x)) + offset` on each channel.\n\n3. Gamma: `max(x, 0) ^ (1 / gamma)` on each channel.\n\n4. Contrast: `pivot * (max(x, 0) / pivot) ^ contrast` on each channel.\n\n5. Curves act on the sRGB-encoded colour, clamped to 0..1: `master` on every channel, then\n`red`, `green` and `blue` on theirs. Each is a smooth monotone curve through its points, flat\nbefore the first and after the last. With no curves set, values above 1 pass through.\n\nEach channel param is `[red, green, blue]`; an expression for one is a `vec3`. A curve is up\nto 16 `[x, y]` points of numbers or expressions, with `x` increasing, all in 0..1:\n`\"curves\": { \"master\": [[0, 0], [0.5, 0.65], [1, 1]] }` brightens the midtones.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -3844,7 +3854,7 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Exposure in stops, multiplying linear light by 2 to the power of this.",
+                    "description": "Exposure in stops, multiplying linear light by 2 to the power of this, in either blend\nspace.",
                     "title": "Exposure",
                     "x-lumen-constraints": {
                       "step": 0.01
@@ -6911,7 +6921,7 @@
                       }
                     ],
                     "default": "normal",
-                    "description": "Blend mode used when combining the overlay with the base raster. `normal` composites in\nlinear light; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in linear light.",
+                    "description": "Blend mode used when combining the overlay with the base raster. `normal` composites in\nthe composition's `blend_space`; every other mode applies its formula to the sRGB-encoded\ncolours and composites the result in the blend space.",
                     "title": "Blend Mode",
                     "x-lumen-enumOptions": [
                       {
@@ -7080,7 +7090,7 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Overlay opacity applied before compositing.",
+                    "description": "Overlay opacity applied before compositing. Like every blend, it mixes in the\ncomposition's `blend_space`: in the default `linear`, a translucent overlay looks lighter\nthan the same opacity in a browser.",
                     "title": "Opacity",
                     "x-lumen-constraints": {
                       "max": 1.0,
@@ -7817,7 +7827,7 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Opacity multiplier applied to the raster.",
+                    "description": "Opacity multiplier applied to the raster. What shows through mixes in the composition's\n`blend_space`: in the default `linear`, a fade looks lighter than the same opacity in a\nbrowser.",
                     "title": "Opacity",
                     "x-lumen-constraints": {
                       "max": 1.0,
@@ -8832,7 +8842,7 @@
                       }
                     ],
                     "default": "normal",
-                    "description": "Blend mode used for each layer in the stack. `normal` composites in linear light; every\nother mode applies its formula to the sRGB-encoded colours and composites the result in\nlinear light.",
+                    "description": "Blend mode used for each layer in the stack. `normal` composites in the composition's\n`blend_space`; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in the blend space.",
                     "title": "Blend Mode",
                     "x-lumen-enumOptions": [
                       {

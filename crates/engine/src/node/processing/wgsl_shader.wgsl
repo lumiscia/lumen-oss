@@ -1,8 +1,10 @@
-// Custom shaders receive every input as linear light with premultiplied alpha,
-// and their output is read the same way. This default template adds
-// `values.xyz` to the straight linear colour of input0. `input0`, `output`,
-// `input_sampler`, `lumen` and the `lumen_srgb_to_linear` and
-// `lumen_linear_to_srgb` helpers come from the prelude.
+// Custom shaders receive every input in the working space with premultiplied
+// alpha, linear light unless the composition's `blend_space` is `srgb`, and
+// their output is read the same way. This default template adds `values.xyz`
+// to the straight colour of input0. `input0`, `output`, `input_sampler`,
+// `lumen`, `LUMEN_SRGB_WORKING` and the colour helpers, such as
+// `lumen_working_to_linear` and `lumen_linear_to_working`, come from the
+// prelude.
 
 struct ShaderParams {
     values: vec4<f32>,

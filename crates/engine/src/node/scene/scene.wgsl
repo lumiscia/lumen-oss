@@ -236,7 +236,7 @@ struct Projector {
 @group(0) @binding(3) var<storage, read> indices: array<u32>;
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var<uniform> run: Run;
-// A Lumen raster: premultiplied linear light.
+// A Lumen raster: premultiplied colour in the working space.
 @group(0) @binding(6) var raster_tex: texture_2d<f32>;
 @group(0) @binding(7) var raster_sampler: sampler;
 @group(0) @binding(8) var<storage, read> joints: array<mat4x4<f32>>;
@@ -842,7 +842,7 @@ fn in_part(o: Object, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> MapCoords 
 // raster with mip levels is filtered to the footprint.
 fn raster_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let texel = textureSampleGrad(raster_tex, raster_sampler, uv, dx, dy);
-    return vec4<f32>(max(texel.rgb, vec3<f32>(0.0)) / max(texel.a, 1e-6), texel.a);
+    return vec4<f32>(lumen_working_to_linear(max(texel.rgb, vec3<f32>(0.0)) / max(texel.a, 1e-6)), texel.a);
 }
 
 // The normal map's normal at `uv`, tilting `n` in the tangent frame the derivatives of the
@@ -1449,7 +1449,8 @@ fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
 }
 
 // Light output where the surface is solid: the direct light reaching it, each light's radiance
-// times n·l, after its shadows where the surface receives them, summed as opaque linear light.
+// times n·l, after its shadows where the surface receives them, summed as opaque light in the
+// working space.
 @fragment
 fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
@@ -1468,11 +1469,11 @@ fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
         let incoming = received(lights[i], in.world, n, face, receives, in.clip.xy);
         light += incoming.radiance * max(dot(n, incoming.direction), 0.0);
     }
-    return Shaded(vec4<f32>(light, 1.0), in.clip.z);
+    return Shaded(vec4<f32>(lumen_linear_to_working(light), 1.0), in.clip.z);
 }
 
 // Albedo output where the surface is solid: its base colour with its raster, maps and vertex
-// colours, before lighting, as opaque linear colour.
+// colours, before lighting, as opaque colour in the working space.
 @fragment
 fn fs_albedo(in: VsOut) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
@@ -1485,7 +1486,7 @@ fn fs_albedo(in: VsOut) -> Shaded {
         discard;
     }
     let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
-    return Shaded(vec4<f32>(base.rgb, 1.0), in.clip.z);
+    return Shaded(vec4<f32>(lumen_linear_to_working(base.rgb), 1.0), in.clip.z);
 }
 
 fn luminance(c: vec3<f32>) -> f32 {

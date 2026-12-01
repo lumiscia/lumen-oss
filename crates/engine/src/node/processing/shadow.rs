@@ -122,8 +122,8 @@ impl crate::gpu::frame_graph::RecordNode for Shadow {
             },
         )?;
         let [r, g, b, a] = evaluated.color;
-        let color =
-            [r, g, b].map(|channel| crate::gpu::color::srgb_to_linear(f32::from(channel) / 255.0));
+        let space = cx.composition().blend_space();
+        let color = [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0));
         let opacity = evaluated.opacity.clamp(0.0, 1.0) as f32 * f32::from(a) / 255.0;
         let params = ShadowUniforms {
             color: [color[0], color[1], color[2], opacity],

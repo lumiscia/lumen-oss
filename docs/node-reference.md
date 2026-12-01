@@ -355,7 +355,7 @@ Params:
 
 ## `blur`
 
-Applies a separable Gaussian blur to a raster.
+Applies a separable Gaussian blur to a raster. It averages colour in the composition's `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
 
 Category: processing. Output: raster.
 
@@ -389,7 +389,7 @@ Params:
 
 ## `chroma_key`
 
-Removes a green or blue screen from a raster, in linear light.
+Removes a green or blue screen from a raster, in the composition's `blend_space`.
 
 Each pixel's chromaticity, its colour divided by its brightness, is compared with the key color's, so a screen keys evenly from its shadows to its highlights. Pixels within `tolerance` of the key are removed, kept in full beyond `tolerance + softness`, and fade between. Near-black pixels have no reliable hue and are always kept. Then `spill` pulls the key's dominant channel down to the larger of the other two on the pixels that remain, which takes the green or blue cast out of edges and reflections. The result keeps the source's alpha times the matte. With `matte_only`, the output is white with that alpha instead, which can feed `merge`'s mask or `channels`.
 
@@ -411,7 +411,7 @@ Params:
 
 ## `color_correct`
 
-Corrects the colour of a raster. Each step works on the straight colour in linear light, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
+Corrects the colour of a raster. Each step works on the straight colour in linear light, in either blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
 
 1. White balance multiplies red, green and blue by `2^(temperature / 2)`, `2^(-tint / 2)` and `2^(-temperature / 2)`, divided by the Rec. 709 luminance of those three, so a neutral grey keeps its brightness.
 
@@ -573,7 +573,7 @@ Inputs:
 Params:
 
 - **`contrast`** (number, at least 0; default `1`) Contrast multiplier around sRGB-encoded mid grey, after the exposure.
-- **`exposure`** (number; default `0`) Exposure in stops, multiplying linear light by 2 to the power of this.
+- **`exposure`** (number; default `0`) Exposure in stops, multiplying linear light by 2 to the power of this, in either blend space.
 - **`offset`** (number; default `0`) Offset added to the sRGB-encoded colour, after the exposure and before the contrast.
 
 ## `film_grain`
@@ -790,7 +790,7 @@ Inputs:
 
 Params:
 
-- **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier applied to the raster.
+- **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier applied to the raster. What shows through mixes in the composition's `blend_space`: in the default `linear`, a fade looks lighter than the same opacity in a browser.
 
 ## `ordered_dither`
 
@@ -1050,11 +1050,11 @@ Inputs:
 
 Params:
 
-- **`blend_mode`** (`"normal"` | `"multiply"` | `"screen"` | `"overlay"` | `"darken"` | `"lighten"` | `"add"` | `"difference"` | `"exclusion"` | `"color_dodge"` | `"color_burn"` | `"hard_light"` | `"soft_light"` | `"hue"` | `"saturation"` | `"color"` | `"luminosity"`; default `"normal"`) Blend mode used when combining the overlay with the base raster. `normal` composites in linear light; every other mode applies its formula to the sRGB-encoded colours and composites the result in linear light.
+- **`blend_mode`** (`"normal"` | `"multiply"` | `"screen"` | `"overlay"` | `"darken"` | `"lighten"` | `"add"` | `"difference"` | `"exclusion"` | `"color_dodge"` | `"color_burn"` | `"hard_light"` | `"soft_light"` | `"hue"` | `"saturation"` | `"color"` | `"luminosity"`; default `"normal"`) Blend mode used when combining the overlay with the base raster. `normal` composites in the composition's `blend_space`; every other mode applies its formula to the sRGB-encoded colours and composites the result in the blend space.
 - **`feather`** (number, at least 0; default `0`) Softens the mask edge with a Gaussian blur of this radius in pixels, applied before `invert`. Radii above about 588 look the same.
 - **`invert`** (boolean; default `false`) Swaps the masked and unmasked areas.
 - **`mask_mode`** (`"alpha"` | `"luma"` | `"red"` | `"green"` | `"blue"`; default `"alpha"`; literal only) Channel of the `mask` input that controls overlay visibility.
-- **`opacity`** (number, 0 to 1; default `1`) Overlay opacity applied before compositing.
+- **`opacity`** (number, 0 to 1; default `1`) Overlay opacity applied before compositing. Like every blend, it mixes in the composition's `blend_space`: in the default `linear`, a translucent overlay looks lighter than the same opacity in a browser.
 
 ## `raster_multimerge`
 
@@ -1068,7 +1068,7 @@ Inputs:
 
 Params:
 
-- **`blend_mode`** (`"normal"` | `"multiply"` | `"screen"` | `"overlay"` | `"darken"` | `"lighten"` | `"add"` | `"difference"` | `"exclusion"` | `"color_dodge"` | `"color_burn"` | `"hard_light"` | `"soft_light"` | `"hue"` | `"saturation"` | `"color"` | `"luminosity"`; default `"normal"`) Blend mode used for each layer in the stack. `normal` composites in linear light; every other mode applies its formula to the sRGB-encoded colours and composites the result in linear light.
+- **`blend_mode`** (`"normal"` | `"multiply"` | `"screen"` | `"overlay"` | `"darken"` | `"lighten"` | `"add"` | `"difference"` | `"exclusion"` | `"color_dodge"` | `"color_burn"` | `"hard_light"` | `"soft_light"` | `"hue"` | `"saturation"` | `"color"` | `"luminosity"`; default `"normal"`) Blend mode used for each layer in the stack. `normal` composites in the composition's `blend_space`; every other mode applies its formula to the sRGB-encoded colours and composites the result in the blend space.
 - **`opacity`** (number, 0 to 1; default `1`) Opacity of each layer above the first, which is the base and is used as is.
 
 ## `switch`

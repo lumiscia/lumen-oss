@@ -60,7 +60,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let color = unpremultiply(textureLoad(input_tex, vec2<i32>(id.xy), 0));
-    var rgb = color.rgb * params.white_balance.rgb;
+    var rgb = lumen_working_to_linear(color.rgb) * params.white_balance.rgb;
     rgb = params.gain.rgb * (rgb + params.lift.rgb * (vec3<f32>(1.0) - rgb)) + params.offset.rgb;
     rgb = power(max(rgb, vec3<f32>(0.0)), 1.0 / params.gamma.rgb);
     rgb = params.pivot * power(max(rgb, vec3<f32>(0.0)) / params.pivot, vec3<f32>(params.contrast));
@@ -70,5 +70,5 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         encoded = vec3<f32>(apply_curve(1u, encoded.r), apply_curve(2u, encoded.g), apply_curve(3u, encoded.b));
         rgb = lumen_srgb_to_linear(encoded);
     }
-    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(rgb, color.a))));
+    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(lumen_linear_to_working(rgb), color.a))));
 }

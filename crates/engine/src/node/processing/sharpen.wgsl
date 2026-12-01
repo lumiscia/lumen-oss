@@ -12,9 +12,9 @@ struct SharpenParams {
 
 const SHARPEN_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
-// The sRGB-encoded straight colour of a linear premultiplied pixel with coverage.
+// The sRGB-encoded straight colour of a premultiplied working-space pixel with coverage.
 fn sharpen_straight(color: vec4<f32>) -> vec3<f32> {
-    return lumen_linear_to_srgb(color.rgb / max(color.a, 1e-6));
+    return lumen_working_to_srgb(color.rgb / max(color.a, 1e-6));
 }
 
 fn sharpen_luma(color: vec4<f32>) -> f32 {
@@ -68,5 +68,5 @@ fn composite_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let shift = clamp(luma + params.values.x * detail, low, high) - luma;
     let ceiling = max(1.0, max(rgb.r, max(rgb.g, rgb.b)));
     let sharpened = clamp(rgb + vec3<f32>(shift), vec3<f32>(0.0), vec3<f32>(ceiling));
-    textureStore(output_tex, pixel, lumen_finite(vec4<f32>(lumen_srgb_to_linear(sharpened) * source.a, source.a)));
+    textureStore(output_tex, pixel, lumen_finite(vec4<f32>(lumen_srgb_to_working(sharpened) * source.a, source.a)));
 }

@@ -229,6 +229,76 @@ fn json_colours_round_trip_through_linear_light() {
     }
 }
 
+#[test]
+fn an_srgb_blend_space_mixes_encoded_codes_as_browsers_do() {
+    // 50% #0b0b0b over #f2efe8, which a browser shows as the mean of the codes.
+    let half_over = |blend_space: &str| {
+        let mut scene = scene(
+            (4, 4),
+            json!([
+                { "id": 1, "type": "background", "params": { "paint": [242, 239, 232, 255] } },
+                { "id": 2, "type": "background", "params": { "paint": [11, 11, 11, 255] } },
+                { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 }, "params": {
+                    "opacity": 0.5
+                } },
+            ]),
+        );
+        scene.0["blend_space"] = json!(blend_space);
+        render(
+            &mut gpu().renderer(),
+            &scene.into(),
+            0.0,
+            &TestMedia::default(),
+        )
+        .pixel(1, 1)
+    };
+    let srgb = half_over("srgb");
+    for (channel, base) in [242.0, 239.0, 232.0].into_iter().enumerate() {
+        let browser = (base + 11.0) / 2.0;
+        assert!(
+            (f64::from(srgb[channel]) - browser).abs() <= 1.0,
+            "channel {channel}: {srgb:?}, a browser shows {browser}"
+        );
+    }
+    assert_eq!(half_over("linear")[0], 178);
+}
+
+#[test]
+fn an_srgb_blur_keeps_the_mean_code() {
+    // Black and white stripes 4 pixels wide, blurred well past their width. A browser keeps the
+    // mean code, 127.5; linear light averages to a lighter grey.
+    let stripes: Vec<u8> = (0..64 * 64)
+        .flat_map(|index| {
+            if index % 64 / 4 % 2 == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [255; 4]
+            }
+        })
+        .collect();
+    let media = TestMedia::default().image("stripes", 64, 64, stripes);
+    let blurred_mean = |blend_space: &str| {
+        let mut scene = chain(
+            (64, 64),
+            vec![
+                json!({ "type": "media_in", "params": { "kind": "image", "source": "stripes" } }),
+                json!({ "type": "blur", "params": { "radius": 8 } }),
+            ],
+        );
+        scene.0["blend_space"] = json!(blend_space);
+        let frame = render(&mut gpu().renderer(), &scene.into(), 0.0, &media);
+        // Four whole periods, far enough from the edges that the blur reads none past them.
+        (16..48)
+            .map(|x| f64::from(frame.pixel(x, 32)[0]))
+            .sum::<f64>()
+            / 32.0
+    };
+    let srgb = blurred_mean("srgb");
+    assert!((srgb - 127.5).abs() <= 1.0, "{srgb}");
+    let linear = blurred_mean("linear");
+    assert!(linear > 127.5 + 19.0, "{linear}");
+}
+
 /// `nodes` as a line, each fed by the one before.
 fn chain(canvas: (u32, u32), nodes: Vec<Value>) -> Scene {
     let nodes = nodes.into_iter().enumerate().map(|(index, mut node)| {

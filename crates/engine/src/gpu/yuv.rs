@@ -151,7 +151,7 @@ impl EncodeYuvLayout {
     }
 }
 
-/// Converts the working space, linear and premultiplied, to BT.709 limited-range YUV in a buffer
+/// Converts a float output, linear and premultiplied, to BT.709 limited-range YUV in a buffer
 /// laid out as its [`EncodeYuvLayout`] says. Without alpha the colour is the frame over black; with it,
 /// the colour is straight, unpremultiplied in linear light and black where alpha is 0, and alpha
 /// is stored full range. sRGB-encoded colour is converted to Y'CbCr. 4:2:0 chroma is the average

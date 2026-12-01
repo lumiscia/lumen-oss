@@ -300,13 +300,14 @@ fn rect_coverage(rect: GlyphInstance, local: vec2<f32>) -> f32 {
     return clamp(0.5 - max(distance, max(ends.x, ends.y)), 0.0, 1.0);
 }
 
-// A colour glyph's atlas texel, premultiplied and sRGB-encoded, as premultiplied linear light.
+// A colour glyph's atlas texel, premultiplied and sRGB-encoded, as premultiplied colour in the
+// working space.
 fn atlas_color(texel: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(lumen_srgb_to_linear(unpremultiply(texel).rgb) * texel.a, texel.a);
+    return vec4<f32>(lumen_srgb_to_working(unpremultiply(texel).rgb) * texel.a, texel.a);
 }
 
 // Raster texel, transparent outside the glyph's atlas slot. With `color` it is a colour glyph's
-// texel in linear light; otherwise only its alpha, the coverage, is meaningful.
+// texel in the working space; otherwise only its alpha, the coverage, is meaningful.
 fn raster_texel(coord: vec2<i32>, uv_rect: vec4<f32>, color: bool) -> vec4<f32> {
     let slot_min = vec2<i32>(uv_rect.xy);
     let slot_max = vec2<i32>(uv_rect.zw) - vec2<i32>(1);

@@ -101,7 +101,7 @@ pub struct OrderedDither {
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
 #[shader_layout(wgsl = "DitherParams", source = SHADER)]
 struct DitherUniforms {
-    /// Premultiplied linear colours.
+    /// Premultiplied colours in the working space.
     ink: [f32; 4],
     paper: [f32; 4],
     /// Canvas pixel of the source's first texel in `xy`, the matrix size in `z` and the cell
@@ -129,9 +129,10 @@ impl crate::gpu::frame_graph::RecordNode for OrderedDither {
         let matrix_size = 2_i32 << params.matrix as i32;
         let cell = params.pitch.round().clamp(1.0, f64::from(i32::MAX)) as i32;
         let [x, y] = source.origin();
+        let space = cx.composition().blend_space();
         let uniforms = DitherUniforms {
-            ink: crate::gpu::color::linear_premultiplied(params.ink),
-            paper: crate::gpu::color::linear_premultiplied(params.paper),
+            ink: space.premultiplied(params.ink),
+            paper: space.premultiplied(params.paper),
             origin_matrix_cell: [x, y, matrix_size, cell],
             levels_mode: [
                 params.levels.clamp(2, i64::from(u16::MAX)) as u32,

@@ -139,10 +139,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let color = unpremultiply(source);
-    let encoded = lumen_linear_to_srgb(color.rgb);
+    let encoded = lumen_working_to_srgb(color.rgb);
     let luma = clamp(dot(encoded, LUMA), 0.0, 1.0);
     let weight = mix(1.0, 4.0 * luma * (1.0 - luma), params.grain.z);
     let grained = max(encoded + params.grain.x * weight * grain, vec3<f32>(0.0));
-    let rgb = lumen_srgb_to_linear(grained);
+    let rgb = lumen_srgb_to_working(grained);
     textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(premultiply(vec4<f32>(rgb, color.a))));
 }

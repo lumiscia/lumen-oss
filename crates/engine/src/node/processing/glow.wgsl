@@ -26,7 +26,7 @@ fn glow_read(tex: texture_2d<f32>, pixel: vec2<i32>, origin: vec2<i32>) -> vec4<
     return textureLoad(tex, coord, 0);
 }
 
-// The light a premultiplied pixel casts. Its linear luminance `l`, sRGB-encoded, is remapped from
+// The light a premultiplied pixel casts. Its luminance `l`, sRGB-encoded, is remapped from
 // `threshold..1` to `0..1` and the colour scaled to match, so white glows at full strength and
 // anything at or below the threshold not at all. Alpha is the brightest channel, which the blur
 // bounds to 1: the glow is light, so black adds nothing and bright light keeps its headroom.
@@ -42,7 +42,7 @@ fn bright_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var light = vec3<f32>(0.0);
     if (premultiplied_luma > 0.0 && color.a > 0.0) {
         let l = premultiplied_luma / color.a;
-        let encoded = lumen_linear_to_srgb(vec3<f32>(l)).x;
+        let encoded = lumen_working_to_srgb(vec3<f32>(l)).x;
         // Past a threshold of 254/255 the ramp narrows no further, so white fades out
         // continuously as the threshold reaches 1.
         let ramp = clamp((encoded - threshold) / max(1.0 - threshold, 1.0 / 255.0), 0.0, 1.0);

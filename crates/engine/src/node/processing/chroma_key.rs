@@ -44,7 +44,7 @@ impl Default for ChromaKeyParams {
     }
 }
 
-/// Removes a green or blue screen from a raster, in linear light.
+/// Removes a green or blue screen from a raster, in the composition's `blend_space`.
 ///
 /// Each pixel's chromaticity, its colour divided by its brightness, is compared with the key
 /// color's, so a screen keys evenly from its shadows to its highlights. Pixels within
@@ -107,7 +107,8 @@ impl crate::gpu::frame_graph::RecordNode for ChromaKey {
         })?;
         // The key's alpha doesn't take part.
         let [r, g, b, _] = params.key_color;
-        let key = [r, g, b].map(|c| crate::gpu::color::srgb_to_linear(f32::from(c) / 255.0));
+        let space = cx.composition().blend_space();
+        let key = [r, g, b].map(|c| space.working_channel(f32::from(c) / 255.0));
         let sum = key.iter().sum::<f32>().max(f32::EPSILON);
         let uniforms = ChromaKeyUniforms {
             key: [

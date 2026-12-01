@@ -90,7 +90,7 @@ fn cs_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
         if (segment < per_group && place < window && along >= 0 && along < line_length) {
             let color = textureLoad(input_tex, texel(line, along), 0);
             if (color.a > 0.0) {
-                let rgb = clamp(lumen_linear_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+                let rgb = clamp(lumen_working_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
                 let key = key_of(rgb);
                 if (key >= params.band.x && key <= params.band.y) {
                     let level = u32(round(clamp(key, 0.0, 1.0) * 65535.0));

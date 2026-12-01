@@ -23,7 +23,7 @@ fn map_offset(texel: vec4<f32>, channel: u32) -> f32 {
     if (texel.a <= 0.0) {
         return 0.0;
     }
-    let encoded = clamp(lumen_linear_to_srgb(unpremultiply(texel).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(unpremultiply(texel).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     let rgb = round(encoded * 255.0);
     let alpha = min(texel.a, 1.0);
     var value: f32;

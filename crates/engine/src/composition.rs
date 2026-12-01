@@ -24,6 +24,22 @@ pub struct RenderSettings {
     pub height: u32,
 }
 
+/// The space rasters hold colour in between nodes, which every blend, fade, blur and shadow works
+/// in. One space holds for a whole render, templates included.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, lumen_macros::StructuralHash,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum BlendSpace {
+    /// Linear light, so translucent layers, fades and blurs mix light as it adds physically and
+    /// look lighter than the same design in a browser.
+    #[default]
+    Linear,
+    /// sRGB-encoded colour, as browsers and After Effects' default projects composite. `render_3d`
+    /// still lights in linear light.
+    Srgb,
+}
+
 /// A validated composition that can no longer change. It is fingerprinted once when built, so
 /// renderers recognize it across frames without reading all of it again. Edit it through
 /// [`Composition::into_builder`].
@@ -79,6 +95,7 @@ pub struct CompositionBuilder {
     /// WGSL sources by name, which `wgsl_shader` nodes of the root and every template use as
     /// `shader:<name>`.
     pub shaders: BTreeMap<String, String>,
+    pub blend_space: BlendSpace,
 }
 
 /// A reusable composition with its own canvas, timeline and props. Its node ids are its own, so
@@ -205,6 +222,10 @@ impl Composition {
         &self.parts.scene.render_settings
     }
 
+    pub fn blend_space(&self) -> BlendSpace {
+        self.parts.blend_space
+    }
+
     pub fn audio(&self) -> Option<&AudioTimeline> {
         self.parts.audio.as_ref()
     }
@@ -287,6 +308,7 @@ impl CompositionBuilder {
             audio: None,
             compositions: BTreeMap::new(),
             shaders: BTreeMap::new(),
+            blend_space: BlendSpace::default(),
         }
     }
 

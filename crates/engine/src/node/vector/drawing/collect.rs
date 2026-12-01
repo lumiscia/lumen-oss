@@ -15,7 +15,6 @@ use super::{CastShadow, Fill2d, Instance2d, Offset2d, Render2d, Shadow2d, Stroke
 use super::{ShapeGeometryKind, StrokeCap, StrokeJoin};
 use crate::error::{At, RenderError};
 use crate::expr::ExpressionContext;
-use crate::gpu::color::srgb_to_linear;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, JsonNode, Node, NodeId, NodeKind};
 
 /// Most nodes a drawing may reach, counting a node each time it is reached.
@@ -381,7 +380,7 @@ pub(super) struct Use {
     /// Index in `Record::paints`.
     pub(super) paint: u32,
     pub(super) opacity: f32,
-    /// Linear colour multiplying the paint, from the tints of the `instance_2d` nodes around it.
+    /// Colour in the working space multiplying the paint, from the tints of the `instance_2d` nodes around it.
     pub(super) tint: [f32; 3],
     pub(super) shadow: Option<Cast>,
     /// Which fill or stroke node this draws, and which shadow cast of it, if any. Drawables of
@@ -1037,6 +1036,7 @@ impl Collector<'_, '_> {
             |parent: GpuDrawableTransform, local| then(then(parent.inverse(), local), parent);
         let parents = self.record.poses(&parent);
         let mut tints: HashMap<[u8; 3], [f32; 3]> = HashMap::default();
+        let space = self.cx.composition().blend_space();
         for (index, (placed, [r, g, b, _])) in copies.into_iter().enumerate() {
             let world = if ends.is_some() || parent.moves.is_some() {
                 let [open, close] =
@@ -1060,7 +1060,7 @@ impl Collector<'_, '_> {
                 Placement::still(within(parent.frame, local))
             };
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
-                [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0))
+                [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });
             let base = self.clips.len();
             for &(clip, fill) in &inner_clips {

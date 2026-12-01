@@ -1,4 +1,4 @@
-// The working space, linear and premultiplied, to BT.709 limited-range YUV, matching the CPU
+// A float output, linear and premultiplied, to BT.709 limited-range YUV, matching the CPU
 // encoder's colour conversion, at 8 or 10 bits: 4:2:0, or 4:4:4 with `full_chroma`. Without
 // `alpha` the colour is the frame over black. With it the colour is straight, unpremultiplied in
 // linear light as a PNG's is, and black where the alpha code is 0, and an alpha plane follows at
@@ -6,7 +6,8 @@
 // colour weighted by alpha, which is the plain average when opaque. Each colour code is rounded
 // once, from float colour, with the ordered dither when `dither` is set. Samples above 8 bits take
 // two little-endian bytes: in the high bits for the two-plane layout (P010), in the low bits for
-// the planar ones. Requires the colour and dither chunks prepended.
+// the planar ones. Requires the colour and dither chunks prepended, built without overrides, so
+// the colour chunk's working space is linear light.
 struct Params {
     width: u32,
     height: u32,

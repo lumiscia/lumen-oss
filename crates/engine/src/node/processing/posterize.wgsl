@@ -1,5 +1,5 @@
 struct PosterizeParams {
-    // The palette sorted by brightness, as straight linear colours.
+    // The palette sorted by brightness, as straight colours in the working space.
     colors: array<vec4<f32>, 16>,
     // The brightness of each palette colour, sorted, four to a row.
     lumas: array<vec4<f32>, 4>,
@@ -22,7 +22,7 @@ fn palette_luma(index: u32) -> f32 {
     return params.lumas[index / 4u][index % 4u];
 }
 
-// The palette colour, as linear light, for a pixel of encoded brightness `luma`. `shift`, from
+// The palette colour, in the working space, for a pixel of encoded brightness `luma`. `shift`, from
 // -0.5 to 0.5, moves the pixel across the midpoint between the two colours that bracket it.
 fn palette_color(luma: f32, shift: f32) -> vec3<f32> {
     let count = params.levels_mode_count.z;
@@ -59,13 +59,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let pixel = vec2<i32>(id.xy) + params.origin.xy;
     let cell = vec2<i32>(floor(vec2<f32>(pixel) / f32(params.origin.z)));
     let shift = lumen_dither(bitcast<vec2<u32>>(cell)) * params.dither.x;
-    let encoded = clamp(lumen_linear_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    let encoded = clamp(lumen_working_to_srgb(unpremultiply(color).rgb), vec3<f32>(0.0), vec3<f32>(1.0));
 
     var rgb: vec3<f32>;
     if (params.levels_mode_count.y == 0u) {
         let steps = f32(params.levels_mode_count.x - 1u);
         let quantized = clamp(floor(encoded * steps + vec3<f32>(0.5 + shift)) / steps, vec3<f32>(0.0), vec3<f32>(1.0));
-        rgb = lumen_srgb_to_linear(quantized);
+        rgb = lumen_srgb_to_working(quantized);
     } else {
         rgb = palette_color(dot(encoded, POSTERIZE_LUMA), shift);
     }
