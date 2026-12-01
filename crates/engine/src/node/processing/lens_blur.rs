@@ -61,13 +61,13 @@ pub struct LensBlurParams {
     /// field.
     #[meta(min = 0, step = 0.1)]
     pub aperture: f64,
-    /// Blades of the lens's aperture, which shape a blurred highlight: 0 is a circle, and 3 to
-    /// 16 a polygon with that many sides.
+    /// Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a
+    /// polygon with that many sides.
     #[meta(min = 0, max = 16, step = 1)]
-    pub blades: i64,
-    /// Turn of the polygon in degrees, clockwise. At 0 one corner points up.
+    pub aperture_blades: i64,
+    /// Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
     #[meta(step = 1)]
-    pub rotation: f64,
+    pub aperture_rotation: f64,
     /// Channel of the `mask` input that keeps pixels sharp.
     #[meta()]
     pub mask_mode: MaskMode,
@@ -80,15 +80,16 @@ impl Default for LensBlurParams {
             focus: 0.5,
             focus_range: 0.05,
             aperture: 4.0,
-            blades: 0,
-            rotation: 0.0,
+            aperture_blades: 0,
+            aperture_rotation: 0.0,
             mask_mode: MaskMode::Alpha,
         }
     }
 }
 
 /// Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a
-/// polygon with `blades`, so highlights turn into bokeh rather than the soft glow of `blur`.
+/// polygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of
+/// `blur`.
 ///
 /// Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp
 /// within `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red
@@ -99,11 +100,12 @@ impl Default for LensBlurParams {
 /// where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a
 /// sharp subject keeps its edges in front of a blurred background.
 ///
-/// An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is and doesn't spread
-/// over its neighbours, where it is 0 the blur is as above, and in between the blur shrinks by
-/// that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it
-/// stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a
-/// scene while a piece of it, such as its lyrics, stays crisp.
+/// An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread
+/// over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as
+/// above, and in between the blur and the foreground over it shrink by that share. `mask_mode`
+/// picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing
+/// a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it,
+/// such as its lyrics, stays crisp.
 ///
 /// The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
 /// of the source at half, a quarter or less of its resolution, so each pixel reads about 210
@@ -113,12 +115,12 @@ impl Default for LensBlurParams {
 /// Defocusing a whole frame into hexagonal bokeh:
 ///
 /// ```json
-/// { "id": 2, "type": "lens_blur", "params": { "radius": 12, "blades": 6 } },
+/// { "id": 2, "type": "lens_blur", "params": { "radius": 12, "aperture_blades": 6 } },
 /// { "from_node": 1, "to_node": 2, "to_port": "source" }
 /// ```
 ///
 /// ```ts
-/// n.lens_blur({ source: photo, radius: 12, blades: 6 });
+/// n.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });
 /// ```
 ///
 /// Depth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near`
@@ -244,6 +246,7 @@ const RESOLVE: ComputeProgram = ComputeProgram {
         lumen_gpu::LayoutEntry::compute(19, lumen_gpu::LayoutKind::Texture),
         lumen_gpu::LayoutEntry::compute(20, lumen_gpu::LayoutKind::Texture),
         lumen_gpu::LayoutEntry::compute(21, lumen_gpu::LayoutKind::Texture),
+        lumen_gpu::LayoutEntry::compute(22, lumen_gpu::LayoutKind::Texture),
     ],
 };
 
@@ -294,9 +297,9 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
     }
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        match self.params.blades {
-            crate::node::Deferred::Value(blades) => blades_error("blades", blades)
-                .map(|details| ("blades", details))
+        match self.params.aperture_blades {
+            crate::node::Deferred::Value(blades) => blades_error("aperture_blades", blades)
+                .map(|details| ("aperture_blades", details))
                 .into_iter()
                 .collect(),
             crate::node::Deferred::Expr(_) => Vec::new(),
@@ -310,7 +313,7 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
-        if let Some(details) = blades_error("blades", params.blades) {
+        if let Some(details) = blades_error("aperture_blades", params.aperture_blades) {
             return Err(RenderError::evaluating::<LensBlur>(self.id, details).into());
         }
         let radius = finite_or(params.radius, 0.0)
@@ -379,8 +382,8 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
                 finite_or(params.aperture, 0.0).max(0.0) as f32,
             ],
             shape: [
-                params.blades as f32,
-                finite_or(params.rotation, 0.0)
+                params.aperture_blades as f32,
+                finite_or(params.aperture_rotation, 0.0)
                     .rem_euclid(360.0)
                     .to_radians() as f32,
                 f32::from(u8::from(depth.is_some())),
@@ -476,6 +479,10 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
                 (19, lumen_gpu::Res::Tex(atlases[1][3])),
                 (20, lumen_gpu::Res::Tex(atlases[0][2])),
                 (21, lumen_gpu::Res::Tex(atlases[0][3])),
+                (
+                    22,
+                    lumen_gpu::Res::Tex(mask.map_or(source.tex, |mask| mask.tex)),
+                ),
             ],
             dispatch_for(size),
         );

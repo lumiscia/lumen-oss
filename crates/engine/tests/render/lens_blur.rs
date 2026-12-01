@@ -137,7 +137,7 @@ fn a_point_spreads_into_an_evenly_lit_disc_or_polygon_of_the_radius() {
 
     let frame = point(
         &mut gpu.renderer(),
-        Some(json!({ "radius": 10, "blades": 6 })),
+        Some(json!({ "radius": 10, "aperture_blades": 6 })),
     );
     let hexagon = Bokeh::of(&frame);
     // A corner points straight up, and the middle of a side straight right.
@@ -153,7 +153,7 @@ fn a_point_spreads_into_an_evenly_lit_disc_or_polygon_of_the_radius() {
 
     let frame = point(
         &mut gpu.renderer(),
-        Some(json!({ "radius": 10, "blades": 3 })),
+        Some(json!({ "radius": 10, "aperture_blades": 3 })),
     );
     let triangle = Bokeh::of(&frame);
     // A corner points straight up, and the middle of a side straight down, half as far out.
@@ -345,6 +345,54 @@ fn a_blurred_foreground_spreads_over_a_sharp_background() {
 }
 
 #[test]
+fn a_blurred_foreground_spreads_over_the_sharp_background_only_where_it_is_unmasked() {
+    // `halves` with the background in focus, and a mask over the top half of the background.
+    let stripes = |x: u32| match (x < SPLIT, (x / 2).is_multiple_of(2)) {
+        (true, true) => RED,
+        (true, false) => BLACK,
+        (false, true) => GREEN,
+        (false, false) => BLUE,
+    };
+    let depth = |x: u32| if x < SPLIT { BLACK } else { [255; 4] };
+    let pixels = |color: &dyn Fn(u32) -> [u8; 4]| -> Vec<u8> {
+        (0..64 * 16).flat_map(|index| color(index % 64)).collect()
+    };
+    let media = TestMedia::default()
+        .image("stripes", 64, 16, pixels(&stripes))
+        .image("depth", 64, 16, pixels(&depth));
+    let nodes = json!([
+        { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } },
+        { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "stripes" } },
+        filled_shape(3, json!({ "position": [SPLIT, 0], "width": 64 - SPLIT, "height": 8 }), json!({ "paint": [255, 255, 255, 255] })),
+        { "id": 4, "type": "lens_blur", "params": { "radius": 8, "focus": 1, "focus_range": 0.05 },
+          "in": { "source": 2, "depth": 1, "mask": 3 } },
+    ]);
+    let frame = render(
+        &mut gpu().renderer(),
+        &scene((64, 16), nodes).into(),
+        0.0,
+        &media,
+    );
+    let source = halves(None);
+    for x in SPLIT..SPLIT + 4 {
+        for y in 0..8 {
+            assert_eq!(
+                frame.pixel(x, y),
+                source.pixel(x, y),
+                "({x}, {y}) is masked"
+            );
+        }
+        for y in 8..16 {
+            assert!(
+                frame.pixel(x, y)[0] > 60,
+                "({x}, {y}) is {:?}",
+                frame.pixel(x, y)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_slightly_blurred_foreground_spreads_however_wide_the_radius() {
     // With the far half at the focus, the near half's depth is about 0.44, a CoC of about 8 of
     // the radius's 200.
@@ -442,7 +490,7 @@ fn a_source_sized_to_its_bounds_blurs_as_a_full_frame_one_does() {
         json!([
             filled_shape(1, json!({ "position": [26, 28], "width": 6, "height": 4 }), json!({ "paint": [255, 255, 255, 255] })),
             { "id": 2, "type": "exposure", "params": { "exposure": 6 }, "in": { "source": 1 } },
-            { "id": 3, "type": "lens_blur", "params": { "radius": 20, "blades": 5 }, "in": { "source": 2 } },
+            { "id": 3, "type": "lens_blur", "params": { "radius": 20, "aperture_blades": 5 }, "in": { "source": 2 } },
         ]),
     )
     .into();

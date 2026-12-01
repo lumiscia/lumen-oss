@@ -2,12 +2,14 @@
 // confusion (CoC), is set per pixel.
 //
 // `prepare_main` copies the source over the output's region into level 0, with each pixel's CoC
-// and depth. A mask scales the CoC by one minus its value there, so every later pass sees it. `reduce_main` halves it, level by level: colour and depth averaged, the smallest
-// CoC of each block kept, so a block across a sharp edge doesn't spread it, and where in the
-// block its light is, so a highlight's bokeh stays where the highlight is at any level. Each
-// level above 0 also keeps a near layer: the blurred pixels in front of the focus, their colour
-// over the block's area, their largest CoC, their nearest depth and where their light is, so a
-// thin blurred foreground survives in blocks it shares with a sharp background.
+// and depth. A mask scales the CoC by one minus its value there, so every later pass sees it, and
+// `resolve_main` scales the foreground over a pixel the same way. `reduce_main` halves level 0,
+// level by level: colour and depth averaged, the smallest CoC of each block kept, so a block
+// across a sharp edge doesn't spread it, and where in the block its light is, so a highlight's
+// bokeh stays where the highlight is at any level. Each level above 0 also keeps a near layer:
+// the blurred pixels in front of the focus, their colour over the block's area, their largest
+// CoC, their nearest depth and where their light is, so a thin blurred foreground survives in
+// blocks it shares with a sharp background.
 // A circle wider than `GATHER_TEXELS` texels is gathered on the level that halves it below that,
 // so every gather reads a bounded number of texels, and it crossfades into the next level over
 // its last tenth so the switch doesn't band.
@@ -457,7 +459,7 @@ fn resolve_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let own = level_texel(0, pixel);
     var color = background(at, min(own.coc, params.values.x), own.depth, own.color);
     if (has_depth()) {
-        let front = foreground(at, own.depth);
+        let front = foreground(at, own.depth) * (1.0 - mask_at(pixel));
         color = front + color * (1.0 - front.a);
     }
     textureStore(output_tex, vec2<i32>(id.xy), vec4<f32>(color.rgb, clamp(color.a, 0.0, 1.0)));
