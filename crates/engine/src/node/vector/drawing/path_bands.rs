@@ -27,10 +27,9 @@ pub(super) fn band_capacity(point_capacity: usize) -> usize {
         + BAND_ENTRIES_PER_POINT * point_capacity.max(1)
 }
 
-/// What a path's grid is binned for, and the fields that binning fills in for the shader to find
-/// the grid by. Lengths are in untransformed pixels.
+/// What a path's grid is binned for. Lengths are in untransformed pixels.
 #[derive(Debug, Default)]
-pub(super) struct PathGrid {
+pub(super) struct GridStyle {
     /// The style bits of what the grid is read for.
     pub(super) flags: u32,
     pub(super) stroke_width: f32,
@@ -38,6 +37,11 @@ pub(super) struct PathGrid {
     pub(super) fill_offset: f32,
     /// Width the fill's edge fades over.
     pub(super) fill_feather: f32,
+}
+
+/// The fields the shader finds a binned grid by. Lengths are in untransformed pixels.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GridFields {
     /// `y`, relative to where the path's points are laid out from, where the first band starts.
     pub(super) band_origin: f32,
     /// Bands per untransformed pixel.
@@ -51,8 +55,6 @@ pub(super) struct PathGrid {
     /// Cells per untransformed pixel along each axis.
     pub(super) grid_scale: [f32; 2],
     pub(super) grid_size: [u32; 2],
-    /// Index in the bands buffer of the grid's first `(start, count)` pair.
-    pub(super) grid_start: u32,
 }
 
 /// The affine maps a path is drawn under, which share their scales along their narrowest and
@@ -102,8 +104,8 @@ impl Drawn<'_> {
     }
 }
 
-/// What a grid is binned for: the style fields of the [`PathGrid`] it is measured from, in
-/// untransformed pixels, and how far its segments reach.
+/// What a grid is binned for: the [`GridStyle`] it is measured from, in untransformed pixels,
+/// and how far its segments reach.
 pub(super) struct GridReach {
     /// Untransformed size of a canvas pixel, at its largest.
     pixel: f64,
@@ -118,26 +120,24 @@ pub(super) struct GridReach {
 }
 
 impl GridReach {
-    /// Measures a grid for the style of `uniforms`, turning off a fill shrunk past nothing.
-    /// `None` when nothing is drawn. `min` and `max` are the box around the path's points.
+    /// Measures a grid for `style`, turning off a fill shrunk past nothing. `None` when nothing
+    /// is drawn. `min` and `max` are the box around the path's points.
     pub(super) fn new(
-        uniforms: &mut PathGrid,
+        style: &mut GridStyle,
         (min, max): ([f32; 2], [f32; 2]),
         drawn: &Drawn<'_>,
     ) -> Option<Self> {
-        uniforms.band_count = 0;
-        uniforms.grid_size = [0, 0];
         let pixel = 1.0 / drawn.smallest_scale();
-        let offset = f64::from(uniforms.fill_offset);
-        let half_feather = f64::from(uniforms.fill_feather) * 0.5;
+        let offset = f64::from(style.fill_offset);
+        let half_feather = f64::from(style.fill_feather) * 0.5;
         // No point inside the fill is deeper than half the box's smaller side, so a fill shrunk
         // by more, past its fade and a pixel, covers nothing.
         let max_depth = f64::from((max[0] - min[0]).min(max[1] - min[1])) * 0.5;
         if offset + half_feather + pixel <= -max_depth {
-            uniforms.flags &= !STYLE_FILL_ENABLED;
+            style.flags &= !STYLE_FILL_ENABLED;
         }
-        let fill = uniforms.flags & STYLE_FILL_ENABLED != 0;
-        let stroke = uniforms.flags & STYLE_STROKE_ENABLED != 0;
+        let fill = style.flags & STYLE_FILL_ENABLED != 0;
+        let stroke = style.flags & STYLE_STROKE_ENABLED != 0;
         if !(fill || stroke) || !drawn.is_visible() {
             return None;
         }
@@ -146,7 +146,7 @@ impl GridReach {
         } else {
             f64::NEG_INFINITY
         };
-        let extent = segment_extent(uniforms, drawn.smallest_scale());
+        let extent = segment_extent(style, drawn.smallest_scale());
         Some(Self {
             pixel,
             fill,
@@ -243,21 +243,18 @@ impl PathBins {
         })
     }
 
-    /// Bins the grid `reach` measures over the bands within `rect`, part of its
-    /// [`area`](Self::area), and fills in the band and grid fields of `uniforms`. Returns the
-    /// grid's side lengths in cells and its buffer: a pair per cell, its starts counted from
-    /// index `start` of the buffer the bands begin, then each cell's list.
-    #[allow(clippy::too_many_arguments)]
+    /// Bins the grid `reach` measures for `style` over the bands within `grid`, part of its
+    /// [`area`](Self::area). Returns the fields the shader finds it by and its buffer: a pair per
+    /// cell, its starts counted from the buffer's first entry, then each cell's list.
     pub(super) fn grid(
         &self,
-        uniforms: &mut PathGrid,
+        style: &GridStyle,
         reach: &GridReach,
         points: &[PathPoint],
         drawn: &Drawn<'_>,
         grid: Rect,
-        start: usize,
         capacity: usize,
-    ) -> ([u32; 2], Vec<u32>) {
+    ) -> (GridFields, Vec<u32>) {
         let GridReach {
             pixel,
             fill,
@@ -285,8 +282,8 @@ impl PathBins {
             } else {
                 [pixel, pixel]
             },
-            stroke_reach: if uniforms.flags & STYLE_STROKE_ENABLED != 0 {
-                f64::from(uniforms.stroke_width).max(0.0) * 0.5 + pixel
+            stroke_reach: if style.flags & STYLE_STROKE_ENABLED != 0 {
+                f64::from(style.stroke_width).max(0.0) * 0.5 + pixel
             } else {
                 f64::NEG_INFINITY
             },
@@ -301,23 +298,23 @@ impl PathBins {
                 f64::NEG_INFINITY
             },
         };
-        let budget = capacity.saturating_sub(start);
-        let (size, cells) = measure.grid(&grid, pixel, start, budget);
+        let (size, cells) = measure.grid(&grid, pixel, capacity);
         let bands = &self.bands;
-        uniforms.band_origin = bands.origin as f32;
-        uniforms.band_scale = if bands.count > 0 {
-            (bands.count as f64 / bands.height) as f32
-        } else {
-            0.0
+        let fields = GridFields {
+            band_origin: bands.origin as f32,
+            band_scale: if bands.count > 0 {
+                (bands.count as f64 / bands.height) as f32
+            } else {
+                0.0
+            },
+            band_count: bands.count as u32,
+            reach: reach as f32,
+            grid_origin: grid.min.map(|value| value as f32),
+            grid_scale: [0, 1]
+                .map(|axis| (f64::from(size[axis]) / (grid.max[axis] - grid.min[axis])) as f32),
+            grid_size: size,
         };
-        uniforms.band_count = bands.count as u32;
-        uniforms.grid_origin = grid.min.map(|value| value as f32);
-        uniforms.grid_scale =
-            [0, 1].map(|axis| (f64::from(size[axis]) / (grid.max[axis] - grid.min[axis])) as f32);
-        uniforms.grid_size = size;
-        uniforms.grid_start = start as u32;
-        uniforms.reach = reach as f32;
-        (size, cells)
+        (fields, cells)
     }
 }
 
@@ -369,14 +366,14 @@ fn margin(largest: f64, reach: f64) -> f64 {
 /// pixel when drawn at a smallest absolute scale component of `scale`: a canvas pixel of
 /// antialiasing past the farther of the stroke's half width and the fill's offset edge and fade,
 /// or just the pixel when neither is drawn.
-fn segment_extent(uniforms: &PathGrid, scale: f64) -> f64 {
-    let stroke = if uniforms.flags & STYLE_STROKE_ENABLED != 0 {
-        f64::from(uniforms.stroke_width).max(0.0) * 0.5
+fn segment_extent(style: &GridStyle, scale: f64) -> f64 {
+    let stroke = if style.flags & STYLE_STROKE_ENABLED != 0 {
+        f64::from(style.stroke_width).max(0.0) * 0.5
     } else {
         f64::NEG_INFINITY
     };
-    let fill = if uniforms.flags & STYLE_FILL_ENABLED != 0 {
-        f64::from(uniforms.fill_offset) + f64::from(uniforms.fill_feather) * 0.5
+    let fill = if style.flags & STYLE_FILL_ENABLED != 0 {
+        f64::from(style.fill_offset) + f64::from(style.fill_feather) * 0.5
     } else {
         f64::NEG_INFINITY
     };
@@ -695,10 +692,10 @@ impl Level {
 
 impl Measure<'_> {
     /// Splits `grid` into cells, and returns how many it has along each side and their pairs and
-    /// lists, to be placed at index `start` of the buffer. Cells are halved level by level,
-    /// keeping only segments their parent listed, while the lists fit in `budget` entries and
-    /// cells stay `MIN_CELL_PIXELS` wide. A cell that lists nothing is not split further.
-    fn grid(&self, grid: &Rect, pixel: f64, start: usize, budget: usize) -> ([u32; 2], Vec<u32>) {
+    /// lists. Cells are halved level by level, keeping only segments their parent listed, while
+    /// the lists fit in `budget` entries and cells stay `MIN_CELL_PIXELS` wide. A cell that lists
+    /// nothing is not split further.
+    fn grid(&self, grid: &Rect, pixel: f64, budget: usize) -> ([u32; 2], Vec<u32>) {
         let side = (grid.max[0] - grid.min[0]).max(grid.max[1] - grid.min[1]);
         let cell = (side / f64::from(1 << MAX_GRID_LEVEL)).max(MIN_CELL_PIXELS * pixel);
         let levels = [0, 1].map(|axis| {
@@ -774,7 +771,7 @@ impl Measure<'_> {
                 if depth < last && !node.list.is_empty() {
                     continue;
                 }
-                let list_start = (start + data.len()) as u32;
+                let list_start = data.len() as u32;
                 data.extend(
                     level.lists[node.list.clone()]
                         .iter()
@@ -938,19 +935,23 @@ mod tests {
         parse_path_points(data, 0.25, 4096).unwrap()
     }
 
-    /// Bins `points` for one grid, as `render_2d` bins a path's, into one buffer of its bands and
-    /// then its cells. Empty when nothing is drawn.
+    /// A path binned for one grid: the grid's fields, the bands' buffer and the grid's.
+    struct Binned {
+        fields: GridFields,
+        bands: Vec<u32>,
+        cells: Vec<u32>,
+    }
+
+    /// Bins `points` for one grid, as `build` bins a path's. `None` when nothing is drawn.
     fn bin_path(
-        uniforms: &mut PathGrid,
+        style: &mut GridStyle,
         points: &[PathPoint],
         drawn: &Drawn<'_>,
         canvas: [f32; 2],
         capacity: usize,
-    ) -> Vec<u32> {
+    ) -> Option<Binned> {
         let bounds = point_bounds(points);
-        let Some(reach) = GridReach::new(uniforms, bounds, drawn) else {
-            return Vec::new();
-        };
+        let reach = GridReach::new(style, bounds, drawn)?;
         let bins = PathBins::new(
             points,
             bounds,
@@ -959,24 +960,22 @@ mod tests {
             reach.reach,
             capacity,
         );
-        let start = bins.data.len();
-        let Some(grid) = bins
-            .area(&reach)
-            .and_then(|area| area.on_canvas(drawn, Some(canvas), [0.0, 0.0]))
-        else {
-            return Vec::new();
-        };
-        let (_, cells) = bins.grid(uniforms, &reach, points, drawn, grid, start, capacity);
-        let mut data = bins.data;
-        data.extend(cells);
-        data
+        let grid = bins
+            .area(&reach)?
+            .on_canvas(drawn, Some(canvas), [0.0, 0.0])?;
+        let (fields, cells) = bins.grid(style, &reach, points, drawn, grid, capacity);
+        Some(Binned {
+            fields,
+            bands: bins.data,
+            cells,
+        })
     }
 
-    fn bin(data: &str, capacity: usize) -> (PathGrid, Vec<u32>) {
-        bin_soft(data, capacity, 0.0, 0.0)
+    fn bin(data: &str, capacity: usize) -> Binned {
+        bin_soft(data, capacity, 0.0, 0.0).expect("the path is drawn")
     }
 
-    fn bin_soft(data: &str, capacity: usize, offset: f32, feather: f32) -> (PathGrid, Vec<u32>) {
+    fn bin_soft(data: &str, capacity: usize, offset: f32, feather: f32) -> Option<Binned> {
         // A canvas no edge of which clips the grid.
         bin_on(data, capacity, offset, feather, [f32::INFINITY; 2])
     }
@@ -987,19 +986,18 @@ mod tests {
         offset: f32,
         feather: f32,
         canvas: [f32; 2],
-    ) -> (PathGrid, Vec<u32>) {
-        let mut uniforms = PathGrid {
+    ) -> Option<Binned> {
+        let mut style = GridStyle {
             flags: STYLE_FILL_ENABLED,
             fill_offset: offset,
             fill_feather: feather,
-            ..PathGrid::default()
+            ..GridStyle::default()
         };
         let drawn = Drawn {
             transforms: &[identity().to_gpu()],
             scales: [1.0, 1.0],
         };
-        let data = bin_path(&mut uniforms, &points_of(data), &drawn, canvas, capacity);
-        (uniforms, data)
+        bin_path(&mut style, &points_of(data), &drawn, canvas, capacity)
     }
 
     fn band(data: &[u32], band: usize) -> &[u32] {
@@ -1010,20 +1008,18 @@ mod tests {
     #[test]
     fn lists_each_segment_in_the_bands_it_reaches() {
         // A tall triangle: its two slanted sides span every band, its base only the last.
-        let (uniforms, data) = bin("M 0 0 L 10 100 L -10 100 Z", 4096);
-        let count = uniforms.band_count as usize;
+        let binned = bin("M 0 0 L 10 100 L -10 100 Z", 4096);
+        let count = binned.fields.band_count as usize;
         assert!(count > 1);
-        assert_eq!(band(&data, 0), &[0, 2]);
-        assert_eq!(band(&data, count - 1), &[0, 1, 2]);
+        assert_eq!(band(&binned.bands, 0), &[0, 2]);
+        assert_eq!(band(&binned.bands, count - 1), &[0, 1, 2]);
     }
 
     #[test]
     fn fills_shrunk_past_their_middle_list_nothing() {
         // A 40 by 20 box: shrunk by its half height and a pixel, nothing is left to draw.
         let draws = |offset: f32, feather: f32| {
-            !bin_soft("M 0 0 H 40 V 20 H 0 Z", 4096, offset, feather)
-                .1
-                .is_empty()
+            bin_soft("M 0 0 H 40 V 20 H 0 Z", 4096, offset, feather).is_some()
         };
         assert!(draws(-10.5, 0.0));
         assert!(!draws(-11.0, 0.0));
@@ -1033,11 +1029,12 @@ mod tests {
 
     /// The segments listed in the cell holding `p`, and the cell's fill flags, read as the
     /// shader reads them.
-    fn cell(uniforms: &PathGrid, data: &[u32], p: [f32; 2]) -> (Vec<u32>, u32) {
-        let [x, y] = [0, 1].map(|axis| {
-            ((p[axis] - uniforms.grid_origin[axis]) * uniforms.grid_scale[axis]) as u32
-        });
-        let entry = uniforms.grid_start as usize + 2 * (y * uniforms.grid_size[0] + x) as usize;
+    fn cell(binned: &Binned, p: [f32; 2]) -> (Vec<u32>, u32) {
+        let fields = &binned.fields;
+        let [x, y] = [0, 1]
+            .map(|axis| ((p[axis] - fields.grid_origin[axis]) * fields.grid_scale[axis]) as u32);
+        let entry = 2 * (y * fields.grid_size[0] + x) as usize;
+        let data = &binned.cells;
         let (start, count) = (data[entry] as usize, data[entry + 1]);
         let flags = count & (CELL_FILL_DECIDED | CELL_INSIDE);
         let count = (count & !flags) as usize;
@@ -1046,35 +1043,37 @@ mod tests {
 
     #[test]
     fn coarsens_bands_and_cells_to_fit_capacity() {
-        // Three bands would need 13 entries and four cells 8 more; one of each lists every
-        // segment once.
-        let (uniforms, data) = bin("M 0 0 L 10 100 L -10 100 Z", 12);
-        assert_eq!(uniforms.band_count, 1);
-        assert_eq!(uniforms.grid_size, [1, 1]);
-        assert_eq!(data, [2, 3, 0, 1, 2, 7, 3, 0, 1, 2]);
-        let (uniforms, _) = bin("M 0 0 L 10 100 L -10 100 Z", 4096);
-        assert!(uniforms.grid_size[1] > 1);
+        // Three bands would need 13 entries and two cells 9; one of each lists every segment
+        // once.
+        let binned = bin("M 0 0 L 10 100 L -10 100 Z", 8);
+        assert_eq!(binned.fields.band_count, 1);
+        assert_eq!(binned.fields.grid_size, [1, 1]);
+        assert_eq!(binned.bands, [2, 3, 0, 1, 2]);
+        assert_eq!(binned.cells, [2, 3, 0, 1, 2]);
+        let binned = bin("M 0 0 L 10 100 L -10 100 Z", 4096);
+        assert!(binned.fields.grid_size[1] > 1);
     }
 
     #[test]
     fn cells_decide_the_fill_away_from_its_edges() {
-        let square = "M 0 0 H 1000 V 1000 H 0 Z";
-        let (uniforms, data) = bin(square, 4096);
+        let binned = bin("M 0 0 H 1000 V 1000 H 0 Z", 4096);
         assert_eq!(
-            cell(&uniforms, &data, [500.0, 500.0]),
+            cell(&binned, [500.0, 500.0]),
             (vec![], CELL_FILL_DECIDED | CELL_INSIDE)
         );
         // Beside the top edge only the top edge can change the antialiasing.
-        assert_eq!(cell(&uniforms, &data, [500.0, 0.5]), (vec![0], 0));
+        assert_eq!(cell(&binned, [500.0, 0.5]), (vec![0], 0));
     }
 
     #[test]
     fn the_grid_ends_with_the_canvas() {
-        let (uniforms, _) = bin_on("M 0 0 H 1000 V 1000 H 0 Z", 4096, 0.0, 0.0, [400.0, 300.0]);
+        let fields = bin_on("M 0 0 H 1000 V 1000 H 0 Z", 4096, 0.0, 0.0, [400.0, 300.0])
+            .expect("the path is drawn")
+            .fields;
         let [start, end] = [0, 1].map(|end| {
             [0, 1].map(|axis| {
-                uniforms.grid_origin[axis]
-                    + (end * uniforms.grid_size[axis]) as f32 / uniforms.grid_scale[axis]
+                fields.grid_origin[axis]
+                    + (end * fields.grid_size[axis]) as f32 / fields.grid_scale[axis]
             })
         });
         let near = |a: [f32; 2], b: [f32; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.5);
@@ -1087,18 +1086,15 @@ mod tests {
     #[test]
     fn soft_fills_list_only_edges_that_can_be_nearest() {
         // Grown by 300, a tall box covers everything within 300 of its edges.
-        let (uniforms, data) = bin_soft("M 0 0 H 100 V 1000 H 0 Z", 4096, 300.0, 0.0);
+        let binned = bin_soft("M 0 0 H 100 V 1000 H 0 Z", 4096, 300.0, 0.0).unwrap();
         assert_eq!(
-            cell(&uniforms, &data, [-150.0, 500.0]),
+            cell(&binned, [-150.0, 500.0]),
             (vec![], CELL_FILL_DECIDED | CELL_INSIDE)
         );
         // At its grown edge the left edge is nearer than every other.
-        assert_eq!(cell(&uniforms, &data, [-300.0, 500.0]), (vec![3], 0));
+        assert_eq!(cell(&binned, [-300.0, 500.0]), (vec![3], 0));
         // The grid reaches past the grown edge, which rounds off its corners.
-        assert_eq!(
-            cell(&uniforms, &data, [-295.0, -295.0]),
-            (vec![], CELL_FILL_DECIDED)
-        );
+        assert_eq!(cell(&binned, [-295.0, -295.0]), (vec![], CELL_FILL_DECIDED));
     }
 
     #[test]
@@ -1107,17 +1103,15 @@ mod tests {
             opacity: 0.0,
             ..identity()
         };
-        let mut uniforms = PathGrid {
+        let mut style = GridStyle {
             flags: STYLE_FILL_ENABLED,
-            ..PathGrid::default()
+            ..GridStyle::default()
         };
         let drawn = Drawn {
             transforms: &[transform.to_gpu()],
             scales: [1.0, 1.0],
         };
         let points = points_of("M 0 0 L 1 0 L 0 1 Z");
-        assert!(bin_path(&mut uniforms, &points, &drawn, [100.0, 100.0], 4096).is_empty());
-        assert_eq!(uniforms.band_count, 0);
-        assert_eq!(uniforms.grid_size, [0, 0]);
+        assert!(bin_path(&mut style, &points, &drawn, [100.0, 100.0], 4096).is_none());
     }
 }

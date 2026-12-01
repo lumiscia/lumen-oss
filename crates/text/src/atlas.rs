@@ -322,58 +322,24 @@ impl TextSystem {
 
     fn render_glyph(&mut self, key: AtlasKey, max_size: u32) -> RenderedGlyph {
         match key {
-            AtlasKey::Raster(key) => {
-                if self.is_plain_outline(key)
-                    && let Some(path) = self.rasterizer.scale_outline(&mut self.font_system, key)
-                {
-                    let dx = key.x_bin.as_float();
-                    let dy = key.y_bin.as_float();
-                    let offset = if key.flags.contains(cosmic_text::CacheKeyFlags::PIXEL_FONT) {
-                        zeno::Vector::new(dx.round(), dy.round())
+            AtlasKey::Raster(key) => match self.rasterizer.render_image_within(
+                &mut self.font_system,
+                key,
+                Some(max_size),
+            ) {
+                ImageOutcome::Oversized => RenderedGlyph::Oversized,
+                ImageOutcome::Empty => RenderedGlyph::Empty,
+                ImageOutcome::Rendered(image) => {
+                    if image.placement.width == 0
+                        || image.placement.height == 0
+                        || !image.data.iter().any(|&byte| byte != 0)
+                    {
+                        RenderedGlyph::Empty
                     } else {
-                        zeno::Vector::new(dx, dy)
-                    };
-                    return match self.rasterizer.rasterize_mask_within(
-                        &path,
-                        zeno::Style::default(),
-                        offset,
-                        max_size,
-                    ) {
-                        MaskOutcome::Oversized => RenderedGlyph::Oversized,
-                        MaskOutcome::Empty => RenderedGlyph::Empty,
-                        MaskOutcome::Rendered(data, placement) => {
-                            if !data.iter().any(|&byte| byte != 0) {
-                                return RenderedGlyph::Empty;
-                            }
-                            let image = RasterImage {
-                                placement,
-                                content: RasterContent::Mask,
-                                source: RasterSource::Outline,
-                                data,
-                            };
-                            RenderedGlyph::Pixels(raster_pixels(&image, key))
-                        }
-                    };
-                }
-                match self.rasterizer.render_image_within(
-                    &mut self.font_system,
-                    key,
-                    Some(max_size),
-                ) {
-                    ImageOutcome::Oversized => RenderedGlyph::Oversized,
-                    ImageOutcome::Empty => RenderedGlyph::Empty,
-                    ImageOutcome::Rendered(image) => {
-                        if image.placement.width == 0
-                            || image.placement.height == 0
-                            || !image.data.iter().any(|&byte| byte != 0)
-                        {
-                            RenderedGlyph::Empty
-                        } else {
-                            RenderedGlyph::Pixels(raster_pixels(&image, key))
-                        }
+                        RenderedGlyph::Pixels(raster_pixels(&image, key))
                     }
                 }
-            }
+            },
             AtlasKey::RasterStroke(key, half_width) => {
                 self.render_stroke(key, f32::from_bits(half_width), max_size)
             }
@@ -832,32 +798,18 @@ pub(crate) struct GlyphPixels {
 }
 
 fn raster_pixels(image: &RasterImage, key: CacheKey) -> GlyphPixels {
-    // Colour outlines and BGRA strikes are already premultiplied; PNG bitmaps carry straight alpha.
-    let straight_color = matches!(
-        image.source,
-        RasterSource::ColorBitmap {
-            straight_alpha: true
-        }
-    );
     let texels = image.placement.width as usize * image.placement.height as usize;
     let pixels = (0..texels)
         .flat_map(|index| match image.content {
             RasterContent::Mask => [image.data[index]; 4],
-            RasterContent::Color => {
-                let [r, g, b, a] = image.data[index * 4..index * 4 + 4] else {
-                    unreachable!()
-                };
-                if straight_color {
-                    [premultiply(r, a), premultiply(g, a), premultiply(b, a), a]
-                } else {
-                    [r, g, b, a]
-                }
-            }
+            RasterContent::Color => image.data[index * 4..index * 4 + 4]
+                .try_into()
+                .expect("a colour texel has four channels"),
         })
         .collect();
     // Bitmaps are drawn without the key's subpixel bins, so they are shifted to the nearest
     // whole pixel instead.
-    let [snap_x, snap_y] = if matches!(image.source, RasterSource::ColorBitmap { .. }) {
+    let [snap_x, snap_y] = if image.source == RasterSource::ColorBitmap {
         [key.x_bin, key.y_bin].map(|bin| bin.as_float().round())
     } else {
         [0.0; 2]
@@ -873,10 +825,6 @@ fn raster_pixels(image: &RasterImage, key: CacheKey) -> GlyphPixels {
         },
         pixels,
     }
-}
-
-fn premultiply(channel: u8, alpha: u8) -> u8 {
-    ((u32::from(channel) * u32::from(alpha) + 127) / 255) as u8
 }
 
 /// Glyph pixels to write into the atlas texture.

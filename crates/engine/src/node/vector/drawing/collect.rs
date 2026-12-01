@@ -21,6 +21,16 @@ use crate::node::{DelegateEvalContext, DelegateEvaluable, JsonNode, Node, NodeId
 const MAX_DRAWING_NODES: usize = 4096;
 /// Most drawables a drawing may hold, counting each shadow cast.
 pub(super) const MAX_DRAWABLES: usize = 16384;
+
+/// The error for a drawing that `render`, a `render_2d`, draws holding more than
+/// [`MAX_DRAWABLES`] drawables.
+pub(super) fn too_many_drawables(render: NodeId) -> crate::error::LumenError {
+    RenderError::evaluating::<Render2d>(
+        render,
+        format!("the drawing holds more than {MAX_DRAWABLES} drawables"),
+    )
+    .into()
+}
 /// Width of a shadow's fade per sigma of the Gaussian it stands in for, at which the fade's
 /// slope across a straight edge matches the Gaussian's: `1.5 * sqrt(2 * pi)`.
 const SHADOW_FADE_PER_SIGMA: f64 = 3.7599;
@@ -550,17 +560,15 @@ pub(super) fn collect(
         clips: Vec::new(),
         clip_paint: None,
     };
-    let placed = match cx.pixel_scale() {
-        1.0 => identity(),
-        scale => DrawableTransform {
-            position: (0.0, 0.0),
-            scale: (scale, scale),
-            rotation: 0.0,
-            anchor: (0.0, 0.0),
-            opacity: 1.0,
-        }
-        .to_gpu(),
-    };
+    let scale = cx.pixel_scale();
+    let placed = DrawableTransform {
+        position: (0.0, 0.0),
+        scale: (scale, scale),
+        rotation: 0.0,
+        anchor: (0.0, 0.0),
+        opacity: 1.0,
+    }
+    .to_gpu();
     let mut pending = vec![Step::Draw(root, Placement::still(placed), 0, None)];
     while let Some(step) = pending.pop() {
         match step {
@@ -636,8 +644,12 @@ impl<'e> Collector<'_, 'e> {
         reach_node(self.cx, &mut self.reached, self.render_id, node_id)
     }
 
-    fn too_large(&self, details: String) -> crate::error::LumenError {
-        RenderError::evaluating::<Render2d>(self.render_id, details).into()
+    /// Fails unless the drawing has room for `more` drawables and clip fills.
+    fn check_room(&self, more: usize) -> crate::Result<()> {
+        if self.held() + more > MAX_DRAWABLES {
+            return Err(too_many_drawables(self.render_id));
+        }
+        Ok(())
     }
 
     /// `frame`, and while the shutter is open, `at` evaluated at its open and close, mapped to
@@ -773,11 +785,7 @@ impl<'e> Collector<'_, 'e> {
     }
 
     fn push(&mut self, drawable: Use) -> crate::Result<()> {
-        if self.held() >= MAX_DRAWABLES {
-            return Err(self.too_large(format!(
-                "the drawing holds more than {MAX_DRAWABLES} drawables"
-            )));
-        }
+        self.check_room(1)?;
         self.record.uses.push(drawable);
         Ok(())
     }
@@ -791,11 +799,7 @@ impl<'e> Collector<'_, 'e> {
         parent: Placement,
         inside: Option<u32>,
     ) -> crate::Result<u32> {
-        if self.held() >= MAX_DRAWABLES {
-            return Err(self.too_large(format!(
-                "the drawing holds more than {MAX_DRAWABLES} drawables"
-            )));
-        }
+        self.check_room(1)?;
         let geometry = self.geometry(node_id)?;
         let paints = &mut self.record.paints;
         let paint = *self.clip_paint.get_or_insert_with(|| {
@@ -943,11 +947,7 @@ impl<'e> Collector<'_, 'e> {
         }
         let drawn = self.record.uses.len() - start;
         let clips = self.clips.len() - clip_start;
-        if self.held() + casts.len() * (drawn + clips) > MAX_DRAWABLES {
-            return Err(self.too_large(format!(
-                "the drawing holds more than {MAX_DRAWABLES} drawables"
-            )));
-        }
+        self.check_room(casts.len() * (drawn + clips))?;
         let mut origins: HashMap<(usize, u32), u32> = HashMap::default();
         let mut origin = |index: usize, of: u32| {
             *origins.entry((index, of)).or_insert_with(|| {

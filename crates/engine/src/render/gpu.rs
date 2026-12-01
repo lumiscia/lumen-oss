@@ -39,8 +39,9 @@ pub struct RenderedOutput {
 /// Renders `composition` as `options.output` says: an MP4, MOV or WebM, a PNG or JPEG of one frame, or a ZIP of
 /// a PNG or JPEG per frame, named `frame_0000.png` and so on with the composition's frame numbers.
 /// An output that can't be rendered, or a sequence past `options.sequence_limits`, ends the render
-/// before any GPU work. Frames are encoded and written to the ZIP one at a time, so a sequence
-/// takes memory for one frame and, at the end, for the archive that holds them.
+/// before any GPU work. Frames are encoded while later ones render and written to the ZIP in order,
+/// so a sequence takes memory for a frame per encoder thread plus the readback ring and, at the
+/// end, for the archive that holds them.
 /// [`render_project_to_path`] writes the output to a file without holding it in memory.
 pub fn render_project(
     composition: &Composition,

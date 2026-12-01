@@ -382,8 +382,9 @@ fn check_literal_uniforms(node: &WgslShader, template: Option<&str>, errors: &mu
     }
 }
 
-/// Letters, digits and `_`, not starting with a digit, as function names are.
-fn is_identifier(name: &str) -> bool {
+/// Whether `name` is an identifier, as shader function names and `instance_2d` data names are: a
+/// letter or `_`, then letters, digits and `_`.
+pub(crate) fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()

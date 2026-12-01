@@ -16,9 +16,10 @@ use super::{
     Collected, Extent, GpuMesh, MAX_SCENE_JOINTS, MAX_SCENE_WEIGHTS, Origin, PosedSkin,
     linear_color, placement,
 };
-use crate::error::{ExpressionError, LumenError, RenderError};
+use crate::error::{LumenError, RenderError};
 use crate::expr::{ExpressionContext, InstanceEvaluator, InstanceScope};
 use crate::gpu::frame_graph::FrameCx;
+use crate::node::instance_count::at_instance;
 use crate::node::scene::{Instance3d, InstanceCopies, MAX_INSTANCES, Placement3d, Pose3d};
 use crate::node::{Deferred, DelegateEvalContext, Node, NodeId, ParamValue, required_input};
 
@@ -29,21 +30,6 @@ pub(super) const MAX_NESTING: u32 = 8;
 
 fn instance_error(node_id: NodeId, details: String) -> LumenError {
     RenderError::evaluating::<Instance3d>(node_id, details).into()
-}
-
-/// `error`, if it locates an expression failure, saying which instance it happened in.
-fn at_instance(error: LumenError, index: u32) -> LumenError {
-    match error {
-        LumenError::Expression(ExpressionError::Located { at, failure }) => {
-            LumenError::Expression(ExpressionError::Located {
-                at,
-                failure: Box::new(ExpressionError::Evaluate {
-                    details: format!("instance {index}: {failure}"),
-                }),
-            })
-        }
-        error => error,
-    }
 }
 
 /// Bounds of copies a list keeps, for the objects of different extents drawing from it.

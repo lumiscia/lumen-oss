@@ -42,7 +42,9 @@ pub use instance::{
 pub(crate) use outline::{Contour, flatten};
 pub(crate) use path::{MAX_PATH_POINTS, build_lyon_path};
 #[cfg(feature = "3d")]
-pub(crate) use text::{TextGlyphs, shape_text};
+pub(crate) use text::{
+    TextGlyphs, check_length, check_weight, literal_text_errors, outline_path, shape_text,
+};
 
 /// Where an outline or a merged drawing sits. Scale and rotation pivot about
 /// `position + anchor`.

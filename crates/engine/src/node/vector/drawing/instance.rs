@@ -5,12 +5,14 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::Transform2d;
-use crate::error::{ExpressionError, LumenError};
+use crate::error::LumenError;
 use crate::expr::{
     BuiltinFn, DataList, ExprNode, Expression, ExpressionContext, ExpressionValue,
     InstanceEvaluator, InstanceScope,
 };
 use crate::json::{StringParam, classify_string, try_parse_color};
+use crate::node::instance_count::{at_instance, copies_conflict};
+use crate::node::processing::wgsl_shader::is_identifier;
 use crate::node::vector::drawable::DrawableTransform;
 use crate::node::{
     Deferred, Delegated, InstanceCount, MAX_INSTANCES, NodeId, NodeParamType, NodeParams,
@@ -152,24 +154,7 @@ impl Instance2d {
     /// What is wrong with a node whose JSON `params` set `copies` beside params that it replaces,
     /// if anything is.
     pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
-        let has_copies = params
-            .get("copies")
-            .and_then(Value::as_array)
-            .is_some_and(|copies| !copies.is_empty());
-        if !has_copies {
-            return None;
-        }
-        let set: Vec<String> = PER_COPY
-            .into_iter()
-            .filter(|name| params.contains_key(*name))
-            .map(|name| format!("`{name}`"))
-            .collect();
-        (!set.is_empty()).then(|| {
-            format!(
-                "`copies` places the copies itself, so it can't be set together with {}",
-                set.join(", ")
-            )
-        })
+        copies_conflict(params, &PER_COPY)
     }
 
     /// The per-copy param that reads `data` wrongly and what is wrong, if one does: a name that
@@ -472,21 +457,6 @@ impl PerCopy {
     }
 }
 
-/// `error`, if it locates an expression failure, saying which instance it happened in.
-fn at_instance(error: LumenError, index: u32) -> LumenError {
-    match error {
-        LumenError::Expression(ExpressionError::Located { at, failure }) => {
-            LumenError::Expression(ExpressionError::Located {
-                at,
-                failure: Box::new(ExpressionError::Evaluate {
-                    details: format!("instance {index}: {failure}"),
-                }),
-            })
-        }
-        error => error,
-    }
-}
-
 /// One copy of an `instance_2d`'s `copies` list.
 #[derive(Debug, Clone, PartialEq, lumen_macros::StructuralHash)]
 pub struct Instance2dCopy {
@@ -659,15 +629,6 @@ pub(crate) static INSTANCE_2D_DATA: ParamTypeDef = ParamTypeDef {
     #[cfg(feature = "metadata")]
     schema: || serde_json::json!({ "$ref": "#/$defs/instance2dData" }),
 };
-
-/// Whether `name` is an identifier: a letter or `_`, then letters, digits and `_`.
-fn is_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|char| char.is_ascii_alphanumeric() || char == '_')
-}
 
 impl ParamValue for Instance2dData {
     const ACCEPTS_EXPRESSIONS: bool = false;

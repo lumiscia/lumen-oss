@@ -18,12 +18,12 @@ use super::{Text2d, Text2dParams};
 use crate::error::{LumenError, RenderError, WarningKind};
 use crate::gpu::frame_graph::FrameCx;
 use crate::media::MediaStore;
-use crate::node::NodeId;
 use crate::node::source::text::{TextAlignmentVertical, TextLayoutParams};
 use crate::node::source::text_content::TextContent;
 use crate::node::source::text_fonts::{load_font_families, text_system, used_font_families};
+use crate::node::{Deferred, NodeId};
 
-/// Greatest size, line width, letter spacing or line height in pixels.
+/// Greatest length param, in pixels for a 2D node and world units for a 3D one.
 const MAX_LENGTH: f64 = 1e6;
 /// Font sizes below this draw nothing.
 const MIN_FONT_SIZE: f64 = 1e-6;
@@ -41,23 +41,28 @@ fn text_error(node: NodeId, details: impl Into<String>) -> LumenError {
     RenderError::evaluating::<Text2d>(node, details).into()
 }
 
-/// Fails unless `value`, the length param `param`, is a finite number of at most [`MAX_LENGTH`]
-/// in size that is not negative unless `signed`.
-pub(super) fn check_length(param: &str, value: f64, signed: bool) -> Result<(), String> {
+/// Fails unless `value`, the length param `param` in `unit`s, is a finite number of at most
+/// [`MAX_LENGTH`] in size that is not negative unless `signed`.
+pub(crate) fn check_length(
+    param: &str,
+    value: f64,
+    signed: bool,
+    unit: &str,
+) -> Result<(), String> {
     if !value.is_finite() {
         Err(format!("`{param}` must be a finite number, got {value}"))
     } else if !signed && value < 0.0 {
         Err(format!("`{param}` must be at least 0, got {value}"))
     } else if value.abs() > MAX_LENGTH {
         Err(format!(
-            "`{param}` must be at most {MAX_LENGTH:e} pixels, got {value:e}"
+            "`{param}` must be at most {MAX_LENGTH:e} {unit}, got {value:e}"
         ))
     } else {
         Ok(())
     }
 }
 
-pub(super) fn check_weight(weight: i64) -> Result<(), String> {
+pub(crate) fn check_weight(weight: i64) -> Result<(), String> {
     if (1..=1000).contains(&weight) {
         Ok(())
     } else {
@@ -65,6 +70,29 @@ pub(super) fn check_weight(weight: i64) -> Result<(), String> {
             "`font_weight` must be from 1 to 1000, got {weight}"
         ))
     }
+}
+
+/// What is wrong with the literal values of a text node's `font_weight` and its `lengths` in
+/// `unit`s, by param: each length's name, value and whether it may be negative.
+pub(crate) fn literal_text_errors(
+    font_weight: &Deferred<i64>,
+    lengths: &[(&'static str, &Deferred<f64>, bool)],
+    unit: &str,
+) -> Vec<(&'static str, String)> {
+    let mut errors = Vec::new();
+    for &(param, value, signed) in lengths {
+        if let Deferred::Value(value) = value
+            && let Err(details) = check_length(param, *value, signed, unit)
+        {
+            errors.push((param, details));
+        }
+    }
+    if let Deferred::Value(weight) = font_weight
+        && let Err(details) = check_weight(*weight)
+    {
+        errors.push(("font_weight", details));
+    }
+    errors
 }
 
 impl Text2dParams {
@@ -81,7 +109,7 @@ impl Text2dParams {
     fn check(&self) -> Result<(), String> {
         check_weight(self.font_weight)?;
         for (param, value, signed) in self.lengths() {
-            check_length(param, value, signed)?;
+            check_length(param, value, signed, "pixels")?;
         }
         Ok(())
     }
@@ -357,7 +385,7 @@ fn shape(
 }
 
 /// The path of a glyph's outline commands, every contour closed.
-fn outline_path(commands: &[OutlineCommand]) -> Path {
+pub(crate) fn outline_path(commands: &[OutlineCommand]) -> Path {
     let mut builder = Path::builder();
     let mut open = false;
     for command in commands {

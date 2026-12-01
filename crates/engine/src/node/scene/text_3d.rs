@@ -5,10 +5,9 @@ use crate::node::source::text::{
     TextAlignmentHorizontal, TextAlignmentVertical, TextFontStyle, TextTransform,
 };
 use crate::node::source::text_content::FontFeatures;
+use crate::node::vector::drawing::check_weight;
 use crate::node::{NodeId, NodeParams, OutputRef};
 
-/// Greatest size, depth, bevel, line width, letter spacing or line height in world units.
-const MAX_LENGTH: f64 = 1e6;
 /// Greatest ratio of depth, bevel size, line width, letter spacing and line height to font size,
 /// so that the text lays out within the range in which shaping is exact.
 #[cfg(feature = "3d")]
@@ -17,30 +16,10 @@ const MAX_EMS: f64 = 1e5;
 #[cfg(feature = "3d")]
 pub(super) const MIN_FONT_SIZE: f64 = 1e-6;
 
-/// Checks that `value`, the length param `param`, is a finite number of at most [`MAX_LENGTH`]
-/// in size that is not negative unless `signed`.
+/// Checks that `value`, the length param `param` in world units, is a finite number small enough
+/// to lay out that is not negative unless `signed`.
 pub(super) fn check_length(param: &str, value: f64, signed: bool) -> Result<(), String> {
-    if !value.is_finite() {
-        Err(format!("`{param}` must be a finite number, got {value}"))
-    } else if !signed && value < 0.0 {
-        Err(format!("`{param}` must be at least 0, got {value}"))
-    } else if value.abs() > MAX_LENGTH {
-        Err(format!(
-            "`{param}` must be at most {MAX_LENGTH:e} world units, got {value:e}"
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-pub(super) fn check_weight(weight: i64) -> Result<(), String> {
-    if (1..=1000).contains(&weight) {
-        Ok(())
-    } else {
-        Err(format!(
-            "`font_weight` must be from 1 to 1000, got {weight}"
-        ))
-    }
+    crate::node::vector::drawing::check_length(param, value, signed, "world units")
 }
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]

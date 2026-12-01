@@ -3,6 +3,7 @@
 use serde_json::{Map, Value};
 
 use super::{InstanceCopies, Placement3d};
+use crate::node::instance_count::copies_conflict;
 pub use crate::node::{InstanceCount, MAX_INSTANCES};
 use crate::node::{NodeId, NodeParams, OutputRef};
 
@@ -102,23 +103,6 @@ impl Instance3d {
     /// What is wrong with a node whose JSON `params` set `copies` beside params that it replaces,
     /// if anything is.
     pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
-        let has_copies = params
-            .get("copies")
-            .and_then(Value::as_array)
-            .is_some_and(|copies| !copies.is_empty());
-        if !has_copies {
-            return None;
-        }
-        let set: Vec<String> = ["count", "position", "rotation", "scale", "tint"]
-            .into_iter()
-            .filter(|name| params.contains_key(*name))
-            .map(|name| format!("`{name}`"))
-            .collect();
-        (!set.is_empty()).then(|| {
-            format!(
-                "`copies` places the copies itself, so it can't be set together with {}",
-                set.join(", ")
-            )
-        })
+        copies_conflict(params, &["count", "position", "rotation", "scale", "tint"])
     }
 }
