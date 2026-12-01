@@ -116,14 +116,6 @@ impl Lerp for Quad {
     }
 }
 
-/// What the shader needs of a quad.
-struct Pin {
-    /// The rows of the matrix that takes a canvas pixel to the source, as the shader reads them.
-    rows: [[f64; 3]; 3],
-    /// How many texels of the source a pixel covers along its axes, at the most, over the quad.
-    footprint: [f64; 2],
-}
-
 impl Quad {
     /// The quad of evaluated `params`, whose corners are already in device pixels.
     fn of(params: &CornerPinParams) -> Self {
@@ -247,21 +239,21 @@ impl Quad {
         })
     }
 
-    fn pin(&self, size: [f64; 2]) -> Pin {
-        let rows = self.inverse_homography(size);
-        // The corners, and a grid over the quad's interior, since a steep pin can cover the most
-        // texels per pixel away from its corners.
+    /// How many texels of the source a pixel covers along its axes, at the most, over the quad,
+    /// for the map `rows` from [`Self::inverse_homography`]. It is measured at the corners and
+    /// over a grid of the quad's interior, since a steep pin can cover the most texels per pixel
+    /// away from its corners.
+    fn widest_footprint(&self, rows: &[[f64; 3]; 3]) -> [f64; 2] {
         let steps = FOOTPRINT_GRID - 1;
-        let footprint = (0..FOOTPRINT_GRID * FOOTPRINT_GRID)
+        (0..FOOTPRINT_GRID * FOOTPRINT_GRID)
             .map(|index| {
                 let unit = |step: usize| step as f64 / steps as f64;
                 let at = self.at_unit([unit(index % FOOTPRINT_GRID), unit(index / FOOTPRINT_GRID)]);
-                footprint(&rows, at)
+                footprint(rows, at)
             })
             .fold([0.0_f64; 2], |most, here| {
                 [most[0].max(here[0]), most[1].max(here[1])]
-            });
-        Pin { rows, footprint }
+            })
     }
 }
 
@@ -419,15 +411,13 @@ impl crate::gpu::frame_graph::RecordNode for CornerPin {
         let mips = Minification::mips_fit(cx, source.domain.storage_size);
         let mut levels = 1;
         for (tap, quad) in params.taps.iter_mut().zip(quads) {
-            let pin = quad.pin(size);
+            let rows = quad.inverse_homography(size);
             *tap = CornerPinTap {
-                rows: pin
-                    .rows
-                    .map(|row| [row[0] as f32, row[1] as f32, row[2] as f32, 0.0]),
+                rows: rows.map(|row| [row[0] as f32, row[1] as f32, row[2] as f32, 0.0]),
                 edges: quad.edges(),
             };
             if evaluated.sampling == RasterSampling::Linear {
-                let footprint = pin.footprint.map(|texels| texels as f32);
+                let footprint = quad.widest_footprint(&rows).map(|texels| texels as f32);
                 let filter = Minification::new(footprint, source.domain.storage_size, mips)
                     .filter(|filter| filter.levels() > 1);
                 if let Some(filter) = filter {
@@ -469,15 +459,16 @@ mod tests {
             Minification::new(footprint.map(|texels| texels as f32), size, true)
                 .map_or(1, Minification::levels)
         };
+        let rows = quad.inverse_homography([1024.0; 2]);
         let corners = quad
             .0
-            .map(|corner| footprint(&quad.inverse_homography([1024.0; 2]), corner))
+            .map(|corner| footprint(&rows, corner))
             .into_iter()
             .fold([0.0_f64; 2], |most, here| {
                 [most[0].max(here[0]), most[1].max(here[1])]
             });
         // The pixel at (61.5, 55.5) reads a level the corners' footprint does not reach.
-        assert!(levels(quad.pin([1024.0; 2]).footprint) > levels(corners));
+        assert!(levels(quad.widest_footprint(&rows)) > levels(corners));
     }
 
     #[test]
