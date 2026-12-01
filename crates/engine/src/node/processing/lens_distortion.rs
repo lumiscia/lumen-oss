@@ -306,9 +306,7 @@ impl crate::gpu::frame_graph::RecordNode for LensDistortion {
         })?;
         let display = source.domain.display_size();
         let extent = [f64::from(display.width), f64::from(display.height)];
-        let (x, y) = params
-            .center
-            .unwrap_or((extent[0] / 2.0, extent[1] / 2.0));
+        let (x, y) = params.center.unwrap_or((extent[0] / 2.0, extent[1] / 2.0));
         let center = [finite(x), finite(y)];
         let half_diagonal = extent[0].hypot(extent[1]) / 2.0;
         let (k1, k2, aberration) = (

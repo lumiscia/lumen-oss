@@ -351,8 +351,7 @@ impl Cast {
     /// and its close, which scale its lengths by the frame's area scale and turn its offsets.
     fn copied(self, linears: [[[f32; 2]; 2]; 3]) -> Cast {
         Cast {
-            offsets: [0, 1, 2]
-                .map(|time| mapped(linears[time], self.offsets[time].map(f64::from))),
+            offsets: [0, 1, 2].map(|time| mapped(linears[time], self.offsets[time].map(f64::from))),
             sigma: self.sigma * area_scale(linears[1]),
             spread: self.spread * area_scale(linears[1]),
             ..self

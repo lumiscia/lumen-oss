@@ -294,11 +294,7 @@ fn feathered_shapes_over_opaque_ones_show_them() -> Case {
         "a feathered square over an opaque one",
         &[
             square([0, 0], [160, 96], json!({ "paint": BLACK })),
-            square(
-                [31, 16],
-                [96, 96],
-                json!({ "paint": WHITE, "feather": 32 }),
-            ),
+            square([31, 16], [96, 96], json!({ "paint": WHITE, "feather": 32 })),
         ],
     )
 }

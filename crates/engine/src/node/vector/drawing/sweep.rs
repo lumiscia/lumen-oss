@@ -168,8 +168,8 @@ impl Taps {
     pub(super) fn bounds(&self, bounds: [f32; 4], offsets: [[f32; 2]; 3]) -> [f32; 4] {
         let [x0, y0, x1, y1] = bounds.map(f64::from);
         let [back_x, back_y] = offsets[1].map(f64::from);
-        let corners = [[x0, y0], [x1, y1], [x1, y0], [x0, y1]]
-            .map(|[x, y]| [x - back_x, y - back_y]);
+        let corners =
+            [[x0, y0], [x1, y1], [x1, y0], [x0, y1]].map(|[x, y]| [x - back_x, y - back_y]);
         let moved = self.taps.iter().flat_map(|tap| {
             // A move that translates keeps the box's first two corners its lowest and highest.
             let corners = if tap.sweep.translates() {
