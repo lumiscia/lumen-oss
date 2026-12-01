@@ -787,6 +787,27 @@ fn render_2d_blurs_turns_and_scales_through_its_parents() {
             None,
         )
     };
+    // A still circle whose shadow a `merge_2d` turns about it half a turn each way within the
+    // shutter, so it sweeps a full ring, though it is in the same place at both ends.
+    let orbiting = |motion_blur, samples| {
+        placed_outline(
+            "shape_2d",
+            json!({ "geometry_kind": "ellipse", "width": 8, "height": 8 }),
+            json!({ "position": [44, 20] }),
+            &[
+                (
+                    "shadow_2d",
+                    json!({ "shadows": [{ "color": [255, 0, 0, 255], "offset": [16, 0], "radius": 0, "opacity": 1 }] }),
+                ),
+                (
+                    "merge_2d",
+                    json!({ "anchor": [48, 24], "rotation": "=720 * frame" }),
+                ),
+            ],
+            motion_blur,
+            samples,
+        )
+    };
     let matches = |name: &str, picture: &dyn Fn(f64, Option<i64>) -> Scene| {
         Case::new(
             name,
@@ -815,6 +836,7 @@ fn render_2d_blurs_turns_and_scales_through_its_parents() {
             &shrinking,
         )
         .tolerance(3),
+        matches("a shadow's offset turns along its merge's arc", &orbiting).tolerance(6),
         Case::new(
             "a still shadow of a turning circle stays where its offset puts it",
             shadowed(json!("=360 * frame")),

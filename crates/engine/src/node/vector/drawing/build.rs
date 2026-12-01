@@ -13,7 +13,7 @@ use super::super::dash::GpuDash;
 use super::super::drawable::{DrawableTransform, GpuDrawableTransform, MIN_SCALE, union_bounds};
 use super::super::paint::GpuPaint;
 use super::collect::{
-    Clip, Geometry, MAX_DRAWABLES, Motion, Record, Source, StrokeStyle, Style, Use,
+    Clip, Geometry, MAX_DRAWABLES, Motion, Offsets, Record, Source, StrokeStyle, Style, Use,
     too_many_drawables,
 };
 use super::path::{
@@ -936,10 +936,10 @@ impl Drawing {
     /// Averages the copies from `start` on over their taps along the canvas `motion`, as one run,
     /// and bounds each by every tap. A shadow's copy, with its offsets in `shifts`, moves as its
     /// drawable does, then by its offset at each tap.
-    fn blur(&mut self, start: usize, motion: &Motion, shifts: &[Option<[[f32; 2]; 3]>]) {
+    fn blur(&mut self, start: usize, motion: &Motion, shifts: &[Option<Offsets>]) {
         let run = &mut self.copies[start..];
         let unshifted = run.iter().zip(shifts).map(|(copy, shift)| {
-            let [x, y] = shift.map_or([0.0; 2], |offsets| offsets[1]);
+            let [x, y] = shift.map_or([0.0; 2], |offsets| offsets.at[1]);
             let [x0, y0, x1, y1] = copy.screen_bounds;
             [x0 - x, y0 - y, x1 - x, y1 - y]
         });
@@ -969,7 +969,7 @@ impl Drawing {
 fn copy_transform(drawable: &Use, mut transform: GpuDrawableTransform) -> GpuDrawableTransform {
     transform.opacity *= drawable.opacity;
     if let Some(cast) = drawable.shadow {
-        transform = transform.translated(cast.offsets[1]);
+        transform = transform.translated(cast.offsets.at[1]);
         transform.opacity *= cast.opacity;
     }
     transform
@@ -1123,7 +1123,7 @@ pub(super) fn build<'t>(
     // The first copy of the run being made, and the canvas motion its copies share.
     let mut run: Option<(usize, Motion)> = None;
     // The offsets of each copy's shadow, for the copies of a run.
-    let mut shifts: Vec<Option<[[f32; 2]; 3]>> = Vec::with_capacity(record.uses.len());
+    let mut shifts: Vec<Option<Offsets>> = Vec::with_capacity(record.uses.len());
     for (index, drawable) in record.uses.iter().enumerate() {
         let clip = record.clips.get(index);
         let inside = drawable
@@ -1372,7 +1372,7 @@ fn shadow_transforms(
         .iter()
         .filter_map(|&index| {
             let cast = record.uses[index].shadow?;
-            Some(opaque(of[index].1.translated(cast.offsets[1])))
+            Some(opaque(of[index].1.translated(cast.offsets.at[1])))
         })
         .collect()
 }

@@ -328,14 +328,43 @@ pub(super) enum Style {
     Stroke(StrokeStyle),
 }
 
+/// A shadow's offset at the shutter's open, the frame and its close, in canvas pixels, and how
+/// far the placement that maps it turns at each, in radians. It moves the drawable after the
+/// drawable's own pose.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offsets {
+    pub(super) at: [[f32; 2]; 3],
+    pub(super) angles: [f64; 3],
+}
+
+impl Offsets {
+    /// `offset` placed by `poses`.
+    fn of(poses: &[Pose; 3], offset: [f64; 2]) -> Self {
+        Self {
+            at: poses.map(|pose| mapped(pose.transform.linear, offset)),
+            angles: poses.map(|pose| pose.angle),
+        }
+    }
+
+    /// These offsets in a copy placed by `poses`.
+    fn copied(self, poses: &[Pose; 3]) -> Self {
+        Self {
+            at: [0, 1, 2]
+                .map(|time| mapped(poses[time].transform.linear, self.at[time].map(f64::from))),
+            angles: [0, 1, 2].map(|time| {
+                let pose = poses[time];
+                pose.angle + handedness(&pose.transform) * self.angles[time]
+            }),
+        }
+    }
+}
+
 /// A shadow cast of a drawable, in canvas pixels.
 #[derive(Clone, Copy)]
 pub(super) struct Cast {
     pub(super) color: [u8; 4],
     pub(super) opacity: f32,
-    /// The offset at the shutter's open, the frame and its close, turned with the shadow node's
-    /// placement at each. It moves the drawable after the drawable's own pose.
-    pub(super) offsets: [[f32; 2]; 3],
+    pub(super) offsets: Offsets,
     /// Sigma of the Gaussian the fade stands in for.
     pub(super) sigma: f64,
     pub(super) spread: f64,
@@ -347,26 +376,30 @@ impl Cast {
         SHADOW_FADE_PER_SIGMA * self.sigma
     }
 
-    /// This shadow in a copy placed by the canvas maps `linears` at the shutter's open, the frame
-    /// and its close, which scale its lengths by the frame's area scale and turn its offsets.
-    fn copied(self, linears: [[[f32; 2]; 2]; 3]) -> Cast {
+    /// This shadow in a copy placed by `poses`, at the shutter's open, the frame and its close,
+    /// which scale its lengths by the frame's area scale and turn its offsets.
+    fn copied(self, poses: &[Pose; 3]) -> Cast {
+        let scale = area_scale(poses[1].transform.linear);
         Cast {
-            offsets: [0, 1, 2].map(|time| mapped(linears[time], self.offsets[time].map(f64::from))),
-            sigma: self.sigma * area_scale(linears[1]),
-            spread: self.spread * area_scale(linears[1]),
+            offsets: self.offsets.copied(poses),
+            sigma: self.sigma * scale,
+            spread: self.spread * scale,
             ..self
         }
     }
 
-    /// The shadow `outer` casts of this one.
+    /// The shadow `outer` casts of this one. Its offset turns with `outer`'s placement.
     fn under(self, outer: Cast) -> Cast {
         Cast {
             color: outer.color,
             opacity: self.opacity * outer.opacity,
-            offsets: [0, 1, 2].map(|time| {
-                let [inner, outer] = [self.offsets[time], outer.offsets[time]];
-                [inner[0] + outer[0], inner[1] + outer[1]]
-            }),
+            offsets: Offsets {
+                at: [0, 1, 2].map(|time| {
+                    let [inner, outer] = [self.offsets.at[time], outer.offsets.at[time]];
+                    [inner[0] + outer[0], inner[1] + outer[1]]
+                }),
+                angles: outer.offsets.angles,
+            },
             sigma: self.sigma.hypot(outer.sigma),
             spread: self.spread + outer.spread,
         }
@@ -931,10 +964,10 @@ impl<'e> Collector<'_, 'e> {
         let params = node
             .params
             .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
-        let linears = self.record.poses(&parent).map(|pose| pose.transform.linear);
+        let poses = self.record.poses(&parent);
         let mut casts = Vec::with_capacity(params.shadows.0.len());
         for shadow in &params.shadows.0 {
-            if let Some(cast) = canvas_cast(node_id, shadow, linears, self.cx.pixel_scale())? {
+            if let Some(cast) = canvas_cast(node_id, shadow, &poses, self.cx.pixel_scale())? {
                 casts.push(cast);
             }
         }
@@ -1055,7 +1088,7 @@ impl Collector<'_, '_> {
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });
-            let linears = self.record.poses(&world).map(|pose| pose.transform.linear);
+            let poses = self.record.poses(&world);
             let base = self.clips.len();
             for &(clip, fill) in &inner_clips {
                 let parent = self.record.then(&fill.parent, &world);
@@ -1063,7 +1096,7 @@ impl Collector<'_, '_> {
                     clip,
                     Use {
                         parent,
-                        shadow: fill.shadow.map(|cast| cast.copied(linears)),
+                        shadow: fill.shadow.map(|cast| cast.copied(&poses)),
                         clip: moved_clip(fill.clip, clip_start, base),
                         ..fill
                     },
@@ -1074,7 +1107,7 @@ impl Collector<'_, '_> {
                 self.record.uses.push(Use {
                     parent,
                     tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
-                    shadow: drawable.shadow.map(|cast| cast.copied(linears)),
+                    shadow: drawable.shadow.map(|cast| cast.copied(&poses)),
                     clip: moved_clip(drawable.clip, clip_start, base),
                     ..*drawable
                 });
@@ -1118,13 +1151,13 @@ fn mapped(linear: [[f32; 2]; 2], [x, y]: [f64; 2]) -> [f32; 2] {
     .map(|value| value as f32)
 }
 
-/// `shadow`, whose lengths are in the pixels that the maps `linears`, at the shutter's open, the
-/// frame and its close, map to the device pixels of `pixel_scale`, in device pixels. `None` when
+/// `shadow`, whose lengths are in the pixels that `poses`, at the shutter's open, the frame and
+/// its close, map to the device pixels of `pixel_scale`, in device pixels. `None` when
 /// it is invisible. The radius softens as it would in canvas pixels, scaled to device pixels.
 fn canvas_cast(
     node_id: NodeId,
     shadow: &CastShadow,
-    linears: [[[f32; 2]; 2]; 3],
+    poses: &[Pose; 3],
     pixel_scale: f64,
 ) -> crate::Result<Option<Cast>> {
     let [r, g, b, a] = shadow.color;
@@ -1132,8 +1165,8 @@ fn canvas_cast(
     if opacity <= 0.0 {
         return Ok(None);
     }
-    // Lengths scale by the frame's area scale; offsets map through each map.
-    let length = area_scale(linears[1]);
+    // Lengths scale by the frame's area scale; offsets map through each pose.
+    let length = area_scale(poses[1].transform.linear);
     let radius = f64::from(number::<Shadow2d>(
         node_id,
         "shadows.radius",
@@ -1151,7 +1184,7 @@ fn canvas_cast(
     Ok(Some(Cast {
         color: [r, g, b, 255],
         opacity,
-        offsets: linears.map(|linear| mapped(linear, offset)),
+        offsets: Offsets::of(poses, offset),
         sigma: (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale,
         spread,
     }))

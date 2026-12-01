@@ -2,7 +2,7 @@
 
 use super::super::drawable::{GpuDrawableTransform, union_bounds};
 use super::build::then;
-use super::collect::{Motion, Pose};
+use super::collect::{Motion, Offsets, Pose};
 use crate::node::motion::{self, Lerp, ROUNDING_ERROR_FACTOR, Shutter};
 
 /// A move of the canvas that carries the point `from` to `to`, turning by `angle` radians after
@@ -42,6 +42,12 @@ fn sin_cos(angle: f64) -> (f64, f64) {
     } else {
         angle.sin_cos()
     }
+}
+
+/// `[x, y]` turned by `angle`.
+fn turned([x, y]: [f64; 2], angle: f64) -> [f64; 2] {
+    let (sin, cos) = sin_cos(angle);
+    [cos * x - sin * y, sin * x + cos * y]
 }
 
 impl Sweep {
@@ -115,17 +121,18 @@ impl Lerp for Tap {
 }
 
 impl Tap {
-    /// `offsets`, at the shutter's open, the frame and its close, at this tap.
-    fn offset(&self, offsets: [[f32; 2]; 3]) -> [f64; 2] {
-        let [open, frame, close] = offsets;
-        let end = if self.time < 0.0 { open } else { close };
-        [0, 1].map(|axis| {
-            motion::lerp(
-                f64::from(frame[axis]),
-                f64::from(end[axis]),
-                self.time.abs(),
-            )
-        })
+    /// `offsets` at this tap. Like a [`Sweep`], the offset turns by its placement's angle at the
+    /// tap, and the rest of the map that places it moves linearly.
+    fn offset(&self, offsets: &Offsets) -> [f64; 2] {
+        let end = if self.time < 0.0 { 0 } else { 2 };
+        let t = self.time.abs();
+        let turn = offsets.angles[end] - offsets.angles[1];
+        let frame = offsets.at[1].map(f64::from);
+        let back = turned(offsets.at[end].map(f64::from), -turn);
+        turned(
+            [0, 1].map(|axis| motion::lerp(frame[axis], back[axis], t)),
+            turn * t,
+        )
     }
 }
 
@@ -153,11 +160,11 @@ impl Taps {
     pub(super) fn shifted_after(
         &self,
         frame: GpuDrawableTransform,
-        offsets: [[f32; 2]; 3],
+        offsets: Offsets,
     ) -> impl Iterator<Item = GpuDrawableTransform> {
-        let unshifted = frame.translated(offsets[1].map(|value| -value));
+        let unshifted = frame.translated(offsets.at[1].map(|value| -value));
         self.taps.iter().map(move |tap| {
-            let offset = tap.offset(offsets).map(|value| value as f32);
+            let offset = tap.offset(&offsets).map(|value| value as f32);
             tap.sweep.after(unshifted).translated(offset)
         })
     }
@@ -165,9 +172,9 @@ impl Taps {
     /// Canvas-space `[min_x, min_y, max_x, max_y]` around `bounds`, a box the copy covers at the
     /// frame, moved as [`Self::shifted_after`] moves a copy with `offsets`, widened by the
     /// single-precision rounding of the taps' maps.
-    pub(super) fn bounds(&self, bounds: [f32; 4], offsets: [[f32; 2]; 3]) -> [f32; 4] {
+    pub(super) fn bounds(&self, bounds: [f32; 4], offsets: Offsets) -> [f32; 4] {
         let [x0, y0, x1, y1] = bounds.map(f64::from);
-        let [back_x, back_y] = offsets[1].map(f64::from);
+        let [back_x, back_y] = offsets.at[1].map(f64::from);
         let corners =
             [[x0, y0], [x1, y1], [x1, y0], [x0, y1]].map(|[x, y]| [x - back_x, y - back_y]);
         let moved = self.taps.iter().flat_map(|tap| {
@@ -177,7 +184,7 @@ impl Taps {
             } else {
                 &corners[..]
             };
-            let [x, y] = tap.offset(offsets);
+            let [x, y] = tap.offset(&offsets);
             corners.iter().map(move |corner| {
                 let [moved_x, moved_y] = tap.sweep.apply(*corner);
                 [moved_x + x, moved_y + y]
