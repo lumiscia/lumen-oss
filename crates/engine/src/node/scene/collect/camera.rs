@@ -131,7 +131,7 @@ pub(crate) fn find_camera<N: JsonNode>(
         reached: 0,
         kind: std::marker::PhantomData,
     }
-    .find(cx, scene, 0)
+    .find(cx, scene, Mat4::IDENTITY, 0)
 }
 
 struct Search<N> {
@@ -141,14 +141,16 @@ struct Search<N> {
 }
 
 impl<N: JsonNode> Search<N> {
+    /// The first camera of `scene`, placed by `parent`.
     fn find(
         &mut self,
         cx: &mut FrameCx<'_>,
         scene: NodeId,
+        parent: Mat4,
         nesting: u32,
     ) -> crate::Result<Option<Camera>> {
         // Each node still to walk, with the transform its parents place it by.
-        let mut pending = vec![(scene, Mat4::IDENTITY)];
+        let mut pending = vec![(scene, parent)];
         while let Some((node_id, parent)) = pending.pop() {
             self.reached += 1;
             if self.reached > MAX_SCENE_NODES {
@@ -196,7 +198,7 @@ impl<N: JsonNode> Search<N> {
                     let input = required_input(instance.id, "scene", instance.scene)?;
                     // The instanced scene is searched as a scene of its own, and its camera is
                     // then placed by the parents, as a collect places it.
-                    if let Some(camera) = self.find(cx, input.node, nesting + 1)? {
+                    if let Some(camera) = self.find(cx, input.node, Mat4::IDENTITY, nesting + 1)? {
                         return Ok(Some(Camera {
                             world: parent * camera.world,
                             ..camera
@@ -212,13 +214,13 @@ impl<N: JsonNode> Search<N> {
                         return Ok(Some(camera));
                     }
                 }
+                // A clip's scene is placed by the parents, as a collect places it, so a model's
+                // camera in it drops their scale too.
                 NodeKind::Clip(clip) => {
-                    let found = cx.walk_clip(clip, |cx, output| self.find(cx, output, nesting))?;
+                    let found =
+                        cx.walk_clip(clip, |cx, output| self.find(cx, output, parent, nesting))?;
                     if let Some(camera) = found.flatten() {
-                        return Ok(Some(Camera {
-                            world: parent * camera.world,
-                            ..camera
-                        }));
+                        return Ok(Some(camera));
                     }
                 }
                 _ => {}

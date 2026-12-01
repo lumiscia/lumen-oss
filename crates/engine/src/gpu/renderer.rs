@@ -393,6 +393,12 @@ impl GpuCompositionRenderer {
         self.graph.scene_walks()
     }
 
+    /// The instance buffers kept on the GPU for placements frames draw again, one per list.
+    #[cfg(all(feature = "test-hooks", feature = "3d"))]
+    pub fn kept_instance_buffer_count(&self) -> usize {
+        self.graph.kept_instance_buffers()
+    }
+
     /// The passes the frame last recorded.
     #[cfg(feature = "test-hooks")]
     pub fn recorded_pass_count(&self) -> usize {

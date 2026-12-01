@@ -603,7 +603,7 @@ impl Collected {
         let system = system(node.id, cx.scene_id(), &params, seconds, surface);
         let list = self.lists.len() as u32;
         self.lists.push(CopyList {
-            key: (node.id, 0),
+            key: ((cx.scene_id(), node.id), 0),
             source: CopySource::Particles(Arc::new(system)),
             kept: false,
         });

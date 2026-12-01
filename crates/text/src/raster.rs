@@ -245,11 +245,9 @@ impl GlyphRasterizer {
         let color_records = cpal.color_records_array()?.ok()?;
 
         let mut layers = Vec::with_capacity(layer_range.len());
-        let mut all_points = Vec::new();
         for index in layer_range {
             let (layer_glyph, color_index) = colr.v0_layer(index).ok()?;
             let path = scale_unhinted_outline(font_ref, layer_glyph.to_u16(), key)?;
-            all_points.extend_from_slice(&path.points);
             let color = if color_index == 0xFFFF {
                 [128, 128, 128, 255]
             } else {
@@ -261,22 +259,36 @@ impl GlyphRasterizer {
             };
             layers.push((path, color));
         }
+        Some(self.composite_layers(&layers, offset, max_size))
+    }
 
+    /// Draws each outline in its straight-alpha colour, in order, into one premultiplied image
+    /// whose pixel bounds cover every layer's mask.
+    fn composite_layers(
+        &mut self,
+        layers: &[(GlyphPath, [u8; 4])],
+        offset: Vector,
+        max_size: Option<u32>,
+    ) -> ImageOutcome {
+        let all_points: Vec<Vector> = layers
+            .iter()
+            .flat_map(|(path, _)| path.points.iter().copied())
+            .collect();
         if all_points.is_empty() {
-            return Some(ImageOutcome::Empty);
+            return ImageOutcome::Empty;
         }
         let total_bounds = Bounds::from_points(&all_points);
         let base_x = (total_bounds.min.x + offset.x).floor() as i32;
-        let base_y = (total_bounds.min.y + offset.y).ceil() as i32;
-        let base_w = total_bounds.width().ceil().max(0.0) as u32;
-        let base_h = total_bounds.height().ceil().max(0.0) as u32;
+        let base_y = (total_bounds.min.y + offset.y).floor() as i32;
+        let base_w = ((total_bounds.max.x + offset.x).ceil() as i32 - base_x).max(0) as u32;
+        let base_h = ((total_bounds.max.y + offset.y).ceil() as i32 - base_y).max(0) as u32;
         if let Some(max) = max_size
             && (base_w > max || base_h > max)
         {
-            return Some(ImageOutcome::Oversized);
+            return ImageOutcome::Oversized;
         }
         if base_w == 0 || base_h == 0 {
-            return Some(ImageOutcome::Empty);
+            return ImageOutcome::Empty;
         }
         let mut data = vec![0_u8; (base_w as usize) * (base_h as usize) * 4];
         let placement = Placement {
@@ -286,9 +298,9 @@ impl GlyphRasterizer {
             height: base_h,
         };
         let layer_limit = max_size.unwrap_or(u32::MAX);
-        for (path, color) in &layers {
+        for (path, color) in layers {
             match self.rasterize_mask_within(path, Style::default(), offset, layer_limit) {
-                MaskOutcome::Oversized => return Some(ImageOutcome::Oversized),
+                MaskOutcome::Oversized => return ImageOutcome::Oversized,
                 MaskOutcome::Empty => continue,
                 MaskOutcome::Rendered(mask, layer_placement) => {
                     blit_premultiplied(
@@ -296,7 +308,7 @@ impl GlyphRasterizer {
                         layer_placement.width,
                         layer_placement.height,
                         layer_placement.left.wrapping_sub(base_x),
-                        (base_h as i32 + base_y).wrapping_sub(layer_placement.top),
+                        placement.top.wrapping_sub(layer_placement.top),
                         *color,
                         &mut data,
                         base_w,
@@ -305,12 +317,12 @@ impl GlyphRasterizer {
                 }
             }
         }
-        Some(ImageOutcome::Rendered(RasterImage {
+        ImageOutcome::Rendered(RasterImage {
             placement,
             content: RasterContent::Color,
             source: RasterSource::ColorOutline,
             data,
-        }))
+        })
     }
 }
 
@@ -607,22 +619,26 @@ fn blit_premultiplied(
         let dst_row = &mut target[dy * dest_pitch..];
         let mut dx = dest_x * 4;
         for &coverage in &src_row[source_x..source_end_x] {
-            let a = (u32::from(coverage) * color_a) >> 8;
-            if a >= 255 {
+            let a = div_255(u32::from(coverage) * color_a);
+            if a == 255 {
                 dst_row[dx..dx + 3].copy_from_slice(&color[..3]);
                 dst_row[dx + 3] = 255;
             } else if a != 0 {
                 let inverse_a = 255 - a;
                 for i in 0..3 {
                     let d = u32::from(dst_row[dx + i]);
-                    dst_row[dx + i] = ((inverse_a * d + a * u32::from(color[i])) >> 8) as u8;
+                    dst_row[dx + i] = div_255(inverse_a * d + a * u32::from(color[i])) as u8;
                 }
                 let d = u32::from(dst_row[dx + 3]);
-                dst_row[dx + 3] = ((inverse_a * d + a * 255) >> 8) as u8;
+                dst_row[dx + 3] = div_255(inverse_a * d + a * 255) as u8;
             }
             dx += 4;
         }
     }
+}
+
+fn div_255(value: u32) -> u32 {
+    (value + 127) / 255
 }
 
 fn premultiply_rgba8(rgba: &mut [u8]) {
@@ -748,6 +764,57 @@ mod tests {
             rasterizer.rasterize_mask_within(&path, stroke.into(), Vector::new(0.0, 0.0), 64),
             MaskOutcome::Oversized
         ));
+    }
+
+    fn rectangle(min: f32, max: f32) -> GlyphPath {
+        let mut path = GlyphPath::default();
+        path.move_to(min, min);
+        path.line_to(max, min);
+        path.line_to(max, max);
+        path.line_to(min, max);
+        path.close();
+        path
+    }
+
+    fn composite(layers: &[(GlyphPath, [u8; 4])]) -> RasterImage {
+        match GlyphRasterizer::new().composite_layers(layers, Vector::new(0.0, 0.0), None) {
+            ImageOutcome::Rendered(image) => image,
+            ImageOutcome::Empty | ImageOutcome::Oversized => panic!("the layers should render"),
+        }
+    }
+
+    #[test]
+    fn fully_covered_colour_layer_stays_opaque() {
+        let image = composite(&[(rectangle(0.0, 1.0), [255, 0, 0, 255])]);
+        assert_eq!(image.data, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn fractional_colour_layer_keeps_every_edge() {
+        let path = rectangle(0.75, 2.25);
+        let MaskOutcome::Rendered(mask, mask_placement) = GlyphRasterizer::new()
+            .rasterize_mask_within(&path, Style::default(), Vector::new(0.0, 0.0), u32::MAX)
+        else {
+            panic!("the rectangle should rasterize");
+        };
+        let image = composite(&[(path, [255, 255, 255, 255])]);
+        assert_eq!(
+            (image.placement.width, image.placement.height),
+            (3, 3),
+            "the layer spans three pixels on each axis"
+        );
+        assert_eq!(
+            (image.placement.left, image.placement.top),
+            (mask_placement.left, mask_placement.top)
+        );
+        let alpha: Vec<u8> = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[3])
+            .collect();
+        assert_eq!(alpha, mask);
     }
 
     #[test]

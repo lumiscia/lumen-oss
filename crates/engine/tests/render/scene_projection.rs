@@ -90,6 +90,58 @@ fn a_plane_facing_the_projector_seen_through_it_shows_the_texture() {
 }
 
 #[test]
+fn a_model_camera_in_a_scaled_template_frames_the_projection_and_the_render_alike() {
+    // A camera 5 units up +Z looking down -Z, and a triangle behind it, which a model needs.
+    let triangle: Vec<u8> = [0.0f32, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let document = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0, 1] }],
+        "nodes": [
+            { "camera": 0, "translation": [0, 0, 5] },
+            { "mesh": 0, "translation": [0, 0, 10] }
+        ],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "cameras": [{ "type": "perspective",
+            "perspective": { "yfov": 40f64.to_radians(), "znear": 0.05 } }],
+        "accessors": [{ "bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3,
+            "min": [0.0, 0.0, 0.0], "max": [0.1, 0.1, 0.0] }],
+        "bufferViews": [{ "buffer": 0, "byteLength": triangle.len() }],
+        "buffers": [{ "byteLength": triangle.len() }],
+    });
+    let rig = write_glb(&serde_json::to_vec(&document).unwrap(), &triangle);
+    // The scaled merge, node 4, places the camera the render views from and projects from.
+    let mut material = projected(11, json!({}));
+    material["in"]["projector"] = json!(4);
+    let nodes = vec![
+        plate(10),
+        material,
+        wall(1, 6.0, [0.0, 0.0, 0.0], 11),
+        json!({ "id": 5, "type": "clip", "params": { "composition": "rig" } }),
+        merge(4, &[5], json!({ "scale": [2, 1, 1] })),
+        merge(3, &[1, 4], json!({})),
+    ];
+    let mut scene = render_3d(nodes);
+    let template = crate::support::scene(
+        (64, 64),
+        json!([model(1, json!({ "source": "rig.glb", "camera": "0" }))]),
+    );
+    scene.0["compositions"] = json!({ "rig": template.0 });
+    let frame = frame_of(scene, &gradient().model("rig.glb", rig));
+    for (x, y) in (0..64).flat_map(|y| (0..64).map(move |x| (x, y))) {
+        let expected = [x as u8 * 4, y as u8 * 4, 128, 255];
+        let pixel = frame.pixel(x, y);
+        assert!(
+            pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2),
+            "({x}, {y}) shows texel ({x}, {y}): got {pixel:?}, wanted {expected:?}"
+        );
+    }
+}
+
+#[test]
 fn a_projected_point_keeps_its_texel_wherever_the_scene_is_seen_from() {
     // A red square of 8 texels centred on texel (42, 18) of a white image.
     let media = image(|x, y| {

@@ -564,9 +564,6 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             DocumentError::DuplicateNodeId { at: place, index } => {
                 in_scene(place, &format!("/nodes/{index}"))
             }
-            DocumentError::InvalidFromPort {
-                at: place, index, ..
-            } => at(place, &format!("/connections/{index}/from_port")),
             DocumentError::Connection {
                 at: place,
                 index,
@@ -585,6 +582,10 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             }
         },
         LumenError::GraphValidation(error) => match error {
+            GraphValidationError::InvalidFromPort(invalid) => match invalid.index {
+                Some(index) => at(&invalid.at, &format!("/connections/{index}/from_port")),
+                None => at(&invalid.at, ""),
+            },
             GraphValidationError::Cycle { at: place, path } => match path.first() {
                 Some(node) => at(
                     &At {
