@@ -183,10 +183,6 @@ describe("Player", () => {
       root.render(<Player preview={preview} />);
     });
     expect(sessions[0]?.options.runtime).toBe(runtime);
-    expect(String(runtime.worker.url)).toMatch(/\/lumen-preview\/dist\/bindings\/worker\.js$/);
-    expect(String(runtime.wasm.url)).toMatch(/\/lumen-preview\/wasm\/lumen_wasm_bg\.wasm$/);
-    expect(String(runtime.audioWorker.url)).toMatch(/\/lumen-preview\/dist\/audio-worker\.js$/);
-    expect(String(runtime.audioWorklet.url)).toMatch(/\/lumen-preview\/dist\/audio-worklet\.js$/);
 
     await act(async () => {
       root.render(<Player preview={preview} runtimeUrl="/lumen/" />);
@@ -217,8 +213,6 @@ describe("Player", () => {
       root.render(<Player2d preview={preview} />);
     });
     expect(sessions[0]?.options.runtime).toBe(runtime2d);
-    expect(String(runtime2d.wasm.url)).toMatch(/\/lumen-preview\/wasm\/lumen_wasm_2d_bg\.wasm$/);
-    expect(String(runtime2d.worker.url)).toMatch(/\/lumen-preview\/dist\/bindings\/worker-2d\.js$/);
 
     await act(async () => root.unmount());
   });

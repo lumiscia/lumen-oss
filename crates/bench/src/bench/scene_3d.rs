@@ -440,7 +440,7 @@ async fn measure(case: &Case, args: &Args) -> anyhow::Result<String> {
     ))
 }
 
-/// The media the scenes read: models, environment maps and one image, by source.
+/// The media the scenes read: models, environment maps and images, by source.
 #[derive(Debug, Default, Clone)]
 struct Scene3dMedia {
     models: HashMap<String, Arc<[u8]>>,
