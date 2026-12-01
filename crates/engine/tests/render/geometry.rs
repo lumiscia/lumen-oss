@@ -261,24 +261,24 @@ fn shape_coverage() -> Vec<Case> {
             Expect::Uniform(CLEAR),
         ),
         Case::new(
-            "path fill ignores the stroke trim range",
+            "trimming a path's stroke away leaves its fill whole",
             path(
                 (8, 4),
                 json!({
                     "data": "M 1.25 0.75 L 6.75 0.75 L 6.75 3.25 L 1.25 3.25 Z",
-                    "stroke_enabled": false, "trim_start": "=frame * 0.5",
+                    "stroke_enabled": true, "stroke_paint": [255, 0, 0, 255],
+                    "stroke_width": 1, "trim_start": "=frame * 0.5",
                     "trim_end": "=1 - frame * 0.5"
                 }),
             )
             .frames(2),
             Expect::Custom(Box::new(|frames| {
-                assert_eq!(
-                    frames[0].rgba, frames[1].rgba,
-                    "trimming the stroke changed the fill"
-                );
+                // The stroke's top-left corner reaches a quarter into pixel (0, 0).
+                let stroked = frames[0].pixel(0, 0);
+                assert!(stroked[0] > 0 && stroked[3] > 0, "(0, 0) is {stroked:?}");
                 // The pixel centre is 0.25 inside the left edge and 0.25 outside the top one.
                 for (x, y, alpha) in [(3, 2, 255), (1, 0, 64), (0, 0, 0)] {
-                    let actual = alpha_of(&frames[0], x, y);
+                    let actual = alpha_of(&frames[1], x, y);
                     assert!(actual.abs_diff(alpha) <= 1, "({x}, {y}) is {actual}");
                 }
             })),

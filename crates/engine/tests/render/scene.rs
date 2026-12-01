@@ -438,19 +438,22 @@ fn a_hidden_merge_3d_does_not_stop_a_static_render_being_kept() {
         nodes.push(merge(4, &[1, 3], json!({})));
         render_3d(nodes).frames(6).into()
     };
-    let skipped = |composition: &Composition, frames: &[f64]| {
+    // Each frame's pixels, and the passes skipped once it has rendered.
+    let skipped = |composition: &Composition, frames: &[f64]| -> (Vec<_>, Vec<u64>) {
         let mut renderer = gpu.renderer();
-        let rendered: Vec<_> = frames
+        frames
             .iter()
-            .map(|&frame| render(&mut renderer, composition, frame, &media).rgba)
-            .collect();
-        (rendered, renderer.skipped_pass_count())
+            .map(|&frame| {
+                let rgba = render(&mut renderer, composition, frame, &media).rgba;
+                (rgba, renderer.skipped_pass_count())
+            })
+            .unzip()
     };
 
     let (hidden, skipped_hidden) = skipped(&scene(json!(false)), &[0.0, 1.0, 2.0, 3.0]);
     assert!(hidden.iter().all(|frame| *frame == hidden[0]));
     assert!(
-        skipped_hidden > 0,
+        skipped_hidden[1] > skipped_hidden[0],
         "the animation of a hidden merge doesn't redraw the render"
     );
 
@@ -458,7 +461,10 @@ fn a_hidden_merge_3d_does_not_stop_a_static_render_being_kept() {
     let shown = json!("=frame >= 2 && frame < 4");
     let frames = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     let (toggled, skipped_toggled) = skipped(&scene(shown.clone()), &frames);
-    assert!(skipped_toggled > 0, "frame 1 keeps frame 0's render");
+    assert!(
+        skipped_toggled[1] > skipped_toggled[0],
+        "frame 1 keeps frame 0's render"
+    );
     assert!(toggled[2] != hidden[0], "the shown box is in view");
     let mut reference = gpu.reference();
     for (frame, rendered) in toggled.iter().enumerate() {
