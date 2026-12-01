@@ -740,7 +740,8 @@ pub struct Light3dParams {
     #[meta()]
     pub cast_shadows: bool,
     /// Width in world units over which shadow edges blur, up to 16 texels of the light's shadow
-    /// map, which is up to 4096 texels across and shared among the shadow-casting lights.
+    /// map, which is up to 4096 texels across and shared among the shadow-casting lights. A wider
+    /// blur costs no more to draw.
     #[meta(min = 0, step = 0.01)]
     pub shadow_softness: f64,
     /// How far from the camera, along its view, a directional light's shadows reach, fading out
@@ -964,7 +965,9 @@ pub struct Render3dParams {
     /// Output height in pixels. Use 0 to match the composition height.
     #[meta(min = 0, enforced_min, step = 1, constant)]
     pub height: u32,
-    /// Renders this many times wider and taller, then averages down, to antialias edges.
+    /// Renders this many times wider and taller, then averages down, to antialias edges. Shading
+    /// costs about its square, soft shadows far less: the samples of a pixel share its shadow
+    /// filter.
     #[meta(min = 1, max = 4, enforced_min, step = 1)]
     pub supersample: u32,
     /// Views through the camera's lens averaged for its depth of field, each a draw of the scene

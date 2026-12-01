@@ -2872,7 +2872,8 @@ export interface Light3dNode extends CompositionNodeBase<"light_3d"> {
     readonly shadow_distance?: ExpressionValue<number>;
     /**
      * Width in world units over which shadow edges blur, up to 16 texels of the light's shadow
-     * map, which is up to 4096 texels across and shared among the shadow-casting lights.
+     * map, which is up to 4096 texels across and shared among the shadow-casting lights. A wider
+     * blur costs no more to draw.
      */
     readonly shadow_softness?: ExpressionValue<number>;
     /** Full angle of a spot light's cone in degrees. */
@@ -3603,7 +3604,11 @@ export interface Render3dNode extends CompositionNodeBase<"render_3d"> {
      * read with one walk of the scene, the colour and mattes with one draw of it.
      */
     readonly output?: Render3dOutput;
-    /** Renders this many times wider and taller, then averages down, to antialias edges. */
+    /**
+     * Renders this many times wider and taller, then averages down, to antialias edges. Shading
+     * costs about its square, soft shadows far less: the samples of a pixel share its shadow
+     * filter.
+     */
     readonly supersample?: ExpressionValue<number>;
     /** How light brighter than white is brought into range. */
     readonly tone_mapping?: ToneMapping;

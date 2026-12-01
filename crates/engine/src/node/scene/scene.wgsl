@@ -888,7 +888,7 @@ fn shadow_coords(view: ShadowView, size: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
 
 // How much of `light` reaches `world`, on a face whose geometric normal `face` points to the lit
 // side, past whatever its shadow map holds, filtered over a disc of taps the size of the light's
-// softness. The taps turn from pixel to pixel by `pixel`, so that supersampling smooths them.
+// softness, as `view_visibility` filters it.
 fn shadow_visibility(light: Light, world: vec3<f32>, face: vec3<f32>, pixel: vec2<f32>) -> f32 {
     if (light.shadow < 0) {
         return 1.0;
@@ -920,7 +920,9 @@ fn shadow_visibility(light: Light, world: vec3<f32>, face: vec3<f32>, pixel: vec
 
 // How much of `world` shadow view `index` sees, on a face whose geometric normal `face` points to
 // the view's side, past whatever its depth holds, filtered over a disc of taps `softness` world
-// units across. The taps turn from pixel to pixel by `pixel`, so that supersampling smooths them.
+// units across. The taps turn from output pixel to output pixel, and the samples of one output
+// pixel each take an even share of its taps, so a pixel reads `SHADOW_TAPS` taps however much it
+// is supersampled. `pixel` is the sample's place in the supersampled target.
 fn view_visibility(index: u32, world: vec3<f32>, face: vec3<f32>, softness: f32, pixel: vec2<f32>) -> f32 {
     let view = shadow_views[index];
     let texel = view.texel * select(1.0, max(dot(view.depth.xyz, world) + view.depth.w, 0.0), view.perspective != 0u);
@@ -963,18 +965,24 @@ fn view_visibility(index: u32, world: vec3<f32>, face: vec3<f32>, softness: f32,
     }
     let low = view.tile.xy * size + 0.5;
     let high = view.tile.zw * size - 0.5;
+    let scale = max(globals.supersample, 1u);
+    let output_pixel = floor(pixel / f32(scale));
+    let sub = vec2<u32>(pixel - output_pixel * f32(scale));
+    let samples = scale * scale;
     // Interleaved gradient noise.
-    let turn = 2.0 * PI * fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+    let turn = 2.0 * PI * fract(52.9829189 * fract(dot(output_pixel + 0.5, vec2<f32>(0.06711056, 0.00583715))));
     var lit = 0.0;
-    for (var i = 0u; i < SHADOW_TAPS; i += 1u) {
+    var taps = 0u;
+    for (var i = sub.y * scale + sub.x; i < SHADOW_TAPS; i += samples) {
         let r = sqrt((f32(i) + 0.5) / f32(SHADOW_TAPS)) * radius;
         let angle = f32(i) * 2.39996323 + turn;
         let at = clamp(center.xy + r * vec2<f32>(cos(angle), sin(angle)), low, high);
         // Past the far end, where nothing was drawn, the surface's plane is lit.
         let reference = min(center.z + dot(gradient, at - center.xy) - bias, 1.0);
         lit += textureSampleCompareLevel(shadow_map, shadow_sampler, at / size, reference);
+        taps += 1u;
     }
-    return lit / f32(SHADOW_TAPS);
+    return lit / f32(taps);
 }
 
 // How much of `o`'s projected raster shows at `world`, on a face whose seen side's normal is
