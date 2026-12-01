@@ -12,6 +12,7 @@ use crate::expr::{
 };
 use crate::json::{StringParam, classify_string, try_parse_color};
 use crate::node::instance_count::{at_instance, copies_conflict};
+use crate::node::processing::wgsl_shader::is_identifier;
 use crate::node::vector::drawable::DrawableTransform;
 use crate::node::{
     Deferred, Delegated, InstanceCount, MAX_INSTANCES, NodeId, NodeParamType, NodeParams,
@@ -628,15 +629,6 @@ pub(crate) static INSTANCE_2D_DATA: ParamTypeDef = ParamTypeDef {
     #[cfg(feature = "metadata")]
     schema: || serde_json::json!({ "$ref": "#/$defs/instance2dData" }),
 };
-
-/// Whether `name` is an identifier: a letter or `_`, then letters, digits and `_`.
-fn is_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|char| char.is_ascii_alphanumeric() || char == '_')
-}
 
 impl ParamValue for Instance2dData {
     const ACCEPTS_EXPRESSIONS: bool = false;
