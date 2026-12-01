@@ -834,31 +834,6 @@ fn replacing_a_font_mid_job_leaves_no_stale_glyph_on_screen() {
     assert!(drawn(&first));
 }
 
-/// A font collection of `fonts`, each a single font file.
-fn collection(fonts: &[Vec<u8>]) -> Vec<u8> {
-    let read = |font: &[u8], at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap());
-    let mut data = b"ttcf\0\x01\0\0".to_vec();
-    data.extend((fonts.len() as u32).to_be_bytes());
-    let mut base = data.len() + 4 * fonts.len();
-    for font in fonts {
-        data.extend((base as u32).to_be_bytes());
-        base += font.len().next_multiple_of(4);
-    }
-    for font in fonts {
-        let mut font = font.clone();
-        let start = data.len() as u32;
-        let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
-        for record in 0..tables {
-            let at = 12 + record * 16 + 8;
-            let offset = read(&font, at) + start;
-            font[at..at + 4].copy_from_slice(&offset.to_be_bytes());
-        }
-        font.resize(font.len().next_multiple_of(4), 0);
-        data.extend(font);
-    }
-    data
-}
-
 #[test]
 fn kept_nodes_that_measure_text_load_fonts_in_the_order_of_their_frame_values() {
     let gpu = gpu();
@@ -886,7 +861,7 @@ fn kept_nodes_that_measure_text_load_fonts_in_the_order_of_their_frame_values() 
     };
     let media = || {
         let family = |name: &str, scale| {
-            collection(&[roboto_scaled(name, 1), roboto_scaled("Shared", scale)])
+            font_collection(&[roboto_scaled(name, 1), roboto_scaled("Shared", scale)])
         };
         TestMedia::default()
             .font("Shared", "order-shared", Vec::new())

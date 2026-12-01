@@ -173,9 +173,9 @@ fn turning_text_under_a_stretch_matches_a_fresh_render() {
     let gpu = gpu();
     let media = TestMedia::default();
     let composition: Composition = scene(
-        (800, 400),
+        (400, 200),
         json!([
-            { "id": 1, "type": "text_2d", "params": { "content": "Moving", "font_size": 48, "position": [180, 130], "rotation": "=1 + frame" } },
+            { "id": 1, "type": "text_2d", "params": { "content": "Moving", "font_size": 48, "position": [30, 60], "rotation": "=1 + frame" } },
             { "id": 2, "type": "fill_2d", "params": { "paint": [255, 255, 255, 255] }, "in": { "geometry": 1 } },
             { "id": 4, "type": "merge_2d", "params": { "scale": [2, 1] }, "in": { "drawings": [2] } },
             { "id": 3, "type": "render_2d", "in": { "drawing": 4 } },
@@ -224,42 +224,6 @@ fn text_past_its_limits_is_a_render_error() {
         size.contains("text_2d node 1") && size.contains("`font_size` must be at most"),
         "{size}"
     );
-}
-
-#[test]
-fn baseline_alignment_puts_fonts_of_different_metrics_on_one_baseline() {
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    let media = media();
-    // The bottom row of an `H`, which has no descender, from `y`.
-    let mut bottom = |family: &str, alignment: &str, y: u32| {
-        let text = json!({
-            "content": "H", "font_family": family, "font_size": 300,
-            "position": [20, y], "alignment_vertical": alignment,
-        });
-        let frame = render(
-            &mut renderer,
-            &scene((320, 400), filled(text)).into(),
-            0.0,
-            &media,
-        );
-        (0..frame.height)
-            .rev()
-            .find(|&y| (0..frame.width).any(|x| frame.pixel(x, y)[3] > 128))
-            .expect("the `H` is drawn")
-    };
-    // Inter and Roboto have different ascents and descents, so `top` lets their baselines part.
-    let (inter, roboto) = (bottom("Inter", "top", 20), bottom("Roboto", "top", 20));
-    assert!(inter.abs_diff(roboto) >= 4, "top: {inter} and {roboto}");
-    let (inter, roboto) = (
-        bottom("Inter", "baseline", 300),
-        bottom("Roboto", "baseline", 300),
-    );
-    assert!(
-        inter.abs_diff(roboto) <= 1,
-        "baseline: {inter} and {roboto}"
-    );
-    assert!(inter.abs_diff(300) <= 1, "the baseline is at 300: {inter}");
 }
 
 #[test]

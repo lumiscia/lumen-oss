@@ -48,31 +48,36 @@ fn sort_row(greys: &[u8], params: Value) -> Vec<u8> {
 
 // Greys 64 to 204 are in the default band, 0.25 to 0.8 of luma.
 #[test]
-fn a_run_inside_the_band_sorts_ascending_and_descending_with_reverse() {
-    let greys = [180, 90, 150, 120, 200, 100];
-    assert_eq!(sort_row(&greys, json!({})), [90, 100, 120, 150, 180, 200]);
-    assert_eq!(
-        sort_row(&greys, json!({ "reverse": true })),
-        [200, 180, 150, 120, 100, 90]
-    );
-}
-
-#[test]
-fn a_pixel_outside_the_band_stays_put_and_splits_the_run() {
-    let greys = [180, 90, 255, 150, 120, 30, 110, 100];
-    assert_eq!(
-        sort_row(&greys, json!({})),
-        [90, 180, 255, 120, 150, 30, 100, 110]
-    );
-}
-
-#[test]
-fn max_length_sorts_each_piece_of_a_long_run_alone() {
-    let greys = [200, 190, 180, 170, 160, 150, 140, 130];
-    assert_eq!(
-        sort_row(&greys, json!({ "max_length": 4 })),
-        [170, 180, 190, 200, 130, 140, 150, 160]
-    );
+fn a_row_sorts_its_runs_inside_the_band() {
+    let rows: [(&str, &[u8], Value, &[u8]); 4] = [
+        (
+            "a run sorts ascending",
+            &[180, 90, 150, 120, 200, 100],
+            json!({}),
+            &[90, 100, 120, 150, 180, 200],
+        ),
+        (
+            "reverse sorts it descending",
+            &[180, 90, 150, 120, 200, 100],
+            json!({ "reverse": true }),
+            &[200, 180, 150, 120, 100, 90],
+        ),
+        (
+            "a pixel outside the band stays put and splits the run",
+            &[180, 90, 255, 150, 120, 30, 110, 100],
+            json!({}),
+            &[90, 180, 255, 120, 150, 30, 100, 110],
+        ),
+        (
+            "max_length sorts each piece of a long run alone",
+            &[200, 190, 180, 170, 160, 150, 140, 130],
+            json!({ "max_length": 4 }),
+            &[170, 180, 190, 200, 130, 140, 150, 160],
+        ),
+    ];
+    for (name, greys, params, expected) in rows {
+        assert_eq!(sort_row(greys, params), expected, "{name}");
+    }
 }
 
 #[test]
