@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
+use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
 use super::displacement_map::EdgeMode;
@@ -117,17 +117,7 @@ struct GpuLensParams {
     branch: [f32; 4],
 }
 
-const RECORD_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
-    lumen_gpu::LayoutEntry::compute(0, lumen_gpu::LayoutKind::Texture),
-    lumen_gpu::LayoutEntry::compute(1, lumen_gpu::LayoutKind::Uniform),
-    lumen_gpu::LayoutEntry::compute(2, crate::gpu::frame_graph::RECORD_STORAGE_TEXTURE),
-];
-const LENS_DISTORTION: ComputeProgram = ComputeProgram {
-    label: "lens-distortion",
-    shader: SHADER,
-    entry: "cs_main",
-    layout: RECORD_LAYOUT,
-};
+const LENS_DISTORTION: ComputeProgram = ComputeProgram::spatial("lens-distortion", SHADER);
 
 /// Params past this magnitude change nothing visible but would overflow the shader's math.
 const MAX_PARAM: f64 = 1e6;
@@ -329,17 +319,7 @@ impl crate::gpu::frame_graph::RecordNode for LensDistortion {
         };
         let size = domain.storage_size;
         let tex = cx.storage_target(size);
-        let program = cx.program(&LENS_DISTORTION)?;
-        let uniform = cx.rec.uniform(&gpu_params);
-        cx.dispatch(
-            program,
-            &[
-                (0, lumen_gpu::Res::Tex(source.tex)),
-                (1, uniform),
-                (2, lumen_gpu::Res::Tex(tex)),
-            ],
-            dispatch_for(size),
-        );
+        cx.spatial_pass(&LENS_DISTORTION, source.tex, &gpu_params, tex, size)?;
         Ok(crate::gpu::frame_graph::Raster {
             tex,
             domain,
