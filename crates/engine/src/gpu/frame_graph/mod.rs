@@ -836,6 +836,12 @@ impl FrameGraph {
         self.state.scene_walks
     }
 
+    /// The instance buffers kept on the GPU for placements frames draw again.
+    #[cfg(all(feature = "test-hooks", feature = "3d"))]
+    pub(crate) fn kept_instance_buffers(&self) -> usize {
+        self.state.scene.buffers.len()
+    }
+
     pub(crate) fn output_desc(&self) -> Option<TextureDesc> {
         let raster = self.state.output?;
         let texture = self.recorder.texture(raster.tex);
@@ -1239,13 +1245,13 @@ impl<'a> FrameCx<'a> {
     }
 
     /// The placements of `outer`'s copies of the copies `inner` places in `range`, its first and
-    /// count, placed by `between` within each outer copy, as `instance_3d` node `node`'s list
-    /// `list`. They are made by `flatten` unless an earlier collection made them from the same
-    /// three, which the second value says.
+    /// count, placed by `between` within each outer copy, as the `instance_3d` list `key`. They
+    /// are made by `flatten` unless an earlier collection made them from the same three, which
+    /// the second value says.
     #[cfg(feature = "3d")]
     pub(crate) fn flattened(
         &mut self,
-        (node, list): (NodeId, u32),
+        key: state::CopyListKey,
         outer: &Arc<crate::node::scene::collect::Placements>,
         (between, inner, range): (
             lumen_3d::glam::Mat4,
@@ -1254,7 +1260,6 @@ impl<'a> FrameCx<'a> {
         ),
         flatten: impl FnOnce() -> crate::node::scene::collect::Placements,
     ) -> (Arc<crate::node::scene::collect::Placements>, bool) {
-        let key = ((self.scope.id, node), list);
         let tick = self.st.tick;
         if let Some(kept) = self.st.scene.flattened.get_mut(&key)
             && Arc::ptr_eq(&kept.outer, outer)
@@ -1280,17 +1285,16 @@ impl<'a> FrameCx<'a> {
         (placements, false)
     }
 
-    /// The instance buffer kept for `instance_3d` node `node`'s list `list`, holding `placements`:
-    /// the one an earlier frame uploaded for them, or a new one holding `records`, which replaces
-    /// it. `None` when the buffer this frame already drew holds other placements.
+    /// The instance buffer kept for the `instance_3d` list `key`, holding `placements`: the one an
+    /// earlier frame uploaded for them, or a new one holding `records`, which replaces it. `None`
+    /// when the buffer this frame already drew holds other placements.
     #[cfg(feature = "3d")]
     pub(crate) fn copy_buffer<R: bytemuck::Pod>(
         &mut self,
-        (node, list): (NodeId, u32),
+        key: state::CopyListKey,
         placements: &Arc<crate::node::scene::collect::Placements>,
         records: impl FnOnce() -> Vec<R>,
     ) -> Option<lumen_gpu::BufRef> {
-        let key = ((self.scope.id, node), list);
         let tick = self.st.tick;
         let buffers = &mut self.st.scene.buffers;
         if let Some(kept) = buffers.get_mut(&key) {

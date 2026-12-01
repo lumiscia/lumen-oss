@@ -111,7 +111,8 @@ impl Collected {
                     }
                     Entry::Vacant(system) => {
                         system.insert(found.len());
-                        found.push((list.key.0, &origin.within, copies.parent, object.bounds));
+                        let ((_, node), _) = list.key;
+                        found.push((node, &origin.within, copies.parent, object.bounds));
                     }
                 },
             }

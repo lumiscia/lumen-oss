@@ -795,6 +795,39 @@ fn placements_kept_across_frames_draw_as_placements_evaluated_every_frame() {
     assert!(frames[0] != frames[1], "the parent moves the copies");
 }
 
+#[test]
+fn templates_whose_instance_nodes_share_an_id_keep_a_buffer_each() {
+    let template = |x: f64| {
+        scene(
+            SIZE,
+            json!([
+                shape(1, json!({ "size": [0.2, 0.2, 0.2] })),
+                instance(
+                    7,
+                    1,
+                    json!({ "count": 3, "position": format!("=vec3({x} + instance * 0.3, 0, 0)") }),
+                ),
+            ]),
+        )
+        .0
+    };
+    let mut root = scene(
+        SIZE,
+        json!([
+            { "id": 1, "type": "clip", "params": { "composition": "left" } },
+            { "id": 2, "type": "clip", "params": { "composition": "right" } },
+            merge(3, &[1, 2]),
+            { "id": 100, "type": "render_3d", "params": { "environment": 0 }, "in": { "scene": 3 } },
+        ]),
+    );
+    root.0["compositions"] = json!({ "left": template(-1.0), "right": template(0.4) });
+    let composition: Composition = root.into();
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    render(&mut renderer, &composition, 0.0, &TestMedia::default());
+    assert_eq!(renderer.kept_instance_buffer_count(), 2);
+}
+
 /// Three unlit boxes of `opacity`, placed and tinted per copy by `if` chains of the copy's index,
 /// or listed in a `copies` list.
 fn listed_row(listed: bool, opacity: f64) -> crate::support::Scene {

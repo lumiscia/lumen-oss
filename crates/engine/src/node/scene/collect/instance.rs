@@ -16,6 +16,7 @@ use super::{
     Collected, Extent, GpuMesh, MAX_SCENE_JOINTS, MAX_SCENE_WEIGHTS, Origin, PosedSkin,
     linear_color, placement,
 };
+use crate::composition::SceneId;
 use crate::error::{LumenError, RenderError};
 use crate::expr::{ExpressionContext, InstanceEvaluator, InstanceScope};
 use crate::gpu::frame_graph::FrameCx;
@@ -168,10 +169,10 @@ impl Placements {
 /// A list of placements instanced objects draw their copies from.
 #[derive(Clone)]
 pub(crate) struct CopyList {
-    /// The `instance_3d` the list is of, and which of its lists: 0 for the copies it places, and
-    /// later ones for its copies of the copies that `instance_3d` nodes in its scene place. A
-    /// `particles_3d`'s list is its 0.
-    pub(crate) key: (NodeId, u32),
+    /// The `instance_3d` the list is of, in the scene whose graph holds it, and which of its
+    /// lists: 0 for the copies it places, and later ones for its copies of the copies that
+    /// `instance_3d` nodes in its scene place. A `particles_3d`'s list is its 0.
+    pub(crate) key: ((SceneId, NodeId), u32),
     pub(crate) source: CopySource,
     /// Whether frames draw the same placements again, so their buffer stays on the GPU.
     pub(crate) kept: bool,
@@ -490,15 +491,17 @@ impl Collected {
                         ));
                     };
                     let source = (copies.list, copies.first, copies.count, copies.parent);
+                    let scene = cx.scene_id();
                     let list = self.made_list(&mut made, source, |earlier| {
-                        flattened(cx, (node.id, earlier + 1), &placements, copied, copies)
+                        let key = ((scene, node.id), earlier + 1);
+                        flattened(cx, key, &placements, copied, copies)
                     });
                     (list, parent)
                 }
                 None => {
                     let list = *own.get_or_insert_with(|| {
                         self.lists.push(CopyList {
-                            key: (node.id, 0),
+                            key: ((cx.scene_id(), node.id), 0),
                             source: CopySource::Placements(placements.clone()),
                             kept,
                         });
@@ -674,7 +677,7 @@ fn placements(
 /// `list`, placed by its parent within each outer copy.
 fn flattened(
     cx: &mut FrameCx<'_>,
-    key: (NodeId, u32),
+    key: ((SceneId, NodeId), u32),
     outer: &Arc<Placements>,
     list: &Arc<Placements>,
     copies: Instanced,
