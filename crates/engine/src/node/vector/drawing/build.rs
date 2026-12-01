@@ -114,7 +114,7 @@ pub(super) struct GpuVectorCopy {
     pub(super) transform: GpuDrawableTransform,
     /// Canvas-space `[min_x, min_y, max_x, max_y]` outside which nothing is drawn.
     pub(super) screen_bounds: [f32; 4],
-    /// Linear colour multiplying the paint of a fill or stroke.
+    /// Colour in the composition's working space multiplying the paint of a fill or stroke.
     pub(super) tint: [f32; 3],
     /// Index in the drawables buffer.
     pub(super) drawable: u32,
@@ -525,7 +525,7 @@ struct Instance {
     geometry: usize,
     /// The first placement.
     measured: Measured,
-    /// Every placement the shaders measure with, each once, at full opacity.
+    /// Every placement the shaders measure with, each once.
     transforms: Vec<GpuDrawableTransform>,
     scales: [f64; 2],
     dash: Option<GpuDash>,
@@ -567,14 +567,6 @@ fn linear_key(transform: &GpuDrawableTransform) -> [u32; 8] {
         *slot = value.to_bits();
     }
     key
-}
-
-/// `transform` at full opacity, as builds of outlines are keyed by it.
-fn opaque(transform: GpuDrawableTransform) -> GpuDrawableTransform {
-    GpuDrawableTransform {
-        opacity: 1.0,
-        ..transform
-    }
 }
 
 impl Drawing {
@@ -1308,7 +1300,7 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
         let ([x, y], [inverse_x, inverse_y]) = (transform.offset, transform.inverse_offset);
         let offsets = [x, y, inverse_x, inverse_y].map(f32::to_bits);
         if placements.insert((slot, offsets)) {
-            instances[slot].transforms.push(opaque(measured.transform));
+            instances[slot].transforms.push(measured.transform);
         }
         instances[slot].uses.push(index);
         instances[slot].moves |= record.moves(drawable);
@@ -1360,8 +1352,7 @@ fn take_points(
     })
 }
 
-/// The transforms the shaders draw the shadows among `instance`'s drawables with, at full
-/// opacity.
+/// The transforms the shaders draw the shadows among `instance`'s drawables with.
 fn shadow_transforms(
     record: &Record,
     instance: &Instance,
@@ -1372,7 +1363,7 @@ fn shadow_transforms(
         .iter()
         .filter_map(|&index| {
             let cast = record.uses[index].shadow?;
-            Some(opaque(of[index].1.translated(cast.offsets.frame())))
+            Some(of[index].1.translated(cast.offsets.frame()))
         })
         .collect()
 }
