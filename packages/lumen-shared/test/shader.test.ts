@@ -138,6 +138,21 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     });
   });
 
+  test("a template may name a shader its root registers", () => {
+    const grain = wgslShader({ name: "grain", uniforms: { strength: "f32" }, shader: body });
+    const card = defineComposition({
+      name: "card",
+      build: () => n.wgsl_shader({ shader: "shader:grain" }),
+    });
+    const root = new Composition();
+    root.addNode(card.clip());
+    expect(() => root.toJSON()).toThrow("uses shader `grain`");
+    root.addNode(grain.node({ strength: 1 }));
+    expect(root.toJSON().compositions?.card?.nodes[0]).toMatchObject({
+      params: { shader: "shader:grain" },
+    });
+  });
+
   test("a shader reference no node defines throws when the composition is serialised", () => {
     const composition = new Composition();
     composition.addNode({ id: 1, type: "wgsl_shader", params: { shader: "shader:missing" } });

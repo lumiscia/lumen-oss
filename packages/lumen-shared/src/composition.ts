@@ -74,6 +74,16 @@ let dependenciesOf: (
   composition: Composition,
 ) => Pick<ClipTemplate, "compositions" | "functions" | "shaders">;
 
+let serializeTemplate: (composition: Composition) => LumenComposition;
+
+/**
+ * The JSON of the composition a template's `build` filled. A shader it names may be one only its
+ * root registers, which the root's `toJSON` checks.
+ */
+export function templateJSON(composition: Composition): LumenComposition {
+  return serializeTemplate(composition);
+}
+
 /** Every node or node value `node` reads, in port order. */
 function sourcesOf(node: NodeInput): NodeSource[] {
   const inputs = (node.inputs ?? {}) as Readonly<
@@ -124,6 +134,7 @@ export class Composition {
       functions: [...composition.#functions.values()],
       shaders: [...composition.#shaders].map(([name, source]) => ({ name, source })),
     });
+    serializeTemplate = (composition) => composition.#serialize();
   }
 
   constructor(options: CompositionOptions = {}) {
@@ -491,6 +502,10 @@ export class Composition {
         );
       }
     }
+    return this.#serialize();
+  }
+
+  #serialize(): LumenComposition {
     return {
       ...(this.#compositions.size > 0
         ? {
