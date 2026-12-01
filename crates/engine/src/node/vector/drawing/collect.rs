@@ -357,6 +357,12 @@ impl Offset {
         }
     }
 
+    /// How far its placement turns from the frame at the shutter's open and close, all that moves
+    /// it between them.
+    fn turns(&self) -> [f64; 2] {
+        [0, 2].map(|end| self.angles[end] - self.angles[1])
+    }
+
     /// This offset and `other`, turning as this one does.
     fn plus(self, other: Offset) -> Self {
         Self {
@@ -370,9 +376,9 @@ impl Offset {
 }
 
 /// The offsets that move a shadow's drawable after the drawable's own pose. A shadow of a shadow
-/// adds the offsets of both, and keeps the inner one apart when its placement turns differently
-/// within the shutter. Past two that turn differently, the outer ones add to the second and turn
-/// with its placement, which is exact at the shutter's open, the frame and its close.
+/// adds the offsets of both, and keeps the inner one apart when its placement turns by a different
+/// amount within the shutter. Past two that turn differently, the outer ones add to the second and
+/// turn with its placement, which is exact at the shutter's open, the frame and its close.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Offsets {
     pub(super) first: Offset,
@@ -407,7 +413,7 @@ impl Offsets {
     }
 
     fn with(self, offset: Offset) -> Self {
-        if self.first.angles == offset.angles {
+        if self.first.turns() == offset.turns() {
             return Self {
                 first: self.first.plus(offset),
                 ..self
