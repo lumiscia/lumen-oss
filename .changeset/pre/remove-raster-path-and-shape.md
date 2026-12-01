@@ -41,9 +41,20 @@ A filled and stroked rectangle:
 is now
 
 ```json
-{ "id": 10, "type": "shape_2d", "params": { "width": 40, "height": 24, "position": [8, 8] } },
-{ "id": 11, "type": "fill_2d", "params": { "paint": "#ff6a00" }, "in": { "geometry": 10 } },
-{ "id": 12, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 2 }, "in": { "geometry": 10 } },
-{ "id": 13, "type": "merge_2d", "in": { "drawings": [11, 12] } },
-{ "id": 1, "type": "render_2d", "in": { "drawing": 13 } }
+{
+  "nodes": [
+    { "id": 10, "type": "shape_2d", "params": { "width": 40, "height": 24, "position": [8, 8] } },
+    { "id": 11, "type": "fill_2d", "params": { "paint": "#ff6a00" } },
+    { "id": 12, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 2 } },
+    { "id": 13, "type": "merge_2d" },
+    { "id": 1, "type": "render_2d" }
+  ],
+  "connections": [
+    { "from_node": 10, "to_node": 11, "to_port": "geometry" },
+    { "from_node": 10, "to_node": 12, "to_port": "geometry" },
+    { "from_node": 11, "to_node": 13, "to_port": "drawings" },
+    { "from_node": 12, "to_node": 13, "to_port": "drawings" },
+    { "from_node": 13, "to_node": 1, "to_port": "drawing" }
+  ]
+}
 ```

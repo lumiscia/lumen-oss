@@ -7,9 +7,13 @@
 
 ```json
 {
-  "id": 3,
-  "type": "model_3d",
-  "params": { "source": "chair.glb", "material_keep_color": true },
-  "in": { "material": 6 }
+  "nodes": [
+    {
+      "id": 3,
+      "type": "model_3d",
+      "params": { "source": "chair.glb", "material_keep_color": true }
+    }
+  ],
+  "connections": [{ "from_node": 6, "to_node": 3, "to_port": "material" }]
 }
 ```
