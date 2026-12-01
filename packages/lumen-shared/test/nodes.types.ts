@@ -154,3 +154,15 @@ const clash: NodeParamPortNameClash = "source";
 new Composition({ timeline: { durationFrames: 90, durationSeconds: 3 } });
 
 void [sceneValue, raster, rasterScene, clash];
+
+// A template that returns a bare node id has clips that fit either kind of input.
+const byId = defineComposition({ name: "by_id", build: (c) => c.addNode(n.shape_3d()).id });
+n.merge_3d({ objects: [byId.clip(), n.light_3d()] });
+n.opacity({ source: byId.clip() });
+const byIdClip = new Composition().addNode(byId.clip());
+n.merge_3d({ objects: [byIdClip] });
+n.opacity({ source: byIdClip });
+// @ts-expect-error a clip fits a raster or a scene input, not a geometry
+n.fill_2d({ geometry: byId.clip() });
+// @ts-expect-error an added clip is no material either
+n.shape_3d({ material: byIdClip });

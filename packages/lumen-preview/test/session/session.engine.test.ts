@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { FakeWorker } from "../support/fake-worker.js";
 import { composition, createSession, started, useSessionEnvironment } from "./support.js";
 
 vi.mock("../../src/audio-engine.js", async () => ({
@@ -69,6 +70,28 @@ describe("LumenPreviewSession: engine calls", () => {
     const checked = session.check(composition("other"));
     session.dispose();
     await expect(checked).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("takes calls on the worker an onError handler attached", async () => {
+    const host = { append: () => {} } as unknown as HTMLElement;
+    let reattached: Promise<void> | undefined;
+    const holder: { session?: ReturnType<typeof createSession>["session"] } = {};
+    const onError = vi.fn(() => {
+      reattached = holder.session?.attach(host);
+    });
+    const { attached, session, worker } = createSession({ onError });
+    holder.session = session;
+    worker.emit({ code: "webgpu_unavailable", message: "no adapter", type: "startup-failed" });
+    await attached;
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    const retry = FakeWorker.instances.at(-1) as FakeWorker;
+    retry.emit({ type: "ready" });
+    await reattached;
+    const checked = session.check(composition("other"));
+    const { requestId } = retry.ofType("engine-call")[0]!;
+    retry.emit({ error: null, requestId, result: [], type: "engine-call-settled" });
+    await expect(checked).resolves.toEqual([]);
   });
 
   it("rejects a call still pending when the session is disposed", async () => {

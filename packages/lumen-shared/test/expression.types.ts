@@ -227,6 +227,14 @@ frame.add(visible);
 // @ts-expect-error a boolean is not a number param
 composition.addNode({ type: "opacity", params: { opacity: visible } });
 
+// A boolean param takes a comparison, never a number expression.
+composition.addNode({ type: "merge_3d", params: { visible: frame.gte(108) } });
+composition.addNode({ type: "merge_2d", params: { clip_invert: visible } });
+composition.addNode({ type: "pixel_sort", params: { reverse: frame.lt(4) } });
+
+// @ts-expect-error a number expression is not a boolean param
+composition.addNode({ type: "merge_3d", params: { visible: frame } });
+
 // @ts-expect-error comparisons take numbers
 point.gt(1);
 

@@ -1,6 +1,6 @@
 import type { ClipProps, Color, CompositionTemplate, Vec2, Vec3 } from "@lumiscia/lumen-types";
 
-import { Composition, captureClipTemplate, clipTemplate } from "./composition.js";
+import { Composition, captureClipTemplate, clipTemplate, templateJSON } from "./composition.js";
 import { Expr, literal } from "./expression.js";
 import { quote } from "./quote.js";
 import type { Value } from "./expression.js";
@@ -69,7 +69,7 @@ export function defineComposition<
   // A template's `media_output` may read a scene too.
   composition.addOutput(options.build(composition, reads) as NodeSource<"raster">);
 
-  const { audio, connections, nodes } = composition.toJSON();
+  const { audio, connections, nodes } = templateJSON(composition);
   const template: CompositionTemplate = {
     ...(size === undefined ? {} : { render_settings: { height: size.height, width: size.width } }),
     ...(duration === undefined
@@ -94,7 +94,9 @@ export function defineComposition<
           ...(values === undefined ? {} : { props: literalProps(values) }),
         },
       };
-      return Object.assign(node, { [clipTemplate]: captured }) as ClipValue<SourceOutput<TSource>>;
+      return Object.assign(node, { [clipTemplate]: captured }) as unknown as ClipValue<
+        SourceOutput<TSource>
+      >;
     },
   };
 }
