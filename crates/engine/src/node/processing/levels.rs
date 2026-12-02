@@ -44,7 +44,9 @@ impl Default for LevelsParams {
     }
 }
 
-/// Remaps raster black, white, gamma, and output range of the sRGB-encoded colour.
+/// Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR
+/// colour, so colour brighter than white or below black is clipped, and at neutral settings the
+/// raster passes through unchanged.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "levels", name = "Levels", category = "processing")]
 pub struct Levels {
@@ -82,6 +84,15 @@ impl crate::gpu::frame_graph::RecordNode for Levels {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        let defaults = LevelsParams::default();
+        let neutral = params.black_point == defaults.black_point
+            && params.white_point == defaults.white_point
+            && params.gamma == defaults.gamma
+            && params.output_black == defaults.output_black
+            && params.output_white == defaults.output_white;
+        if neutral {
+            return Ok(source);
+        }
         let gpu_params = LevelsUniforms {
             black_point: params.black_point as f32,
             white_point: params.white_point as f32,

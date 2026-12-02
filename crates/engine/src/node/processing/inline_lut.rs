@@ -10,9 +10,17 @@ pub(crate) struct ColorGradeLut {
 }
 
 impl ColorGradeLut {
-    pub(crate) fn parse(node_id: NodeId, source: &str) -> crate::Result<Self> {
+    /// The table for the inline LUT `source`, and how many of its entries are stops. Up to
+    /// `LUT_TABLE_SIZE` stops are stored as written; more are resampled to fill the table.
+    pub(crate) fn parse(node_id: NodeId, source: &str) -> crate::Result<(Self, u32)> {
         let stops = parse_lut_stops(node_id, source)?;
         let mut table = [[0.0; 4]; LUT_TABLE_SIZE];
+        if stops.len() <= LUT_TABLE_SIZE {
+            for (entry, stop) in table.iter_mut().zip(&stops) {
+                *entry = [stop[0], stop[1], stop[2], 1.0];
+            }
+            return Ok((Self { stops: table }, stops.len() as u32));
+        }
         for (index, entry) in table.iter_mut().enumerate() {
             let value = index as f32 / (LUT_TABLE_SIZE - 1) as f32;
             let scaled = value * (stops.len() - 1) as f32;
@@ -26,7 +34,7 @@ impl ColorGradeLut {
                 1.0,
             ];
         }
-        Ok(Self { stops: table })
+        Ok((Self { stops: table }, LUT_TABLE_SIZE as u32))
     }
 }
 

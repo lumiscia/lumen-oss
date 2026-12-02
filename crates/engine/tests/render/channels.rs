@@ -82,3 +82,34 @@ fn alpha_from_a_bright_channel_stays_at_most_one() {
         Expect::Uniform(opaque([green; 3])),
     )]);
 }
+
+#[test]
+fn a_packed_matte_is_read_as_stored() {
+    // A matte channel holds coverage, so the texel [1, 0, 0, 0] has red 1 and no alpha.
+    let scene = |params: Value| {
+        scene(
+            (2, 2),
+            json!([
+                { "id": 1, "type": "background", "params": { "paint": [200, 80, 40, 255] } },
+                { "id": 2, "type": "wgsl_shader", "params": { "shader": "
+@compute @workgroup_size(8, 8, 1)
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    textureStore(output, vec2<i32>(id.xy), vec4<f32>(1.0, 0.0, 0.0, 0.0));
+}" } },
+                { "id": 3, "type": "channels", "in": { "source": 1, "other": 2 }, "params": params },
+            ]),
+        )
+    };
+    check(vec![
+        Case::new(
+            "other_red as alpha from a packed matte",
+            scene(json!({ "alpha": "other_red", "other_is_matte": true })),
+            Expect::Uniform(opaque([linear(200), linear(80), linear(40)])),
+        ),
+        Case::new(
+            "other_red as alpha from colour",
+            scene(json!({ "alpha": "other_red" })),
+            Expect::Uniform([0, 0, 0, 0]),
+        ),
+    ]);
+}

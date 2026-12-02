@@ -44,7 +44,9 @@ impl Default for BooleanParams {
     }
 }
 
-/// Combines two raster alpha masks with boolean operations.
+/// Combines two raster alpha masks with boolean operations. The output covers the larger width and
+/// the larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and
+/// the area of `a` for `subtract`; a mask is transparent outside its own area.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "boolean", name = "Boolean", category = "compositing")]
 pub struct Boolean {
@@ -97,7 +99,18 @@ impl crate::gpu::frame_graph::RecordNode for Boolean {
         let gpu_params = BooleanUniforms {
             values: [params.operation as u32 as f32, params.threshold as f32],
         };
-        let size = a.domain.storage_size;
+        let (a_size, b_size) = (a.domain.storage_size, b.domain.storage_size);
+        let size = match params.operation {
+            BooleanOperation::Union | BooleanOperation::Xor => lumen_gpu::Size::new(
+                a_size.width.max(b_size.width),
+                a_size.height.max(b_size.height),
+            ),
+            BooleanOperation::Intersect => lumen_gpu::Size::new(
+                a_size.width.min(b_size.width),
+                a_size.height.min(b_size.height),
+            ),
+            BooleanOperation::Subtract => a_size,
+        };
         let tex = cx.storage_target(size);
         let program = cx.program(&BOOLEAN)?;
         let uniform = cx.rec.uniform(&gpu_params);

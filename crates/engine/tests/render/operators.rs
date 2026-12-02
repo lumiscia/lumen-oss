@@ -815,3 +815,23 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
         assert!(worst <= Some(1), "{blend_mode}: differs by {worst:?}");
     }
 }
+
+#[test]
+fn boolean_union_and_xor_cover_both_inputs() {
+    // `a` is one pixel wide and transparent; `b` fills the two-pixel canvas.
+    let case = |operation: &str| {
+        Case::new(
+            operation,
+            scene(
+                (2, 1),
+                json!([
+                    { "id": 1, "type": "background", "params": { "width": 1, "paint": [0, 0, 0, 0] } },
+                    { "id": 2, "type": "background", "params": { "paint": WHITE } },
+                    { "id": 3, "type": "boolean", "params": { "operation": operation }, "in": { "a": 1, "b": 2 } },
+                ]),
+            ),
+            Expect::Uniform(WHITE),
+        )
+    };
+    check(vec![case("union"), case("xor")]);
+}

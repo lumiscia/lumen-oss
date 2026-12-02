@@ -59,7 +59,9 @@ impl Default for ColorGradeParams {
     }
 }
 
-/// Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour.
+/// Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works
+/// on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings
+/// (a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "color_grade", name = "Color Grade", category = "processing")]
 pub struct ColorGrade {
@@ -106,7 +108,9 @@ const LUT_AND_LUT_SOURCE: &str = "`lut` and `lut_source` are both set; use one o
 struct ColorGradeUniforms {
     strength: f32,
     interpolation: u32,
-    _pad: [u32; 2],
+    /// How many entries of the inline LUT's table are stops.
+    lut_count: u32,
+    _pad: u32,
     /// The `.cube` table's `DOMAIN_MIN` and `DOMAIN_MAX`, padded to four floats.
     domain_min: [f32; 4],
     domain_max: [f32; 4],
@@ -171,17 +175,24 @@ impl ColorGrade {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        let neutral = evaluated.strength <= 0.0
+            || (evaluated.lut_source.is_empty() && inline_lut::is_identity_lut(&evaluated.lut));
+        if neutral {
+            return Ok(source);
+        }
         let size = source.domain.storage_size;
         let mut gpu_params = ColorGradeUniforms {
             strength: evaluated.strength as f32,
             interpolation: evaluated.interpolation as u32,
-            _pad: [0; 2],
+            lut_count: 0,
+            _pad: 0,
             domain_min: [0.0; 4],
             domain_max: [1.0; 4],
         };
 
         if evaluated.lut_source.is_empty() {
-            let lut = inline_lut::ColorGradeLut::parse(self.id, &evaluated.lut)?;
+            let (lut, lut_count) = inline_lut::ColorGradeLut::parse(self.id, &evaluated.lut)?;
+            gpu_params.lut_count = lut_count;
             let tex = cx.storage_target(size);
             let program = cx.program(&COLOR_GRADE)?;
             let uniform = cx.rec.uniform(&gpu_params);

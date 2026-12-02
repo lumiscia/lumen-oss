@@ -397,7 +397,7 @@ Params:
 
 Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of either, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas pixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected to `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the output alpha, which is kept between 0 and 1.
 
-To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set `alpha` to `other_green`.
+To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set `alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as stored.
 
 Category: processing. Output: raster.
 
@@ -411,6 +411,7 @@ Params:
 - **`alpha`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_alpha"`; literal only) Where the output's alpha comes from.
 - **`blue`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_blue"`; literal only) Where the output's blue comes from.
 - **`green`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_green"`; literal only) Where the output's green comes from.
+- **`other_is_matte`** (boolean; default `false`; literal only) Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are coverage values rather than colour, so they're taken as stored.
 - **`red`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_red"`; literal only) Where the output's red comes from.
 
 ## `chroma_key`
@@ -471,7 +472,7 @@ Params:
 
 ## `color_grade`
 
-Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour.
+Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings (a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.
 
 Category: processing. Output: raster.
 
@@ -637,7 +638,7 @@ Params:
 - **`glow_only`** (boolean; default `false`) Outputs only the glow instead of adding it to the source.
 - **`intensity`** (number, 0 to 1000; default `1`) Multiplies the glow's brightness, up to 1000.
 - **`radius`** (number, at least 0; default `12`) Glow blur radius in pixels, as on `blur`. Radii above about 588 look the same.
-- **`threshold`** (number, 0 to 1; default `0.6`) Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way up from black to white as they look. Brighter pixels glow more, white at full strength, and 1 lets nothing glow. Past 254/255 white dims too, so the glow fades out continuously as the threshold reaches 1.
+- **`threshold`** (number, 0 to 1; default `0.6`) Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way up from black to white as they look. Brighter pixels glow more, white at full strength, and at 1 only light brighter than white glows. Past 254/255 white dims too, so the glow fades out continuously as the threshold reaches 1.
 - **`tint`** ([color](#type-color); default `[255,255,255,255]`) Glow colour when `tint_enabled` is set, at the brightness of the light that casts it.
 - **`tint_enabled`** (boolean; default `false`) Colours the glow with `tint` instead of the colours that cast it.
 
@@ -663,7 +664,7 @@ Params:
 
 ## `hue_saturation`
 
-Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour.
+Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings the raster passes through unchanged.
 
 Category: processing. Output: raster.
 
@@ -776,7 +777,7 @@ Params:
 
 ## `levels`
 
-Remaps raster black, white, gamma, and output range of the sRGB-encoded colour.
+Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings the raster passes through unchanged.
 
 Category: processing. Output: raster.
 
@@ -1031,7 +1032,7 @@ Params:
 
 ## `boolean`
 
-Combines two raster alpha masks with boolean operations.
+Combines two raster alpha masks with boolean operations. The output covers the larger width and the larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and the area of `a` for `subtract`; a mask is transparent outside its own area.
 
 Category: compositing. Output: raster.
 
@@ -1067,7 +1068,7 @@ Params:
 
 ## `merge`
 
-Composites an overlay raster over a base raster.
+Composites an overlay raster over a base raster. The output covers the area of `base`, so an overlay that reaches past it is cut off.
 
 Category: compositing. Output: raster.
 
