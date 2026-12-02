@@ -61,7 +61,7 @@
       "id": 5,
       "type": "text",
       "params": {
-        "content": "shape, path, text, boolean, raster_multimerge, wgsl_shader, color_grade, blur, shadow",
+        "content": "shape, path, text, boolean, multimerge, wgsl_shader, color_grade, blur, shadow",
         "font_size": 22,
         "font_weight": 400,
         "font_style": "normal",
@@ -74,7 +74,7 @@
     },
     {
       "id": 6,
-      "type": "raster_multimerge",
+      "type": "multimerge",
       "params": {
         "opacity": 1.0
       }

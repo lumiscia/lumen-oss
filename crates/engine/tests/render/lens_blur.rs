@@ -40,7 +40,7 @@ fn point_nodes(at: [u32; 2]) -> Vec<Value> {
             json!({ "position": at, "width": 1, "height": 1 }),
             json!({ "paint": [255, 255, 255, 255] })
         )),
-        json!({ "id": 3, "type": "raster_multimerge", "in": { "layers": [1, 2] } }),
+        json!({ "id": 3, "type": "multimerge", "in": { "layers": [1, 2] } }),
         json!({ "id": 4, "type": "exposure", "params": { "exposure": 8 }, "in": { "source": 3 } }),
     ]
 }
@@ -499,7 +499,7 @@ fn a_masked_point_stays_a_point_while_an_unmasked_one_becomes_a_disc() {
         { "id": 1, "type": "background", "params": { "paint": [0, 0, 0, 255] } },
         filled_shape(2, json!({ "position": [16, 32], "width": 1, "height": 1 }), json!({ "paint": [255, 255, 255, 255] })),
         filled_shape(3, json!({ "position": [48, 32], "width": 1, "height": 1 }), json!({ "paint": [255, 255, 255, 255] })),
-        { "id": 4, "type": "raster_multimerge", "in": { "layers": [1, 2, 3] } },
+        { "id": 4, "type": "multimerge", "in": { "layers": [1, 2, 3] } },
         { "id": 5, "type": "exposure", "params": { "exposure": 8 }, "in": { "source": 4 } },
         filled_shape(6, json!({ "position": [8, 24], "width": 16, "height": 16 }), json!({ "paint": [255, 255, 255, 255] })),
         { "id": 7, "type": "lens_blur", "params": { "radius": 8 }, "in": { "source": 5, "mask": 6 } },

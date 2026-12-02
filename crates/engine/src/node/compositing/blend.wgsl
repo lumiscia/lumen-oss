@@ -1,4 +1,4 @@
-// Shared blend helpers for Merge and RasterMultiMerge. Requires the alpha and colour chunks.
+// Shared blend helpers for Merge and Multimerge. Requires the alpha and colour chunks.
 
 fn lum(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.3, 0.59, 0.11));

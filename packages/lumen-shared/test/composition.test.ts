@@ -101,7 +101,7 @@ describe("Composition inputs", () => {
     const blur = composition.addNode({ type: "blur", inputs: { source: merge } });
     const glow = composition.addNode({ type: "opacity", inputs: { source: merge } });
     const stack = composition.addNode({
-      type: "raster_multimerge",
+      type: "multimerge",
       inputs: { layers: [blur, glow.id, title] },
     });
 

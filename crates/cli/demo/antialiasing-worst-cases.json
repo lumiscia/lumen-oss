@@ -137,7 +137,7 @@
     },
     {
       "id": 7,
-      "type": "raster_multimerge",
+      "type": "multimerge",
       "params": {
         "opacity": 1
       }

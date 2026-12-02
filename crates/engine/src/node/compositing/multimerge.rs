@@ -11,12 +11,12 @@ pub(crate) const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("../../gpu/shaders/sampling.wgsl"),
     include_str!("blend.wgsl"),
-    include_str!("raster_multimerge.wgsl")
+    include_str!("multimerge.wgsl")
 );
 
 /// Composites a variadic stack of raster layers in order.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
-pub struct RasterMultiMergeParams {
+pub struct MultimergeParams {
     /// Opacity of each layer above the first, which is the base and is used as is.
     #[meta(min = 0, max = 1, step = 0.05)]
     pub opacity: f64,
@@ -27,7 +27,7 @@ pub struct RasterMultiMergeParams {
     pub blend_mode: BlendMode,
 }
 
-impl Default for RasterMultiMergeParams {
+impl Default for MultimergeParams {
     fn default() -> Self {
         Self {
             opacity: 1.0,
@@ -36,17 +36,14 @@ impl Default for RasterMultiMergeParams {
     }
 }
 
-/// Composites a variadic stack of raster layers in order.
+/// Composites a variadic stack of raster layers in order. The output covers the area of the first
+/// layer, and the layers above it reach only as far as it does.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
-#[node(
-    kind = "raster_multimerge",
-    name = "Raster Multi Merge",
-    category = "compositing"
-)]
-pub struct RasterMultiMerge {
+#[node(kind = "multimerge", name = "Multimerge", category = "compositing")]
+pub struct Multimerge {
     pub id: NodeId,
     #[params]
-    pub params: RasterMultiMergeParamsDelegate,
+    pub params: MultimergeParamsDelegate,
 
     #[input(optional, variadic)]
     pub layers: Vec<OutputRef>,
@@ -68,8 +65,8 @@ const RECORD_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
     lumen_gpu::LayoutEntry::compute(9, lumen_gpu::LayoutKind::Texture),
     lumen_gpu::LayoutEntry::compute(10, lumen_gpu::LayoutKind::Texture),
 ];
-const RASTER_MULTIMERGE: ComputeProgram = ComputeProgram {
-    label: "raster-multimerge",
+const MULTIMERGE: ComputeProgram = ComputeProgram {
+    label: "multimerge",
     shader: SHADER,
     entry: "cs_main",
     layout: RECORD_LAYOUT,
@@ -77,8 +74,8 @@ const RASTER_MULTIMERGE: ComputeProgram = ComputeProgram {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, lumen_macros::ShaderLayout)]
-#[shader_layout(wgsl = "RasterMultiMergeParams", source = SHADER)]
-struct RasterMultiMergeUniforms {
+#[shader_layout(wgsl = "MultimergeParams", source = SHADER)]
+struct MultimergeUniforms {
     opacity: f32,
     blend_mode: u32,
     /// Output texel of the pass's first invocation, then canvas pixels of the first texels
@@ -113,9 +110,9 @@ fn pass_len(overlays: &[crate::gpu::frame_graph::Raster]) -> usize {
     len
 }
 
-impl crate::gpu::frame_graph::RecordNode for RasterMultiMerge {
+impl crate::gpu::frame_graph::RecordNode for Multimerge {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
-        programs.compute(&RASTER_MULTIMERGE)
+        programs.compute(&MULTIMERGE)
     }
 
     fn record(
@@ -144,7 +141,7 @@ impl crate::gpu::frame_graph::RecordNode for RasterMultiMerge {
                 union.union(layer.domain.data_rect)
             })),
         );
-        let program = cx.program(&RASTER_MULTIMERGE)?;
+        let program = cx.program(&MULTIMERGE)?;
         // Passes alternate between two textures. Each of the first two writes its whole
         // texture; after that a texture still holds the stack from two passes before, which
         // differs from the stack now only within this pass's overlays' texels and the last's.
@@ -179,7 +176,7 @@ impl crate::gpu::frame_graph::RecordNode for RasterMultiMerge {
                 overlay_origins[index] = [x, y, 0, 0];
                 textures[index] = overlay.tex;
             }
-            let uniform = cx.rec.uniform(&RasterMultiMergeUniforms {
+            let uniform = cx.rec.uniform(&MultimergeUniforms {
                 opacity: evaluated.opacity as f32,
                 blend_mode: evaluated.blend_mode as u32,
                 start: [

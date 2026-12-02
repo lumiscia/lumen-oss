@@ -473,7 +473,7 @@ fn kept_text_is_drawn_again_once_its_font_arrives() {
                     json!({ "position": "=vec2(frame * 4, 0)", "width": 4, "height": 4 }),
                     json!({ "paint": [255, 255, 255, 255] }),
                 ),
-                { "id": 3, "type": "raster_multimerge", "in": { "layers": [1, 2] } },
+                { "id": 3, "type": "multimerge", "in": { "layers": [1, 2] } },
             ]),
         )
     };
@@ -916,7 +916,7 @@ fn a_font_loaded_while_binding_resizes_constant_text_instead_of_failing() {
             text_node(2, json!({
                 "content": "ffi", "font_family": "Qzxvj", "font_size": 40, "position": [4, 10]
             })),
-            { "id": 3, "type": "raster_multimerge", "in": { "layers": [1, 2] } },
+            { "id": 3, "type": "multimerge", "in": { "layers": [1, 2] } },
         ]),
         &media,
     );
@@ -962,7 +962,7 @@ fn many_fonts_loaded_while_binding_settle_in_one_render() {
         ]);
         layers.extend([measuring, outgrown]);
     }
-    nodes.push(json!({ "id": 100, "type": "raster_multimerge", "in": { "layers": layers } }));
+    nodes.push(json!({ "id": 100, "type": "multimerge", "in": { "layers": layers } }));
     drawn_in(&gpu, json!(nodes), &media);
 }
 

@@ -31,7 +31,7 @@ fn through(color: [u8; 4], kind: &str, params: Value) -> Scene {
 }
 
 /// `layers` over a 4 × 4 opaque red base, merged by the node `kind`, a `merge` or a
-/// `raster_multimerge`.
+/// `multimerge`.
 fn layered(kind: &str, params: Value, layers: &[[u8; 4]]) -> Scene {
     let mut nodes = vec![solid(1, [255, 0, 0, 255])];
     nodes.extend((2..).zip(layers).map(|(id, &color)| solid(id, color)));
@@ -156,7 +156,7 @@ fn operators_produce_hand_computed_colors() {
         (
             "multimerge of three layers with screen",
             layered(
-                "raster_multimerge",
+                "multimerge",
                 json!({ "opacity": 0.5, "blend_mode": "screen" }),
                 &[[0, 255, 0, 128], [0, 0, 255, 128]],
             ),
@@ -743,7 +743,7 @@ fn color_grade_and_crop_read_a_small_offset_layer() {
     ]);
 }
 
-/// Translucent shapes stacked by one `raster_multimerge` and by a chain of `merge`s. The first
+/// Translucent shapes stacked by one `multimerge` and by a chain of `merge`s. The first
 /// set mixes shapes covering most of the canvas with small ones apart from them. The second is
 /// a base, eight small shapes on one spot, one elsewhere and eight on a third spot, so the
 /// stack takes passes of eight, one and eight layers, the last rewriting part of a texture
@@ -790,10 +790,8 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
         let count = shapes.len() as u32;
         let params = json!({ "opacity": 0.7, "blend_mode": blend_mode });
         let mut stacked = shapes.clone();
-        stacked.push(
-            json!({ "id": 100, "type": "raster_multimerge", "params": params,
-            "in": { "layers": (1..=count).collect::<Vec<u32>>() } }),
-        );
+        stacked.push(json!({ "id": 100, "type": "multimerge", "params": params,
+            "in": { "layers": (1..=count).collect::<Vec<u32>>() } }));
         let mut chained = shapes.clone();
         for overlay in 2..=count {
             let base = if overlay == 2 { 1 } else { 98 + overlay };

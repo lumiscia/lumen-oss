@@ -816,6 +816,23 @@ export const nodeSpecs: readonly NodeSpec[] = [
     defaultParams: { samples: 8, shutter: 180 },
   },
   {
+    kind: "multimerge",
+    name: "Multimerge",
+    description: "Composites a variadic stack of raster layers in order. The output covers the area of the first\nlayer, and the layers above it reach only as far as it does.",
+    category: "compositing",
+    inputs: [
+      { name: "layers", kind: "raster", optional: true, variadic: true },
+    ],
+    outputs: [
+      { name: "output", kind: "raster" },
+    ],
+    params: [
+      { id: "blend_mode", name: "Blend Mode", kind: "enum", description: "Blend mode used for each layer in the stack. `normal` composites in the composition's\n`blend_space`; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in the blend space.", acceptsExpressions: true, defaultValue: "normal", enumOptions: [{ name: "normal", label: "Normal", value: 0 }, { name: "multiply", label: "Multiply", value: 1 }, { name: "screen", label: "Screen", value: 2 }, { name: "overlay", label: "Overlay", value: 3 }, { name: "darken", label: "Darken", value: 4 }, { name: "lighten", label: "Lighten", value: 5 }, { name: "add", label: "Add", value: 6 }, { name: "difference", label: "Difference", value: 7 }, { name: "exclusion", label: "Exclusion", value: 8 }, { name: "color_dodge", label: "Color Dodge", value: 9 }, { name: "color_burn", label: "Color Burn", value: 10 }, { name: "hard_light", label: "Hard Light", value: 11 }, { name: "soft_light", label: "Soft Light", value: 12 }, { name: "hue", label: "Hue", value: 13 }, { name: "saturation", label: "Saturation", value: 14 }, { name: "color", label: "Color", value: 15 }, { name: "luminosity", label: "Luminosity", value: 16 }] },
+      { id: "opacity", name: "Opacity", kind: "float", description: "Opacity of each layer above the first, which is the base and is used as is.", acceptsExpressions: true, defaultValue: 1, constraints: { min: 0, max: 1, step: 0.05 } },
+    ],
+    defaultParams: { blend_mode: "normal", opacity: 1 },
+  },
+  {
     kind: "offset_2d",
     name: "Offset 2D",
     description: "Grows its geometry's outline by `offset`, or shrinks it when negative, rounding the corners\nit grows around; chained offsets add up. Fills and strokes of the result follow the offset\noutline: a stroke is centred on it, so it lies where the signed distance from the original\noutline equals the offset. The offset is taken from the outline the fill covers, so a path's\nopen contours count as closed by their closing segment, and a stroke of an offset path\nstrokes that closed outline. Trim and dash on such a stroke are measured along the original\noutline and carried across to the offset one, so around a corner the offset rounds, the\nstroke keeps the place the corner has.",
@@ -973,23 +990,6 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { id: "edge", name: "Edge", kind: "enum", description: "What the source reads as beyond the canvas.", acceptsExpressions: true, defaultValue: "clamp", enumOptions: [{ name: "clamp", label: "Clamp", value: 0 }, { name: "transparent", label: "Transparent", value: 1 }] },
     ],
     defaultParams: { amount: 10, edge: "clamp" },
-  },
-  {
-    kind: "raster_multimerge",
-    name: "Raster Multi Merge",
-    description: "Composites a variadic stack of raster layers in order.",
-    category: "compositing",
-    inputs: [
-      { name: "layers", kind: "raster", optional: true, variadic: true },
-    ],
-    outputs: [
-      { name: "output", kind: "raster" },
-    ],
-    params: [
-      { id: "blend_mode", name: "Blend Mode", kind: "enum", description: "Blend mode used for each layer in the stack. `normal` composites in the composition's\n`blend_space`; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in the blend space.", acceptsExpressions: true, defaultValue: "normal", enumOptions: [{ name: "normal", label: "Normal", value: 0 }, { name: "multiply", label: "Multiply", value: 1 }, { name: "screen", label: "Screen", value: 2 }, { name: "overlay", label: "Overlay", value: 3 }, { name: "darken", label: "Darken", value: 4 }, { name: "lighten", label: "Lighten", value: 5 }, { name: "add", label: "Add", value: 6 }, { name: "difference", label: "Difference", value: 7 }, { name: "exclusion", label: "Exclusion", value: 8 }, { name: "color_dodge", label: "Color Dodge", value: 9 }, { name: "color_burn", label: "Color Burn", value: 10 }, { name: "hard_light", label: "Hard Light", value: 11 }, { name: "soft_light", label: "Soft Light", value: 12 }, { name: "hue", label: "Hue", value: 13 }, { name: "saturation", label: "Saturation", value: 14 }, { name: "color", label: "Color", value: 15 }, { name: "luminosity", label: "Luminosity", value: 16 }] },
-      { id: "opacity", name: "Opacity", kind: "float", description: "Opacity of each layer above the first, which is the base and is used as is.", acceptsExpressions: true, defaultValue: 1, constraints: { min: 0, max: 1, step: 0.05 } },
-    ],
-    defaultParams: { blend_mode: "normal", opacity: 1 },
   },
   {
     kind: "render_2d",

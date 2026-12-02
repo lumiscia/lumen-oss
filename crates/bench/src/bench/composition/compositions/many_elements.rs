@@ -6,7 +6,7 @@ use lumen_engine::{
     graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
-        compositing::raster_multimerge::{RasterMultiMerge, RasterMultiMergeParamsDelegate},
+        compositing::multimerge::{Multimerge, MultimergeParamsDelegate},
         media_output::MediaOutput,
         processing::opacity::{Opacity, OpacityParamsDelegate},
         source::{
@@ -135,10 +135,10 @@ impl CompositionFixture for ManyElements {
             let group = id();
             graph.nodes.insert(
                 group,
-                NodeKind::RasterMultiMerge(RasterMultiMerge {
+                NodeKind::Multimerge(Multimerge {
                     id: group,
-                    params: RasterMultiMergeParamsDelegate::default(),
-                    ..RasterMultiMerge::default()
+                    params: MultimergeParamsDelegate::default(),
+                    ..Multimerge::default()
                 }),
             );
             connect(&mut graph, card, group, "layers");
@@ -203,10 +203,10 @@ impl CompositionFixture for ManyElements {
         let scene = id();
         graph.nodes.insert(
             scene,
-            NodeKind::RasterMultiMerge(RasterMultiMerge {
+            NodeKind::Multimerge(Multimerge {
                 id: scene,
-                params: RasterMultiMergeParamsDelegate::default(),
-                ..RasterMultiMerge::default()
+                params: MultimergeParamsDelegate::default(),
+                ..Multimerge::default()
             }),
         );
         for layer in layers {

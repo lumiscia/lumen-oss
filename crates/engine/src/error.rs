@@ -1048,7 +1048,7 @@ pub enum RenderError {
     Internal { details: String },
     #[code("render.too_deeply_nested")]
     #[error(
-        "{at} is more than {limit} nodes deep, counting from the output through clips and the compositions they play, so the composition is nested too deeply to render. Flatten it: put many layers in one `raster_multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments into one node"
+        "{at} is more than {limit} nodes deep, counting from the output through clips and the compositions they play, so the composition is nested too deeply to render. Flatten it: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments into one node"
     )]
     TooDeeplyNested { at: At, limit: u32 },
 }

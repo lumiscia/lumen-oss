@@ -19,7 +19,7 @@ struct Outline {
 
 /// The outlines as geometry nodes styled into one `render_2d`, each geometry shared by its
 /// styles, and as one `render_2d` per style, each with its own geometry, in a
-/// `raster_multimerge`.
+/// `multimerge`.
 fn both(outlines: &[Outline]) -> (Scene, Scene) {
     let mut together = Vec::new();
     let mut apart = Vec::new();
@@ -42,7 +42,7 @@ fn both(outlines: &[Outline]) -> (Scene, Scene) {
     }
     together.push(json!({ "id": 100, "type": "merge_2d", "in": { "drawings": drawn } }));
     together.push(json!({ "id": 101, "type": "render_2d", "in": { "drawing": 100 } }));
-    apart.push(json!({ "id": 100, "type": "raster_multimerge", "in": { "layers": drawn } }));
+    apart.push(json!({ "id": 100, "type": "multimerge", "in": { "layers": drawn } }));
     (scene(SIZE, json!(together)), scene(SIZE, json!(apart)))
 }
 

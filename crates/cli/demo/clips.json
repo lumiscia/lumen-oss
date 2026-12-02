@@ -72,7 +72,7 @@
             "opacity": "=tween(0, 1, 16, 16)"
           }
         },
-        { "id": 6, "type": "raster_multimerge" },
+        { "id": 6, "type": "multimerge" },
         { "id": 7, "type": "opacity", "params": { "opacity": "=1 - progress(100, 120)" } },
         { "id": 8, "type": "media_output" }
       ],
@@ -133,7 +133,7 @@
         }
       }
     },
-    { "id": 13, "type": "raster_multimerge" },
+    { "id": 13, "type": "multimerge" },
     { "id": 14, "type": "transform", "params": { "translate_x": 160, "translate_y": 180 } },
     {
       "id": 32,
@@ -148,7 +148,7 @@
     { "id": 33, "type": "fill_2d", "params": { "paint": "#334155" } },
     { "id": 20, "type": "render_2d" },
     { "id": 21, "type": "clip", "params": { "start": 15 } },
-    { "id": 30, "type": "raster_multimerge" },
+    { "id": 30, "type": "multimerge" },
     { "id": 31, "type": "media_output" }
   ],
   "connections": [

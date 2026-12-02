@@ -24,7 +24,7 @@ composition.connect(merge, background, { toPort: "source" });
 composition.connect(merge.id, output.id, { toPort: "input" });
 
 composition.addNode({ type: "merge", inputs: { base: background, overlay: merge.id } });
-composition.addNode({ type: "raster_multimerge", inputs: { layers: [background, merge] } });
+composition.addNode({ type: "multimerge", inputs: { layers: [background, merge] } });
 composition.addNode({ type: "switch", inputs: { layers: background } });
 
 // @ts-expect-error merge has no `source` input

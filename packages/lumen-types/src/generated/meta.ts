@@ -6,7 +6,7 @@ import type { Color, ExpressionValue, HexColor, Vec2, Vec3 } from "../values.js"
 export type NodeCategory = "compositing" | "output" | "processing" | "scene" | "source" | "vector";
 export type NodePortKind = "drawing" | "geometry" | "material" | "raster" | "scene";
 export type NodeParamKind = "bool" | "clip_props" | "color" | "color_curves" | "dash_pattern" | "enum" | "float" | "font_features" | "instance_2d_copies" | "instance_2d_data" | "instance_copies" | "int" | "matte_names" | "paint" | "palette" | "region" | "shader_uniforms" | "shadows" | "string" | "text_content" | "text_highlight" | "text_line" | "text_stroke" | "vec2" | "vec3";
-export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "raster_multimerge" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "switch_2d" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
+export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "multimerge" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "switch_2d" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
 /** A kind of media a source can hold. */
 export type MediaSourceKind = "audio" | "environment" | "image" | "lut" | "model" | "video";
 
@@ -1613,6 +1613,7 @@ export type MediaInLoopMode = LoopMode;
 export type MediaInSourceKind = "image" | "video";
 export type MergeBlendMode = BlendMode;
 export type MergeMaskMode = MaskMode;
+export type MultimergeBlendMode = BlendMode;
 export type NoiseMode = "smooth" | "turbulent";
 export type OrderedDitherMatrix = DitherMatrix;
 export type OrderedDitherMode = DitherMode;
@@ -1626,7 +1627,6 @@ export type PixelSortKey = SortKey;
 export type PosterizeMode = "levels" | "palette";
 export type Projection3d = "perspective" | "orthographic";
 export type RadialBlurEdge = EdgeMode;
-export type RasterMultimergeBlendMode = BlendMode;
 export type RasterSampling = "nearest" | "linear";
 /** A rectangle of pixels, `[x, y, width, height]`. Each number takes an integer or an expression. */
 export type Region = readonly [ExpressionValue<number>, ExpressionValue<number>, ExpressionValue<number>, ExpressionValue<number>];
@@ -3257,6 +3257,23 @@ export interface MotionBlurNode extends CompositionNodeBase<"motion_blur"> {
 }
 
 /**
+ * Composites a variadic stack of raster layers in order. The output covers the area of the first
+ * layer, and the layers above it reach only as far as it does.
+ */
+export interface MultimergeNode extends CompositionNodeBase<"multimerge"> {
+  readonly params?: {
+    /**
+     * Blend mode used for each layer in the stack. `normal` composites in the composition's
+     * `blend_space`; every other mode applies its formula to the sRGB-encoded colours and
+     * composites the result in the blend space.
+     */
+    readonly blend_mode?: ExpressionValue<BlendMode>;
+    /** Opacity of each layer above the first, which is the base and is used as is. */
+    readonly opacity?: ExpressionValue<number>;
+  };
+}
+
+/**
  * Grows its geometry's outline by `offset`, or shrinks it when negative, rounding the corners
  * it grows around; chained offsets add up. Fills and strokes of the result follow the offset
  * outline: a stroke is centred on it, so it lies where the signed distance from the original
@@ -3530,20 +3547,6 @@ export interface RadialBlurNode extends CompositionNodeBase<"radial_blur"> {
     readonly center?: ExpressionValue<Vec2>;
     /** What the source reads as beyond the canvas. */
     readonly edge?: ExpressionValue<EdgeMode>;
-  };
-}
-
-/** Composites a variadic stack of raster layers in order. */
-export interface RasterMultimergeNode extends CompositionNodeBase<"raster_multimerge"> {
-  readonly params?: {
-    /**
-     * Blend mode used for each layer in the stack. `normal` composites in the composition's
-     * `blend_space`; every other mode applies its formula to the sRGB-encoded colours and
-     * composites the result in the blend space.
-     */
-    readonly blend_mode?: ExpressionValue<BlendMode>;
-    /** Opacity of each layer above the first, which is the base and is used as is. */
-    readonly opacity?: ExpressionValue<number>;
   };
 }
 
@@ -4378,6 +4381,7 @@ export interface CompositionNodeByKind {
   readonly "merge_3d": Merge3dNode;
   readonly "model_3d": Model3dNode;
   readonly "motion_blur": MotionBlurNode;
+  readonly "multimerge": MultimergeNode;
   readonly "offset_2d": Offset2dNode;
   readonly "opacity": OpacityNode;
   readonly "ordered_dither": OrderedDitherNode;
@@ -4386,7 +4390,6 @@ export interface CompositionNodeByKind {
   readonly "pixel_sort": PixelSortNode;
   readonly "posterize": PosterizeNode;
   readonly "radial_blur": RadialBlurNode;
-  readonly "raster_multimerge": RasterMultimergeNode;
   readonly "render_2d": Render2dNode;
   readonly "render_3d": Render3dNode;
   readonly "resize": ResizeNode;
@@ -4522,6 +4525,9 @@ export interface CompositionNodeInputByKind {
   readonly "motion_blur": Omit<MotionBlurNode, "id"> & {
     readonly id?: number;
   };
+  readonly "multimerge": Omit<MultimergeNode, "id"> & {
+    readonly id?: number;
+  };
   readonly "offset_2d": Omit<Offset2dNode, "id"> & {
     readonly id?: number;
   };
@@ -4544,9 +4550,6 @@ export interface CompositionNodeInputByKind {
     readonly id?: number;
   };
   readonly "radial_blur": Omit<RadialBlurNode, "id"> & {
-    readonly id?: number;
-  };
-  readonly "raster_multimerge": Omit<RasterMultimergeNode, "id"> & {
     readonly id?: number;
   };
   readonly "render_2d": Omit<Render2dNode, "id"> & {
@@ -4644,6 +4647,7 @@ export interface NodeInputPortNameByKind {
   readonly "merge_3d": "objects";
   readonly "model_3d": "material" | "projector" | "texture";
   readonly "motion_blur": "source";
+  readonly "multimerge": "layers";
   readonly "offset_2d": "geometry";
   readonly "opacity": "source";
   readonly "ordered_dither": "source";
@@ -4652,7 +4656,6 @@ export interface NodeInputPortNameByKind {
   readonly "pixel_sort": "source";
   readonly "posterize": "source";
   readonly "radial_blur": "source";
-  readonly "raster_multimerge": "layers";
   readonly "render_2d": "drawing";
   readonly "render_3d": "scene";
   readonly "resize": "source";
@@ -4712,6 +4715,7 @@ export interface NodeVariadicInputPortNameByKind {
   readonly "merge_3d": "objects";
   readonly "model_3d": never;
   readonly "motion_blur": never;
+  readonly "multimerge": "layers";
   readonly "offset_2d": never;
   readonly "opacity": never;
   readonly "ordered_dither": never;
@@ -4720,7 +4724,6 @@ export interface NodeVariadicInputPortNameByKind {
   readonly "pixel_sort": never;
   readonly "posterize": never;
   readonly "radial_blur": never;
-  readonly "raster_multimerge": "layers";
   readonly "render_2d": never;
   readonly "render_3d": never;
   readonly "resize": never;
@@ -4780,6 +4783,7 @@ export interface NodeOutputKindByKind {
   readonly "merge_3d": "scene";
   readonly "model_3d": "scene";
   readonly "motion_blur": "raster";
+  readonly "multimerge": "raster";
   readonly "offset_2d": "geometry";
   readonly "opacity": "raster";
   readonly "ordered_dither": "raster";
@@ -4788,7 +4792,6 @@ export interface NodeOutputKindByKind {
   readonly "pixel_sort": "raster";
   readonly "posterize": "raster";
   readonly "radial_blur": "raster";
-  readonly "raster_multimerge": "raster";
   readonly "render_2d": "raster";
   readonly "render_3d": "raster";
   readonly "resize": "raster";
@@ -4848,6 +4851,7 @@ export interface NodeInputPortKindByKind {
   readonly "merge_3d": { readonly "objects": "scene" };
   readonly "model_3d": { readonly "texture": "raster"; readonly "projector": "scene"; readonly "material": "material" };
   readonly "motion_blur": { readonly "source": "raster" };
+  readonly "multimerge": { readonly "layers": "raster" };
   readonly "offset_2d": { readonly "geometry": "geometry" };
   readonly "opacity": { readonly "source": "raster" };
   readonly "ordered_dither": { readonly "source": "raster" };
@@ -4856,7 +4860,6 @@ export interface NodeInputPortKindByKind {
   readonly "pixel_sort": { readonly "source": "raster" };
   readonly "posterize": { readonly "source": "raster" };
   readonly "radial_blur": { readonly "source": "raster" };
-  readonly "raster_multimerge": { readonly "layers": "raster" };
   readonly "render_2d": { readonly "drawing": "drawing" };
   readonly "render_3d": { readonly "scene": "scene" };
   readonly "resize": { readonly "source": "raster" };
@@ -4916,6 +4919,7 @@ export interface NodeOutputPortKindByKind {
   readonly "merge_3d": { readonly "output": "scene" };
   readonly "model_3d": { readonly "output": "scene" };
   readonly "motion_blur": { readonly "output": "raster" };
+  readonly "multimerge": { readonly "output": "raster" };
   readonly "offset_2d": { readonly "output": "geometry" };
   readonly "opacity": { readonly "output": "raster" };
   readonly "ordered_dither": { readonly "output": "raster" };
@@ -4924,7 +4928,6 @@ export interface NodeOutputPortKindByKind {
   readonly "pixel_sort": { readonly "output": "raster" };
   readonly "posterize": { readonly "output": "raster" };
   readonly "radial_blur": { readonly "output": "raster" };
-  readonly "raster_multimerge": { readonly "output": "raster" };
   readonly "render_2d": { readonly "output": "raster" };
   readonly "render_3d": { readonly "output": "raster"; readonly "color": "raster"; readonly "depth": "raster"; readonly "normal": "raster"; readonly "matte": "raster"; readonly "light": "raster"; readonly "albedo": "raster" };
   readonly "resize": { readonly "output": "raster" };
@@ -5493,6 +5496,11 @@ export const nodeInputPorts = {
    */
   "motion_blur": { "source": { kind: "raster", variadic: false } },
   /**
+   * Composites a variadic stack of raster layers in order. The output covers the area of the first
+   * layer, and the layers above it reach only as far as it does.
+   */
+  "multimerge": { "layers": { kind: "raster", variadic: true } },
+  /**
    * Grows its geometry's outline by `offset`, or shrinks it when negative, rounding the corners
    * it grows around; chained offsets add up. Fills and strokes of the result follow the offset
    * outline: a stroke is centred on it, so it lies where the signed distance from the original
@@ -5586,8 +5594,6 @@ export const nodeInputPorts = {
   "posterize": { "source": { kind: "raster", variadic: false } },
   /** Blurs a raster along circles about a centre, as a spin. */
   "radial_blur": { "source": { kind: "raster", variadic: false } },
-  /** Composites a variadic stack of raster layers in order. */
-  "raster_multimerge": { "layers": { kind: "raster", variadic: true } },
   /**
    * Rasterizes a drawing in one pass over the canvas: each 16 by 16 pixel tile composites the
    * drawables that reach it, in order, with normal blending. Outlines are measured per pixel, so
@@ -5838,6 +5844,7 @@ export const nodeMediaSources = {
   "merge_3d": {},
   "model_3d": { "source": { kinds: ["model"] } },
   "motion_blur": {},
+  "multimerge": {},
   "offset_2d": {},
   "opacity": {},
   "ordered_dither": {},
@@ -5846,7 +5853,6 @@ export const nodeMediaSources = {
   "pixel_sort": {},
   "posterize": {},
   "radial_blur": {},
-  "raster_multimerge": {},
   "render_2d": {},
   "render_3d": { "environment_map": { kinds: ["environment"] } },
   "resize": {},

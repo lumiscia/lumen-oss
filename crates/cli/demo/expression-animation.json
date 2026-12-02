@@ -70,7 +70,7 @@
     },
     {
       "id": 5,
-      "type": "raster_multimerge",
+      "type": "multimerge",
       "params": {
         "opacity": 1.0
       }

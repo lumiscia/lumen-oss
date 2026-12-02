@@ -5,7 +5,7 @@ use lumen_engine::{
     graph::Graph,
     node::{
         Deferred, NodeId, NodeKind,
-        compositing::raster_multimerge::{RasterMultiMerge, RasterMultiMergeParamsDelegate},
+        compositing::multimerge::{Multimerge, MultimergeParamsDelegate},
         media_output::MediaOutput,
         source::{
             background::{Background, BackgroundParamsDelegate},
@@ -271,10 +271,10 @@ impl CompositionFixture for AntialiasingStress {
         );
         graph.nodes.insert(
             merge,
-            NodeKind::RasterMultiMerge(RasterMultiMerge {
+            NodeKind::Multimerge(Multimerge {
                 id: merge,
-                params: RasterMultiMergeParamsDelegate::default(),
-                ..RasterMultiMerge::default()
+                params: MultimergeParamsDelegate::default(),
+                ..Multimerge::default()
             }),
         );
         graph.nodes.insert(
