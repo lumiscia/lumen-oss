@@ -265,7 +265,7 @@ function renderBuiltin(builtin: BuiltinSchema): string {
 }
 
 function renderGlobal(global: GlobalSchema): string {
-  return `${docComment(global.doc)}\nexport const ${camelCase(global.name)} = new Expr<number>("${global.name}");`;
+  return `${docComment(global.doc)}\nexport const ${camelCase(global.name)} = grouped<number>("${global.name}");`;
 }
 
 /** Fails when an override names a builtin that is not in the table. */
@@ -291,7 +291,7 @@ function renderImports(code: string): string {
   const imports = [
     { names: typed(valueTypes), source: "@lumiscia/lumen-types" },
     {
-      names: [...["call", "Expr"].filter(used), ...typed(coreTypes)],
+      names: [...["call", "Expr", "grouped"].filter(used), ...typed(coreTypes)],
       source: "../expression-core.js",
     },
   ];

@@ -10,9 +10,9 @@ import {
   Expr,
   binary,
   formatNumber,
+  grouped,
   lower,
   operand,
-  rawExpressions,
   type AnyArg,
   type Arg,
   type Condition,
@@ -81,7 +81,7 @@ export function when(
 export function when(condition: Condition, then: Arg<Color>, otherwise: Arg<Color>): Expr<Color>;
 export function when(condition: Condition, then: Arg<string>, otherwise: Arg<string>): Expr<string>;
 export function when(condition: Condition, then: AnyArg, otherwise: AnyArg): Expr {
-  return new Expr(`if(${lower(condition)}, ${lower(then)}, ${lower(otherwise)})`);
+  return grouped(`if(${lower(condition)}, ${lower(then)}, ${lower(otherwise)})`);
 }
 
 /**
@@ -94,7 +94,7 @@ export function node<T extends Value = never>(id: NodeReference, property: strin
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`\`node\` expects an unsigned integer id, got ${value}.`);
   }
-  return new Expr<T>(`node(${value}, ${quote(property)})`);
+  return grouped<T>(`node(${value}, ${quote(property)})`);
 }
 
 /** The frames `sampledKeys` samples: `start`, then every `step` frames, and always `end`. */
@@ -146,12 +146,12 @@ function round5(value: number): number {
 
 /** `seconds` as a `1.5s` literal, which the evaluator converts to frames. */
 export function sec(seconds: number): Expr<number> {
-  return new Expr(`${formatNumber(seconds)}s`);
+  return grouped(`${formatNumber(seconds)}s`);
 }
 
 /** `milliseconds` as a `300ms` literal, which the evaluator converts to frames. */
 export function ms(milliseconds: number): Expr<number> {
-  return new Expr(`${formatNumber(milliseconds)}ms`);
+  return grouped(`${formatNumber(milliseconds)}ms`);
 }
 
 /** A `#rrggbb` or `#rrggbbaa` colour literal. */
@@ -159,7 +159,7 @@ export function hex(color: `#${string}`): Expr<Color> {
   if (!/^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(color)) {
     throw new TypeError(`Invalid colour \`${color}\`; use #rrggbb or #rrggbbaa.`);
   }
-  return new Expr(color);
+  return grouped(color);
 }
 
 /**
@@ -201,11 +201,9 @@ export function expr<T extends Value = never>(
   if (chunks[0]?.startsWith("=")) {
     throw new TypeError("`expr` takes the expression without its leading `=`.");
   }
-  const expression = new Expr<T>(
+  return new Expr<T>(
     chunks.reduce((text, chunk, index) => `${text}${interpolated(parts[index - 1])}${chunk}`),
   );
-  rawExpressions.add(expression);
-  return expression;
 }
 
 function interpolated(part: unknown): string {
@@ -274,8 +272,8 @@ export function fn<A extends readonly AnyArg[], R extends Value>(
       `\`${name}\` declares ${params.length} parameters, but its implementation takes ${impl.length}.`,
     );
   }
-  const body = impl(...(params.map((param) => new Expr(param)) as unknown as A));
-  const callable = (...args: A) => new Expr<R>(`${name}(${args.map(lower).join(", ")})`);
+  const body = impl(...(params.map((param) => grouped(param)) as unknown as A));
+  const callable = (...args: A) => grouped<R>(`${name}(${args.map(lower).join(", ")})`);
   return Object.assign(callable, {
     signature: `${name}(${params.join(", ")})` as const,
     body: body.toString().slice(1),
@@ -297,7 +295,7 @@ export function moves(
   base: Num | Arg<Vec2> | Arg<Vec3Value>,
   steps: readonly Move<number>[] | readonly Move<Vec2>[] | readonly Move<Vec3Value>[],
 ): Expr {
-  const initial = base instanceof Expr ? base : new Expr(lower(base));
+  const initial = base instanceof Expr ? base : grouped(lower(base));
   const untypedTween = tween as (...args: readonly AnyArg[]) => Expr;
   return steps.reduce<Expr>((sum, { by, start, duration, ease }) => {
     const eased = untypedTween(0, 1, start, duration, ...(ease === undefined ? [] : [ease]));

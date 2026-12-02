@@ -27,6 +27,148 @@ describe("LumenPreviewSession: loading", () => {
     expect(preview.getSnapshot().error).toBeNull();
   });
 
+  it("is ready with the outcome of a retry that onError starts", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    const { session, worker } = await started({ onError: retry });
+    const waiting = session.whenReady();
+    const failedLoad = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({
+      diagnostics: [],
+      loadId: failedLoad,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+    expect(retry).toHaveBeenCalledOnce();
+
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    expect(loadId).not.toBe(failedLoad);
+    worker.emit({
+      audioTimelineJson: null,
+      fps: 10,
+      height: 720,
+      loadId,
+      totalFrames: 100,
+      type: "loaded",
+      width: 1280,
+    });
+    worker.emit({ loadId, media: [], type: "media" });
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+
+    await expect(waiting).resolves.toBeNull();
+    await expect(session.whenReady()).resolves.toBeNull();
+  });
+
+  it("is ready with the outcome of a retry that onError starts after a read failure", async () => {
+    const { session, worker } = await started();
+    const waiting = session.whenReady();
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    session.setInputs({ composition: unreadable(), onError: retry });
+    expect(retry).toHaveBeenCalledOnce();
+
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({
+      audioTimelineJson: null,
+      fps: 10,
+      height: 720,
+      loadId,
+      totalFrames: 100,
+      type: "loaded",
+      width: 1280,
+    });
+    worker.emit({ loadId, media: [], type: "media" });
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+
+    await expect(waiting).resolves.toBeNull();
+  });
+
+  it("waits for the replacement when onError attaches again", async () => {
+    const reattach = vi.fn(() => {
+      void session.attach({ append: () => {} } as unknown as HTMLElement);
+    });
+    const { session, worker } = await started({ onError: reattach });
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "load failed",
+      type: "load-failed",
+    });
+    await Promise.resolve();
+
+    expect(reattach).toHaveBeenCalledOnce();
+    expect(settled).toBe(false);
+  });
+
+  it("is ready with the read error of a retry that onError starts", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: unreadable() }));
+    const { session, worker } = await started({ onError: retry });
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+
+    expect(retry).toHaveBeenCalled();
+    await expect(session.whenReady()).resolves.toMatchObject({
+      message: expect.stringContaining("the composition could not be read"),
+    });
+  });
+
+  it("waits for a retry that onStats starts while the composition unloads", async () => {
+    const { session } = await started();
+    session.setInputs({
+      composition: null,
+      onStats: () => session.setInputs({ composition: composition("retry"), onStats: undefined }),
+    });
+
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+  });
+
+  it("stays stopped when onError disposes the session", async () => {
+    const stop = vi.fn(() => session.dispose());
+    const { session, worker } = await started({ onError: stop });
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "load failed",
+      type: "load-failed",
+    });
+
+    expect(stop).toHaveBeenCalledOnce();
+    await expect(session.whenReady()).resolves.toMatchObject({
+      message: "the preview stopped before its composition loaded",
+    });
+  });
+
+  it("leaves readiness to a retry that onStats starts while a load fails", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    const { session, worker } = await started({ onStats: () => retry() });
+    const failedLoad = worker.ofType("load").at(-1)?.loadId as number;
+    retry.mockClear();
+    worker.emit({
+      diagnostics: [],
+      loadId: failedLoad,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+    expect(retry).toHaveBeenCalled();
+
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+  });
+
   it("loads only for a real change, and sends only the sources that changed", async () => {
     const video = new Blob(["v"], { type: "video/mp4" });
     const logo = new Blob(["i"], { type: "image/png" });

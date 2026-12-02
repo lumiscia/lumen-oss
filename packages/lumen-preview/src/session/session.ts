@@ -104,6 +104,9 @@ export class LumenPreviewSession {
   #optionFailure: string | null = null;
   // How the current composition's load ended, or null while it is pending.
   #ready: { error: LumenPreviewError | null } | null = null;
+  // Counts each time readiness starts over, so a failure whose `onError` attached or loaded again
+  // leaves the new attempt to settle.
+  #readyAttempt = 0;
   #readyWaiters: ((error: LumenPreviewError | null) => void)[] = [];
 
   constructor({ audio, preview, runtime, runtimeUrl, ...inputs }: LumenPreviewSessionOptions) {
@@ -185,6 +188,7 @@ export class LumenPreviewSession {
   /** Replaces whatever this session was showing. Resolves when started or failed; never rejects. */
   async attach(host: HTMLElement): Promise<void> {
     this.#teardown();
+    this.#restartReady();
     this.#engineStopped = null;
     const attachment = new Attachment(this.#desiredOptions(), (state) =>
       this.#previewInternals.update(state),
@@ -222,9 +226,10 @@ export class LumenPreviewSession {
     } catch (error) {
       worker?.terminate();
       if (attachment === this.#live) {
+        const attempt = this.#readyAttempt;
         const code = error instanceof PreviewStartupError ? error.code : "worker_failed";
         this.#rejectEngineCalls(error);
-        this.#settleReady(this.#reportError(code, "start", error));
+        this.#settleAttempt(attempt, this.#reportError(code, "start", error));
       }
       return;
     }
@@ -288,6 +293,7 @@ export class LumenPreviewSession {
 
   dispose(): void {
     this.#teardown();
+    this.#restartReady();
     this.#settleReady(stoppedError());
     this.#rejectEngineCalls(stoppedException());
     this.#previewInternals.detach();
@@ -413,7 +419,9 @@ export class LumenPreviewSession {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
         live.resolveFailure = message;
-        this.#settleReady(this.#reportError("load_failed", "load", error));
+        this.#restartReady();
+        const attempt = this.#readyAttempt;
+        this.#settleAttempt(attempt, this.#reportError("load_failed", "load", error));
       }
       return;
     }
@@ -441,7 +449,8 @@ export class LumenPreviewSession {
     live.load = load;
     live.transport.beginLoad();
     live.reportedFrame = null;
-    this.#ready = null;
+    this.#restartReady();
+    const attempt = this.#readyAttempt;
 
     const { compositionJson } = next;
     if (compositionJson === null) {
@@ -457,7 +466,7 @@ export class LumenPreviewSession {
         width: 0,
       });
       this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
-      this.#settleReady(null);
+      this.#settleAttempt(attempt, null);
       return;
     }
 
@@ -495,11 +504,15 @@ export class LumenPreviewSession {
     diagnostics: readonly Diagnostic[] = [],
     media: MediaFailure | null = errorMediaFailure(error),
   ): void {
+    const attempt = this.#readyAttempt;
     load.failed();
     live.transport.failLoad();
     this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
     this.#previewInternals.update({ isLoaded: false });
-    this.#settleReady(this.#reportError("load_failed", "load", error, diagnostics, media));
+    this.#settleAttempt(
+      attempt,
+      this.#reportError("load_failed", "load", error, diagnostics, media),
+    );
   }
 
   #receive(event: LumenPreviewWorkerEvent): void {
@@ -522,6 +535,7 @@ export class LumenPreviewSession {
         break;
       case "render-failed":
         if (load?.id === event.loadId) {
+          const attempt = this.#readyAttempt;
           transport.settleSeeks(false);
           transport.pause();
           const error = this.#reportError(
@@ -532,7 +546,7 @@ export class LumenPreviewSession {
             event.media,
           );
           if (!this.#ready) {
-            this.#settleReady(error);
+            this.#settleAttempt(attempt, error);
           }
         }
         break;
@@ -593,6 +607,18 @@ export class LumenPreviewSession {
         message: `${failure.source}: ${failure.details}`,
       },
     );
+  }
+
+  #restartReady(): void {
+    this.#ready = null;
+    this.#readyAttempt += 1;
+  }
+
+  /** Settles `whenReady` with `error` unless readiness started over since `attempt`. */
+  #settleAttempt(attempt: number, error: LumenPreviewError | null): void {
+    if (attempt === this.#readyAttempt) {
+      this.#settleReady(error);
+    }
   }
 
   #settleReady(error: LumenPreviewError | null): void {
@@ -700,11 +726,12 @@ export class LumenPreviewSession {
   }
 
   #workerCrashed(message: string): void {
+    const attempt = this.#readyAttempt;
     this.#teardown();
     this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
     const stopped = `the preview worker stopped: ${message}`;
     this.#rejectEngineCalls(new Error(stopped));
-    this.#settleReady(this.#reportError("worker_failed", "worker", stopped));
+    this.#settleAttempt(attempt, this.#reportError("worker_failed", "worker", stopped));
   }
 
   #reportError(
