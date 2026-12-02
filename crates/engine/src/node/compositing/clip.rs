@@ -101,7 +101,7 @@ pub struct Clip {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipWindow {
     pub start: f64,
-    /// `length` divided out.
+    /// `length` as one number.
     pub duration: f64,
     /// Frames the window lasts. A duration that plays the content to its end keeps the
     /// content's length and the rates as its parts, so the window ends exactly where the content
