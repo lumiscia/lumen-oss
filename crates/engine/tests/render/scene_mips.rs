@@ -97,6 +97,32 @@ fn a_raster_shown_much_smaller_than_it_is_filtered_instead_of_aliased() {
 }
 
 #[test]
+fn a_minified_cut_out_covers_the_same_pixels_in_every_output() {
+    // Opaque at its ends and clear in the middle, which the pixel's centre shows.
+    let strip = [[255; 4], [0; 4], [255; 4]].concat();
+    let media = TestMedia::default().image("strip", 3, 1, strip);
+    let gpu = gpu();
+    let pixel = |output: &str| {
+        let composition: Composition = scene(
+            (1, 1),
+            json!([
+                { "id": 10, "type": "media_in", "params": { "kind": "image", "source": "strip" } },
+                { "id": 11, "type": "material_3d", "params": { "alpha_mode": "mask" } },
+                { "id": 1, "type": "image_plane_3d", "in": { "source": 10, "material": 11 } },
+                { "id": 100, "type": "render_3d", "params": { "supersample": 1, "output": output },
+                  "in": { "scene": 1 } },
+            ]),
+        )
+        .into();
+        render(&mut gpu.renderer(), &composition, 0.0, &media).pixel(0, 0)
+    };
+    for output in ["color", "normal", "light", "albedo"] {
+        assert_eq!(pixel(output)[3], 255, "{output}");
+    }
+    assert!(pixel("depth")[0] < 255, "depth is nearer than nothing");
+}
+
+#[test]
 fn a_nearest_plane_shows_only_whole_texels_magnified_or_minified() {
     let gpu = gpu();
     // How many pixels inside the plane blend the checker's black and white.

@@ -535,10 +535,9 @@ fn in_projection(o: Object, world: vec3<f32>, face: vec3<f32>) -> bool {
 }
 
 // Whether `o` is solid where it reads `uv` and `uv1` with vertex alpha `alpha`, at `world` on a
-// face whose seen side's normal is `face`, which is where it blocks light and is drawn into depth
-// and normal output: everywhere for an opaque surface, where a masked one's alpha reaches its
-// cutoff and where a blended one's reaches half. A projected raster counts where the projector
-// reaches, whatever it can't see.
+// face whose seen side's normal is `face`, which is where it blocks light: everywhere for an
+// opaque surface, where a masked one's alpha reaches its cutoff and where a blended one's reaches
+// half. A projected raster counts where the projector reaches, whatever it can't see.
 fn solid(o: Object, uv: vec2<f32>, uv1: vec2<f32>, vertex_alpha: f32, world: vec3<f32>, face: vec3<f32>) -> bool {
     if (!has(o.flags, FLAG_MASK) && !has(o.flags, FLAG_BLEND)) {
         return true;
@@ -1198,18 +1197,45 @@ struct Colors {
     glow: vec3<f32>,
 }
 
+// Where `o`'s raster is read where `in` draws it, over the pixel's footprint. It takes
+// derivatives, so it is called before anything branches.
+fn raster_coords(in: VsOut, o: Object) -> MapCoords {
+    let raster_uv = select(in.uv, projected_uv(o, in.world), has(o.flags, FLAG_PROJECTED));
+    let raster_dx = dpdx(raster_uv);
+    let raster_dy = dpdy(raster_uv);
+    return in_part(o, pixel_centre_uv(in.clip.xy, raster_uv, raster_dx, raster_dy), raster_dx, raster_dy);
+}
+
+// Whether `o` is solid where `in` draws it for the camera, on a face whose seen side's normal is
+// `face`, which is where it is drawn into depth, normal, light and albedo output: as `solid` says,
+// with the raster and base colour map filtered over the pixel, as a sample of the colour is. It
+// takes derivatives, so it is called before anything branches.
+fn seen_solid(in: VsOut, o: Object, uvs: Uvs, face: vec3<f32>) -> bool {
+    let raster = raster_coords(in, o);
+    if (!has(o.flags, FLAG_MASK) && !has(o.flags, FLAG_BLEND)) {
+        return true;
+    }
+    var alpha = o.base_color.a * in.color.a;
+    if (has(o.flags, FLAG_BASE_COLOR_MAP)) {
+        let at = map_coords(o, SLOT_BASE_COLOR, uvs);
+        alpha *= textureSampleGrad(base_color_map, base_color_sampler, at.uv, at.dx, at.dy).a;
+    }
+    let projected = has(o.flags, FLAG_PROJECTED);
+    if (has(o.flags, FLAG_RASTER) && (!projected || in_projection(o, in.world, face))) {
+        alpha *= textureSampleGrad(raster_tex, raster_sampler, raster.uv, raster.dx, raster.dy).a;
+    }
+    return alpha >= select(0.5, o.alpha_cutoff, has(o.flags, FLAG_MASK));
+}
+
 // What colours `o` where `in` draws it. It takes derivatives, so it is called before anything
 // branches.
 fn colors(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Colors {
     let projected = has(o.flags, FLAG_PROJECTED);
-    let raster_uv = select(in.uv, projected_uv(o, in.world), projected);
-    let raster_dx = dpdx(raster_uv);
-    let raster_dy = dpdy(raster_uv);
+    let raster = raster_coords(in, o);
     var texel = vec4<f32>(1.0);
     var shows = 0.0;
     if (has(o.flags, FLAG_RASTER)) {
-        let at = in_part(o, pixel_centre_uv(in.clip.xy, raster_uv, raster_dx, raster_dy), raster_dx, raster_dy);
-        texel = raster_texel(at.uv, at.dx, at.dy);
+        texel = raster_texel(raster.uv, raster.dx, raster.dy);
         shows = 1.0;
         if (projected) {
             let face = seen_face(world_dx, world_dy);
@@ -1422,8 +1448,9 @@ fn shading_normal(
 @fragment
 fn fs_depth(in: VsOut) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
+    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
     let face = seen_face(dpdx(in.world), dpdy(in.world));
-    if (!solid(objects[in.object], in.uv, in.uv1, in.color.a, in.world, face)) {
+    if (!seen_solid(in, objects[in.object], uvs, face)) {
         discard;
     }
     let distance = dot(globals.camera_position - in.world, globals.camera_back);
@@ -1440,7 +1467,7 @@ fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!seen_solid(in, o, uvs, seen_face(world_dx, world_dy))) {
         discard;
     }
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
@@ -1458,7 +1485,7 @@ fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!seen_solid(in, o, uvs, seen_face(world_dx, world_dy))) {
         discard;
     }
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
@@ -1482,7 +1509,7 @@ fn fs_albedo(in: VsOut) -> Shaded {
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
     let colors = colors(in, o, uvs, world_dx, world_dy);
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!seen_solid(in, o, uvs, seen_face(world_dx, world_dy))) {
         discard;
     }
     let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
