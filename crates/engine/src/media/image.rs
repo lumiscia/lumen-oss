@@ -85,7 +85,13 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
     let mut limits = image::Limits::default();
     limits.reserve(peak).map_err(failure)?;
     decoder.set_limits(limits).map_err(failure)?;
-    let image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    // An image tagged with an EXIF orientation, as phone photos are, is shown upright.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    image.apply_orientation(orientation);
+    let (width, height) = (image.width(), image.height());
     let linear = |rgba| {
         MediaFrame::LinearRgba(Arc::new(LinearMediaFrame {
             rgba,
@@ -263,6 +269,36 @@ mod tests {
         assert_eq!(first.height, 1);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_jpeg_is_turned_upright_by_its_exif_orientation() {
+        use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+
+        // A little-endian TIFF block with one entry: Orientation (0x0112), a SHORT of 6, which
+        // shows the coded image turned 90 degrees clockwise.
+        let mut exif = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0];
+        exif.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        // White on the left and black on the right, which end up on top and below.
+        let mut jpeg = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 100);
+        encoder.set_exif_metadata(exif).expect("exif");
+        encoder
+            .write_image(&[255, 255, 255, 0, 0, 0], 2, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+
+        let resolver = open(&jpeg, "jpg").expect("open jpeg");
+        let metadata = resolver.metadata();
+        assert_eq!((metadata.width, metadata.height), (1, 2));
+        let MediaFrame::CpuRgba(frame) = resolver.frame().expect("resolve") else {
+            panic!("expected an opaque frame");
+        };
+        assert_eq!((frame.width, frame.height), (1, 2));
+        assert!(
+            frame.rgba[0] > 200 && frame.rgba[4] < 55,
+            "{:?}",
+            frame.rgba
+        );
     }
 
     /// One uncompressed RGBA8 pixel whose alpha `ExtraSamples` declares.
