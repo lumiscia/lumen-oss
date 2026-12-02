@@ -29,8 +29,12 @@ const SEEK_REOPEN_THRESHOLD: u32 = 120;
 /// Seeks to an earlier keyframe after one that landed past its target, before reopening the input
 /// at the start.
 const SEEK_RETRIES: u8 = 2;
+/// How far from a grid line a sample may be and still be on it, unless a time-base tick is longer.
+/// Files are often copied between containers, so a fine time base can hold timestamps rounded to a
+/// coarser one, commonly 1/1000 or 1/600 s.
+const GRID_TOLERANCE_SECONDS: f64 = 0.002;
 /// How much of the other streams a look at the next video packet may read past. Samples that could
-/// share a grid line are two ticks apart at most, so they are neighbours in an interleaved file.
+/// share a grid line are moments apart, so they are neighbours in an interleaved file.
 const PEEK_PACKETS: u32 = 16;
 const PEEK_BYTES: usize = 64 * 1024;
 
@@ -171,8 +175,8 @@ struct PendingSeek {
     retries: u8,
 }
 
-/// A decoded sample and the grid frame it starts at. A sample within a time-base tick of a grid
-/// line is on the grid and starts there; any other starts at the next line.
+/// A decoded sample and the grid frame it starts at. A sample within the tolerance of a grid line is
+/// on the grid and starts there; any other starts at the next line.
 struct Sample {
     frame_index: u32,
     on_grid: bool,
@@ -626,8 +630,8 @@ impl LibavStreamDecoder {
         let elapsed = pts.saturating_sub(self.start_time) as f64 * self.time_base_seconds;
         let position = f64::from(self.first_frame) + elapsed * self.fps;
         let nearest = position.round();
-        // Muxers round timestamps to their time base, so a tick either way is on the line.
-        let tolerance = (self.time_base_seconds * self.fps).min(0.5) + 1e-9;
+        let tolerance = self.time_base_seconds.max(GRID_TOLERANCE_SECONDS);
+        let tolerance = (tolerance * self.fps).min(0.5) + 1e-9;
         let on_grid = (position - nearest).abs() <= tolerance;
         let frame = if on_grid { nearest } else { position.ceil() };
         (

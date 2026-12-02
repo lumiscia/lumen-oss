@@ -349,6 +349,21 @@ fn looking_for_the_next_sample_does_not_read_the_audio_to_its_end() {
     let _ = fs::remove_file(path);
 }
 
+/// Copying MKV to MP4 keeps timestamps rounded to milliseconds in a time base 16 times finer.
+#[test]
+fn millisecond_timestamps_in_a_finer_time_base_keep_every_frame() {
+    let args = &["-fps_mode", "passthrough", "-enc_time_base:v", "1/1000"];
+    let Some(path) = encode_counting_clip("milliseconds.mp4", args) else {
+        return;
+    };
+    let resolver = open_cpu(&path).expect("open clip");
+    let shown: Vec<_> = (0..60)
+        .map(|frame| decoded_frame_index(&resolver, frame))
+        .collect();
+    assert_eq!(shown, (0..60).collect::<Vec<_>>());
+    let _ = fs::remove_file(path);
+}
+
 /// FFmpeg gives AVI remuxes a 1/600 s time base, which puts 20 ticks between these frames.
 #[test]
 fn avi_remuxes_keep_their_frames_places() {
