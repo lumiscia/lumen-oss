@@ -1836,7 +1836,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Combines two raster alpha masks with boolean operations.",
+            "description": "Combines two raster alpha masks with boolean operations. The output covers the larger width and\nthe larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and\nthe area of `a` for `subtract`; a mask is transparent outside its own area.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -2197,7 +2197,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of\neither, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas\npixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected\nto `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the\noutput alpha, which is kept between 0 and 1.\n\nTo set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to\n`other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set\n`alpha` to `other_green`.",
+            "description": "Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of\neither, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas\npixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected\nto `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the\noutput alpha, which is kept between 0 and 1.\n\nTo set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to\n`other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set\n`alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as\nstored.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -2457,6 +2457,20 @@
                     ],
                     "x-lumen-kind": "enum",
                     "x-lumen-type": "ChannelSource"
+                  },
+                  "other_is_matte": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": false,
+                    "description": "Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are\ncoverage values rather than colour, so they're taken as stored.",
+                    "title": "Other Is Matte",
+                    "x-lumen-kind": "bool"
                   },
                   "red": {
                     "default": "source_red",
@@ -3035,7 +3049,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour.",
+            "description": "Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works\non SDR colour, so colour brighter than white or below black is clipped, and at neutral settings\n(a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -4671,7 +4685,7 @@
                       }
                     ],
                     "default": 0.6,
-                    "description": "Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way\nup from black to white as they look. Brighter pixels glow more, white at full strength,\nand 1 lets nothing glow. Past 254/255 white dims too, so the glow fades out\ncontinuously as the threshold reaches 1.",
+                    "description": "Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way\nup from black to white as they look. Brighter pixels glow more, white at full strength,\nand at 1 only light brighter than white glows. Past 254/255 white dims too, so the glow\nfades out continuously as the threshold reaches 1.",
                     "title": "Threshold",
                     "x-lumen-constraints": {
                       "max": 1.0,
@@ -4873,7 +4887,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour.",
+            "description": "Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR\ncolour, so colour brighter than white or below black is clipped, and at neutral settings the\nraster passes through unchanged.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -5991,7 +6005,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Remaps raster black, white, gamma, and output range of the sRGB-encoded colour.",
+            "description": "Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR\ncolour, so colour brighter than white or below black is clipped, and at neutral settings the\nraster passes through unchanged.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -6892,7 +6906,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Composites an overlay raster over a base raster.",
+            "description": "Composites an overlay raster over a base raster. The output covers the area of `base`, so an\noverlay that reaches past it is cut off.",
             "properties": {
               "id": {
                 "minimum": 0,

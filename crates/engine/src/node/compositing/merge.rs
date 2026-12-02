@@ -75,7 +75,8 @@ impl Default for MergeParams {
     }
 }
 
-/// Composites an overlay raster over a base raster.
+/// Composites an overlay raster over a base raster. The output covers the area of `base`, so an
+/// overlay that reaches past it is cut off.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "merge", name = "Merge", category = "compositing")]
 pub struct Merge {

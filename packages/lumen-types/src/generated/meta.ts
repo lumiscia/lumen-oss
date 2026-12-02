@@ -1813,7 +1813,11 @@ export interface BlurNode extends CompositionNodeBase<"blur"> {
   };
 }
 
-/** Combines two raster alpha masks with boolean operations. */
+/**
+ * Combines two raster alpha masks with boolean operations. The output covers the larger width and
+ * the larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and
+ * the area of `a` for `subtract`; a mask is transparent outside its own area.
+ */
 export interface BooleanNode extends CompositionNodeBase<"boolean"> {
   readonly params?: {
     /** Boolean operation used to combine the two input masks. */
@@ -1881,8 +1885,9 @@ export interface Camera3dNode extends CompositionNodeBase<"camera_3d"> {
  * output alpha, which is kept between 0 and 1.
  * 
  * To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
- * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
- * `alpha` to `other_green`.
+ * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set
+ * `alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as
+ * stored.
  */
 export interface ChannelsNode extends CompositionNodeBase<"channels"> {
   readonly params?: {
@@ -1892,6 +1897,11 @@ export interface ChannelsNode extends CompositionNodeBase<"channels"> {
     readonly blue?: ChannelSource;
     /** Where the output's green comes from. */
     readonly green?: ChannelSource;
+    /**
+     * Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are
+     * coverage values rather than colour, so they're taken as stored.
+     */
+    readonly other_is_matte?: ExpressionValue<boolean>;
     /** Where the output's red comes from. */
     readonly red?: ChannelSource;
   };
@@ -2014,7 +2024,11 @@ export interface ColorCorrectNode extends CompositionNodeBase<"color_correct"> {
   };
 }
 
-/** Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. */
+/**
+ * Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works
+ * on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings
+ * (a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.
+ */
 export interface ColorGradeNode extends CompositionNodeBase<"color_grade"> {
   readonly params?: {
     /** Sampling filter used when reading LUT data. */
@@ -2348,8 +2362,8 @@ export interface GlowNode extends CompositionNodeBase<"glow"> {
     /**
      * Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way
      * up from black to white as they look. Brighter pixels glow more, white at full strength,
-     * and 1 lets nothing glow. Past 254/255 white dims too, so the glow fades out
-     * continuously as the threshold reaches 1.
+     * and at 1 only light brighter than white glows. Past 254/255 white dims too, so the glow
+     * fades out continuously as the threshold reaches 1.
      */
     readonly threshold?: ExpressionValue<number>;
     /** Glow colour when `tint_enabled` is set, at the brightness of the light that casts it. */
@@ -2385,7 +2399,11 @@ export interface HalftoneNode extends CompositionNodeBase<"halftone"> {
   };
 }
 
-/** Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. */
+/**
+ * Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR
+ * colour, so colour brighter than white or below black is clipped, and at neutral settings the
+ * raster passes through unchanged.
+ */
 export interface HueSaturationNode extends CompositionNodeBase<"hue_saturation"> {
   readonly params?: {
     /** Hue rotation in degrees. */
@@ -2848,7 +2866,11 @@ export interface LensDistortionNode extends CompositionNodeBase<"lens_distortion
   };
 }
 
-/** Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. */
+/**
+ * Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR
+ * colour, so colour brighter than white or below black is clipped, and at neutral settings the
+ * raster passes through unchanged.
+ */
 export interface LevelsNode extends CompositionNodeBase<"levels"> {
   readonly params?: {
     /** Input black point. */
@@ -3034,7 +3056,10 @@ export interface MediaOutputNode extends CompositionNodeBase<"media_output"> {
   readonly params?: Readonly<Record<string, never>>;
 }
 
-/** Composites an overlay raster over a base raster. */
+/**
+ * Composites an overlay raster over a base raster. The output covers the area of `base`, so an
+ * overlay that reaches past it is cut off.
+ */
 export interface MergeNode extends CompositionNodeBase<"merge"> {
   readonly params?: {
     /**
@@ -5018,7 +5043,11 @@ export const nodeInputPorts = {
    * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
    */
   "blur": { "source": { kind: "raster", variadic: false } },
-  /** Combines two raster alpha masks with boolean operations. */
+  /**
+   * Combines two raster alpha masks with boolean operations. The output covers the larger width and
+   * the larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and
+   * the area of `a` for `subtract`; a mask is transparent outside its own area.
+   */
   "boolean": { "a": { kind: "raster", variadic: false }, "b": { kind: "raster", variadic: false } },
   /**
    * The viewpoint `render_3d` draws from, looking down its -Z. The first camera in a scene wins;
@@ -5033,8 +5062,9 @@ export const nodeInputPorts = {
    * output alpha, which is kept between 0 and 1.
    * 
    * To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
-   * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
-   * `alpha` to `other_green`.
+   * `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set
+   * `alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as
+   * stored.
    */
   "channels": { "source": { kind: "raster", variadic: false }, "other": { kind: "raster", variadic: false } },
   /**
@@ -5078,7 +5108,11 @@ export const nodeInputPorts = {
    * `"curves": { "master": [[0, 0], [0.5, 0.65], [1, 1]] }` brightens the midtones.
    */
   "color_correct": { "source": { kind: "raster", variadic: false } },
-  /** Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. */
+  /**
+   * Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works
+   * on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings
+   * (a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.
+   */
   "color_grade": { "source": { kind: "raster", variadic: false } },
   /**
    * Pins a raster's four corners to four points of the canvas, with the perspective that takes.
@@ -5184,7 +5218,11 @@ export const nodeInputPorts = {
    * over a flat colour gives oxblood dots on a grey-blue ground, on a grid rotated -19 degrees.
    */
   "halftone": { "source": { kind: "raster", variadic: false } },
-  /** Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. */
+  /**
+   * Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR
+   * colour, so colour brighter than white or below black is clipped, and at neutral settings the
+   * raster passes through unchanged.
+   */
   "hue_saturation": { "source": { kind: "raster", variadic: false } },
   /**
    * Shows a raster, such as text or video, on a flat rectangle facing +Z. With no `material_3d`
@@ -5397,7 +5435,11 @@ export const nodeInputPorts = {
    * `k1: 0.15` with `chromatic_aberration: 0.004`.
    */
   "lens_distortion": { "source": { kind: "raster", variadic: false } },
-  /** Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. */
+  /**
+   * Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR
+   * colour, so colour brighter than white or below black is clipped, and at neutral settings the
+   * raster passes through unchanged.
+   */
   "levels": { "source": { kind: "raster", variadic: false } },
   /** A light. A scene without any is lit by a default key light and ambient fill. */
   "light_3d": {},
@@ -5438,7 +5480,10 @@ export const nodeInputPorts = {
    * template output.
    */
   "media_output": { "source": { kind: "raster", variadic: false } },
-  /** Composites an overlay raster over a base raster. */
+  /**
+   * Composites an overlay raster over a base raster. The output covers the area of `base`, so an
+   * overlay that reaches past it is cut off.
+   */
   "merge": { "base": { kind: "raster", variadic: false }, "overlay": { kind: "raster", variadic: false }, "mask": { kind: "raster", variadic: false } },
   /**
    * Draws drawings one over another in input order, the first lowest, placing them together by

@@ -60,6 +60,10 @@ pub struct ChannelsParams {
     /// Where the output's alpha comes from.
     #[meta()]
     pub alpha: ChannelSource,
+    /// Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are
+    /// coverage values rather than colour, so they're taken as stored.
+    #[meta()]
+    pub other_is_matte: bool,
 }
 
 impl Default for ChannelsParams {
@@ -69,6 +73,7 @@ impl Default for ChannelsParams {
             green: ChannelSource::SourceGreen,
             blue: ChannelSource::SourceBlue,
             alpha: ChannelSource::SourceAlpha,
+            other_is_matte: false,
         }
     }
 }
@@ -80,8 +85,9 @@ impl Default for ChannelsParams {
 /// output alpha, which is kept between 0 and 1.
 ///
 /// To set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to
-/// `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set
-/// `alpha` to `other_green`.
+/// `other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set
+/// `alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as
+/// stored.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "channels", name = "Channels", category = "processing")]
 pub struct Channels {
@@ -100,6 +106,8 @@ pub struct Channels {
 struct ChannelsUniforms {
     picks: [u32; 4],
     origins: [i32; 4],
+    other_is_matte: u32,
+    _pad: [u32; 3],
 }
 
 const RECORD_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
@@ -144,6 +152,8 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
                 other.domain.data_rect.x,
                 other.domain.data_rect.y,
             ],
+            other_is_matte: u32::from(params.other_is_matte),
+            _pad: [0; 3],
         };
         let size = source.domain.storage_size;
         let tex = cx.storage_target(size);

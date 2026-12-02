@@ -1024,3 +1024,70 @@ fn cube_luts_sample_the_lattice_and_interpolate_in_the_encoded_domain() {
         "{faded:?}"
     );
 }
+
+#[test]
+fn sdr_grades_at_neutral_settings_pass_light_brighter_than_white_through() {
+    // One stop of exposure makes red 2 in linear light, which an SDR grade would clip to 1.
+    let scene = |effect: &str| {
+        chain(
+            (2, 2),
+            vec![
+                json!({ "type": "background", "params": { "paint": [255, 0, 0, 255] } }),
+                json!({ "type": "exposure", "params": { "exposure": 1 } }),
+                json!({ "type": effect, "params": {} }),
+            ],
+        )
+    };
+    let mut renderer = gpu().renderer();
+    for effect in ["color_grade", "levels", "hue_saturation"] {
+        let composition: Composition = scene(effect).into();
+        let texels = render_working_space(&mut renderer, &composition, 0.0, &TestMedia::default());
+        assert!(
+            texels.iter().all(|texel| (texel[0] - 2.0).abs() < 1e-2),
+            "{effect}: {texels:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cube_domain_maps_the_unclamped_colour() {
+    // The table covers 0..1.2 and the identity maps each end of it to 0 and 1. Red at 2 in linear
+    // light is 1.35 encoded, past the end of the domain, so it reads the last entry.
+    let text = format!(
+        "DOMAIN_MAX 1.2 1.2 1.2\n{}",
+        cube_file(2, |r, g, b| [r, g, b].map(f64::from))
+    );
+    let composition: Composition = chain(
+        (1, 1),
+        vec![
+            json!({ "type": "background", "params": { "paint": [255, 0, 0, 255] } }),
+            json!({ "type": "exposure", "params": { "exposure": 1 } }),
+            json!({ "type": "color_grade", "params": { "lut_source": "grade.cube" } }),
+        ],
+    )
+    .into();
+    let media = TestMedia::default().lut("grade.cube", &text);
+    let frame = render(&mut gpu().renderer(), &composition, 0.0, &media);
+    assert_eq!(frame.pixel(0, 0), [255, 0, 0, 255]);
+}
+
+#[test]
+fn nearest_reads_an_inline_lut_stop_not_a_ramp_between_them() {
+    // A grey of code 64 is a quarter of the way along a two-stop table, so `nearest` reads black.
+    let composition: Composition = chain(
+        (1, 1),
+        vec![
+            json!({ "type": "background", "params": { "paint": [64, 64, 64, 255] } }),
+            json!({ "type": "color_grade", "params": {
+                "lut": "rgb1d:0,0,0;1,1,1", "interpolation": "nearest" } }),
+        ],
+    )
+    .into();
+    let frame = render(
+        &mut gpu().renderer(),
+        &composition,
+        0.0,
+        &TestMedia::default(),
+    );
+    assert_eq!(frame.pixel(0, 0), [0, 0, 0, 255]);
+}

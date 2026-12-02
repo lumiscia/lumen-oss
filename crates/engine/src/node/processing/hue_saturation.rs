@@ -36,7 +36,9 @@ impl Default for HueSaturationParams {
     }
 }
 
-/// Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour.
+/// Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR
+/// colour, so colour brighter than white or below black is clipped, and at neutral settings the
+/// raster passes through unchanged.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(
     kind = "hue_saturation",
@@ -76,8 +78,12 @@ impl crate::gpu::frame_graph::RecordNode for HueSaturation {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        let hue_turns = params.hue_degrees / 360.0;
+        if hue_turns.fract() == 0.0 && params.saturation == 1.0 && params.lightness == 0.0 {
+            return Ok(source);
+        }
         let gpu_params = HueSaturationUniforms {
-            hue_offset: (params.hue_degrees / 360.0) as f32,
+            hue_offset: hue_turns as f32,
             saturation: params.saturation as f32,
             lightness: params.lightness as f32,
         };

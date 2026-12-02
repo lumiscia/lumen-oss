@@ -42,7 +42,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "boolean",
     name: "Boolean",
-    description: "Combines two raster alpha masks with boolean operations.",
+    description: "Combines two raster alpha masks with boolean operations. The output covers the larger width and\nthe larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and\nthe area of `a` for `subtract`; a mask is transparent outside its own area.",
     category: "compositing",
     inputs: [
       { name: "a", kind: "raster", optional: false, variadic: false },
@@ -86,7 +86,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "channels",
     name: "Channels",
-    description: "Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of\neither, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas\npixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected\nto `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the\noutput alpha, which is kept between 0 and 1.\n\nTo set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to\n`other_luma`. To use the green channel of a matte as alpha, connect the matte to `other` and set\n`alpha` to `other_green`.",
+    description: "Builds each channel of a raster from a channel of `source`, a channel of `other`, the luma of\neither, 0 or 1. The output covers the area of `source`, and `other` is read at the same canvas\npixels, as transparent outside its own area. Choosing an `other_*` value with nothing connected\nto `other` is an error. Colour is taken unpremultiplied and the result is premultiplied by the\noutput alpha, which is kept between 0 and 1.\n\nTo set a raster's alpha from another raster's luma, connect it to `other` and set `alpha` to\n`other_luma`. To use the green channel of a matte as alpha, connect the matte to `other`, set\n`alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as\nstored.",
     category: "processing",
     inputs: [
       { name: "source", kind: "raster", optional: false, variadic: false },
@@ -99,9 +99,10 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { id: "alpha", name: "Alpha", kind: "enum", description: "Where the output's alpha comes from.", acceptsExpressions: false, defaultValue: "source_alpha", enumOptions: [{ name: "source_red", label: "Source Red", value: 0 }, { name: "source_green", label: "Source Green", value: 1 }, { name: "source_blue", label: "Source Blue", value: 2 }, { name: "source_alpha", label: "Source Alpha", value: 3 }, { name: "source_luma", label: "Source Luma", value: 4 }, { name: "other_red", label: "Other Red", value: 5 }, { name: "other_green", label: "Other Green", value: 6 }, { name: "other_blue", label: "Other Blue", value: 7 }, { name: "other_alpha", label: "Other Alpha", value: 8 }, { name: "other_luma", label: "Other Luma", value: 9 }, { name: "zero", label: "Zero", value: 10 }, { name: "one", label: "One", value: 11 }] },
       { id: "blue", name: "Blue", kind: "enum", description: "Where the output's blue comes from.", acceptsExpressions: false, defaultValue: "source_blue", enumOptions: [{ name: "source_red", label: "Source Red", value: 0 }, { name: "source_green", label: "Source Green", value: 1 }, { name: "source_blue", label: "Source Blue", value: 2 }, { name: "source_alpha", label: "Source Alpha", value: 3 }, { name: "source_luma", label: "Source Luma", value: 4 }, { name: "other_red", label: "Other Red", value: 5 }, { name: "other_green", label: "Other Green", value: 6 }, { name: "other_blue", label: "Other Blue", value: 7 }, { name: "other_alpha", label: "Other Alpha", value: 8 }, { name: "other_luma", label: "Other Luma", value: 9 }, { name: "zero", label: "Zero", value: 10 }, { name: "one", label: "One", value: 11 }] },
       { id: "green", name: "Green", kind: "enum", description: "Where the output's green comes from.", acceptsExpressions: false, defaultValue: "source_green", enumOptions: [{ name: "source_red", label: "Source Red", value: 0 }, { name: "source_green", label: "Source Green", value: 1 }, { name: "source_blue", label: "Source Blue", value: 2 }, { name: "source_alpha", label: "Source Alpha", value: 3 }, { name: "source_luma", label: "Source Luma", value: 4 }, { name: "other_red", label: "Other Red", value: 5 }, { name: "other_green", label: "Other Green", value: 6 }, { name: "other_blue", label: "Other Blue", value: 7 }, { name: "other_alpha", label: "Other Alpha", value: 8 }, { name: "other_luma", label: "Other Luma", value: 9 }, { name: "zero", label: "Zero", value: 10 }, { name: "one", label: "One", value: 11 }] },
+      { id: "other_is_matte", name: "Other Is Matte", kind: "bool", description: "Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are\ncoverage values rather than colour, so they're taken as stored.", acceptsExpressions: true, defaultValue: false },
       { id: "red", name: "Red", kind: "enum", description: "Where the output's red comes from.", acceptsExpressions: false, defaultValue: "source_red", enumOptions: [{ name: "source_red", label: "Source Red", value: 0 }, { name: "source_green", label: "Source Green", value: 1 }, { name: "source_blue", label: "Source Blue", value: 2 }, { name: "source_alpha", label: "Source Alpha", value: 3 }, { name: "source_luma", label: "Source Luma", value: 4 }, { name: "other_red", label: "Other Red", value: 5 }, { name: "other_green", label: "Other Green", value: 6 }, { name: "other_blue", label: "Other Blue", value: 7 }, { name: "other_alpha", label: "Other Alpha", value: 8 }, { name: "other_luma", label: "Other Luma", value: 9 }, { name: "zero", label: "Zero", value: 10 }, { name: "one", label: "One", value: 11 }] },
     ],
-    defaultParams: { alpha: "source_alpha", blue: "source_blue", green: "source_green", red: "source_red" },
+    defaultParams: { alpha: "source_alpha", blue: "source_blue", green: "source_green", other_is_matte: false, red: "source_red" },
   },
   {
     kind: "chroma_key",
@@ -172,7 +173,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "color_grade",
     name: "Color Grade",
-    description: "Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour.",
+    description: "Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works\non SDR colour, so colour brighter than white or below black is clipped, and at neutral settings\n(a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.",
     category: "processing",
     inputs: [
       { name: "source", kind: "raster", optional: false, variadic: false },
@@ -409,7 +410,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { id: "glow_only", name: "Glow Only", kind: "bool", description: "Outputs only the glow instead of adding it to the source.", acceptsExpressions: true, defaultValue: false },
       { id: "intensity", name: "Intensity", kind: "float", description: "Multiplies the glow's brightness, up to 1000.", acceptsExpressions: true, defaultValue: 1, constraints: { min: 0, max: 1000, step: 0.05 } },
       { id: "radius", name: "Radius", kind: "float", description: "Glow blur radius in pixels, as on `blur`. Radii above about 588 look the same.", acceptsExpressions: true, defaultValue: 12, constraints: { min: 0, step: 0.5 } },
-      { id: "threshold", name: "Threshold", kind: "float", description: "Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way\nup from black to white as they look. Brighter pixels glow more, white at full strength,\nand 1 lets nothing glow. Past 254/255 white dims too, so the glow fades out\ncontinuously as the threshold reaches 1.", acceptsExpressions: true, defaultValue: 0.6, constraints: { min: 0, max: 1, step: 0.01 } },
+      { id: "threshold", name: "Threshold", kind: "float", description: "Luminance from 0 to 1 where the glow starts, on the sRGB-encoded scale, so 0.5 is half way\nup from black to white as they look. Brighter pixels glow more, white at full strength,\nand at 1 only light brighter than white glows. Past 254/255 white dims too, so the glow\nfades out continuously as the threshold reaches 1.", acceptsExpressions: true, defaultValue: 0.6, constraints: { min: 0, max: 1, step: 0.01 } },
       { id: "tint", name: "Tint", kind: "color", description: "Glow colour when `tint_enabled` is set, at the brightness of the light that casts it.", acceptsExpressions: true, defaultValue: [255, 255, 255, 255], constraints: { role: "color" } },
       { id: "tint_enabled", name: "Tint Enabled", kind: "bool", description: "Colours the glow with `tint` instead of the colours that cast it.", acceptsExpressions: true, defaultValue: false },
     ],
@@ -438,7 +439,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "hue_saturation",
     name: "Hue Saturation",
-    description: "Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour.",
+    description: "Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR\ncolour, so colour brighter than white or below black is clipped, and at neutral settings the\nraster passes through unchanged.",
     category: "processing",
     inputs: [
       { name: "source", kind: "raster", optional: false, variadic: false },
@@ -595,7 +596,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "levels",
     name: "Levels",
-    description: "Remaps raster black, white, gamma, and output range of the sRGB-encoded colour.",
+    description: "Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR\ncolour, so colour brighter than white or below black is clipped, and at neutral settings the\nraster passes through unchanged.",
     category: "processing",
     inputs: [
       { name: "source", kind: "raster", optional: false, variadic: false },
@@ -704,7 +705,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
   {
     kind: "merge",
     name: "Merge",
-    description: "Composites an overlay raster over a base raster.",
+    description: "Composites an overlay raster over a base raster. The output covers the area of `base`, so an\noverlay that reaches past it is cut off.",
     category: "compositing",
     inputs: [
       { name: "base", kind: "raster", optional: false, variadic: false },
