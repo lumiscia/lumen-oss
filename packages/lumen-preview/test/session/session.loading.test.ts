@@ -119,6 +119,19 @@ describe("LumenPreviewSession: loading", () => {
     });
   });
 
+  it("waits for a retry that onStats starts while the composition unloads", async () => {
+    const { session } = await started();
+    session.setInputs({
+      composition: null,
+      onStats: () => session.setInputs({ composition: composition("retry"), onStats: undefined }),
+    });
+
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+  });
+
   it("stays stopped when onError disposes the session", async () => {
     const stop = vi.fn(() => session.dispose());
     const { session, worker } = await started({ onError: stop });

@@ -450,6 +450,7 @@ export class LumenPreviewSession {
     live.transport.beginLoad();
     live.reportedFrame = null;
     this.#restartReady();
+    const attempt = this.#readyAttempt;
 
     const { compositionJson } = next;
     if (compositionJson === null) {
@@ -465,7 +466,7 @@ export class LumenPreviewSession {
         width: 0,
       });
       this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
-      this.#settleReady(null);
+      this.#settleAttempt(attempt, null);
       return;
     }
 
