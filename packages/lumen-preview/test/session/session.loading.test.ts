@@ -102,6 +102,23 @@ describe("LumenPreviewSession: loading", () => {
     expect(settled).toBe(false);
   });
 
+  it("is ready with the read error of a retry that onError starts", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: unreadable() }));
+    const { session, worker } = await started({ onError: retry });
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+
+    expect(retry).toHaveBeenCalled();
+    await expect(session.whenReady()).resolves.toMatchObject({
+      message: expect.stringContaining("the composition could not be read"),
+    });
+  });
+
   it("stays stopped when onError disposes the session", async () => {
     const stop = vi.fn(() => session.dispose());
     const { session, worker } = await started({ onError: stop });

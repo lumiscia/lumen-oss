@@ -419,6 +419,7 @@ export class LumenPreviewSession {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
         live.resolveFailure = message;
+        this.#restartReady();
         const attempt = this.#readyAttempt;
         this.#settleAttempt(attempt, this.#reportError("load_failed", "load", error));
       }
