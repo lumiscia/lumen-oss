@@ -29,6 +29,10 @@ const SEEK_REOPEN_THRESHOLD: u32 = 120;
 /// Seeks to an earlier keyframe after one that landed past its target, before reopening the input
 /// at the start.
 const SEEK_RETRIES: u8 = 2;
+/// How much of the other streams a look at the next video packet may read past. Samples that could
+/// share a grid line are two ticks apart at most, so they are neighbours in an interleaved file.
+const PEEK_PACKETS: u32 = 16;
+const PEEK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct FfmpegResolverOptions {
@@ -142,8 +146,10 @@ struct LibavStreamDecoder {
     ahead: Option<Sample>,
     /// The next packet to decode, read early to see whether its sample could start in time.
     next_packet: Option<Packet>,
-    /// Timestamps of the packets sent whose samples start after the last one received.
+    /// Timestamps of the packets sent whose samples haven't been received, one for each packet.
     sent_pts: Vec<i64>,
+    /// The decode time of the last packet sent.
+    sent_dts: Option<i64>,
     /// Set by a seek until its first frame arrives.
     seek: Option<PendingSeek>,
     sent_eof: bool,
@@ -282,6 +288,7 @@ impl LibavStreamDecoder {
             ahead: None,
             next_packet: None,
             sent_pts: Vec::new(),
+            sent_dts: None,
             seek: None,
             sent_eof: false,
             gpu_decode_status,
@@ -404,6 +411,7 @@ impl LibavStreamDecoder {
                         seek.landed = [packet.pts(), packet.dts()].into_iter().flatten().min();
                     }
                     self.sent_pts.extend(packet.pts());
+                    self.sent_dts = packet.dts();
                     self.open_decoder()?.send_packet(&packet).map_err(|err| {
                         ffmpeg_failure(
                             &self.source,
@@ -449,26 +457,42 @@ impl LibavStreamDecoder {
         Ok(None)
     }
 
+    /// Reads ahead to the video stream's next packet, unless it is past `PEEK_PACKETS` or `PEEK_BYTES`
+    /// of other streams.
+    fn peek_packet(&mut self) -> lumen_ffmpeg::Result<Option<&Packet>> {
+        let (mut packets, mut bytes) = (0, 0);
+        while self.next_packet.is_none() && packets < PEEK_PACKETS && bytes < PEEK_BYTES {
+            let Some(packet) = self.input.read_packet()? else {
+                break;
+            };
+            if packet.stream_index() == self.stream_index {
+                self.next_packet = Some(packet);
+            } else {
+                packets += 1;
+                bytes += packet.size();
+            }
+        }
+        Ok(self.next_packet.as_ref())
+    }
+
     /// Whether a sample still to be received could start at or before `target_frame`, read from the
     /// packets alone. Packets come in decode order and no sample is shown before it is decoded, so
-    /// none after the next packet starts before that packet's decode time.
+    /// none after the last packet sent starts before that packet's decode time, and none after the
+    /// next packet before that one's. A next packet too far into the file to peek at counts as later.
     fn may_receive_sample_by(&mut self, target_frame: u32) -> bool {
         let starts_by = |pts| self.grid_frame(Some(pts)).0 <= target_frame;
         if self.sent_pts.iter().copied().any(starts_by) {
             return true;
         }
-        if self.sent_eof {
+        if self.sent_eof || self.sent_dts.is_some_and(|dts| !starts_by(dts)) {
             return false;
         }
         // A read that fails here fails again when the packet is needed.
-        let Ok(Some(packet)) = self.next_packet() else {
+        let Ok(Some(packet)) = self.peek_packet() else {
             return false;
         };
-        let may_start = packet
-            .dts()
-            .is_none_or(|dts| self.grid_frame(Some(dts)).0 <= target_frame);
-        self.next_packet = Some(packet);
-        may_start
+        let dts = packet.dts();
+        dts.is_none_or(|dts| self.grid_frame(Some(dts)).0 <= target_frame)
     }
 
     /// Receives samples until the one shown at `target_frame`: the latest that starts at or before
@@ -557,7 +581,13 @@ impl LibavStreamDecoder {
             };
         self.next_frame_hint = frame_index.saturating_add(1);
         match pts {
-            Some(pts) => self.sent_pts.retain(|sent| *sent > pts),
+            // Samples come in presentation order, so none sent that starts earlier is still due.
+            Some(pts) => {
+                let mut received = false;
+                self.sent_pts.retain(|sent| {
+                    *sent > pts || (*sent == pts && std::mem::replace(&mut received, true))
+                });
+            }
             None => self.sent_pts.clear(),
         }
         Ok(Some(Sample {
@@ -738,6 +768,7 @@ impl LibavStreamDecoder {
         self.ahead = None;
         self.next_packet = None;
         self.sent_pts.clear();
+        self.sent_dts = None;
         self.seek = Some(PendingSeek {
             landed: None,
             retries,

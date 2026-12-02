@@ -151,6 +151,10 @@ impl Packet {
     pub fn dts(&self) -> Option<i64> {
         self.inner.dts()
     }
+
+    pub fn size(&self) -> usize {
+        self.inner.size()
+    }
 }
 
 /// Demuxers media can be read with. Everything here keeps a file's data inside that file. Demuxers
@@ -541,19 +545,17 @@ impl Drop for InputContext {
 }
 
 /// A video stream's duration in its time base. IVF's header holds a frame count, which FFmpeg also
-/// stores as the duration, so it reports none. Matroska keeps no stream duration, so the `DURATION`
-/// tag that FFmpeg and mkvmerge write for each track stands in. Like Matroska's container duration,
-/// it is the track's end time, so the stream's start comes off it.
+/// stores as the duration, so it reports none. Matroska keeps no stream duration, and any FFmpeg
+/// reports there is the container's. The `DURATION` tag that FFmpeg and mkvmerge write for each
+/// track stands in. Like Matroska's container duration, it is the track's end time, so the stream's
+/// start comes off it.
 unsafe fn video_stream_duration(demuxer: &str, stream: *const sys::AVStream) -> Option<i64> {
-    let duration = unsafe { (*stream).duration };
     if demuxer == "ivf" {
         return None;
     }
-    if duration > 0 {
-        return Some(duration);
-    }
     if !demuxer.contains("matroska") {
-        return None;
+        let duration = unsafe { (*stream).duration };
+        return (duration > 0).then_some(duration);
     }
     let seconds = unsafe {
         let entry = sys::av_dict_get(

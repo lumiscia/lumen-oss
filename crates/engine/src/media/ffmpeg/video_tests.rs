@@ -133,6 +133,25 @@ fn frame_counts_come_from_the_video_track() {
         let _ = fs::remove_file(path);
     }
 
+    // FFmpeg's estimated stream duration here is the container's 200 ms.
+    let Some(path) = encode_clip(
+        "one_frame.mkv",
+        "nullsrc=s=32x32:r=10:d=0.1,format=yuv420p",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=0.2:r=8000",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    ) else {
+        return;
+    };
+    let resolver = open_cpu(&path).expect("open clip");
+    assert_eq!(resolver.metadata().frame_count, 1);
+    let _ = fs::remove_file(path);
+
     // With the track tag renamed only the container's duration is left, and it includes the start
     // offset.
     let args = &["-output_ts_offset", "1.4", "-write_crc32", "0"];
@@ -263,6 +282,70 @@ fn samples_tied_on_a_frame_boundary_show_the_later_one_in_any_order() {
             .collect();
         assert_eq!(shown, samples, "frames {frames:?}");
     }
+    let _ = fs::remove_file(path);
+}
+
+/// Samples at 0, 100, 100 and 300 ms, an average of 10 fps. The two at 100 ms are both sent before
+/// the first of them is received.
+#[test]
+fn samples_with_equal_timestamps_show_the_later_one_in_any_order() {
+    let Some(path) = encode_clip(
+        "equal_timestamps.mkv",
+        "nullsrc=s=32x32:r=10:d=0.4,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[
+            "-enc_time_base:v",
+            "1/1000",
+            "-bsf:v",
+            "setts=ts='if(eq(N,2),100,N*100)'",
+        ],
+    ) else {
+        return;
+    };
+    for frames in [&[1][..], &[2, 1], &[0, 1, 2]] {
+        let resolver = open_cpu(&path).expect("open clip");
+        for frame in frames {
+            let shown = decoded_frame_index(&resolver, *frame);
+            assert_eq!(shown, [0, 2, 2][*frame as usize], "frames {frames:?}");
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
+/// One frame and two minutes of audio. Raw video decodes without threads, so the frame comes from
+/// its own packet.
+#[test]
+fn looking_for_the_next_sample_does_not_read_the_audio_to_its_end() {
+    let path = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_long_audio.mkv",
+        std::process::id()
+    ));
+    let encoded = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "nullsrc=s=32x32:r=10:d=0.1"])
+        .args(["-f", "lavfi", "-i", "sine=d=120:r=8000"])
+        .args([
+            "-c:v",
+            "rawvideo",
+            "-allow_raw_vfw",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&path)
+        .status();
+    let Ok(encoded) = encoded else {
+        eprintln!("ffmpeg CLI not installed; skipping the long audio clip");
+        return;
+    };
+    assert!(encoded.success(), "encode the long audio clip");
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy(), Default::default()).expect("open clip");
+    decoder
+        .decode_frame(0, &mut FrameLruCache::default())
+        .expect("decode");
+    let next = decoder.input.read_packet().expect("read packet");
+    let next = next.expect("audio is left to read").pts();
+    assert!(next.is_some_and(|ms| ms < 10_000), "{next:?}");
     let _ = fs::remove_file(path);
 }
 
