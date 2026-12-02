@@ -8,7 +8,7 @@ pub enum LightKind {
     Point,
     /// A cone along the light's -Z from its position.
     Spot,
-    /// Lights every surface evenly from all around.
+    /// Lights every surface from all around, fully from above and at 35% from below.
     Ambient,
 }
 
