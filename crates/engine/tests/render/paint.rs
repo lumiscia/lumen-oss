@@ -68,6 +68,26 @@ fn spread_modes_continue_a_gradient_past_its_end() {
 }
 
 #[test]
+fn a_padded_gradient_ends_on_its_last_stop() {
+    let blue = [0, 0, 255, 255];
+    let cases = [("coincident", 1.0), ("distinct", 0.999999)]
+        .into_iter()
+        .map(|(name, red_offset)| {
+            let paint = json!({
+                "type": "linear_gradient", "start": [0, 0], "end": [0.01, 0],
+                "stops": [[red_offset, [255, 0, 0]], [1.0, [0, 0, 255]]],
+            });
+            Case::new(
+                name,
+                background(1, 1, paint),
+                Expect::Probes(vec![(0, 0, blue)]),
+            )
+        })
+        .collect();
+    check(cases);
+}
+
+#[test]
 fn conic_gradients_sweep_clockwise_from_the_left_and_ignore_the_spread() {
     let probes = |values: [u8; 6]| {
         let positions = [(3, 2), (2, 3), (0, 1), (1, 0), (3, 1), (0, 3)];

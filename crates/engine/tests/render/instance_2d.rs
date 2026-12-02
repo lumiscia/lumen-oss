@@ -177,6 +177,32 @@ fn one_fill_turned_two_ways_under_an_uneven_scale_draws_as_two_fills() {
     )]);
 }
 
+/// A shadow softens by the radius its copy's scale gives it, as it does when a `merge_2d` scales it.
+#[test]
+fn a_scaled_copys_shadow_blurs_like_a_scaled_merges() {
+    let scaled = |kind: &str, input: Value| {
+        let shadow = json!({ "offset": [0, 0], "radius": 1, "opacity": 1 });
+        scene(
+            (1, 1),
+            json!([
+                { "id": 1, "type": "shape_2d" },
+                { "id": 2, "type": "fill_2d", "in": { "geometry": 1 } },
+                { "id": 3, "type": "shadow_2d", "params": { "shadows": [shadow] }, "in": { "drawing": 2 } },
+                { "id": 4, "type": kind, "params": { "scale": [0.25, 0.25] }, "in": input },
+                { "id": 5, "type": "render_2d", "in": { "drawing": 4 } }
+            ]),
+        )
+    };
+    check(vec![
+        Case::new(
+            "scale 0.25",
+            scaled("instance_2d", json!({ "drawing": 3 })),
+            Expect::Matches(scaled("merge_2d", json!({ "drawings": [3] })).into()),
+        )
+        .tolerance(1),
+    ]);
+}
+
 /// `drawing` drawn through a `render_2d`, as the scene's last nodes.
 fn rendered(mut nodes: Vec<Value>) -> Scene {
     let last = nodes.last().expect("a drawing node")["id"].clone();

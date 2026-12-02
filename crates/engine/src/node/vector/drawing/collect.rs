@@ -444,12 +444,13 @@ impl Cast {
     }
 
     /// This shadow in a copy placed by `poses`, at the shutter's open, the frame and its close,
-    /// which scale its lengths by the frame's area scale and turn its offsets.
-    fn copied(self, poses: &[Pose; 3]) -> Cast {
+    /// which scale its blur radius and spread by the frame's area scale and turn its offsets.
+    fn copied(self, poses: &[Pose; 3], pixel_scale: f64) -> Cast {
         let scale = area_scale(poses[1].transform.linear);
+        let radius = radius_of(self.sigma, pixel_scale);
         Cast {
             offsets: self.offsets.copied(poses),
-            sigma: self.sigma * scale,
+            sigma: sigma_of(radius * scale, pixel_scale),
             spread: self.spread * scale,
             ..self
         }
@@ -1121,6 +1122,7 @@ impl Collector<'_, '_> {
         let within =
             |parent: GpuDrawableTransform, local| then(then(parent.inverse(), local), parent);
         let parents = self.record.poses(&parent);
+        let pixel_scale = self.cx.pixel_scale();
         let mut tints: HashMap<[u8; 3], [f32; 3]> = HashMap::default();
         let space = self.cx.composition().blend_space();
         for (index, (placed, [r, g, b, _])) in copies.into_iter().enumerate() {
@@ -1156,7 +1158,7 @@ impl Collector<'_, '_> {
                     clip,
                     Use {
                         parent,
-                        shadow: fill.shadow.map(|cast| cast.copied(&poses)),
+                        shadow: fill.shadow.map(|cast| cast.copied(&poses, pixel_scale)),
                         clip: moved_clip(fill.clip, clip_start, base),
                         ..fill
                     },
@@ -1167,7 +1169,7 @@ impl Collector<'_, '_> {
                 self.record.uses.push(Use {
                     parent,
                     tint: [0, 1, 2].map(|channel| drawable.tint[channel] * tint[channel]),
-                    shadow: drawable.shadow.map(|cast| cast.copied(&poses)),
+                    shadow: drawable.shadow.map(|cast| cast.copied(&poses, pixel_scale)),
                     clip: moved_clip(drawable.clip, clip_start, base),
                     ..*drawable
                 });
@@ -1248,7 +1250,18 @@ fn canvas_cast(
             first: Offset::of(poses, offset),
             second: None,
         },
-        sigma: (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale,
+        sigma: sigma_of(radius, pixel_scale),
         spread,
     }))
+}
+
+/// The sigma, in device pixels, of the shadow whose blur radius is `radius` canvas pixels.
+fn sigma_of(radius: f64, pixel_scale: f64) -> f64 {
+    (radius * (radius + 1.0) / 3.0).sqrt() * pixel_scale
+}
+
+/// The blur radius in canvas pixels whose sigma in device pixels is `sigma`.
+fn radius_of(sigma: f64, pixel_scale: f64) -> f64 {
+    let variance = (sigma / pixel_scale).powi(2);
+    ((1.0 + 12.0 * variance).sqrt() - 1.0) / 2.0
 }
