@@ -46,13 +46,33 @@ macro_rules! vector_nodes {
 }
 
 vector_nodes! {
-    Path2d => "geometry",
     Shape2d => "geometry",
     Offset2d => "geometry",
     Fill2d => "a drawing",
     Stroke2d => "a drawing",
     Shadow2d => "a drawing",
     Switch2d => "a drawing",
+}
+
+impl RecordNode for Path2d {
+    fn programs(&self, _: &mut Programs<'_>) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
+        Err(not_a_raster::<Path2d>(self.id, "geometry"))
+    }
+
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        match &self.params.data {
+            Deferred::Value(data) => super::build_lyon_path(data)
+                .err()
+                .map(|details| ("data", format!("`data` {details}")))
+                .into_iter()
+                .collect(),
+            Deferred::Expr(_) => Vec::new(),
+        }
+    }
 }
 
 impl RecordNode for Merge2d {

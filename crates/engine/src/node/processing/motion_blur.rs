@@ -9,7 +9,9 @@ use crate::expr::ExpressionContext;
 use crate::gpu::frame_graph::{
     ComputeProgram, CropParams, FrameCx, Raster, Staticness, dispatch_for, held, quantized_domain,
 };
-use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, motion};
+use crate::node::{
+    Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, motion,
+};
 
 /// Most sub-frames a `motion_blur` node renders.
 pub(crate) const MAX_MOTION_BLUR_SAMPLES: i64 = 64;
@@ -104,19 +106,9 @@ impl MotionBlur {
         expr: &ExpressionContext<'_>,
     ) -> crate::Result<Option<Vec<f64>>> {
         let params = self.params.eval(&DelegateEvalContext::new(self.id, expr))?;
-        let invalid =
-            |details: String| Err(RenderError::evaluating::<MotionBlur>(self.id, details).into());
-        if !(1..=MAX_MOTION_BLUR_SAMPLES).contains(&params.samples) {
-            return invalid(format!(
-                "`samples` is {}; it must be from 1 to {MAX_MOTION_BLUR_SAMPLES}",
-                params.samples
-            ));
-        }
-        if !(0.0..=360.0).contains(&params.shutter) {
-            return invalid(format!(
-                "`shutter` is {}; it must be from 0 to 360 degrees",
-                params.shutter
-            ));
+        let invalid = samples_error(params.samples).or_else(|| shutter_error(params.shutter));
+        if let Some(details) = invalid {
+            return Err(RenderError::evaluating::<MotionBlur>(self.id, details).into());
         }
         let Some(offset) = motion::shutter_offset(params.shutter) else {
             return Ok(None);
@@ -134,10 +126,32 @@ impl MotionBlur {
     }
 }
 
+fn samples_error(samples: i64) -> Option<String> {
+    (!(1..=MAX_MOTION_BLUR_SAMPLES).contains(&samples))
+        .then(|| format!("`samples` is {samples}; it must be from 1 to {MAX_MOTION_BLUR_SAMPLES}"))
+}
+
+fn shutter_error(shutter: f64) -> Option<String> {
+    (!(0.0..=360.0).contains(&shutter))
+        .then(|| format!("`shutter` is {shutter}; it must be from 0 to 360 degrees"))
+}
+
 impl crate::gpu::frame_graph::RecordNode for MotionBlur {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&ACCUMULATE)?;
         programs.compute(&RESOLVE)
+    }
+
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        let samples = match self.params.samples {
+            Deferred::Value(samples) => samples_error(samples).map(|details| ("samples", details)),
+            Deferred::Expr(_) => None,
+        };
+        let shutter = match self.params.shutter {
+            Deferred::Value(shutter) => shutter_error(shutter).map(|details| ("shutter", details)),
+            Deferred::Expr(_) => None,
+        };
+        samples.into_iter().chain(shutter).collect()
     }
 
     fn record(
@@ -294,7 +308,6 @@ fn add_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node::Deferred;
 
     fn offsets(samples: i64, shutter: f64) -> crate::Result<Option<Vec<f64>>> {
         let mut node = MotionBlur::default();
@@ -311,15 +324,38 @@ mod tests {
         );
         assert_eq!(offsets(1, 180.0).unwrap(), None);
         assert_eq!(offsets(8, 0.0).unwrap(), None);
-        for (samples, shutter) in [
-            (0, 180.0),
-            (65, 180.0),
-            (8, -1.0),
-            (8, 361.0),
-            (8, f64::NAN),
+        let error = offsets(8, f64::NAN).unwrap_err().to_string();
+        assert!(error.contains("must be from"), "{error}");
+    }
+
+    #[test]
+    fn literals_out_of_range_fail_check() {
+        use serde_json::json;
+        for (params, param) in [
+            (json!({ "samples": 0 }), "samples"),
+            (json!({ "samples": 65 }), "samples"),
+            (json!({ "shutter": -1 }), "shutter"),
+            (json!({ "shutter": 361 }), "shutter"),
         ] {
-            let error = offsets(samples, shutter).unwrap_err().to_string();
-            assert!(error.contains("must be from"), "{error}");
+            let document = json!({
+                "timeline": { "duration_frames": 1 },
+                "render_settings": { "width": 1, "height": 1 },
+                "nodes": [
+                    { "id": 1, "type": "background" },
+                    { "id": 2, "type": "motion_blur", "params": params },
+                    { "id": 3, "type": "media_output" }
+                ],
+                "connections": [
+                    { "from_node": 1, "to_node": 2, "to_port": "source" },
+                    { "from_node": 2, "to_node": 3, "to_port": "source" }
+                ]
+            });
+            let found: Vec<_> = crate::json::check_value(&document, None, None)
+                .into_iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.path))
+                .collect();
+            let path = format!("/nodes/1/params/{param}");
+            assert_eq!(found, [("node.invalid_param", path)], "{params}");
         }
     }
 }

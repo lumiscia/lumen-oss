@@ -627,6 +627,31 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
+        // Literal data is parsed by `lumen check`, before a render could reach it.
+        let document = serde_json::json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [
+                { "id": 1, "type": "path_2d", "params": { "data": "M" } },
+                { "id": 2, "type": "fill_2d" },
+                { "id": 3, "type": "render_2d" },
+                { "id": 4, "type": "media_output" }
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+                { "from_node": 2, "to_node": 3, "to_port": "drawing" },
+                { "from_node": 3, "to_node": 4, "to_port": "source" }
+            ]
+        });
+        let found: Vec<_> = crate::json::check_value(&document, None, None)
+            .into_iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.path))
+            .collect();
+        assert_eq!(
+            found,
+            [("node.invalid_param", "/nodes/0/params/data".to_string())]
+        );
     }
 
     #[test]
