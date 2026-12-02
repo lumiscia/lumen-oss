@@ -1,6 +1,6 @@
 use std::{fs, io::Cursor, path::Path, sync::Arc};
 
-use image::{ColorType, DynamicImage, ImageDecoder};
+use image::{ColorType, DynamicImage, ImageDecoder, metadata::Orientation};
 
 use crate::error::{MediaError, MediaFailure};
 
@@ -76,19 +76,27 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
             )),
         ),
     };
+    // An image tagged with an orientation, as phone photos are, is shown upright.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let decoded = decoder.total_bytes();
+    // A quarter turn is made beside the image it turns.
+    let turning = match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => decoded.saturating_mul(2),
+        Orientation::NoTransforms
+        | Orientation::Rotate180
+        | Orientation::FlipHorizontal
+        | Orientation::FlipVertical => 0,
+    };
     let ingest = Ingest::of(color_type, &color, straight_alpha);
-    let peak = ingest.peak_bytes(
-        color_type,
-        decoder.total_bytes(),
-        u64::from(width) * u64::from(height),
-    );
+    let peak = ingest
+        .peak_bytes(color_type, decoded, u64::from(width) * u64::from(height))
+        .max(turning);
     let mut limits = image::Limits::default();
     limits.reserve(peak).map_err(failure)?;
     decoder.set_limits(limits).map_err(failure)?;
-    // An image tagged with an EXIF orientation, as phone photos are, is shown upright.
-    let orientation = decoder
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
     image.apply_orientation(orientation);
     let (width, height) = (image.width(), image.height());
