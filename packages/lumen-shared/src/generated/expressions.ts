@@ -6,6 +6,7 @@ import { type Color, type Vec2 } from "@lumiscia/lumen-types";
 import {
   call,
   Expr,
+  grouped,
   type AnyArg,
   type Arg,
   type Easing,
@@ -20,78 +21,78 @@ import {
 /**
  * Current frame number.
  */
-export const frame = new Expr<number>("frame");
+export const frame = grouped<number>("frame");
 
 /**
  * Current time in seconds.
  */
-export const time = new Expr<number>("time");
+export const time = grouped<number>("time");
 
 /**
  * Frames per second.
  */
-export const fps = new Expr<number>("fps");
+export const fps = grouped<number>("fps");
 
 /**
  * Render width in pixels.
  */
-export const width = new Expr<number>("width");
+export const width = grouped<number>("width");
 
 /**
  * Render height in pixels.
  */
-export const height = new Expr<number>("height");
+export const height = grouped<number>("height");
 
 /**
  * Index of the glyph being drawn, counting spaces. Only in a text node's `glyph_*` params.
  */
-export const glyph = new Expr<number>("glyph");
+export const glyph = grouped<number>("glyph");
 
 /**
  * Index of the word being drawn. Only in a text node's `glyph_*` params.
  */
-export const word = new Expr<number>("word");
+export const word = grouped<number>("word");
 
 /**
  * Index of the line being drawn. Only in a text node's `glyph_*` params.
  */
-export const line = new Expr<number>("line");
+export const line = grouped<number>("line");
 
 /**
  * Index of the span being drawn, or 0 in plain text. Only in a text node's `glyph_*` params.
  */
-export const span = new Expr<number>("span");
+export const span = grouped<number>("span");
 
 /**
  * Number of glyphs in the text. Only in a text node's `glyph_*` params.
  */
-export const glyphCount = new Expr<number>("glyph_count");
+export const glyphCount = grouped<number>("glyph_count");
 
 /**
  * Number of words in the text. Only in a text node's `glyph_*` params.
  */
-export const wordCount = new Expr<number>("word_count");
+export const wordCount = grouped<number>("word_count");
 
 /**
  * Number of lines in the text. Only in a text node's `glyph_*` params.
  */
-export const lineCount = new Expr<number>("line_count");
+export const lineCount = grouped<number>("line_count");
 
 /**
  * Number of spans in the text, or 1 in plain text. Only in a text node's `glyph_*` params.
  */
-export const spanCount = new Expr<number>("span_count");
+export const spanCount = grouped<number>("span_count");
 
 /**
  * Index of the copy being placed, from 0. Only in an `instance_2d`'s or `instance_3d`'s per-copy
  * params.
  */
-export const instance = new Expr<number>("instance");
+export const instance = grouped<number>("instance");
 
 /**
  * Number of copies. Only in an `instance_2d`'s or `instance_3d`'s per-copy params.
  */
-export const instanceCount = new Expr<number>("instance_count");
+export const instanceCount = grouped<number>("instance_count");
 
 /**
  * Smallest of two or more numbers.

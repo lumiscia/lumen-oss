@@ -27,6 +27,38 @@ describe("LumenPreviewSession: loading", () => {
     expect(preview.getSnapshot().error).toBeNull();
   });
 
+  it("is ready with the outcome of a retry that onError starts", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    const { session, worker } = await started({ onError: retry });
+    const waiting = session.whenReady();
+    const failedLoad = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({
+      diagnostics: [],
+      loadId: failedLoad,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+    expect(retry).toHaveBeenCalledOnce();
+
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    expect(loadId).not.toBe(failedLoad);
+    worker.emit({
+      audioTimelineJson: null,
+      fps: 10,
+      height: 720,
+      loadId,
+      totalFrames: 100,
+      type: "loaded",
+      width: 1280,
+    });
+    worker.emit({ loadId, media: [], type: "media" });
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+
+    await expect(waiting).resolves.toBeNull();
+    await expect(session.whenReady()).resolves.toBeNull();
+  });
+
   it("loads only for a real change, and sends only the sources that changed", async () => {
     const video = new Blob(["v"], { type: "video/mp4" });
     const logo = new Blob(["i"], { type: "image/png" });

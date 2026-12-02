@@ -1,9 +1,10 @@
 import type { ClipProps, Color, CompositionTemplate, Vec2, Vec3 } from "@lumiscia/lumen-types";
 
 import { Composition, captureClipTemplate, clipTemplate, templateJSON } from "./composition.js";
-import { Expr, literal } from "./expression.js";
+import { grouped } from "./expression-core.js";
+import { literal } from "./expression.js";
 import { quote } from "./quote.js";
-import type { Value } from "./expression.js";
+import type { Expr, Value } from "./expression.js";
 import type {
   ClipValue,
   CompositionDefinition,
@@ -32,7 +33,7 @@ export const prop = Object.assign((name: string): Expr => readProp(name), {
 });
 
 function readProp<T extends Value = Value>(name: string): Expr<T> {
-  return new Expr<T>(`prop(${quote(name)})`);
+  return grouped<T>(`prop(${quote(name)})`);
 }
 
 function declaration<TType extends PropType>(

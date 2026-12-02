@@ -139,9 +139,10 @@ export class Transport {
     const originMs = (target * 1_000) / timeline.fps;
     this.audio?.seekMs(originMs);
     this.#placeClock(originMs);
-    this.#host.report({ frame: target });
     const seekId = this.#postSeek();
-    return new Promise((resolve) => this.#pendingSeeks.set(seekId, resolve));
+    const presented = new Promise<boolean>((resolve) => this.#pendingSeeks.set(seekId, resolve));
+    this.#host.report({ frame: target });
+    return presented;
   }
 
   /**

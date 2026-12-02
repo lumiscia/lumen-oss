@@ -44,6 +44,18 @@ describe("LumenPreviewSession: playback", () => {
         type: "ended",
       });
 
+    it("settles a seek whose subscriber disposes the session", async () => {
+      const { preview, session } = await playable();
+      const unsubscribe = preview.subscribe(() => {
+        if (preview.getSnapshot().frame === 1) {
+          unsubscribe();
+          session.dispose();
+        }
+      });
+
+      await expect(preview.seek(1)).resolves.toBe(false);
+    });
+
     it("changes nothing for a player that sets none", async () => {
       const { session, worker } = await playable();
       const [engine] = audio.instances;

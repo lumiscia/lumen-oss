@@ -102,7 +102,7 @@ import {
   when,
   width,
   type Arg,
-  type Expr,
+  Expr,
   type Num,
 } from "../src/index.js";
 
@@ -365,6 +365,11 @@ describe("expression helpers", () => {
     expect(String(frame.sub(12).div(fps).mul(2).oneMinus())).toBe(
       "=(1 - (((frame - 12) / fps) * 2))",
     );
+  });
+
+  test("bracket an expression made with the Expr constructor", () => {
+    expect(String(new Expr<number>("1 + 2").mul(3))).toBe("=((1 + 2) * 3)");
+    expect(String(expr<number>`frame + 1`.mul(2))).toBe("=((frame + 1) * 2)");
   });
 
   test("emit comparisons, logic and conditions", () => {

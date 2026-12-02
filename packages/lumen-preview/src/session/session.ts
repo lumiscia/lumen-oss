@@ -185,6 +185,7 @@ export class LumenPreviewSession {
   /** Replaces whatever this session was showing. Resolves when started or failed; never rejects. */
   async attach(host: HTMLElement): Promise<void> {
     this.#teardown();
+    this.#ready = null;
     this.#engineStopped = null;
     const attachment = new Attachment(this.#desiredOptions(), (state) =>
       this.#previewInternals.update(state),
@@ -499,7 +500,11 @@ export class LumenPreviewSession {
     live.transport.failLoad();
     this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
     this.#previewInternals.update({ isLoaded: false });
-    this.#settleReady(this.#reportError("load_failed", "load", error, diagnostics, media));
+    const reported = this.#reportError("load_failed", "load", error, diagnostics, media);
+    // `onError` may have started another load, which settles on its own.
+    if (live.load === load) {
+      this.#settleReady(reported);
+    }
   }
 
   #receive(event: LumenPreviewWorkerEvent): void {

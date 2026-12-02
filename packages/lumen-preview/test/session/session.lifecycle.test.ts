@@ -99,6 +99,45 @@ describe("LumenPreviewSession: lifecycle", () => {
     expect(nextWorker.terminated).toBe(false);
   });
 
+  it("isn't ready again until the replacement worker has shown a frame", async () => {
+    const { session, worker } = await playable();
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({ loadId, media: [], type: "media" });
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+    await expect(session.whenReady()).resolves.toBeNull();
+
+    const replacement = session.attach({ append: () => {} } as unknown as HTMLElement);
+    const nextWorker = FakeWorker.instances.at(-1) as FakeWorker;
+    let ready = false;
+    void session.whenReady().then(() => (ready = true));
+    await Promise.resolve();
+    expect(ready).toBe(false);
+
+    nextWorker.emit({ type: "ready" });
+    await replacement;
+    const nextLoadId = nextWorker.ofType("load").at(-1)?.loadId as number;
+    nextWorker.emit({ loadId: nextLoadId, media: [], type: "media" });
+    nextWorker.emit({
+      audioTimelineJson: null,
+      fps: 10,
+      height: 720,
+      loadId: nextLoadId,
+      totalFrames: 100,
+      type: "loaded",
+      width: 1280,
+    });
+    nextWorker.emit({
+      actualFps: 0,
+      frame: 0,
+      loadId: nextLoadId,
+      renderMs: 1,
+      seekId: 0,
+      type: "frame",
+    });
+    await expect(session.whenReady()).resolves.toBeNull();
+    expect(ready).toBe(true);
+  });
+
   it("applies what changed while the worker was starting", async () => {
     const { attached, session, worker } = createSession({ lookaheadCount: 8, logLevel: "off" });
     expect(worker.ofType("start")[0]).toMatchObject({ logLevel: "off", lookaheadCount: 8 });

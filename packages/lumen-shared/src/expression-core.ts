@@ -174,7 +174,7 @@ export class Expr<T extends Value = Value> {
   }
 
   not(this: Expr<boolean>): Expr<boolean> {
-    return new Expr(`(!${operand(this)})`);
+    return grouped(`(!${operand(this)})`);
   }
 
   toString(): ExpressionString {
@@ -187,16 +187,25 @@ export class Expr<T extends Value = Value> {
 }
 
 export function binary<T extends Value>(lhs: AnyArg, operator: string, rhs: AnyArg): Expr<T> {
-  return new Expr<T>(`(${operand(lhs)} ${operator} ${operand(rhs)})`);
+  return grouped<T>(`(${operand(lhs)} ${operator} ${operand(rhs)})`);
 }
 
-/** Expressions made by `expr`, whose source may have operators outside any brackets. */
-export const rawExpressions = new WeakSet<Expr>();
+const groupedExpressions = new WeakSet<Expr>();
+
+/**
+ * An expression whose source is a single operand: an identifier, number, unit literal, call or
+ * fully bracketed operation. Any other `Expr` has a source of unknown precedence.
+ */
+export function grouped<T extends Value = Value>(source: string): Expr<T> {
+  const expression = new Expr<T>(source);
+  groupedExpressions.add(expression);
+  return expression;
+}
 
 /** `value` as one side of an operator, bracketed where its own operators could regroup. */
 export function operand(value: AnyArg): string {
   const source = lower(value);
-  return value instanceof Expr && rawExpressions.has(value) ? `(${source})` : source;
+  return value instanceof Expr && !groupedExpressions.has(value) ? `(${source})` : source;
 }
 
 const tupleBuiltins: Readonly<Record<number, string>> = { 2: "vec2", 3: "rgb", 4: "rgba" };
@@ -249,7 +258,7 @@ export function call<T extends Value = Value>(
           : `${minArgs} to ${maxArgs}`;
     throw new TypeError(`\`${name}\` expects ${expected} arguments, got ${args.length}.`);
   }
-  const expr = new Expr<T>(`${name}(${(args as readonly AnyArg[]).map(lower).join(", ")})`);
+  const expr = grouped<T>(`${name}(${(args as readonly AnyArg[]).map(lower).join(", ")})`);
   const numbers = args.filter((arg): arg is number => typeof arg === "number");
   if ((name === "vec2" || name === "vec3") && numbers.length === args.length) {
     setLiteral(expr, numbers);
