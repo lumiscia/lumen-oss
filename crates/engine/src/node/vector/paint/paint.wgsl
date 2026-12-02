@@ -62,7 +62,7 @@ fn interpolate_color(paint: Paint, t_raw: f32) -> vec4<f32> {
             let left = paint.offsets[i - 1u].x;
             let right = paint.offsets[i].x;
             let span = max(right - left, 0.00001);
-            let amount = clamp((t - left) / span, 0.0, 1.0);
+            let amount = select(clamp((t - left) / span, 0.0, 1.0), 1.0, t >= right);
             let blended = mix(gradient_stop(paint, i - 1u), gradient_stop(paint, i), amount);
             color = select(color, blended, t >= left);
         }

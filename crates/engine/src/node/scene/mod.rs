@@ -690,7 +690,7 @@ pub enum Light3dKind {
     Point = 1,
     /// A cone along the light's -Z from its position.
     Spot = 2,
-    /// Lights every surface evenly from all around.
+    /// Lights every surface from all around, fully from above and at 35% from below.
     Ambient = 3,
 }
 
