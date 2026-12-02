@@ -22,7 +22,7 @@ use crate::{
     node::{
         ClipPropValue, ClipProps, Deferred, DelegateEvalContext, NodeId, NodeParams, OutputRef,
     },
-    scope::{FrameTime, PropValues, Routed, Scope, snap_frame},
+    scope::{FrameTime, PropValues, Routed, Scope},
 };
 
 /// The literal `duration` that plays the content to its end. Other negative literals are
@@ -102,9 +102,8 @@ pub struct Clip {
 pub struct ClipWindow {
     pub start: f64,
     pub duration: f64,
-    /// The content frame the window ends at when it plays its template to the end. The window
-    /// then ends where the content time reaches it, and `duration` is that length converted to
-    /// this composition's frames.
+    /// The content frame the window ends at when it plays its template to the end. `duration` is
+    /// the length up to it, converted to this composition's frames.
     pub content_end: Option<f64>,
     pub offset: f64,
     pub speed: f64,
@@ -126,9 +125,9 @@ impl ClipWindow {
     /// window's start. The frame rates scale the numerator and denominator instead of
     /// dividing, so whole frames stay exact. Matching rates leave the denominator alone, which
     /// keeps a frame just below a whole one, as a looped `time_remap` target is. A window that
-    /// plays its template to the end ends and loops on the content time, so it ends exactly
-    /// where the content does. A time is snapped to a whole content frame only when multiplying
-    /// by `speed` or looping from a fractional `offset` rounded it.
+    /// plays its template to the end from a whole `offset` ends and loops on the content time,
+    /// so it ends exactly where the content does. When `speed` is the only fraction in the
+    /// product, a content time its rounding moved off a whole frame is put back on it.
     pub(crate) fn local_time(&self, frame: FrameTime) -> Option<FrameTime> {
         let den = frame.den();
         let elapsed = frame.num() - self.start * den;
@@ -138,49 +137,43 @@ impl ClipWindow {
         if !started || !has_duration {
             return None;
         }
-        // Content times past `offset` are numerators over `unit`.
         let (content_fps, fps) = self.reduced_rates();
         let unit = den * fps;
-        // A time whose arithmetic rounded is the whole content frame it lands next to.
-        let settle = |content: f64, exact: bool| {
-            if exact {
-                return content;
-            }
-            let frame = snap_frame(content / unit + self.offset);
-            if frame.fract() == 0.0 {
-                (frame - self.offset) * unit
-            } else {
-                content
-            }
-        };
+        let whole_offset = self.offset.fract() == 0.0;
+        let decimal_speed =
+            self.speed.fract() != 0.0 && whole_offset && nearest_whole(self.speed).fract() != 0.0;
+        // The content time past `offset`, as a numerator and denominator.
         let content = |elapsed: f64| {
-            let scaled = elapsed * self.speed;
-            // The part of the product that rounding dropped.
-            let exact = elapsed.mul_add(self.speed, -scaled) == 0.0;
-            (settle(scaled * content_fps, exact), exact)
+            let shown = elapsed * self.speed * content_fps;
+            if decimal_speed && elapsed.fract() == 0.0 {
+                let frame = nearest_whole(shown / unit);
+                if frame.fract() == 0.0 {
+                    return (frame, 1.0);
+                }
+            }
+            (shown, unit)
         };
-        let (shown, exact) = content(elapsed);
-        let length = self.content_end.map(|end| (end - self.offset) * unit);
+        let (shown, unit) = content(elapsed);
+        let length = self
+            .content_end
+            .filter(|_| whole_offset)
+            .map(|end| (end - self.offset) * unit);
         let inside = match length {
             Some(length) => shown < length,
             None => elapsed < self.duration * den,
         };
-        let shown = if inside {
-            shown
+        let (shown, unit) = if inside {
+            (shown, unit)
         } else {
             match self.end {
                 ClipEnd::Hide => return None,
                 ClipEnd::Hold => {
-                    let end = snap_frame(self.start + self.duration);
-                    content((end.ceil() - 1.0 - self.start).max(0.0) * den).0
+                    let end = nearest_whole(self.start + self.duration).ceil();
+                    content((end - 1.0 - self.start).max(0.0) * den)
                 }
-                ClipEnd::Loop => match self.content_end.zip(length) {
-                    Some((end, length)) => {
-                        let exact = exact && end - (end - self.offset) == self.offset;
-                        let shown = settle(shown.rem_euclid(length), exact);
-                        if shown < length { shown } else { 0.0 }
-                    }
-                    None => content(elapsed.rem_euclid(self.duration * den)).0,
+                ClipEnd::Loop => match length {
+                    Some(length) => (shown.rem_euclid(length), unit),
+                    None => content(elapsed.rem_euclid(self.duration * den)),
                 },
             }
         };
@@ -196,6 +189,9 @@ impl ClipWindow {
     /// multiples of, so times through nested clips grow only by the rates' ratio, like 2:1 for
     /// 59.94 into 29.97. Rates with no such common factor are returned as they are.
     fn reduced_rates(&self) -> (f64, f64) {
+        if self.content_fps == self.fps {
+            return (1.0, 1.0);
+        }
         // `%` is exact on floats. Once a remainder is below 1, so is every common factor.
         let (mut a, mut b) = (self.content_fps, self.fps);
         while b >= 1.0 {
@@ -206,6 +202,18 @@ impl ClipWindow {
         } else {
             (self.content_fps, self.fps)
         }
+    }
+}
+
+/// `value`, or the whole number it is within a few rounding steps of. A decimal `speed`, its
+/// product with the elapsed frames and the division by the frame rate each round by at most half
+/// a step of `f64::EPSILON`, so this covers them and leaves any other time alone.
+fn nearest_whole(value: f64) -> f64 {
+    let whole = value.round();
+    if (value - whole).abs() <= whole.abs() * (4.0 * f64::EPSILON) {
+        whole
+    } else {
+        value
     }
 }
 
@@ -493,6 +501,14 @@ mod tests {
             ..to_end(15.0, 7.0, 4.0, ClipEnd::Loop)
         };
         assert_eq!(decimal.local_frame(6.0), Some(1.0));
+        // From a fractional offset, nineteen loops of 16.77 frames and 7.77 more.
+        let fractional = ClipWindow {
+            offset: 0.23,
+            speed: 2.0,
+            duration: (17.0 - 0.23) / (2.0 * 120.0 / 25.0),
+            ..to_end(120.0, 25.0, 17.0, ClipEnd::Loop)
+        };
+        assert_eq!(fractional.local_frame(34.0).map(f64::floor), Some(8.0));
         assert_eq!(at_end(ClipEnd::Hide), None);
         assert_eq!(at_end(ClipEnd::Loop), Some(0.0));
         assert_eq!(at_end(ClipEnd::Hold).map(f64::floor), Some(14.0));
@@ -537,5 +553,11 @@ mod tests {
             ..clip
         };
         assert_eq!(offset.local_frame(0.0), Some(below / 2.0));
+        let triple = ClipWindow {
+            speed: 3.0,
+            duration: 4.0,
+            ..clip
+        };
+        assert_eq!(triple.local_frame(below / 2.0), Some(3.0 * (below / 2.0)));
     }
 }

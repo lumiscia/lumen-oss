@@ -23,9 +23,9 @@ use crate::{
 
 /// How far a computed time may sit from a whole frame and still be that frame.
 ///
-/// Times meant to land on a frame, like seconds times a frame rate or frames times a decimal
-/// speed, miss it by a few `f64` rounding steps, each about 1e-10 of a frame or less over the
-/// first million frames (over nine hours at 30 fps).
+/// Times meant to land on a frame, like seconds times a frame rate, miss it by a few `f64`
+/// rounding steps, each about 1e-10 of a frame or less over the first million frames (over nine
+/// hours at 30 fps).
 const FRAME_SNAP: f64 = 1e-9;
 
 /// `frame`, or the whole frame it is within [`FRAME_SNAP`] of. Only for a time that arithmetic
