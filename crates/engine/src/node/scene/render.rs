@@ -1086,9 +1086,10 @@ impl Render3d {
             }
         }
         let aspect = size.width as f32 / size.height.max(1) as f32;
-        // What a raster cuts out is the part of it the colour's filtering shows.
+        // Only a masked raster is filtered, so that what it cuts out is what the colour cuts out.
         let cuts_out = |object: &Object<GpuMesh, TexRef>| {
-            object.surface.texture.is_some() && object.surface.blending != Blending::Opaque
+            object.surface.texture.is_some()
+                && matches!(object.surface.blending, Blending::Mask { .. })
         };
         let mipped = if collected.scene.objects.iter().any(cuts_out) {
             mip_rasters(cx, collected.to_mut(), &camera, aspect, size, cuts_out)?

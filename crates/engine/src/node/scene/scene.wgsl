@@ -1208,8 +1208,8 @@ fn raster_coords(in: VsOut, o: Object) -> MapCoords {
 
 // Whether `o` is solid where `in` draws it for the camera, on a face whose seen side's normal is
 // `face`, which is where it is drawn into depth, normal, light and albedo output: as `solid` says,
-// with the raster and base colour map filtered over the pixel, as a sample of the colour is. It
-// takes derivatives, so it is called before anything branches.
+// with the raster and base colour map filtered over the pixel, as far as their levels are bound.
+// It takes derivatives, so it is called before anything branches.
 fn seen_solid(in: VsOut, o: Object, uvs: Uvs, face: vec3<f32>) -> bool {
     let raster = raster_coords(in, o);
     if (!has(o.flags, FLAG_MASK) && !has(o.flags, FLAG_BLEND)) {
