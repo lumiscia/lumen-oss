@@ -137,9 +137,14 @@ impl ClipWindow {
         if !started || !has_duration {
             return None;
         }
-        let (content_fps, fps) = self.reduced_rates();
-        let unit = den * fps;
         let whole_offset = self.offset.fract() == 0.0;
+        // Reducing the rates changes how a fractional `offset` rounds when it's added.
+        let (content_fps, fps) = if whole_offset || self.content_fps == self.fps {
+            self.reduced_rates()
+        } else {
+            (self.content_fps, self.fps)
+        };
+        let unit = den * fps;
         let decimal_speed =
             self.speed.fract() != 0.0 && whole_offset && nearest_whole(self.speed).fract() != 0.0;
         // The content time past `offset`, as a numerator and denominator.
@@ -532,6 +537,20 @@ mod tests {
             });
             assert_eq!(local.value(), frame, "{chain:?}");
         }
+    }
+
+    #[test]
+    fn a_fractional_offset_reaches_whole_frames_at_another_frame_rate() {
+        let clip = ClipWindow {
+            speed: 0.3,
+            content_fps: 25.0,
+            fps: 30.0,
+            start: 0.0,
+            offset: 0.5,
+            duration: 60.0,
+            ..window(ClipEnd::Hide)
+        };
+        assert_eq!(clip.local_frame(18.0), Some(5.0));
     }
 
     #[test]
