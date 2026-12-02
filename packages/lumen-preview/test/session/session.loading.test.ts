@@ -59,6 +59,49 @@ describe("LumenPreviewSession: loading", () => {
     await expect(session.whenReady()).resolves.toBeNull();
   });
 
+  it("is ready with the outcome of a retry that onError starts after a read failure", async () => {
+    const { session, worker } = await started();
+    const waiting = session.whenReady();
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    session.setInputs({ composition: unreadable(), onError: retry });
+    expect(retry).toHaveBeenCalledOnce();
+
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({
+      audioTimelineJson: null,
+      fps: 10,
+      height: 720,
+      loadId,
+      totalFrames: 100,
+      type: "loaded",
+      width: 1280,
+    });
+    worker.emit({ loadId, media: [], type: "media" });
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+
+    await expect(waiting).resolves.toBeNull();
+  });
+
+  it("waits for the replacement when onError attaches again", async () => {
+    const reattach = vi.fn(() => {
+      void session.attach({ append: () => {} } as unknown as HTMLElement);
+    });
+    const { session, worker } = await started({ onError: reattach });
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "load failed",
+      type: "load-failed",
+    });
+    await Promise.resolve();
+
+    expect(reattach).toHaveBeenCalledOnce();
+    expect(settled).toBe(false);
+  });
+
   it("loads only for a real change, and sends only the sources that changed", async () => {
     const video = new Blob(["v"], { type: "video/mp4" });
     const logo = new Blob(["i"], { type: "image/png" });
