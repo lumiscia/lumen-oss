@@ -1,7 +1,4 @@
-use crate::{
-    node::{NodeId, NodeParams, OutputRef},
-    scope::snap_frame,
-};
+use crate::node::{NodeId, NodeParams, OutputRef};
 
 /// Evaluates a raster input at another frame.
 #[derive(Debug, Clone, Default, lumen_macros::Delegate)]
@@ -46,7 +43,6 @@ const MAX_FRAME: f64 = 9_007_199_254_740_992.0;
 
 /// Returns the (possibly fractional) source frame. Consumers that index media floor it themselves.
 ///
-/// A frame within [`FRAME_SNAP`](crate::scope::FRAME_SNAP) of a whole one is that frame.
 /// Looping runs on the whole frame, exactly as for integer frames, and the fraction is carried
 /// separately so rounding can never cross into the next frame or the excluded loop end. Frames
 /// below zero clamp to zero; a frame that is not finite, or above 2^53 where an `f64` no longer
@@ -66,7 +62,7 @@ pub fn remap_frame(node_id: NodeId, params: &TimeRemapParams) -> crate::Result<f
         }
         .into());
     }
-    let frame = snap_frame(params.frame).max(0.0);
+    let frame = params.frame.max(0.0);
     let mut whole = frame.floor() as i128;
     let fraction = frame - frame.floor();
     if let Some((start, span)) = params.loop_range() {
