@@ -226,9 +226,9 @@ export class LumenPreviewSession {
     } catch (error) {
       worker?.terminate();
       if (attachment === this.#live) {
+        const attempt = this.#readyAttempt;
         const code = error instanceof PreviewStartupError ? error.code : "worker_failed";
         this.#rejectEngineCalls(error);
-        const attempt = this.#readyAttempt;
         this.#settleAttempt(attempt, this.#reportError(code, "start", error));
       }
       return;
@@ -293,6 +293,7 @@ export class LumenPreviewSession {
 
   dispose(): void {
     this.#teardown();
+    this.#restartReady();
     this.#settleReady(stoppedError());
     this.#rejectEngineCalls(stoppedException());
     this.#previewInternals.detach();
@@ -501,11 +502,11 @@ export class LumenPreviewSession {
     diagnostics: readonly Diagnostic[] = [],
     media: MediaFailure | null = errorMediaFailure(error),
   ): void {
+    const attempt = this.#readyAttempt;
     load.failed();
     live.transport.failLoad();
     this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
     this.#previewInternals.update({ isLoaded: false });
-    const attempt = this.#readyAttempt;
     this.#settleAttempt(
       attempt,
       this.#reportError("load_failed", "load", error, diagnostics, media),
@@ -532,9 +533,9 @@ export class LumenPreviewSession {
         break;
       case "render-failed":
         if (load?.id === event.loadId) {
+          const attempt = this.#readyAttempt;
           transport.settleSeeks(false);
           transport.pause();
-          const attempt = this.#readyAttempt;
           const error = this.#reportError(
             "render_failed",
             "render",
@@ -723,11 +724,11 @@ export class LumenPreviewSession {
   }
 
   #workerCrashed(message: string): void {
+    const attempt = this.#readyAttempt;
     this.#teardown();
     this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
     const stopped = `the preview worker stopped: ${message}`;
     this.#rejectEngineCalls(new Error(stopped));
-    const attempt = this.#readyAttempt;
     this.#settleAttempt(attempt, this.#reportError("worker_failed", "worker", stopped));
   }
 

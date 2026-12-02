@@ -72,6 +72,7 @@ import { type Color, type Vec2 } from "@lumiscia/lumen-types";
 import {
   call,
   Expr,
+  grouped,
   type AnyArg,
   type Arg,
   type EasingArg,
@@ -84,7 +85,7 @@ import {
 /**
  * How many glyphs there are.
  */
-export const glyphCount = new Expr<number>("glyph_count");
+export const glyphCount = grouped<number>("glyph_count");
 
 /**
  * Absolute value.

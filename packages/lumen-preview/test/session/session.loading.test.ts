@@ -102,6 +102,43 @@ describe("LumenPreviewSession: loading", () => {
     expect(settled).toBe(false);
   });
 
+  it("stays stopped when onError disposes the session", async () => {
+    const stop = vi.fn(() => session.dispose());
+    const { session, worker } = await started({ onError: stop });
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "load failed",
+      type: "load-failed",
+    });
+
+    expect(stop).toHaveBeenCalledOnce();
+    await expect(session.whenReady()).resolves.toMatchObject({
+      message: "the preview stopped before its composition loaded",
+    });
+  });
+
+  it("leaves readiness to a retry that onStats starts while a load fails", async () => {
+    const retry = vi.fn(() => session.setInputs({ composition: composition("retry") }));
+    const { session, worker } = await started({ onStats: () => retry() });
+    const failedLoad = worker.ofType("load").at(-1)?.loadId as number;
+    retry.mockClear();
+    worker.emit({
+      diagnostics: [],
+      loadId: failedLoad,
+      media: null,
+      message: "first load failed",
+      type: "load-failed",
+    });
+    expect(retry).toHaveBeenCalled();
+
+    let settled = false;
+    void session.whenReady().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+  });
+
   it("loads only for a real change, and sends only the sources that changed", async () => {
     const video = new Blob(["v"], { type: "video/mp4" });
     const logo = new Blob(["i"], { type: "image/png" });
