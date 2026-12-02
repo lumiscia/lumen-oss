@@ -16,7 +16,7 @@ function countOutputs(composition: LumenComposition): number {
 }
 ```
 
-`nodeSpecs` and `nodeSpecByKind` hold what the schema says about each node kind: its ports, params, defaults, enum options and limits.
+`nodeSpecs` and `nodeSpecByKind` hold what the schema says about each node kind: its ports, params, defaults, enum options and limits. A param's `acceptsExpressions` says whether an `=expression` can stand for its whole value; it is `false` for literal-only params such as `material_3d`'s `alpha_mode`.
 
 ```ts
 import { nodeSpecByKind } from "@lumiscia/lumen-types";

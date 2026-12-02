@@ -2364,7 +2364,8 @@ export interface GlowNode extends CompositionNodeBase<"glow"> {
  * cell takes the darkness, 1 minus the luma of the sRGB-encoded colour, at its centre, and
  * covers that fraction of its area, so a flat colour gives uniform dots and black fills the
  * whole cell. The grid is anchored to the canvas origin, so the pattern stays put when the
- * source moves, and the source's alpha is kept.
+ * source moves. The output's alpha is the source's times the alpha of the `ink` and `paper` mix,
+ * so opaque colours keep the source's alpha and a transparent `paper` leaves only the marks.
  * 
  * For example, `{ "pitch": 55, "angle": -19, "ink": [110, 28, 38, 255], "paper": [120, 134, 150, 255] }`
  * over a flat colour gives oxblood dots on a grey-blue ground, on a grid rotated -19 degrees.
@@ -2494,15 +2495,16 @@ export interface ImagePlane3dNode extends CompositionNodeBase<"image_plane_3d"> 
  * ```json
  * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
  * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" } },
- * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
+ * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 3)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
  * { "id": 4, "type": "render_2d" },
  * { "from_node": 1, "to_node": 2, "to_port": "geometry" },
  * { "from_node": 2, "to_node": 3, "to_port": "drawing" },
  * { "from_node": 3, "to_node": 4, "to_port": "drawing" }
  * ```
  * 
- * with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
- * so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+ * with `height` holding a number for each bar, so `count` stops at 3, its length: a copy past
+ * the end of a list fails the render. `count` is evaluated once per frame, so copies enter and
+ * leave as it changes, and `instance_count` is its value at that frame.
  * 
  * A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
  * vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /
@@ -2909,13 +2911,14 @@ export interface Light3dNode extends CompositionNodeBase<"light_3d"> {
 /**
  * How a surface responds to light, for the 3D objects it is wired into through their `material`
  * input. One `material_3d` can be wired to any number of objects, which then share its params,
- * so changing it changes them all. Each param takes an expression as it does on any node.
+ * so changing it changes them all. Every param but `alpha_mode` takes an expression.
  * Objects with no material wired in use a lit, single-sided white one; an `image_plane_3d` uses
  * an unlit, double-sided one. A raster wired into `texture` shows on a `shape_3d`, multiplied by
- * `color`, through the texture coordinates `shape_3d` describes, lit and shadowed like the rest
- * of the surface, and filtered as an image plane's source is unless `sampling` is `nearest`.
- * Its alpha counts where the material blends or masks, through `opacity` or the colour's alpha.
- * Wired into any other object, a material with a texture fails the render, unless it has a
+ * `color`, through the texture coordinates `shape_3d` describes, and on a `model_3d` through
+ * the model's first texture coordinates, lit and shadowed like the rest of the surface, and
+ * filtered as an image plane's source is unless `sampling` is `nearest`. Its alpha counts where
+ * the material blends or masks, through `opacity` or the colour's alpha. Wired into a `text_3d`,
+ * `extrude_3d` or `lathe_3d`, a material with a texture fails the render, unless it has a
  * `projector`; an `image_plane_3d` shows its own source and fails with either.
  * 
  * A scene wired into `projector` projects the `texture` from its camera, chosen as `render_3d`
@@ -2927,7 +2930,7 @@ export interface Light3dNode extends CompositionNodeBase<"light_3d"> {
  * alone. The projector stands where its own scene places it, whatever places the objects, at the
  * frame being drawn, so a moving camera moves the projection: a plate projected onto geometry
  * wants a still `camera_3d` of its own, apart from the camera the scene is drawn from. A
- * `projector` without a `texture` fails the render.
+ * `projector` without a `texture` fails `check`.
  * 
  * `alpha_mode` `mask` draws a cut-out card, such as a `text` raster on an `image_plane_3d` whose
  * material is unlit and double-sided, with the opaque objects so it orders correctly where cards
@@ -2952,7 +2955,10 @@ export interface Material3dNode extends CompositionNodeBase<"material_3d"> {
      * such as a bulb around a point light, needs this off.
      */
     readonly cast_shadows?: ExpressionValue<boolean>;
-    /** Base colour, which multiplies the `texture` on a shape and the raster on an image plane. */
+    /**
+     * Base colour, which multiplies the `texture` on a shape or model and the raster on an image
+     * plane.
+     */
     readonly color?: ExpressionValue<Color>;
     /** Draws the back of each face too. */
     readonly double_sided?: ExpressionValue<boolean>;
@@ -3286,7 +3292,9 @@ export interface OpacityNode extends CompositionNodeBase<"opacity"> {
  * Reduces a raster to a few levels with a Bayer threshold matrix, which trades the banding of
  * plain quantizing for a fixed, regular pattern. Values quantize in sRGB-encoded space. The
  * matrix is anchored to the canvas origin and each cell is a whole number of device pixels, so
- * cell edges are never antialiased. The source's alpha is kept.
+ * cell edges are never antialiased. With `mode` `source` the output keeps the source's alpha.
+ * With `ink_paper` its alpha is the source's times the alpha of the `ink` and `paper` mix, so
+ * opaque colours keep the source's alpha and a transparent `paper` makes light areas transparent.
  * 
  * For example, `{ "matrix": "bayer8", "pitch": 2, "ink": [20, 24, 40, 255], "paper": [240, 232, 210, 255] }`
  * redraws a photo in two colours with cells of 2 pixels.
@@ -5166,7 +5174,8 @@ export const nodeInputPorts = {
    * cell takes the darkness, 1 minus the luma of the sRGB-encoded colour, at its centre, and
    * covers that fraction of its area, so a flat colour gives uniform dots and black fills the
    * whole cell. The grid is anchored to the canvas origin, so the pattern stays put when the
-   * source moves, and the source's alpha is kept.
+   * source moves. The output's alpha is the source's times the alpha of the `ink` and `paper` mix,
+   * so opaque colours keep the source's alpha and a transparent `paper` leaves only the marks.
    * 
    * For example, `{ "pitch": 55, "angle": -19, "ink": [110, 28, 38, 255], "paper": [120, 134, 150, 255] }`
    * over a flat colour gives oxblood dots on a grey-blue ground, on a grid rotated -19 degrees.
@@ -5212,15 +5221,16 @@ export const nodeInputPorts = {
    * ```json
    * { "id": 1, "type": "shape_2d", "params": { "width": 10, "height": 1 } },
    * { "id": 2, "type": "fill_2d", "params": { "paint": "#d9480f" } },
-   * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 146)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
+   * { "id": 3, "type": "instance_2d", "params": { "count": "=min(floor(frame / 2), 3)", "data": { "height": [200, 254.2, 163.9] }, "position": "=vec2(40 + instance * 12, 900)", "scale": "=vec2(1, -instance_data('height'))" } },
    * { "id": 4, "type": "render_2d" },
    * { "from_node": 1, "to_node": 2, "to_port": "geometry" },
    * { "from_node": 2, "to_node": 3, "to_port": "drawing" },
    * { "from_node": 3, "to_node": 4, "to_port": "drawing" }
    * ```
    * 
-   * with `height` holding a number for each of the 146 bars. `count` is evaluated once per frame,
-   * so copies enter and leave as it changes, and `instance_count` is its value at that frame.
+   * with `height` holding a number for each bar, so `count` stops at 3, its length: a copy past
+   * the end of a list fails the render. `count` is evaluated once per frame, so copies enter and
+   * leave as it changes, and `instance_count` is its value at that frame.
    * 
    * A ring follows from `sin` and `cos` of `instance / instance_count`: `position =
    * vec2(960 + 300 * cos(6.283 * instance / instance_count), 540 + 300 * sin(6.283 * instance /
@@ -5391,13 +5401,14 @@ export const nodeInputPorts = {
   /**
    * How a surface responds to light, for the 3D objects it is wired into through their `material`
    * input. One `material_3d` can be wired to any number of objects, which then share its params,
-   * so changing it changes them all. Each param takes an expression as it does on any node.
+   * so changing it changes them all. Every param but `alpha_mode` takes an expression.
    * Objects with no material wired in use a lit, single-sided white one; an `image_plane_3d` uses
    * an unlit, double-sided one. A raster wired into `texture` shows on a `shape_3d`, multiplied by
-   * `color`, through the texture coordinates `shape_3d` describes, lit and shadowed like the rest
-   * of the surface, and filtered as an image plane's source is unless `sampling` is `nearest`.
-   * Its alpha counts where the material blends or masks, through `opacity` or the colour's alpha.
-   * Wired into any other object, a material with a texture fails the render, unless it has a
+   * `color`, through the texture coordinates `shape_3d` describes, and on a `model_3d` through
+   * the model's first texture coordinates, lit and shadowed like the rest of the surface, and
+   * filtered as an image plane's source is unless `sampling` is `nearest`. Its alpha counts where
+   * the material blends or masks, through `opacity` or the colour's alpha. Wired into a `text_3d`,
+   * `extrude_3d` or `lathe_3d`, a material with a texture fails the render, unless it has a
    * `projector`; an `image_plane_3d` shows its own source and fails with either.
    * 
    * A scene wired into `projector` projects the `texture` from its camera, chosen as `render_3d`
@@ -5409,7 +5420,7 @@ export const nodeInputPorts = {
    * alone. The projector stands where its own scene places it, whatever places the objects, at the
    * frame being drawn, so a moving camera moves the projection: a plate projected onto geometry
    * wants a still `camera_3d` of its own, apart from the camera the scene is drawn from. A
-   * `projector` without a `texture` fails the render.
+   * `projector` without a `texture` fails `check`.
    * 
    * `alpha_mode` `mask` draws a cut-out card, such as a `text` raster on an `image_plane_3d` whose
    * material is unlit and double-sided, with the opaque objects so it orders correctly where cards
@@ -5498,7 +5509,9 @@ export const nodeInputPorts = {
    * Reduces a raster to a few levels with a Bayer threshold matrix, which trades the banding of
    * plain quantizing for a fixed, regular pattern. Values quantize in sRGB-encoded space. The
    * matrix is anchored to the canvas origin and each cell is a whole number of device pixels, so
-   * cell edges are never antialiased. The source's alpha is kept.
+   * cell edges are never antialiased. With `mode` `source` the output keeps the source's alpha.
+   * With `ink_paper` its alpha is the source's times the alpha of the `ink` and `paper` mix, so
+   * opaque colours keep the source's alpha and a transparent `paper` makes light areas transparent.
    * 
    * For example, `{ "matrix": "bayer8", "pitch": 2, "ink": [20, 24, 40, 255], "paper": [240, 232, 210, 255] }`
    * redraws a photo in two colours with cells of 2 pixels.

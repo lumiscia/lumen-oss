@@ -80,7 +80,9 @@ impl Default for OrderedDitherParams {
 /// Reduces a raster to a few levels with a Bayer threshold matrix, which trades the banding of
 /// plain quantizing for a fixed, regular pattern. Values quantize in sRGB-encoded space. The
 /// matrix is anchored to the canvas origin and each cell is a whole number of device pixels, so
-/// cell edges are never antialiased. The source's alpha is kept.
+/// cell edges are never antialiased. With `mode` `source` the output keeps the source's alpha.
+/// With `ink_paper` its alpha is the source's times the alpha of the `ink` and `paper` mix, so
+/// opaque colours keep the source's alpha and a transparent `paper` makes light areas transparent.
 ///
 /// For example, `{ "matrix": "bayer8", "pitch": 2, "ink": [20, 24, 40, 255], "paper": [240, 232, 210, 255] }`
 /// redraws a photo in two colours with cells of 2 pixels.

@@ -103,7 +103,8 @@ pub enum MaterialAlphaMode {
 /// How a surface responds to light.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Material3dParams {
-    /// Base colour, which multiplies the `texture` on a shape and the raster on an image plane.
+    /// Base colour, which multiplies the `texture` on a shape or model and the raster on an image
+    /// plane.
     #[meta(role = "color")]
     pub color: [u8; 4],
     /// 0 is a dielectric such as plastic, 1 a bare metal.
@@ -203,13 +204,14 @@ impl Material3dParams {
 
 /// How a surface responds to light, for the 3D objects it is wired into through their `material`
 /// input. One `material_3d` can be wired to any number of objects, which then share its params,
-/// so changing it changes them all. Each param takes an expression as it does on any node.
+/// so changing it changes them all. Every param but `alpha_mode` takes an expression.
 /// Objects with no material wired in use a lit, single-sided white one; an `image_plane_3d` uses
 /// an unlit, double-sided one. A raster wired into `texture` shows on a `shape_3d`, multiplied by
-/// `color`, through the texture coordinates `shape_3d` describes, lit and shadowed like the rest
-/// of the surface, and filtered as an image plane's source is unless `sampling` is `nearest`.
-/// Its alpha counts where the material blends or masks, through `opacity` or the colour's alpha.
-/// Wired into any other object, a material with a texture fails the render, unless it has a
+/// `color`, through the texture coordinates `shape_3d` describes, and on a `model_3d` through
+/// the model's first texture coordinates, lit and shadowed like the rest of the surface, and
+/// filtered as an image plane's source is unless `sampling` is `nearest`. Its alpha counts where
+/// the material blends or masks, through `opacity` or the colour's alpha. Wired into a `text_3d`,
+/// `extrude_3d` or `lathe_3d`, a material with a texture fails the render, unless it has a
 /// `projector`; an `image_plane_3d` shows its own source and fails with either.
 ///
 /// A scene wired into `projector` projects the `texture` from its camera, chosen as `render_3d`
@@ -221,7 +223,7 @@ impl Material3dParams {
 /// alone. The projector stands where its own scene places it, whatever places the objects, at the
 /// frame being drawn, so a moving camera moves the projection: a plate projected onto geometry
 /// wants a still `camera_3d` of its own, apart from the camera the scene is drawn from. A
-/// `projector` without a `texture` fails the render.
+/// `projector` without a `texture` fails `check`.
 ///
 /// `alpha_mode` `mask` draws a cut-out card, such as a `text` raster on an `image_plane_3d` whose
 /// material is unlit and double-sided, with the opaque objects so it orders correctly where cards
