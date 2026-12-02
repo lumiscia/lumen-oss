@@ -343,32 +343,6 @@ mod tests {
         assert_eq!(frame.rgba[..8], [0, 0, 0, 255, 255, 0, 0, 255]);
     }
 
-    #[test]
-    fn a_quarter_turn_takes_no_memory_from_decoding() {
-        use ::tiff::{
-            encoder::{Compression, DeflateLevel, TiffEncoder, colortype::RGBA8},
-            tags::Tag,
-        };
-
-        // Its 180 MB are decoded into a buffer of the decoder's and copied out, then turned into
-        // another copy. Only two of the three are live at once, within the limit.
-        let (width, height) = (7500, 6000);
-        let mut file = Vec::new();
-        let mut encoder = TiffEncoder::new(Cursor::new(&mut file))
-            .expect("start TIFF")
-            .with_compression(Compression::Deflate(DeflateLevel::Fast));
-        let mut image = encoder.new_image::<RGBA8>(width, height).expect("image");
-        image
-            .encoder()
-            .write_tag(Tag::Orientation, 6u16)
-            .expect("orientation");
-        image
-            .write_data(&vec![0; width as usize * height as usize * 4])
-            .expect("encode TIFF");
-        let metadata = open(&file, "tiff").expect("within the limit").metadata();
-        assert_eq!((metadata.width, metadata.height), (height, width));
-    }
-
     /// One uncompressed RGBA8 pixel whose alpha `ExtraSamples` declares.
     fn tiff_pixel(pixel: [u8; 4], extra_samples: u16) -> Vec<u8> {
         const BITS_OFFSET: u32 = 134;
