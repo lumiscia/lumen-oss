@@ -21,11 +21,30 @@ use crate::{
     },
 };
 
+/// How far a time may sit from a whole frame and still be that frame.
+///
+/// Times meant to land on a frame, like seconds times a frame rate or a clip's time after a
+/// rate change, miss it by a few `f64` rounding steps, each about 1e-10 of a frame or less over
+/// the first million frames (over nine hours at 30 fps). Sub-frame times a composition means,
+/// like motion blur samples, sit far further from a whole frame than this.
+pub(crate) const FRAME_SNAP: f64 = 1e-9;
+
+/// `frame`, or the whole frame it is within [`FRAME_SNAP`] of.
+pub(crate) fn snap_frame(frame: f64) -> f64 {
+    let whole = frame.round();
+    if (frame - whole).abs() <= FRAME_SNAP {
+        whole
+    } else {
+        frame
+    }
+}
+
 /// A point in a composition's time, in its frames, as `num / den`.
 ///
 /// A clip converts time between frame rates by multiplying numerators and denominators, so
 /// whole frames stay exact through any depth of nested clips and are divided once, where the
-/// time is used.
+/// time is used. A time [`FrameTime::new`] divides to within [`FRAME_SNAP`] of a whole frame
+/// is that frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameTime {
     num: f64,
@@ -36,12 +55,17 @@ impl FrameTime {
     /// `f64` represents integers up to this exactly.
     const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
 
-    /// `num / den`. Parts too large to stay exact are divided out.
+    /// `num / den`, or the whole frame it is within [`FRAME_SNAP`] of. Parts too large to stay
+    /// exact are divided out.
     pub fn new(num: f64, den: f64) -> Self {
-        if num.abs() <= Self::EXACT_LIMIT && den <= Self::EXACT_LIMIT {
-            Self { num, den }
+        let value = snap_frame(num / den);
+        if value.fract() == 0.0 || num.abs() > Self::EXACT_LIMIT || den > Self::EXACT_LIMIT {
+            Self {
+                num: value,
+                den: 1.0,
+            }
         } else {
-            Self::from(num / den)
+            Self { num, den }
         }
     }
 
@@ -263,13 +287,50 @@ pub(crate) fn route_time_remap<'a>(
         node.id,
         &scope.expr_context(frame, media),
     ))?;
-    let frame = remap_frame(node.id, &params)?;
+    // Over `frame`'s denominator, so a target `frame` reaches exactly, like `frame` itself, stays
+    // exact through a clip that converts it back to whole frames.
+    let den = frame.den();
+    let target = remap_frame(node.id, &params)?;
     Ok(Routed {
         instance: Some(node.id),
         ..Routed::same(
             scope,
             required_input(node.id, "source", node.source)?,
-            frame.into(),
+            FrameTime::new(snap_frame(target * den), den),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{FrameTime, Scope, route_time_remap};
+    use crate::node::{NodeId, NodeKind};
+
+    #[test]
+    fn an_identity_time_remap_keeps_the_exact_time() {
+        let composition = crate::json::parse_value(&json!({
+            "timeline": { "fps": 15, "duration_frames": 2 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [
+                { "id": 1, "type": "background" },
+                { "id": 2, "type": "time_remap", "params": { "frame": "=frame" } },
+                { "id": 3, "type": "media_output" },
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 2, "to_port": "source" },
+                { "from_node": 2, "to_node": 3, "to_port": "source" },
+            ],
+        }))
+        .unwrap();
+        let scope = Scope::root(&composition);
+        let Some(NodeKind::TimeRemap(remap)) = scope.node(NodeId::new(2)) else {
+            panic!("expected a time remap");
+        };
+        // Frame 1 of an 11 fps parent, which a clip at speed 11 turns back into frame 15.
+        let frame = FrameTime::new(15.0, 11.0);
+        let routed = route_time_remap(&scope, remap, frame, None).unwrap();
+        assert_eq!(routed.frame, frame);
+    }
 }

@@ -1353,7 +1353,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
     params: [
       { id: "frame", name: "Frame", kind: "float", description: "Source frame to sample.", acceptsExpressions: true, defaultValue: 0, constraints: { min: 0, step: 1 } },
       { id: "loop_enabled", name: "Loop Enabled", kind: "bool", description: "Enables looping between the configured loop bounds.", acceptsExpressions: true, defaultValue: false },
-      { id: "loop_end", name: "Loop End", kind: "int", description: "Last frame in the loop range.", acceptsExpressions: true, defaultValue: 0, constraints: { min: 0, step: 1 } },
+      { id: "loop_end", name: "Loop End", kind: "int", description: "Frame the loop range ends before; the loop plays `loop_start` up to but not including it.", acceptsExpressions: true, defaultValue: 0, constraints: { min: 0, step: 1 } },
       { id: "loop_start", name: "Loop Start", kind: "int", description: "First frame in the loop range.", acceptsExpressions: true, defaultValue: 0, constraints: { min: 0, step: 1 } },
     ],
     defaultParams: { frame: 0, loop_enabled: false, loop_end: 0, loop_start: 0 },

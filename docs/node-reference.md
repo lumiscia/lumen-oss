@@ -972,7 +972,7 @@ Params:
 
 - **`frame`** (number, at least 0; default `0`) Source frame to sample.
 - **`loop_enabled`** (boolean; default `false`) Enables looping between the configured loop bounds.
-- **`loop_end`** (integer, at least 0; default `0`) Last frame in the loop range.
+- **`loop_end`** (integer, at least 0; default `0`) Frame the loop range ends before; the loop plays `loop_start` up to but not including it.
 - **`loop_start`** (integer, at least 0; default `0`) First frame in the loop range.
 
 ## `transform`

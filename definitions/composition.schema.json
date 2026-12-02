@@ -12049,7 +12049,7 @@
                       }
                     ],
                     "default": 0,
-                    "description": "Last frame in the loop range.",
+                    "description": "Frame the loop range ends before; the loop plays `loop_start` up to but not including it.",
                     "title": "Loop End",
                     "x-lumen-constraints": {
                       "min": 0.0,

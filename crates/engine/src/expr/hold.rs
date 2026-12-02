@@ -59,6 +59,7 @@ use crate::{
         },
         spec::{NamedEasing, easing_builtins},
     },
+    scope::snap_frame,
 };
 
 /// An expression's value at a frame, and the frames on which evaluating it gives the same bits,
@@ -647,6 +648,7 @@ impl Holding<'_, '_> {
         if !start.is_finite() || !end.is_finite() {
             return point;
         }
+        let (start, end) = (snap_frame(start), snap_frame(end));
         if end <= start {
             let band = if frame >= start {
                 Band::above(start, true)

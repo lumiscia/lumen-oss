@@ -275,6 +275,8 @@ fn keys_ease_by_their_own_easing_or_the_default() {
     assert_eq!(number_at(hold, 10), 100.0);
     assert_eq!(number_at("tween(0, 10, 0, 10, 'hold')", 9), 0.0);
     assert_eq!(number_at("tween(0, 10, 0, 10, 'hold')", 10), 10.0);
+    // 0.9 + 8.1 frames is a hair past 9 in floating point.
+    assert_eq!(number_at("tween(0, 1, 30ms, 270ms, 'hold')", 9), 1.0);
 }
 
 #[test]
