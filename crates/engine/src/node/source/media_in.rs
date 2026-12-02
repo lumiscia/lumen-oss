@@ -54,7 +54,7 @@ pub enum MediaInKind {
     Video {
         stream_id: String,
         range: Range<u32>,
-        speed: f32,
+        speed: f64,
         loop_mode: LoopMode,
         alpha: AlphaMode,
     },
@@ -122,7 +122,7 @@ impl MediaIn {
                 stream_id: params.source,
                 range: saturate_frame(params.range_start)
                     ..params.range_end.map_or(u32::MAX, saturate_frame),
-                speed: params.speed as f32,
+                speed: params.speed,
                 loop_mode: params.loop_mode,
                 alpha: params.alpha,
             },
@@ -148,7 +148,7 @@ pub(crate) fn map_to_source_frame(
     source_fps: f32,
     frame_count: u32,
     range: &Range<u32>,
-    speed: f32,
+    speed: f64,
     loop_mode: LoopMode,
 ) -> Option<u32> {
     let start = i64::from(range.start);
@@ -167,7 +167,7 @@ pub(crate) fn map_to_source_frame(
     // The time is divided once, after it is multiplied out, so whole frames convert exactly.
     // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
     // a looped `time_remap` target) up onto the next one.
-    let scale = speed.abs() as f64;
+    let scale = speed.abs();
     let relative = if media_fps == comp_fps {
         (frame.num() * scale) / frame.den()
     } else {
@@ -337,7 +337,7 @@ mod tests {
         name: &'static str,
         composition_fps: f32,
         source_fps: f32,
-        speed: f32,
+        speed: f64,
         mode: LoopMode,
         range: std::ops::Range<u32>,
         frame_count: u32,
@@ -357,7 +357,7 @@ mod tests {
         }
     }
 
-    fn ping_pong(name: &'static str, speed: f32, sources: [u32; 8]) -> Row {
+    fn ping_pong(name: &'static str, speed: f64, sources: [u32; 8]) -> Row {
         Row {
             speed,
             mode: LoopMode::PingPong,
@@ -390,6 +390,15 @@ mod tests {
                 15.0,
                 vec![(6.0_f64.next_down(), 2)],
             ),
+            Row {
+                composition_fps: 24.0,
+                speed: 0.96,
+                ..forward(
+                    "a PAL to film conform plays one source frame per frame",
+                    25.0,
+                    vec![(1.0, 1), (2.0, 2), (23.0, 23)],
+                )
+            },
             Row {
                 speed: -1.0,
                 range: 2..7,

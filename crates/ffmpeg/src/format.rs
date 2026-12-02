@@ -326,22 +326,40 @@ impl InputContext {
     /// time as the duration, so the start offset is removed there; other formats already exclude it.
     pub fn presented_duration_us(&self) -> Option<i64> {
         let duration = self.duration_us()?;
-        let start = unsafe {
-            let start = (*self.ptr).start_time;
-            let format_name = CStr::from_ptr((*(*self.ptr).iformat).name).to_string_lossy();
-            if start == sys::AV_NOPTS_VALUE || !format_name.contains("matroska") {
-                0
-            } else {
-                start.max(0)
-            }
+        let start = if self.demuxer().contains("matroska") {
+            self.start_time_us().max(0)
+        } else {
+            0
         };
         (duration > start).then_some(duration - start)
     }
 
+    /// The earliest presentation time of any stream, in microseconds, or 0 when there is none.
+    /// Players and [`crate::AudioRangeReader`] count time from here.
+    pub fn start_time_us(&self) -> i64 {
+        let start = unsafe { (*self.ptr).start_time };
+        if start == sys::AV_NOPTS_VALUE {
+            0
+        } else {
+            start
+        }
+    }
+
+    /// Whether packets carry presentation timestamps. AVI stores only decode order, so with B-frames
+    /// FFmpeg's frame timestamps there are off by the reorder delay or missing.
+    pub(crate) fn has_presentation_timestamps(&self) -> bool {
+        self.demuxer() != "avi"
+    }
+
     /// Whether an image demuxer read this input. They report no frame count or duration.
     pub fn is_image(&self) -> bool {
-        let name = unsafe { CStr::from_ptr((*(*self.ptr).iformat).name) }.to_string_lossy();
+        let name = self.demuxer();
         name.ends_with("_pipe") || name == "apng"
+    }
+
+    /// The name of the demuxer that read this input, such as `avi` or `matroska,webm`.
+    fn demuxer(&self) -> std::borrow::Cow<'_, str> {
+        unsafe { CStr::from_ptr((*(*self.ptr).iformat).name) }.to_string_lossy()
     }
 
     pub fn best_video_stream(&self) -> Result<VideoStreamInfo> {
@@ -396,7 +414,7 @@ impl InputContext {
                 avg_frame_rate: (*stream).avg_frame_rate.into(),
                 frame_rate: stream_frame_rate(self.ptr, stream),
                 frame_count: ((*stream).nb_frames > 0).then_some((*stream).nb_frames as u64),
-                duration_ts: ((*stream).duration > 0).then_some((*stream).duration),
+                duration_ts: video_stream_duration(&self.demuxer(), stream),
                 start_time: if (*stream).start_time == sys::AV_NOPTS_VALUE {
                     0
                 } else {
@@ -520,6 +538,59 @@ impl Drop for InputContext {
             sys::avformat_close_input(&mut self.ptr);
         }
     }
+}
+
+/// A video stream's duration in its time base. IVF's header holds a frame count, which FFmpeg also
+/// stores as the duration, so it reports none. Matroska keeps no stream duration, so the `DURATION`
+/// tag that FFmpeg and mkvmerge write for each track stands in. Like Matroska's container duration,
+/// it is the track's end time, so the stream's start comes off it.
+unsafe fn video_stream_duration(demuxer: &str, stream: *const sys::AVStream) -> Option<i64> {
+    let duration = unsafe { (*stream).duration };
+    if demuxer == "ivf" {
+        return None;
+    }
+    if duration > 0 {
+        return Some(duration);
+    }
+    if !demuxer.contains("matroska") {
+        return None;
+    }
+    let seconds = unsafe {
+        let entry = sys::av_dict_get(
+            (*stream).metadata,
+            c"DURATION".as_ptr(),
+            ptr::null(),
+            sys::AV_DICT_IGNORE_SUFFIX,
+        );
+        if entry.is_null() {
+            return None;
+        }
+        clock_seconds(&CStr::from_ptr((*entry).value).to_string_lossy())?
+    };
+    let time_base = Rational::from(unsafe { (*stream).time_base }).as_f64()?;
+    let end = (seconds / time_base).round();
+    if !end.is_finite() || end >= i64::MAX as f64 {
+        return None;
+    }
+    let start = unsafe { (*stream).start_time };
+    let start = if start == sys::AV_NOPTS_VALUE {
+        0
+    } else {
+        start
+    };
+    let duration = (end as i64).saturating_sub(start);
+    (duration > 0).then_some(duration)
+}
+
+/// Reads `HH:MM:SS.fraction`, as in Matroska's `DURATION` tag.
+fn clock_seconds(clock: &str) -> Option<f64> {
+    let mut parts = clock.trim().splitn(3, ':');
+    let hours: u32 = parts.next()?.parse().ok()?;
+    let minutes: u32 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    seconds
+        .is_finite()
+        .then(|| f64::from(hours) * 3600.0 + f64::from(minutes) * 60.0 + seconds)
 }
 
 /// Prefers the measured average: on variable frame rate files FFmpeg's guess can be a peak rate that

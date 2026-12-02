@@ -389,6 +389,8 @@ pub struct VideoDecoder {
     /// Timestamps of the packets an edit list discards, for decoders where `drops_by_timestamp`.
     discarded_pts: HashSet<i64>,
     drops_alpha: bool,
+    /// Whether frames are timed by decode order, for inputs without presentation timestamps.
+    times_by_decode_order: bool,
 }
 
 unsafe impl Send for VideoDecoder {}
@@ -530,6 +532,7 @@ impl VideoDecoder {
             vulkan_frames: Box::default(),
             discarded_pts: HashSet::new(),
             drops_alpha: alpha_layer && alpha_decoder.is_none(),
+            times_by_decode_order: !input.has_presentation_timestamps(),
         };
 
         unsafe {
@@ -711,8 +714,27 @@ impl VideoDecoder {
                 .pts()
                 .is_some_and(|pts| self.discarded_pts.remove(&pts))
             {
+                if self.times_by_decode_order {
+                    self.time_by_decode_order(frame);
+                }
                 return Ok(ReceiveStatus::Frame);
             }
+        }
+    }
+
+    /// Times `frame` by the decode time of the packet that released it, less the decoder's reorder
+    /// delay. Such inputs count one tick per frame in decode order, and frames come out in
+    /// presentation order, so this is the frame's place even when a seek drops the leading B-frames
+    /// of an open GOP. A frame flushed at the end has no packet, so it has no timestamp.
+    fn time_by_decode_order(&self, frame: &mut AvFrame) {
+        unsafe {
+            let raw = frame.as_mut_ptr();
+            let delay = i64::from((*self.context).has_b_frames);
+            (*raw).pts = if (*raw).pkt_dts == sys::AV_NOPTS_VALUE {
+                sys::AV_NOPTS_VALUE
+            } else {
+                (*raw).pkt_dts - delay
+            };
         }
     }
 

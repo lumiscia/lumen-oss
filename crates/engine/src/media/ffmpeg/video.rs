@@ -122,15 +122,24 @@ struct LibavStreamDecoder {
     /// The size of the last frame decoded on the CPU, which sets how many the cache has room to
     /// prefetch.
     last_frame_bytes: usize,
+    /// Frames on the source's grid, from the container's start to the video's end.
     frame_count: u32,
     fps: f64,
     time_base_seconds: f64,
     start_time: i64,
+    /// The grid frame the video stream's first sample starts at: the whole frames, to the nearest,
+    /// from the container's start, which audio is read from, to the stream's start.
+    first_frame: u32,
     input: InputContext,
     /// `None` between releasing a failed hardware decoder and opening its CPU replacement, and after
     /// that replacement failed to open.
     decoder: Option<VideoDecoder>,
+    /// The grid frame a sample without a timestamp starts at: the one after the last sample's.
     next_frame_hint: u32,
+    /// The latest sample at or before the last frame asked for, and the first frame it shows at.
+    held: Option<(u32, MediaFrame)>,
+    /// A sample that starts after the last frame asked for, kept for a later one.
+    ahead: Option<Sample>,
     /// Set by a seek until its first frame arrives.
     seek: Option<PendingSeek>,
     sent_eof: bool,
@@ -150,6 +159,14 @@ struct PendingSeek {
     /// The earliest timestamp of the first packet read after the seek.
     landed: Option<i64>,
     retries: u8,
+}
+
+/// A decoded sample and the grid frame it starts at. A sample within a time-base tick of a grid
+/// line is on the grid and starts there; any other starts at the next line.
+struct Sample {
+    frame_index: u32,
+    on_grid: bool,
+    frame: MediaFrame,
 }
 
 #[derive(Debug, Clone)]
@@ -208,24 +225,26 @@ impl LibavStreamDecoder {
                 MediaError::decode(&source, "stream has no valid time base".to_string())
             })?;
         let fps = resolve_stream_fps(&stream, &source)?;
-        let frame_count = match resolve_frame_count(&stream, input.presented_duration_us(), fps) {
-            Some(frame_count) => Some(frame_count),
-            None if input.is_image() => {
-                let frame_count = count_frames(&mut input, stream_index);
-                // An image packet can hold the whole file, so the spent input goes before the next
-                // one reads it again.
-                drop(input);
-                input = open_input(&source)?;
-                frame_count
+        let first_frame = leading_frames(&stream, input.start_time_us(), fps);
+        let frame_count =
+            match resolve_frame_count(&stream, first_frame, input.presented_duration_us(), fps) {
+                Some(frame_count) => Some(frame_count),
+                None if input.is_image() => {
+                    let frame_count = count_frames(&mut input, stream_index);
+                    // An image packet can hold the whole file, so the spent input goes before the next
+                    // one reads it again.
+                    drop(input);
+                    input = open_input(&source)?;
+                    frame_count
+                }
+                None => None,
             }
-            None => None,
-        }
-        .ok_or_else(|| {
-            MediaError::decode(
-                &source,
-                "unable to determine stream frame count".to_string(),
-            )
-        })?;
+            .ok_or_else(|| {
+                MediaError::decode(
+                    &source,
+                    "unable to determine stream frame count".to_string(),
+                )
+            })?;
         let (decoder, gpu_decode_status) = open_video_decoder(&source, &input, &stream, &options)?;
         if let Some(reason) = gpu_decode_status.unavailable_reason() {
             tracing::warn!(reason, "hardware decode unavailable, decoding on the CPU");
@@ -250,9 +269,12 @@ impl LibavStreamDecoder {
             fps,
             time_base_seconds,
             start_time: stream.start_time,
+            first_frame,
             input,
             decoder: Some(decoder),
-            next_frame_hint: 0,
+            next_frame_hint: first_frame,
+            held: None,
+            ahead: None,
             seek: None,
             sent_eof: false,
             gpu_decode_status,
@@ -306,6 +328,8 @@ impl LibavStreamDecoder {
             return Err(failure.clone());
         }
 
+        // Frames before the video stream starts show its first sample.
+        let frame = frame.max(self.first_frame);
         if self.should_seek(frame) {
             self.seek_to_frame(frame)?;
         }
@@ -354,6 +378,10 @@ impl LibavStreamDecoder {
             }
 
             if self.sent_eof {
+                // The last sample stays on screen to the source's end.
+                if let Some((_, held)) = &self.held {
+                    return Ok(held.clone());
+                }
                 return Err(MediaError::FrameOutOfRange {
                     media_source: self.source.clone(),
                     frame: target_frame,
@@ -401,34 +429,50 @@ impl LibavStreamDecoder {
         }
     }
 
+    /// Receives samples until the one shown at `target_frame`: the latest that starts at or before
+    /// it. A sample on the target's grid line is that one as soon as it arrives. Otherwise only the
+    /// next sample shows that none later starts in time, and it is kept for a later frame.
     fn receive_frames_until(
         &mut self,
         target_frame: u32,
     ) -> Result<Option<MediaFrame>, MediaError> {
         loop {
+            let sample = match self.ahead.take() {
+                Some(sample) => sample,
+                None => match self.receive_sample()? {
+                    Some(sample) => sample,
+                    None => return Ok(None),
+                },
+            };
+            if sample.frame_index > target_frame {
+                if let Some(seek) = self.seek.take() {
+                    drop(sample);
+                    self.seek_before_landing(target_frame, seek)?;
+                    continue;
+                }
+                let Some((_, held)) = &self.held else {
+                    // Nothing starts before the target, so the first sample stands in for it.
+                    self.held = Some((target_frame, sample.frame.clone()));
+                    return Ok(Some(sample.frame));
+                };
+                let shown = held.clone();
+                self.ahead = Some(sample);
+                return Ok(Some(shown));
+            }
+            self.seek = None;
+            let shown = sample.on_grid && sample.frame_index == target_frame;
+            self.held = Some((sample.frame_index, sample.frame.clone()));
+            if shown {
+                return Ok(Some(sample.frame));
+            }
+        }
+    }
+
+    fn receive_sample(&mut self) -> Result<Option<Sample>, MediaError> {
+        let (frame_index, on_grid, frame) =
             if matches!(self.gpu_decode_status, GpuDecodeStatus::Active { .. }) {
-                match self.open_decoder()?.receive_gpu_frame() {
-                    Ok(Some(decoded)) => {
-                        let decoded_frame = self.frame_for_pts(decoded.pts());
-                        if let Some(seek) = self.seek.take()
-                            && decoded_frame > target_frame
-                        {
-                            // `GpuVideoFrame` only has drop glue when a hardware backend is enabled.
-                            #[allow(clippy::drop_non_drop)]
-                            drop(decoded);
-                            self.seek_before_landing(target_frame, seek)?;
-                            continue;
-                        }
-                        self.next_frame_hint = decoded_frame.saturating_add(1);
-                        if decoded_frame < target_frame {
-                            continue;
-                        }
-                        return Ok(Some(MediaFrame::GpuVideo(Arc::new(GpuVideoMediaFrame {
-                            frame: decoded,
-                            cpu_retry: self.cpu_retry(target_frame),
-                            origin: Arc::clone(&self.origin),
-                        }))));
-                    }
+                let decoded = match self.open_decoder()?.receive_gpu_frame() {
+                    Ok(Some(decoded)) => decoded,
                     Ok(None) => return Ok(None),
                     Err(err) => {
                         return Err(ffmpeg_failure(
@@ -438,26 +482,17 @@ impl LibavStreamDecoder {
                             &err,
                         ));
                     }
-                }
+                };
+                let (frame_index, on_grid) = self.grid_frame(decoded.pts());
+                let frame = MediaFrame::GpuVideo(Arc::new(GpuVideoMediaFrame {
+                    frame: decoded,
+                    cpu_retry: self.cpu_retry(frame_index),
+                    origin: Arc::clone(&self.origin),
+                }));
+                (frame_index, on_grid, frame)
             } else {
-                match self.open_decoder()?.receive_video_frame() {
-                    Ok(Some(decoded)) => {
-                        let decoded_frame = self.frame_for_pts(decoded.pts());
-                        if let Some(seek) = self.seek.take()
-                            && decoded_frame > target_frame
-                        {
-                            drop(decoded);
-                            self.seek_before_landing(target_frame, seek)?;
-                            continue;
-                        }
-                        self.next_frame_hint = decoded_frame.saturating_add(1);
-                        if decoded_frame < target_frame {
-                            continue;
-                        }
-                        let frame = self.cpu_media_frame(decoded)?;
-                        self.last_frame_bytes = media_frame_bytes(&frame);
-                        return Ok(Some(frame));
-                    }
+                let decoded = match self.open_decoder()?.receive_video_frame() {
+                    Ok(Some(decoded)) => decoded,
                     Ok(None) => return Ok(None),
                     Err(err) => {
                         return Err(ffmpeg_failure(
@@ -467,9 +502,18 @@ impl LibavStreamDecoder {
                             &err,
                         ));
                     }
-                }
-            }
-        }
+                };
+                let (frame_index, on_grid) = self.grid_frame(decoded.pts());
+                let frame = self.cpu_media_frame(decoded)?;
+                self.last_frame_bytes = media_frame_bytes(&frame);
+                (frame_index, on_grid, frame)
+            };
+        self.next_frame_hint = frame_index.saturating_add(1);
+        Ok(Some(Sample {
+            frame_index,
+            on_grid,
+            frame,
+        }))
     }
 
     fn cpu_retry(&self, frame: u32) -> CpuRetry {
@@ -491,10 +535,23 @@ impl LibavStreamDecoder {
         })
     }
 
-    fn frame_for_pts(&self, pts: Option<i64>) -> u32 {
-        pts.map(|timestamp| self.timestamp_to_frame(timestamp))
-            .filter(|frame| *frame <= self.frame_count.saturating_sub(1))
-            .unwrap_or(self.next_frame_hint)
+    /// The grid frame a sample at `pts` starts at, and whether it is on that frame's grid line. A
+    /// sample with no timestamp follows the last one.
+    fn grid_frame(&self, pts: Option<i64>) -> (u32, bool) {
+        let Some(pts) = pts else {
+            return (self.next_frame_hint, true);
+        };
+        let elapsed = pts.saturating_sub(self.start_time) as f64 * self.time_base_seconds;
+        let position = f64::from(self.first_frame) + elapsed * self.fps;
+        let nearest = position.round();
+        // Muxers round timestamps to their time base, so a tick either way is on the line.
+        let tolerance = (self.time_base_seconds * self.fps).min(0.5) + 1e-9;
+        let on_grid = (position - nearest).abs() <= tolerance;
+        let frame = if on_grid { nearest } else { position.ceil() };
+        (
+            frame.clamp(0.0, f64::from(u32::MAX)) as u32,
+            on_grid && nearest >= 0.0,
+        )
     }
 
     fn cpu_media_frame(&self, decoded: DecodedVideoFrame) -> Result<MediaFrame, MediaError> {
@@ -564,7 +621,11 @@ impl LibavStreamDecoder {
     }
 
     fn should_seek(&self, target_frame: u32) -> bool {
-        target_frame < self.next_frame_hint
+        let earliest = self
+            .held
+            .as_ref()
+            .map_or(self.next_frame_hint, |(frame, _)| *frame);
+        target_frame < earliest
             || target_frame.saturating_sub(self.next_frame_hint) > SEEK_REOPEN_THRESHOLD
     }
 
@@ -621,6 +682,8 @@ impl LibavStreamDecoder {
         }
         self.sent_eof = false;
         self.next_frame_hint = target_frame;
+        self.held = None;
+        self.ahead = None;
         self.seek = Some(PendingSeek {
             landed: None,
             retries,
@@ -629,17 +692,8 @@ impl LibavStreamDecoder {
     }
 
     fn frame_to_timestamp(&self, frame: u32) -> i64 {
-        let seconds = f64::from(frame) / self.fps;
+        let seconds = (f64::from(frame) - f64::from(self.first_frame)) / self.fps;
         (seconds / self.time_base_seconds).round() as i64 + self.start_time
-    }
-
-    fn timestamp_to_frame(&self, timestamp: i64) -> u32 {
-        let elapsed = timestamp.saturating_sub(self.start_time);
-        if elapsed <= 0 {
-            return 0;
-        }
-        let seconds = (elapsed as f64) * self.time_base_seconds;
-        (seconds * self.fps).round() as u32
     }
 
     fn frame_bytes(&self) -> usize {
@@ -1013,27 +1067,41 @@ fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, Med
         })
 }
 
-/// The stream's frame count, capped by what the presented duration holds. A stream-copied cut keeps
-/// preroll packets that an edit list hides, and the stream still counts them.
+/// Whole frames, to the nearest, from the container's start to the video stream's.
+fn leading_frames(stream: &VideoStreamInfo, container_start_us: i64, fps: f64) -> u32 {
+    let Some(time_base) = stream.time_base.as_f64() else {
+        return 0;
+    };
+    let offset = stream.start_time as f64 * time_base - container_start_us as f64 / 1_000_000.0;
+    (offset * fps).round().clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
+/// Grid frames from the container's start to the video's end: the `leading` frames before the
+/// stream starts, then the stream's own frame count or duration. A stream-copied cut keeps preroll
+/// packets that an edit list hides, and the stream still counts them, so where both are known the
+/// duration caps the count. Only a stream with neither falls back to the container's duration,
+/// which other streams can lengthen.
 fn resolve_frame_count(
     stream: &VideoStreamInfo,
+    leading: u32,
     container_duration_us: Option<i64>,
     fps: f64,
 ) -> Option<u32> {
-    let stream_seconds = stream
+    let frames = |seconds: f64| (seconds * fps).round().clamp(1.0, f64::from(u32::MAX)) as u32;
+    let presented = stream
         .duration_ts
         .zip(stream.time_base.as_f64())
-        .map(|(duration, time_base)| duration as f64 * time_base);
-    let container_seconds = container_duration_us.map(|duration| duration as f64 / 1_000_000.0);
-    let presented = stream_seconds
-        .or(container_seconds)
-        .map(|seconds| (seconds * fps).round().clamp(1.0, f64::from(u32::MAX)) as u32);
+        .map(|(duration, time_base)| frames(duration as f64 * time_base));
     let explicit = stream
         .frame_count
         .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-    match (explicit, presented) {
+    let own = match (explicit, presented) {
         (Some(explicit), Some(presented)) => Some(explicit.min(presented)),
         (explicit, presented) => explicit.or(presented),
+    };
+    match own {
+        Some(own) => Some(leading.saturating_add(own)),
+        None => container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)),
     }
 }
 

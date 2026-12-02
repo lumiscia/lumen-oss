@@ -409,21 +409,14 @@ impl AudioRangeReader {
             OUTPUT_TIME_BASE,
         )
         .max(OUTPUT_RATE * JITTER_MS / 1000);
-        let origin = unsafe {
-            let start = (*input.ptr).start_time;
-            if start == sys::AV_NOPTS_VALUE {
-                0
-            } else {
-                rescale(
-                    start,
-                    sys::AVRational {
-                        num: 1,
-                        den: sys::AV_TIME_BASE,
-                    },
-                    OUTPUT_TIME_BASE,
-                )
-            }
-        };
+        let origin = rescale(
+            input.start_time_us(),
+            sys::AVRational {
+                num: 1,
+                den: sys::AV_TIME_BASE,
+            },
+            OUTPUT_TIME_BASE,
+        );
         // Demuxers skip the streams marked discarded, so other streams' packets are never read.
         unsafe {
             for index in 0..(*input.ptr).nb_streams as usize {
