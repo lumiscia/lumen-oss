@@ -1070,11 +1070,17 @@ impl Render3d {
         data_program: &'static RenderProgram,
     ) -> crate::Result<Raster> {
         let shaded = matches!(data, Render3dOutput::Light | Render3dOutput::Albedo);
-        let mut collected = Cow::Borrowed(collected);
-        if shaded && needs_bounds(&collected.scene) {
-            collected.to_mut().place_bounds();
-        }
-        let camera = collected.scene.camera.unwrap_or_default();
+        let placed;
+        let collected = if shaded && needs_bounds(&collected.scene) {
+            let mut owned = collected.clone();
+            owned.place_bounds();
+            placed = owned;
+            &placed
+        } else {
+            collected
+        };
+        let scene = &collected.scene;
+        let camera = scene.camera.unwrap_or_default();
         if data == Render3dOutput::Depth {
             let (near, far) =
                 depth_range(&camera, params).map_err(|details| render_error(self.id, details))?;
@@ -1085,19 +1091,6 @@ impl Render3d {
                 ));
             }
         }
-        let aspect = size.width as f32 / size.height.max(1) as f32;
-        // Only a masked raster is filtered, so that what it cuts out is what the colour cuts out.
-        let cuts_out = |object: &Object<GpuMesh, TexRef>| {
-            object.surface.texture.is_some()
-                && matches!(object.surface.blending, Blending::Mask { .. })
-        };
-        let mipped = if collected.scene.objects.iter().any(cuts_out) {
-            mip_rasters(cx, collected.to_mut(), &camera, aspect, size, cuts_out)?
-        } else {
-            Default::default()
-        };
-        let collected = &*collected;
-        let scene = &collected.scene;
         let draws = Draws::new(&scene.objects, &camera.view())
             .map_err(|error| render_error(self.id, error.to_string()))?;
         let unread = cx.transparent(size).tex;
@@ -1108,6 +1101,7 @@ impl Render3d {
             }
             return store_depth(cx, unread, false, size);
         }
+        let aspect = size.width as f32 / size.height.max(1) as f32;
         let lighting = match data {
             Render3dOutput::Light => scene_lighting(scene, !params.environment_map.is_empty()),
             _ => no_lighting(),
@@ -1163,7 +1157,7 @@ impl Render3d {
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
             let program = cx.render_program(data_program, replace_spec(cull(&run.key)), 0)?;
-            let raster_sampler = raster_sampler(cx, &run.key, &mipped, clamp);
+            let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
             let mut bindings = vec![(0, globals)];
             bindings.extend(run_bindings(
                 run,
@@ -1327,7 +1321,6 @@ impl RecordNode for Render3d {
                 for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
                     programs.render(data_program, replace_spec(cull), 0)?;
                 }
-                crate::gpu::mips::programs(programs)?;
                 if output == Render3dOutput::Depth {
                     programs.compute(&SCENE_3D_DEPTH_STORE)?;
                 }
@@ -1501,7 +1494,7 @@ impl Render3d {
         }
         let target_size = Size::new(size.width * supersample, size.height * supersample);
         let aspect = size.width as f32 / size.height.max(1) as f32;
-        let mipped = mip_rasters(cx, &mut collected, &camera, aspect, target_size, |_| true)?;
+        let mipped = mip_rasters(cx, &mut collected, &camera, aspect, target_size)?;
         let scene = &collected.scene;
         let fog = linear_color(params.fog_color);
         let view = camera.view();
@@ -1563,6 +1556,9 @@ impl Render3d {
             ));
         }
         let clamp = clamp_sampler(cx);
+        let mipped_sampler = cx
+            .rec
+            .sampler(super::mips::RASTER_SAMPLER, super::mips::raster_sampler);
         // Objects without a raster or a map still bind a texture and sampler in its place, which
         // their shader doesn't read, as meshes without skins bind their vertices.
         let unread = cx.transparent(size).tex;
@@ -1627,7 +1623,17 @@ impl Render3d {
                 maps.sheen_color,
                 maps.sheen_roughness,
             ];
-            let raster_sampler = raster_sampler(cx, &run.key, &mipped, clamp);
+            let raster_sampler = if run.key.nearest {
+                nearest_sampler(cx)
+            } else if run
+                .key
+                .texture
+                .is_some_and(|texture| mipped.contains(&texture))
+            {
+                mipped_sampler
+            } else {
+                clamp
+            };
             let mut bindings = vec![
                 (0, globals),
                 (4, lights),
@@ -2327,24 +2333,8 @@ fn map_binding(
     }
 }
 
-/// The sampler a run reads its raster with for the camera: filtered across its levels when it is
-/// one of those `mipped` has, and otherwise as [`plain_raster_sampler`] gives.
-fn raster_sampler(
-    cx: &mut FrameCx<'_>,
-    key: &DrawKey<GpuMesh, TexRef>,
-    mipped: &std::collections::HashSet<TexRef>,
-    clamp: lumen_gpu::SamplerRef,
-) -> lumen_gpu::SamplerRef {
-    match key.texture {
-        Some(texture) if !key.nearest && mipped.contains(&texture) => cx
-            .rec
-            .sampler(super::mips::RASTER_SAMPLER, super::mips::raster_sampler),
-        _ => plain_raster_sampler(cx, key, clamp),
-    }
-}
-
-/// The sampler a run reads its raster's full-size level with: `clamp`, or the nearest sampler for
-/// a raster shown unfiltered.
+/// The sampler a run reads its raster with outside the colour pass: `clamp`, or the nearest
+/// sampler for a raster shown unfiltered.
 fn plain_raster_sampler(
     cx: &mut FrameCx<'_>,
     key: &DrawKey<GpuMesh, TexRef>,
@@ -2405,16 +2395,15 @@ fn depth_range(camera: &Camera, params: &super::Render3dParams) -> Result<(f32, 
     ))
 }
 
-/// Gives each raster that the objects `filters` picks show smaller than it is a mip chain, in place
-/// of the raster in those objects, so that they are filtered rather than sampled sparsely. Returns
-/// the textures it made.
+/// Gives each raster that objects show smaller than it is a mip chain, in place of the raster in
+/// the objects that show it, so that they are filtered rather than sampled sparsely. Returns the
+/// textures it made.
 fn mip_rasters(
     cx: &mut FrameCx<'_>,
     collected: &mut Collected,
     camera: &Camera,
     aspect: f32,
     target: Size,
-    filters: impl Fn(&Object<GpuMesh, TexRef>) -> bool,
 ) -> crate::Result<std::collections::HashSet<TexRef>> {
     use super::mips;
     if collected.rasters.is_empty() {
@@ -2436,12 +2425,7 @@ fn mip_rasters(
     }
     // The most texels of each raster any object shows in a pixel.
     let mut worst: std::collections::HashMap<TexRef, f32> = Default::default();
-    for object in collected
-        .scene
-        .objects
-        .iter()
-        .filter(|object| filters(object))
-    {
+    for object in &collected.scene.objects {
         let Some(tex) = object.surface.texture.filter(|_| !object.surface.nearest) else {
             continue;
         };
@@ -2477,8 +2461,7 @@ fn mip_rasters(
         }
     }
     for object in &mut collected.scene.objects {
-        if filters(object)
-            && let Some(texture) = object.surface.texture.as_mut()
+        if let Some(texture) = object.surface.texture.as_mut()
             && let Some(&mipped) = made.get(texture)
         {
             *texture = mipped;
