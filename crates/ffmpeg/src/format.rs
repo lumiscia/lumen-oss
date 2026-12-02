@@ -151,10 +151,6 @@ impl Packet {
     pub fn dts(&self) -> Option<i64> {
         self.inner.dts()
     }
-
-    pub fn size(&self) -> usize {
-        self.inner.size()
-    }
 }
 
 /// Demuxers media can be read with. Everything here keeps a file's data inside that file. Demuxers

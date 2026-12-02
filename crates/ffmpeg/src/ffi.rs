@@ -108,10 +108,6 @@ impl AvPacket {
         (dts != sys::AV_NOPTS_VALUE).then_some(dts)
     }
 
-    pub(crate) fn size(&self) -> usize {
-        unsafe { (*self.ptr.as_ptr()).size.max(0) as usize }
-    }
-
     pub(crate) fn is_discarded(&self) -> bool {
         unsafe { (*self.ptr.as_ptr()).flags & sys::AV_PKT_FLAG_DISCARD != 0 }
     }

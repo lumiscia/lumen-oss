@@ -251,102 +251,58 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let _ = fs::remove_file(path);
 }
 
-/// Samples at 0, 0.09, 0.1 and 0.3 s in hundredths, an average of 10 fps. The second and third both
-/// count as on frame 1's grid line, which shows the later one in any order.
+/// Two samples count as on frame 1's grid line, which shows the first of them. The second shows at
+/// frame 2, in any order. The samples are at 0, 90, 100 and 300 ms in hundredths of a second, at 0,
+/// 100, 100 and 300 ms, and at 0, 1, 1.25 and 3 ms.
 #[test]
-fn samples_tied_on_a_frame_boundary_show_the_later_one_in_any_order() {
-    let Some(path) = encode_clip(
-        "tied_samples.mp4",
-        "nullsrc=s=32x32:r=10:d=0.4,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/100,\
-         setpts='if(eq(N,1),9,if(eq(N,3),30,N*5))'",
-        &[
-            "-fps_mode",
-            "passthrough",
-            "-enc_time_base:v",
-            "1/100",
-            "-video_track_timescale",
-            "100",
-        ],
-    ) else {
-        return;
-    };
-    for (frames, samples) in [
-        (vec![1], vec![2]),
-        (vec![2, 1], vec![2, 2]),
-        (vec![0, 1, 2, 3], vec![0, 2, 2, 3]),
-    ] {
-        let resolver = open_cpu(&path).expect("open clip");
-        let shown: Vec<_> = frames
-            .iter()
-            .map(|frame| decoded_frame_index(&resolver, *frame))
-            .collect();
-        assert_eq!(shown, samples, "frames {frames:?}");
-    }
-    let _ = fs::remove_file(path);
-}
-
-/// Samples at 0, 100, 100 and 300 ms, an average of 10 fps. The two at 100 ms are both sent before
-/// the first of them is received.
-#[test]
-fn samples_with_equal_timestamps_show_the_later_one_in_any_order() {
-    let Some(path) = encode_clip(
-        "equal_timestamps.mkv",
-        "nullsrc=s=32x32:r=10:d=0.4,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
-        &[
-            "-enc_time_base:v",
-            "1/1000",
-            "-bsf:v",
-            "setts=ts='if(eq(N,2),100,N*100)'",
-        ],
-    ) else {
-        return;
-    };
-    for frames in [&[1][..], &[2, 1], &[0, 1, 2]] {
-        let resolver = open_cpu(&path).expect("open clip");
-        for frame in frames {
-            let shown = decoded_frame_index(&resolver, *frame);
-            assert_eq!(shown, [0, 2, 2][*frame as usize], "frames {frames:?}");
+fn samples_on_one_frame_boundary_show_the_first_in_any_order() {
+    let clips = [
+        (
+            "hundredths.mp4",
+            "10:d=0.4",
+            "settb=1/100,setpts='if(eq(N,1),9,if(eq(N,3),30,N*5))'",
+            &["-enc_time_base:v", "1/100", "-video_track_timescale", "100"][..],
+        ),
+        (
+            "equal_timestamps.mkv",
+            "10:d=0.4",
+            "null",
+            &[
+                "-enc_time_base:v",
+                "1/1000",
+                "-bsf:v",
+                "setts=ts='if(eq(N,2),100,N*100)'",
+            ],
+        ),
+        (
+            "quarter_milliseconds.mp4",
+            "1000:d=0.004",
+            "settb=1/120000,setpts='if(eq(N,2),150,N*120)'",
+            &[
+                "-enc_time_base:v",
+                "1/120000",
+                "-video_track_timescale",
+                "120000",
+            ],
+        ),
+    ];
+    for (name, rate, timing, args) in clips {
+        let source = format!(
+            "nullsrc=s=32x32:r={rate},geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,{timing}"
+        );
+        let args = [&["-fps_mode", "passthrough"], args].concat();
+        let Some(path) = encode_clip(name, &source, &args) else {
+            return;
+        };
+        for frames in [&[1][..], &[2, 1], &[3, 2, 1], &[0, 1, 2, 3]] {
+            let resolver = open_cpu(&path).expect("open clip");
+            for frame in frames {
+                let shown = decoded_frame_index(&resolver, *frame);
+                assert_eq!(shown, *frame, "{name}: frame {frame} of {frames:?}");
+            }
         }
+        let _ = fs::remove_file(path);
     }
-    let _ = fs::remove_file(path);
-}
-
-/// One frame and two minutes of audio. Raw video decodes without threads, so the frame comes from
-/// its own packet.
-#[test]
-fn looking_for_the_next_sample_does_not_read_the_audio_to_its_end() {
-    let path = std::env::temp_dir().join(format!(
-        "lumen_engine_{}_long_audio.mkv",
-        std::process::id()
-    ));
-    let encoded = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-f", "lavfi", "-i", "nullsrc=s=32x32:r=10:d=0.1"])
-        .args(["-f", "lavfi", "-i", "sine=d=120:r=8000"])
-        .args([
-            "-c:v",
-            "rawvideo",
-            "-allow_raw_vfw",
-            "1",
-            "-c:a",
-            "pcm_s16le",
-        ])
-        .arg(&path)
-        .status();
-    let Ok(encoded) = encoded else {
-        eprintln!("ffmpeg CLI not installed; skipping the long audio clip");
-        return;
-    };
-    assert!(encoded.success(), "encode the long audio clip");
-    let mut decoder =
-        LibavStreamDecoder::open(path.to_string_lossy(), Default::default()).expect("open clip");
-    decoder
-        .decode_frame(0, &mut FrameLruCache::default())
-        .expect("decode");
-    let next = decoder.input.read_packet().expect("read packet");
-    let next = next.expect("audio is left to read").pts();
-    assert!(next.is_some_and(|ms| ms < 10_000), "{next:?}");
-    let _ = fs::remove_file(path);
 }
 
 /// Copying MKV to MP4 keeps timestamps rounded to milliseconds in a time base 16 times finer.
