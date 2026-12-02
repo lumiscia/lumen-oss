@@ -6,7 +6,7 @@ use std::{
 
 use lumen_ffmpeg::{
     CpuVideoFrame, DecodeMode, DecodedVideoFrame, GpuBackend, InputContext, VideoDecoder,
-    VideoDecoderConfig, VideoStreamInfo, YuvSubsampling, YuvVideoFrame,
+    VideoDecoderConfig, VideoStreamInfo, YuvSubsampling, YuvVideoFrame, format::Packet,
 };
 
 use crate::{
@@ -140,6 +140,10 @@ struct LibavStreamDecoder {
     held: Option<(u32, MediaFrame)>,
     /// A sample that starts after the last frame asked for, kept for a later one.
     ahead: Option<Sample>,
+    /// The next packet to decode, read early to see whether its sample could start in time.
+    next_packet: Option<Packet>,
+    /// Timestamps of the packets sent whose samples start after the last one received.
+    sent_pts: Vec<i64>,
     /// Set by a seek until its first frame arrives.
     seek: Option<PendingSeek>,
     sent_eof: bool,
@@ -166,6 +170,7 @@ struct PendingSeek {
 struct Sample {
     frame_index: u32,
     on_grid: bool,
+    pts: Option<i64>,
     frame: MediaFrame,
 }
 
@@ -275,6 +280,8 @@ impl LibavStreamDecoder {
             next_frame_hint: first_frame,
             held: None,
             ahead: None,
+            next_packet: None,
+            sent_pts: Vec::new(),
             seek: None,
             sent_eof: false,
             gpu_decode_status,
@@ -389,14 +396,14 @@ impl LibavStreamDecoder {
                 });
             }
 
-            match self.input.read_packet() {
+            match self.next_packet() {
                 Ok(Some(packet)) => {
                     if let Some(seek) = &mut self.seek
                         && seek.landed.is_none()
-                        && packet.stream_index() == self.stream_index
                     {
                         seek.landed = [packet.pts(), packet.dts()].into_iter().flatten().min();
                     }
+                    self.sent_pts.extend(packet.pts());
                     self.open_decoder()?.send_packet(&packet).map_err(|err| {
                         ffmpeg_failure(
                             &self.source,
@@ -429,9 +436,45 @@ impl LibavStreamDecoder {
         }
     }
 
+    /// The video stream's next packet.
+    fn next_packet(&mut self) -> lumen_ffmpeg::Result<Option<Packet>> {
+        if let Some(packet) = self.next_packet.take() {
+            return Ok(Some(packet));
+        }
+        while let Some(packet) = self.input.read_packet()? {
+            if packet.stream_index() == self.stream_index {
+                return Ok(Some(packet));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a sample still to be received could start at or before `target_frame`, read from the
+    /// packets alone. Packets come in decode order and no sample is shown before it is decoded, so
+    /// none after the next packet starts before that packet's decode time.
+    fn may_receive_sample_by(&mut self, target_frame: u32) -> bool {
+        let starts_by = |pts| self.grid_frame(Some(pts)).0 <= target_frame;
+        if self.sent_pts.iter().copied().any(starts_by) {
+            return true;
+        }
+        if self.sent_eof {
+            return false;
+        }
+        // A read that fails here fails again when the packet is needed.
+        let Ok(Some(packet)) = self.next_packet() else {
+            return false;
+        };
+        let may_start = packet
+            .dts()
+            .is_none_or(|dts| self.grid_frame(Some(dts)).0 <= target_frame);
+        self.next_packet = Some(packet);
+        may_start
+    }
+
     /// Receives samples until the one shown at `target_frame`: the latest that starts at or before
-    /// it. A sample on the target's grid line is that one as soon as it arrives. Otherwise only the
-    /// next sample shows that none later starts in time, and it is kept for a later frame.
+    /// it. A sample on the target's grid line is that one as soon as it arrives, unless the packets
+    /// show that another may start on the same line. Otherwise only the next sample shows that none
+    /// later starts in time, and it is kept for a later frame.
     fn receive_frames_until(
         &mut self,
         target_frame: u32,
@@ -460,7 +503,9 @@ impl LibavStreamDecoder {
                 return Ok(Some(shown));
             }
             self.seek = None;
-            let shown = sample.on_grid && sample.frame_index == target_frame;
+            let shown = sample.on_grid
+                && sample.frame_index == target_frame
+                && (sample.pts.is_none() || !self.may_receive_sample_by(target_frame));
             self.held = Some((sample.frame_index, sample.frame.clone()));
             if shown {
                 return Ok(Some(sample.frame));
@@ -469,7 +514,7 @@ impl LibavStreamDecoder {
     }
 
     fn receive_sample(&mut self) -> Result<Option<Sample>, MediaError> {
-        let (frame_index, on_grid, frame) =
+        let (pts, (frame_index, on_grid), frame) =
             if matches!(self.gpu_decode_status, GpuDecodeStatus::Active { .. }) {
                 let decoded = match self.open_decoder()?.receive_gpu_frame() {
                     Ok(Some(decoded)) => decoded,
@@ -483,13 +528,14 @@ impl LibavStreamDecoder {
                         ));
                     }
                 };
-                let (frame_index, on_grid) = self.grid_frame(decoded.pts());
+                let pts = decoded.pts();
+                let (frame_index, on_grid) = self.grid_frame(pts);
                 let frame = MediaFrame::GpuVideo(Arc::new(GpuVideoMediaFrame {
                     frame: decoded,
                     cpu_retry: self.cpu_retry(frame_index),
                     origin: Arc::clone(&self.origin),
                 }));
-                (frame_index, on_grid, frame)
+                (pts, (frame_index, on_grid), frame)
             } else {
                 let decoded = match self.open_decoder()?.receive_video_frame() {
                     Ok(Some(decoded)) => decoded,
@@ -503,15 +549,21 @@ impl LibavStreamDecoder {
                         ));
                     }
                 };
-                let (frame_index, on_grid) = self.grid_frame(decoded.pts());
+                let pts = decoded.pts();
+                let (frame_index, on_grid) = self.grid_frame(pts);
                 let frame = self.cpu_media_frame(decoded)?;
                 self.last_frame_bytes = media_frame_bytes(&frame);
-                (frame_index, on_grid, frame)
+                (pts, (frame_index, on_grid), frame)
             };
         self.next_frame_hint = frame_index.saturating_add(1);
+        match pts {
+            Some(pts) => self.sent_pts.retain(|sent| *sent > pts),
+            None => self.sent_pts.clear(),
+        }
         Ok(Some(Sample {
             frame_index,
             on_grid,
+            pts,
             frame,
         }))
     }
@@ -684,6 +736,8 @@ impl LibavStreamDecoder {
         self.next_frame_hint = target_frame;
         self.held = None;
         self.ahead = None;
+        self.next_packet = None;
+        self.sent_pts.clear();
         self.seek = Some(PendingSeek {
             landed: None,
             retries,

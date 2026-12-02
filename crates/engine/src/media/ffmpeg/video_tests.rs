@@ -133,6 +133,28 @@ fn frame_counts_come_from_the_video_track() {
         let _ = fs::remove_file(path);
     }
 
+    // With the track tag renamed only the container's duration is left, and it includes the start
+    // offset.
+    let args = &["-output_ts_offset", "1.4", "-write_crc32", "0"];
+    let Some(path) = encode_counting_clip("untagged.mkv", args) else {
+        return;
+    };
+    let mut bytes = fs::read(&path).expect("read clip");
+    let tag = bytes
+        .windows(8)
+        .position(|window| window == b"DURATION")
+        .expect("duration tag");
+    bytes[tag..tag + 8].copy_from_slice(b"RENAMED_");
+    fs::write(&path, bytes).expect("write clip");
+    let stream = open_input(&path.to_string_lossy())
+        .expect("open input")
+        .best_video_stream()
+        .expect("video stream");
+    assert_eq!((stream.frame_count, stream.duration_ts), (None, None));
+    let resolver = open_cpu(&path).expect("open clip");
+    assert_eq!(resolver.metadata().frame_count, 60);
+    let _ = fs::remove_file(path);
+
     // Three 1×1 VP9 frames of grey 12, 116 and 222 at 0, 100 and 200 ms. The header's time base is
     // 1/1000, as a remux of WebM gives (`ffmpeg -i three.webm -c copy vp9_three_frames.ivf`), and
     // its frame count is 3.
@@ -208,6 +230,73 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     }
     let _ = fs::remove_file(avi);
     let _ = fs::remove_file(path);
+}
+
+/// Samples at 0, 0.09, 0.1 and 0.3 s in hundredths, an average of 10 fps. The second and third both
+/// count as on frame 1's grid line, which shows the later one in any order.
+#[test]
+fn samples_tied_on_a_frame_boundary_show_the_later_one_in_any_order() {
+    let Some(path) = encode_clip(
+        "tied_samples.mp4",
+        "nullsrc=s=32x32:r=10:d=0.4,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/100,\
+         setpts='if(eq(N,1),9,if(eq(N,3),30,N*5))'",
+        &[
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base:v",
+            "1/100",
+            "-video_track_timescale",
+            "100",
+        ],
+    ) else {
+        return;
+    };
+    for (frames, samples) in [
+        (vec![1], vec![2]),
+        (vec![2, 1], vec![2, 2]),
+        (vec![0, 1, 2, 3], vec![0, 2, 2, 3]),
+    ] {
+        let resolver = open_cpu(&path).expect("open clip");
+        let shown: Vec<_> = frames
+            .iter()
+            .map(|frame| decoded_frame_index(&resolver, *frame))
+            .collect();
+        assert_eq!(shown, samples, "frames {frames:?}");
+    }
+    let _ = fs::remove_file(path);
+}
+
+/// FFmpeg gives AVI remuxes a 1/600 s time base, which puts 20 ticks between these frames.
+#[test]
+fn avi_remuxes_keep_their_frames_places() {
+    let original = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/open_gop.mp4");
+    let remux = std::env::temp_dir().join(format!("lumen_engine_{}_remux.avi", std::process::id()));
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i", original])
+        .args(["-c", "copy"])
+        .arg(&remux)
+        .status();
+    let Ok(status) = status else {
+        eprintln!("ffmpeg CLI not installed; skipping the AVI remux");
+        return;
+    };
+    assert!(status.success(), "remux to AVI");
+    let pixels = |resolver: &FfmpegVideoResolver, frame| {
+        let frame = resolver.frame(frame).expect("decode frame");
+        yuv_frame(frame).data.clone()
+    };
+    let original = open_cpu(original.as_ref()).expect("open the MP4");
+    let stepping = open_cpu(&remux).expect("open the AVI");
+    for frame in [0, 1, 2, 11, 89, 88, 12, 10] {
+        let expected = pixels(&original, frame);
+        assert!(pixels(&stepping, frame * 20) == expected, "frame {frame}");
+        let alone = open_cpu(&remux).expect("open the AVI");
+        assert!(
+            pixels(&alone, frame * 20) == expected,
+            "frame {frame} alone"
+        );
+    }
+    let _ = fs::remove_file(remux);
 }
 
 /// The video starts 100 ms after the audio, so a frame at 10 fps passes before its first sample.
