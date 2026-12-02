@@ -2459,17 +2459,10 @@
                     "x-lumen-type": "ChannelSource"
                   },
                   "other_is_matte": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
                     "default": false,
                     "description": "Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are\ncoverage values rather than colour, so they're taken as stored.",
                     "title": "Other Is Matte",
+                    "type": "boolean",
                     "x-lumen-kind": "bool"
                   },
                   "red": {

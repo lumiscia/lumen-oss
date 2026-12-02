@@ -411,7 +411,7 @@ Params:
 - **`alpha`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_alpha"`; literal only) Where the output's alpha comes from.
 - **`blue`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_blue"`; literal only) Where the output's blue comes from.
 - **`green`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_green"`; literal only) Where the output's green comes from.
-- **`other_is_matte`** (boolean; default `false`) Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are coverage values rather than colour, so they're taken as stored.
+- **`other_is_matte`** (boolean; default `false`; literal only) Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are coverage values rather than colour, so they're taken as stored.
 - **`red`** (`"source_red"` | `"source_green"` | `"source_blue"` | `"source_alpha"` | `"source_luma"` | `"other_red"` | `"other_green"` | `"other_blue"` | `"other_alpha"` | `"other_luma"` | `"zero"` | `"one"`; default `"source_red"`; literal only) Where the output's red comes from.
 
 ## `chroma_key`

@@ -1901,7 +1901,7 @@ export interface ChannelsNode extends CompositionNodeBase<"channels"> {
      * Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are
      * coverage values rather than colour, so they're taken as stored.
      */
-    readonly other_is_matte?: ExpressionValue<boolean>;
+    readonly other_is_matte?: boolean;
     /** Where the output's red comes from. */
     readonly red?: ChannelSource;
   };

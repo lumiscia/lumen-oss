@@ -62,7 +62,7 @@ pub struct ChannelsParams {
     pub alpha: ChannelSource,
     /// Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are
     /// coverage values rather than colour, so they're taken as stored.
-    #[meta()]
+    #[meta(constant)]
     pub other_is_matte: bool,
 }
 
