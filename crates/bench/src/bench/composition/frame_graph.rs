@@ -524,7 +524,7 @@ fn stacked(layers: Vec<Value>, wires: Vec<(u32, u32, &'static str)>) -> Value {
             .filter(|id| !connections_feed_other(*id))
             .map(|id| (id, 90_000, "layers")),
     );
-    nodes.push(json!({ "id": 90_000, "type": "raster_multimerge" }));
+    nodes.push(json!({ "id": 90_000, "type": "multimerge" }));
     graph(600, nodes, connections)
 }
 

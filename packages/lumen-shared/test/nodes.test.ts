@@ -17,8 +17,8 @@ describe("nodes", () => {
       params: { glow_only: true, radius: 46 },
       inputs: { source: background },
     });
-    expect(n.raster_multimerge({ blend_mode: "screen", layers: [background, glow] })).toEqual({
-      type: "raster_multimerge",
+    expect(n.multimerge({ blend_mode: "screen", layers: [background, glow] })).toEqual({
+      type: "multimerge",
       params: { blend_mode: "screen" },
       inputs: { layers: [background, glow] },
     });
@@ -63,14 +63,14 @@ describe("Composition with node values", () => {
     });
     const text = calls.addNode({ type: "text", params: { content: "on" } });
     const plate = calls.addNode({ type: "background" });
-    const merged = calls.addNode({ type: "raster_multimerge", inputs: { layers: [text, plate] } });
+    const merged = calls.addNode({ type: "multimerge", inputs: { layers: [text, plate] } });
     const glow = calls.addNode({
       type: "glow",
       params: { glow_only: true, radius: 46 },
       inputs: { source: merged },
     });
     const root = calls.addNode({
-      type: "raster_multimerge",
+      type: "multimerge",
       inputs: { layers: [background, shadow, glow, merged] },
     });
     calls.addNode({ type: "media_output", inputs: { source: root } });
@@ -134,7 +134,7 @@ describe("Composition with node values", () => {
       ],
     });
     const composition = new Composition().addOutput(
-      n.raster_multimerge({
+      n.multimerge({
         layers: [
           n.render_3d({ scene, tone_mapping: "agx" }),
           n.opacity({ opacity: 0.5, source: n.render_3d({ scene, exposure: -1, width: 480 }) }),
@@ -151,7 +151,7 @@ describe("Composition with node values", () => {
       "render_3d",
       "render_3d",
       "opacity",
-      "raster_multimerge",
+      "multimerge",
       "media_output",
     ]);
     expect(nodes[4]?.params).toEqual({ tone_mapping: "agx" });
@@ -169,7 +169,7 @@ describe("Composition with node values", () => {
       type: "glow",
       inputs: { source: n.blur({ radius: 3, source: title }) },
     });
-    composition.addOutput(n.raster_multimerge({ layers: [glow, n.opacity({ source: title })] }));
+    composition.addOutput(n.multimerge({ layers: [glow, n.opacity({ source: title })] }));
 
     expect(composition.toJSON().connections).toEqual([
       { from_node: 0, to_node: 1, to_port: "source" },
@@ -219,7 +219,7 @@ describe("defineComposition with node values", () => {
     name: "card",
     props: { title: prop.string("Untitled") },
     build: (_, p) =>
-      n.raster_multimerge({
+      n.multimerge({
         layers: [n.background({ paint: "#000000" }), n.text({ content: p.title })],
       }),
   });
@@ -233,7 +233,7 @@ describe("defineComposition with node values", () => {
     expect(json.compositions?.card?.nodes).toEqual([
       { type: "background", params: { paint: "#000000" }, id: 0 },
       { type: "text", params: { content: "=prop('title')" }, id: 1 },
-      { type: "raster_multimerge", id: 2 },
+      { type: "multimerge", id: 2 },
       { type: "media_output", id: 3 },
     ]);
     expect(json.nodes.map((node) => node.type)).toEqual(["clip", "glow", "media_output"]);
@@ -251,7 +251,7 @@ describe("defineComposition with node values", () => {
       build(c, p) {
         const background = c.addNode({ type: "background", params: { paint: "#000000" } });
         const title = c.addNode({ type: "text", params: { content: p.title } });
-        return c.addNode({ type: "raster_multimerge", inputs: { layers: [background, title] } });
+        return c.addNode({ type: "multimerge", inputs: { layers: [background, title] } });
       },
     });
 
@@ -263,9 +263,9 @@ function drawnPath(): NodeInput<"render_2d"> {
   return n.render_2d({ drawing: n.fill_2d({ geometry: n.path_2d({ data: "M0 0" }) }) });
 }
 
-function treeOf(): NodeInput<"raster_multimerge"> {
-  const lit = n.raster_multimerge({ layers: [n.text({ content: "on" }), n.background()] });
-  return n.raster_multimerge({
+function treeOf(): NodeInput<"multimerge"> {
+  const lit = n.multimerge({ layers: [n.text({ content: "on" }), n.background()] });
+  return n.multimerge({
     layers: [
       n.background({ paint: "#123d2b" }),
       n.shadow({ radius: 8, source: n.blur({ radius: 2, source: drawnPath() }) }),

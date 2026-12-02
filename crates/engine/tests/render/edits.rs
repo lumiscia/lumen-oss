@@ -459,13 +459,13 @@ fn static_under_animated() -> Scene {
                 json!({ "position": [4, 2], "width": 4, "height": 4 }),
                 json!({ "paint": [20, 40, 220, 255] }),
             ),
-            { "id": 3, "type": "raster_multimerge", "in": { "layers": [1, 2] } },
+            { "id": 3, "type": "multimerge", "in": { "layers": [1, 2] } },
             filled_shape(
                 4,
                 json!({ "position": "=vec2(frame * 2, 3)", "width": 3, "height": 3 }),
                 json!({ "paint": [30, 220, 60, 255] }),
             ),
-            { "id": 5, "type": "raster_multimerge", "in": { "layers": [3, 4] } },
+            { "id": 5, "type": "multimerge", "in": { "layers": [3, 4] } },
         ]),
     )
     .frames(4)

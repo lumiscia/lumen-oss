@@ -338,7 +338,7 @@ fn warnings_of_reduced_images_stop_at_32_sources() {
         layers.push(resize);
         media = media.image(&source, 4, 2, RED.repeat(8));
     }
-    nodes.push(json!({ "id": 100, "type": "raster_multimerge", "in": { "layers": layers } }));
+    nodes.push(json!({ "id": 100, "type": "multimerge", "in": { "layers": layers } }));
     let composition = shown_at((4, 2), Value::Array(nodes));
     let mut renderer = gpu.renderer();
     renderer.set_max_image_side(2);

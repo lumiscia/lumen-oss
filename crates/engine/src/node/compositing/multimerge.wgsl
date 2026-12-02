@@ -1,4 +1,4 @@
-struct RasterMultiMergeParams {
+struct MultimergeParams {
     opacity: f32,
     blend_mode: u32,
     // Output texel of the first invocation, then canvas pixels of the first texels of the
@@ -12,7 +12,7 @@ struct RasterMultiMergeParams {
 }
 
 @group(0) @binding(0) var base_tex: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> params: RasterMultiMergeParams;
+@group(0) @binding(1) var<uniform> params: MultimergeParams;
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(3) var overlay_0: texture_2d<f32>;
 @group(0) @binding(4) var overlay_1: texture_2d<f32>;

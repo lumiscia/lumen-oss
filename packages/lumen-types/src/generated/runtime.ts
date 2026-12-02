@@ -113,7 +113,7 @@ export type DiagnosticCode =
   | "render.limit"
   /** The engine, or a host's resolver or render target, broke a contract the render relies on, such as a poisoned lock or a stale recorded frame uploaded. Not the composition's fault. Trying again helps only for fonts that kept loading, which stay loaded for the next render. */
   | "render.internal"
-  /** A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `raster_multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments. */
+  /** A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments. */
   | "render.too_deeply_nested"
   | (string & {});
 
@@ -174,7 +174,7 @@ export const diagnosticCodes = [
   { code: "render.gpu", severity: "error", foundBy: "render", meaning: "The GPU failed: the device, its queue or a driver. Nothing the composition says causes it, so trying again may succeed." },
   { code: "render.limit", severity: "error", foundBy: "render", meaning: "The composition needs more than the device or engine allows, such as a frame whose data is too large for the device's buffers or a video frame larger than its texture limit." },
   { code: "render.internal", severity: "error", foundBy: "render", meaning: "The engine, or a host's resolver or render target, broke a contract the render relies on, such as a poisoned lock or a stale recorded frame uploaded. Not the composition's fault. Trying again helps only for fonts that kept loading, which stay loaded for the next render." },
-  { code: "render.too_deeply_nested", severity: "error", foundBy: "render", meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `raster_multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments." },
+  { code: "render.too_deeply_nested", severity: "error", foundBy: "render", meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments." },
 ] as const;
 
 /**

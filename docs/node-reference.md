@@ -1085,9 +1085,9 @@ Params:
 - **`mask_mode`** (`"alpha"` | `"luma"` | `"red"` | `"green"` | `"blue"`; default `"alpha"`; literal only) Channel of the `mask` input that controls overlay visibility.
 - **`opacity`** (number, 0 to 1; default `1`) Overlay opacity applied before compositing. Like every blend, it mixes in the composition's `blend_space`: in the default `linear`, a translucent overlay looks lighter than the same opacity in a browser.
 
-## `raster_multimerge`
+## `multimerge`
 
-Composites a variadic stack of raster layers in order.
+Composites a variadic stack of raster layers in order. The output covers the area of the first layer, and the layers above it reach only as far as it does.
 
 Category: compositing. Output: raster.
 

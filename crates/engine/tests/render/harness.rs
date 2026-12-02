@@ -40,7 +40,7 @@ fn colors_are_checked_at_every_pixel_or_at_probes() {
             json!([
                 { "id": 1, "type": "background", "params": { "paint": RED, "width": 4, "height": 4 } },
                 { "id": 2, "type": "background", "params": { "paint": GREEN, "width": 4, "height": 4 } },
-                { "id": 3, "type": "raster_multimerge", "in": { "layers": order } },
+                { "id": 3, "type": "multimerge", "in": { "layers": order } },
             ]),
         )
     };

@@ -250,7 +250,7 @@ node_kinds! {
     Render2d(vector::drawing::Render2d),
     Boolean(compositing::boolean::Boolean),
     Merge(compositing::merge::Merge),
-    RasterMultiMerge(compositing::raster_multimerge::RasterMultiMerge),
+    Multimerge(compositing::multimerge::Multimerge),
     Switch(compositing::switch::Switch),
     Clip(compositing::clip::Clip),
     Opacity(processing::opacity::Opacity),

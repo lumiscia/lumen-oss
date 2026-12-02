@@ -13,7 +13,7 @@ use lumen_engine::{
     },
     node::{
         Deferred, Node, NodeId, NodeKind, OutputPort,
-        compositing::{merge::Merge, raster_multimerge::RasterMultiMerge},
+        compositing::{merge::Merge, multimerge::Multimerge},
         media_output::MediaOutput,
         processing::{blur::Blur, exposure::Exposure, opacity::Opacity, time_remap::TimeRemap},
         source::background::Background,
@@ -342,9 +342,9 @@ fn a_second_connection_to_a_single_input_is_rejected_and_a_variadic_input_append
     let multi = NodeId::new(4);
     graph.nodes.insert(
         multi,
-        NodeKind::RasterMultiMerge(RasterMultiMerge {
+        NodeKind::Multimerge(Multimerge {
             id: multi,
-            ..RasterMultiMerge::default()
+            ..Multimerge::default()
         }),
     );
     for from_node in [first, second] {

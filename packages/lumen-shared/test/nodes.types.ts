@@ -22,7 +22,7 @@ const composition = new Composition();
 const title = composition.addNode({ type: "text", params: { content: "Title" } });
 const box = composition.addNode({ type: "shape_3d" });
 
-const lit = n.raster_multimerge({ layers: [n.text({ content: "on" }), title] });
+const lit = n.multimerge({ layers: [n.text({ content: "on" }), title] });
 const glow: NodeInput<"glow"> = n.glow({ glow_only: true, radius: 46, source: lit });
 const matte = n.render_2d({ drawing: n.fill_2d({ geometry: n.shape_2d() }) });
 n.merge({ base: glow, overlay: title, mask: matte, opacity: progress(0, 30) });
@@ -30,7 +30,7 @@ n.text({ content: "Hi", color: when(frame.gte(10), hex("#ffffff"), [0, 0, 0]) })
 n.switch({ layers: glow, selected_layer: 1 });
 n.camera_3d();
 n.media_in({ source: "media:intro" });
-composition.addNode({ type: "raster_multimerge", inputs: { layers: [title, glow] } });
+composition.addNode({ type: "multimerge", inputs: { layers: [title, glow] } });
 composition.addOutput(lit);
 
 // @ts-expect-error merge has no `source` input
@@ -74,7 +74,7 @@ n.instance_3d({ scene: glow });
 // @ts-expect-error a scene goes through a render_3d before a raster input
 n.opacity({ source: scene });
 // @ts-expect-error a scene goes through a render_3d before a raster input
-n.raster_multimerge({ layers: [glow, n.shape_3d()] });
+n.multimerge({ layers: [glow, n.shape_3d()] });
 // @ts-expect-error a scene goes through a render_3d before a raster input
 composition.addNode({ type: "opacity", inputs: { source: n.shape_3d() } });
 // @ts-expect-error a scene goes through a render_3d before a raster input

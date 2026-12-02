@@ -72,7 +72,7 @@
     },
     {
       "id": 4,
-      "type": "raster_multimerge",
+      "type": "multimerge",
       "params": {
         "opacity": 1.0
       }

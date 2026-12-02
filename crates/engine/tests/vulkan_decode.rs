@@ -751,7 +751,7 @@ fn seeking_time_remap_and_two_sources_match_software() {
                 media(1, first),
                 media(2, second),
                 { "id": 3, "type": "opacity", "in": { "source": 2 }, "params": { "opacity": 0.5 } },
-                { "id": 4, "type": "raster_multimerge", "in": { "layers": [1, 3] } },
+                { "id": 4, "type": "multimerge", "in": { "layers": [1, 3] } },
             ]),
             &[first, second],
             0..30,
@@ -984,7 +984,7 @@ fn a_failed_first_import_moves_a_source_with_two_bound_frames_to_the_cpu() {
         { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source, "range_start": 0 } },
         { "id": 2, "type": "media_in", "params": { "kind": "video", "source": source, "range_start": 1 } },
         { "id": 3, "type": "opacity", "in": { "source": 2 }, "params": { "opacity": 0.5 } },
-        { "id": 4, "type": "raster_multimerge", "in": { "layers": [1, 3] } },
+        { "id": 4, "type": "multimerge", "in": { "layers": [1, 3] } },
     ]);
     let scene = composition(&store, nodes.clone(), &[&source]);
     let software_scene = composition(&software_store, nodes, &[&source]);

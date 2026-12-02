@@ -418,7 +418,7 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "render.too_deeply_nested",
         found_by: FoundBy::Render,
-        meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `raster_multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.",
+        meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.",
     },
 ];
 

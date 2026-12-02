@@ -7764,6 +7764,183 @@
           },
           {
             "additionalProperties": false,
+            "description": "Composites a variadic stack of raster layers in order. The output covers the area of the first\nlayer, and the layers above it reach only as far as it does.",
+            "properties": {
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "params": {
+                "additionalProperties": false,
+                "properties": {
+                  "blend_mode": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "normal",
+                          "multiply",
+                          "screen",
+                          "overlay",
+                          "darken",
+                          "lighten",
+                          "add",
+                          "difference",
+                          "exclusion",
+                          "color_dodge",
+                          "color_burn",
+                          "hard_light",
+                          "soft_light",
+                          "hue",
+                          "saturation",
+                          "color",
+                          "luminosity"
+                        ],
+                        "type": "string",
+                        "x-lumen-type": "BlendMode"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": "normal",
+                    "description": "Blend mode used for each layer in the stack. `normal` composites in the composition's\n`blend_space`; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in the blend space.",
+                    "title": "Blend Mode",
+                    "x-lumen-enumOptions": [
+                      {
+                        "label": "Normal",
+                        "name": "normal",
+                        "value": 0
+                      },
+                      {
+                        "label": "Multiply",
+                        "name": "multiply",
+                        "value": 1
+                      },
+                      {
+                        "label": "Screen",
+                        "name": "screen",
+                        "value": 2
+                      },
+                      {
+                        "label": "Overlay",
+                        "name": "overlay",
+                        "value": 3
+                      },
+                      {
+                        "label": "Darken",
+                        "name": "darken",
+                        "value": 4
+                      },
+                      {
+                        "label": "Lighten",
+                        "name": "lighten",
+                        "value": 5
+                      },
+                      {
+                        "label": "Add",
+                        "name": "add",
+                        "value": 6
+                      },
+                      {
+                        "label": "Difference",
+                        "name": "difference",
+                        "value": 7
+                      },
+                      {
+                        "label": "Exclusion",
+                        "name": "exclusion",
+                        "value": 8
+                      },
+                      {
+                        "label": "Color Dodge",
+                        "name": "color_dodge",
+                        "value": 9
+                      },
+                      {
+                        "label": "Color Burn",
+                        "name": "color_burn",
+                        "value": 10
+                      },
+                      {
+                        "label": "Hard Light",
+                        "name": "hard_light",
+                        "value": 11
+                      },
+                      {
+                        "label": "Soft Light",
+                        "name": "soft_light",
+                        "value": 12
+                      },
+                      {
+                        "label": "Hue",
+                        "name": "hue",
+                        "value": 13
+                      },
+                      {
+                        "label": "Saturation",
+                        "name": "saturation",
+                        "value": 14
+                      },
+                      {
+                        "label": "Color",
+                        "name": "color",
+                        "value": 15
+                      },
+                      {
+                        "label": "Luminosity",
+                        "name": "luminosity",
+                        "value": 16
+                      }
+                    ],
+                    "x-lumen-kind": "enum"
+                  },
+                  "opacity": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "default": 1.0,
+                    "description": "Opacity of each layer above the first, which is the base and is used as is.",
+                    "title": "Opacity",
+                    "x-lumen-constraints": {
+                      "max": 1.0,
+                      "min": 0.0,
+                      "step": 0.05
+                    },
+                    "x-lumen-kind": "float"
+                  }
+                },
+                "type": "object"
+              },
+              "type": {
+                "const": "multimerge"
+              }
+            },
+            "required": ["id", "type"],
+            "title": "Multimerge",
+            "type": "object",
+            "x-lumen-category": "compositing",
+            "x-lumen-inputs": [
+              {
+                "kind": "raster",
+                "name": "layers",
+                "optional": true,
+                "variadic": true
+              }
+            ],
+            "x-lumen-outputs": [
+              {
+                "kind": "raster",
+                "name": "output"
+              }
+            ]
+          },
+          {
+            "additionalProperties": false,
             "description": "Grows its geometry's outline by `offset`, or shrinks it when negative, rounding the corners\nit grows around; chained offsets add up. Fills and strokes of the result follow the offset\noutline: a stroke is centred on it, so it lies where the signed distance from the original\noutline equals the offset. The offset is taken from the outline the fill covers, so a path's\nopen contours count as closed by their closing segment, and a stroke of an offset path\nstrokes that closed outline. Trim and dash on such a stroke are measured along the original\noutline and carried across to the offset one, so around a corner the offset rounds, the\nstroke keeps the place the corner has.",
             "properties": {
               "id": {
@@ -8803,183 +8980,6 @@
                 "name": "source",
                 "optional": false,
                 "variadic": false
-              }
-            ],
-            "x-lumen-outputs": [
-              {
-                "kind": "raster",
-                "name": "output"
-              }
-            ]
-          },
-          {
-            "additionalProperties": false,
-            "description": "Composites a variadic stack of raster layers in order.",
-            "properties": {
-              "id": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "params": {
-                "additionalProperties": false,
-                "properties": {
-                  "blend_mode": {
-                    "anyOf": [
-                      {
-                        "enum": [
-                          "normal",
-                          "multiply",
-                          "screen",
-                          "overlay",
-                          "darken",
-                          "lighten",
-                          "add",
-                          "difference",
-                          "exclusion",
-                          "color_dodge",
-                          "color_burn",
-                          "hard_light",
-                          "soft_light",
-                          "hue",
-                          "saturation",
-                          "color",
-                          "luminosity"
-                        ],
-                        "type": "string",
-                        "x-lumen-type": "BlendMode"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": "normal",
-                    "description": "Blend mode used for each layer in the stack. `normal` composites in the composition's\n`blend_space`; every other mode applies its formula to the sRGB-encoded colours and\ncomposites the result in the blend space.",
-                    "title": "Blend Mode",
-                    "x-lumen-enumOptions": [
-                      {
-                        "label": "Normal",
-                        "name": "normal",
-                        "value": 0
-                      },
-                      {
-                        "label": "Multiply",
-                        "name": "multiply",
-                        "value": 1
-                      },
-                      {
-                        "label": "Screen",
-                        "name": "screen",
-                        "value": 2
-                      },
-                      {
-                        "label": "Overlay",
-                        "name": "overlay",
-                        "value": 3
-                      },
-                      {
-                        "label": "Darken",
-                        "name": "darken",
-                        "value": 4
-                      },
-                      {
-                        "label": "Lighten",
-                        "name": "lighten",
-                        "value": 5
-                      },
-                      {
-                        "label": "Add",
-                        "name": "add",
-                        "value": 6
-                      },
-                      {
-                        "label": "Difference",
-                        "name": "difference",
-                        "value": 7
-                      },
-                      {
-                        "label": "Exclusion",
-                        "name": "exclusion",
-                        "value": 8
-                      },
-                      {
-                        "label": "Color Dodge",
-                        "name": "color_dodge",
-                        "value": 9
-                      },
-                      {
-                        "label": "Color Burn",
-                        "name": "color_burn",
-                        "value": 10
-                      },
-                      {
-                        "label": "Hard Light",
-                        "name": "hard_light",
-                        "value": 11
-                      },
-                      {
-                        "label": "Soft Light",
-                        "name": "soft_light",
-                        "value": 12
-                      },
-                      {
-                        "label": "Hue",
-                        "name": "hue",
-                        "value": 13
-                      },
-                      {
-                        "label": "Saturation",
-                        "name": "saturation",
-                        "value": 14
-                      },
-                      {
-                        "label": "Color",
-                        "name": "color",
-                        "value": 15
-                      },
-                      {
-                        "label": "Luminosity",
-                        "name": "luminosity",
-                        "value": 16
-                      }
-                    ],
-                    "x-lumen-kind": "enum"
-                  },
-                  "opacity": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": 1.0,
-                    "description": "Opacity of each layer above the first, which is the base and is used as is.",
-                    "title": "Opacity",
-                    "x-lumen-constraints": {
-                      "max": 1.0,
-                      "min": 0.0,
-                      "step": 0.05
-                    },
-                    "x-lumen-kind": "float"
-                  }
-                },
-                "type": "object"
-              },
-              "type": {
-                "const": "raster_multimerge"
-              }
-            },
-            "required": ["id", "type"],
-            "title": "Raster Multi Merge",
-            "type": "object",
-            "x-lumen-category": "compositing",
-            "x-lumen-inputs": [
-              {
-                "kind": "raster",
-                "name": "layers",
-                "optional": true,
-                "variadic": true
               }
             ],
             "x-lumen-outputs": [

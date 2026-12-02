@@ -58,7 +58,7 @@ fn every_program() -> Scene {
             { "id": 15, "type": "merge", "params": { "feather": "=frame" } },
             { "id": 16, "type": "boolean", "params": {} },
             { "id": 17, "type": "switch", "params": { "selected_layer": "=min(frame, 1)" } },
-            { "id": 18, "type": "raster_multimerge" },
+            { "id": 18, "type": "multimerge" },
             { "id": 19, "type": "media_output" },
             { "id": 20, "type": "fractal_noise", "params": { "evolution": "=frame / 30" } },
             { "id": 21, "type": "displacement_map", "params": { "amount_x": "=frame" } },

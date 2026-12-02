@@ -75,7 +75,7 @@ fn layered() -> Composition {
               "params": { "translate_x": 60, "translate_y": 34 } },
             { "id": 10, "type": "shadow", "in": { "source": 9 },
               "params": { "radius": 3, "offset_x": 2, "offset_y": 2, "opacity": 0.8 } },
-            { "id": 11, "type": "raster_multimerge", "in": { "layers": [1, 3, 4, 5, 10] } },
+            { "id": 11, "type": "multimerge", "in": { "layers": [1, 3, 4, 5, 10] } },
         ]),
     )
     .into()

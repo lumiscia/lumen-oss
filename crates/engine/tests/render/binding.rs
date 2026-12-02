@@ -159,7 +159,7 @@ fn bind_errors() {
             "BooleanOperation",
         ),
         (
-            "raster_multimerge",
+            "multimerge",
             json!({ "layers": [1, 2] }),
             "blend_mode",
             "=17",

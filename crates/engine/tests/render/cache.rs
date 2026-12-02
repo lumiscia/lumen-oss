@@ -31,7 +31,7 @@ fn square(id: u32, position: Value, size: u32, color: [u8; 4]) -> Value {
 }
 
 fn merge(id: u32, layers: &[u32]) -> Value {
-    json!({ "id": id, "type": "raster_multimerge", "in": { "layers": layers } })
+    json!({ "id": id, "type": "multimerge", "in": { "layers": layers } })
 }
 
 fn switch(id: u32, selected_layer: &str, layers: &[u32]) -> Value {
