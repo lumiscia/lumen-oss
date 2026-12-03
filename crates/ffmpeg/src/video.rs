@@ -1,5 +1,5 @@
 use std::cell::UnsafeCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ptr;
 
 #[cfg(feature = "metal")]
@@ -389,9 +389,50 @@ pub struct VideoDecoder {
     /// Timestamps of the packets an edit list discards, for decoders where `drops_by_timestamp`.
     discarded_pts: HashSet<i64>,
     drops_alpha: bool,
+    /// Times frames for inputs without presentation timestamps.
+    decode_order: Option<DecodeOrder>,
 }
 
 unsafe impl Send for VideoDecoder {}
+
+/// The most frames a decoder holds back to reorder them.
+const MAX_REORDER_DELAY: usize = 16;
+
+/// Places frames that carry no presentation timestamp. Packets arrive in decode order and frames
+/// leave in presentation order, so the frame a packet releases takes the decode time of the packet
+/// sent as many packets earlier as the decoder holds frames back. That is the frame's place even
+/// when a seek drops the leading B-frames of an open GOP.
+#[derive(Default)]
+struct DecodeOrder {
+    /// Decode times of the packets sent since the last flush, less the oldest no frame needs.
+    sent: VecDeque<i64>,
+    /// Frames received that no packet released, because the end of the stream did.
+    released_by_eof: usize,
+}
+
+impl DecodeOrder {
+    fn clear(&mut self) {
+        self.sent.clear();
+        self.released_by_eof = 0;
+    }
+
+    /// The time of the frame released by the packet at `release`, or by the end of the stream.
+    fn frame_time(&mut self, release: Option<i64>, delay: usize) -> Option<i64> {
+        let position = match release {
+            Some(dts) => self.sent.iter().position(|sent| *sent == dts)?,
+            None => {
+                self.released_by_eof += 1;
+                self.sent.len() + self.released_by_eof - 1
+            }
+        };
+        let time = self.sent.get(position.saturating_sub(delay)).copied();
+        if release.is_some() {
+            self.sent
+                .drain(..position.saturating_sub(MAX_REORDER_DELAY));
+        }
+        time
+    }
+}
 
 impl VideoCodec {
     pub(crate) fn from_av_codec_id(codec_id: sys::AVCodecID) -> Self {
@@ -530,6 +571,7 @@ impl VideoDecoder {
             vulkan_frames: Box::default(),
             discarded_pts: HashSet::new(),
             drops_alpha: alpha_layer && alpha_decoder.is_none(),
+            decode_order: (!input.has_presentation_timestamps()).then(DecodeOrder::default),
         };
 
         unsafe {
@@ -600,6 +642,9 @@ impl VideoDecoder {
         if packet.stream_index() != self.stream_index {
             return Ok(());
         }
+        if let Some(order) = &mut self.decode_order {
+            order.sent.extend(packet.dts());
+        }
         let undiscarded = if self.drops_by_timestamp() && packet.inner.is_discarded() {
             self.discarded_pts.extend(packet.pts());
             Some(packet.inner.clone_without_discard()?)
@@ -640,6 +685,9 @@ impl VideoDecoder {
         let mut frame = AvFrame::new()?;
         // These frames are being thrown away, so an error about them doesn't matter either.
         while matches!(self.receive_frame(&mut frame), Ok(ReceiveStatus::Frame)) {}
+        if let Some(order) = &mut self.decode_order {
+            order.clear();
+        }
         Ok(())
     }
 
@@ -711,6 +759,17 @@ impl VideoDecoder {
                 .pts()
                 .is_some_and(|pts| self.discarded_pts.remove(&pts))
             {
+                if let Some(order) = &mut self.decode_order {
+                    unsafe {
+                        let raw = frame.as_mut_ptr();
+                        let delay = usize::try_from((*self.context).has_b_frames).unwrap_or(0);
+                        let release =
+                            ((*raw).pkt_dts != sys::AV_NOPTS_VALUE).then_some((*raw).pkt_dts);
+                        (*raw).pts = order
+                            .frame_time(release, delay)
+                            .unwrap_or(sys::AV_NOPTS_VALUE);
+                    }
+                }
                 return Ok(ReceiveStatus::Frame);
             }
         }

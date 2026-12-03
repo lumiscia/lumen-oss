@@ -339,8 +339,10 @@ const OUTPUT_TIME_BASE: sys::AVRational = sys::AVRational {
 
 /// Reads ranges of one audio stream as 48 kHz stereo f32.
 ///
-/// Positions count output samples from the container's first timestamp. Audio that starts after
-/// the container does, or resumes after a gap in the timestamps, reads as silence until it begins.
+/// Positions count output samples from the first video frame, so audio lines up with the video of
+/// the same file, or from the container's first timestamp when the file has no video. Earlier audio
+/// isn't read. Audio that starts later, or resumes after a gap in the timestamps, reads as silence
+/// until it begins.
 /// Ranges that follow each other continue the decoder where it stopped and give the samples a
 /// decode from the start gives. Any other range seeks, and lands on the timestamp of the first
 /// frame it finds, so it can differ from a continuous read by the precision of the container's
@@ -350,7 +352,7 @@ pub struct AudioRangeReader {
     input: InputContext,
     decoder: AudioDecoder,
     resampler: Option<AudioResampler>,
-    /// The container's first timestamp, in output samples.
+    /// The timestamp of position 0, in output samples.
     origin: i64,
     /// How far a timestamp may be from the sample clock, in output samples, before it is a gap or
     /// an overlap and not rounding.
@@ -409,21 +411,8 @@ impl AudioRangeReader {
             OUTPUT_TIME_BASE,
         )
         .max(OUTPUT_RATE * JITTER_MS / 1000);
-        let origin = unsafe {
-            let start = (*input.ptr).start_time;
-            if start == sys::AV_NOPTS_VALUE {
-                0
-            } else {
-                rescale(
-                    start,
-                    sys::AVRational {
-                        num: 1,
-                        den: sys::AV_TIME_BASE,
-                    },
-                    OUTPUT_TIME_BASE,
-                )
-            }
-        };
+        let (origin, origin_time_base) = input.playback_start();
+        let origin = rescale(origin, origin_time_base, OUTPUT_TIME_BASE);
         // Demuxers skip the streams marked discarded, so other streams' packets are never read.
         unsafe {
             for index in 0..(*input.ptr).nb_streams as usize {
@@ -665,7 +654,7 @@ impl AudioRangeReader {
         Ok(())
     }
 
-    /// A timestamp of the stream as source samples after the container's first timestamp.
+    /// A timestamp of the stream as source samples after position 0.
     fn source_position(&self, pts: i64, rate: i64) -> i64 {
         let time_base = self.decoder.time_base();
         rescale(

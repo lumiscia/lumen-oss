@@ -112,15 +112,15 @@ fn frame_indexes_count_from_the_stream_start_time() {
 }
 
 #[test]
-fn frame_count_falls_back_to_the_container_duration() {
-    // Matroska stores no per-stream duration or frame count here, and its container duration
-    // includes the start offset.
+fn frame_counts_come_from_the_video_track() {
+    // Matroska keeps each track's end time in a tag, counted with the start offset, and its
+    // container duration covers the longer audio.
     for (name, args) in [
-        ("no_stream_duration.mkv", &[][..]),
         (
-            "offset_no_stream_duration.mkv",
-            &["-output_ts_offset", "1.4"][..],
+            "longer_audio.mkv",
+            &["-f", "lavfi", "-i", "sine=d=3", "-c:a", "flac"][..],
         ),
+        ("offset_track.mkv", &["-output_ts_offset", "1.4"][..]),
     ] {
         let Some(path) = encode_counting_clip(name, args) else {
             return;
@@ -132,6 +132,263 @@ fn frame_count_falls_back_to_the_container_duration() {
         assert_eq!(decoded_frame_index(&resolver, 59), 59, "{name}");
         let _ = fs::remove_file(path);
     }
+
+    // FFmpeg's estimated stream duration here is the container's 200 ms.
+    let Some(path) = encode_clip(
+        "one_frame.mkv",
+        "nullsrc=s=32x32:r=10:d=0.1,format=yuv420p",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=0.2:r=8000",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    ) else {
+        return;
+    };
+    let resolver = open_cpu(&path).expect("open clip");
+    assert_eq!(resolver.metadata().frame_count, 1);
+    let _ = fs::remove_file(path);
+
+    // With the track tags renamed only the container's duration is left, and it includes the start
+    // offset and the audio before the video.
+    let args = &[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=2.4",
+        "-c:a",
+        "pcm_s16le",
+        "-vf",
+        "setpts=PTS+0.5/TB",
+        "-output_ts_offset",
+        "1.4",
+        "-write_crc32",
+        "0",
+    ];
+    let Some(path) = encode_counting_clip("untagged.mkv", args) else {
+        return;
+    };
+    let mut bytes = fs::read(&path).expect("read clip");
+    while let Some(tag) = bytes.windows(8).position(|window| window == b"DURATION") {
+        bytes[tag..tag + 8].copy_from_slice(b"RENAMED_");
+    }
+    fs::write(&path, bytes).expect("write clip");
+    let stream = open_input(&path.to_string_lossy())
+        .expect("open input")
+        .best_video_stream()
+        .expect("video stream");
+    assert_eq!((stream.frame_count, stream.duration_ts), (None, None));
+    let resolver = open_cpu(&path).expect("open clip");
+    assert_eq!(resolver.metadata().frame_count, 60);
+    let _ = fs::remove_file(path);
+
+    // Three 1×1 VP9 frames of grey 12, 116 and 222 at 0, 100 and 200 ms. The header's time base is
+    // 1/1000, as a remux of WebM gives (`ffmpeg -i three.webm -c copy vp9_three_frames.ivf`), and
+    // its frame count is 3.
+    let ivf = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/vp9_three_frames.ivf"
+    );
+    assert_eq!(
+        open_cpu(ivf.as_ref())
+            .expect("open ivf")
+            .metadata()
+            .frame_count,
+        3
+    );
+}
+
+/// Samples at 0, 1.5 and 2 s, an average of 1 fps. The frame at 1 s still shows the first, and the
+/// frame at 2 s the third, alone, in order and stepping back.
+#[test]
+fn variable_rate_frames_show_the_latest_sample_by_their_time() {
+    let Some(path) = encode_clip(
+        "variable_rate.mp4",
+        "nullsrc=s=32x32:r=1:d=3,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/1000,\
+         setpts='if(eq(N,1),1500,PTS)'",
+        &["-fps_mode", "passthrough", "-enc_time_base:v", "1/1000"],
+    ) else {
+        return;
+    };
+    let source = path.to_string_lossy().to_string();
+    let mut cache = FrameLruCache::default();
+    let mut decode = |decoder: &mut LibavStreamDecoder, frame| {
+        frame_index(&decoder.decode_frame(frame, &mut cache).expect("decode"))
+    };
+    let mut in_order = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
+    assert_eq!(in_order.frame_count, 3);
+    let shown: Vec<_> = (0..3).map(|frame| decode(&mut in_order, frame)).collect();
+    assert_eq!(shown, [0, 0, 2]);
+    let mut stepping = LibavStreamDecoder::open(source, Default::default()).expect("open");
+    for (frame, sample) in [(2, 2), (1, 0), (2, 2)] {
+        assert_eq!(decode(&mut stepping, frame), sample, "frame {frame}");
+    }
+
+    // AVI keeps no presentation timestamps, so its B-frames are placed by decode order.
+    let avi =
+        std::env::temp_dir().join(format!("lumen_engine_{}_b_frames.avi", std::process::id()));
+    let encoded = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg(format!(
+            "nullsrc=s=32x32:r={NTSC_RATE}:d=1,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p"
+        ))
+        .args(["-c:v", "mpeg4", "-q:v", "1", "-bf", "2", "-g", "6"])
+        .arg(&avi)
+        .status();
+    let Ok(encoded) = encoded else {
+        eprintln!("ffmpeg CLI not installed; skipping the AVI clip");
+        return;
+    };
+    assert!(encoded.success(), "encode the AVI clip");
+    let source = avi.to_string_lossy().to_string();
+    let mut stepping = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
+    for frame in [0, 1, 2, 14, 13, 8, 29, 7] {
+        assert_eq!(decode(&mut stepping, frame), frame, "AVI frame {frame}");
+        let mut alone = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
+        assert_eq!(decode(&mut alone, frame), frame, "AVI frame {frame} alone");
+    }
+    let _ = fs::remove_file(avi);
+    let _ = fs::remove_file(path);
+}
+
+/// Two samples count as on frame 1's grid line, which shows the first of them. The second shows at
+/// frame 2, in any order. The samples are at 0, 90, 100 and 300 ms in hundredths of a second, at 0,
+/// 100, 100 and 300 ms, and at 0, 1, 1.25 and 3 ms.
+#[test]
+fn samples_on_one_frame_boundary_show_the_first_in_any_order() {
+    let clips = [
+        (
+            "hundredths.mp4",
+            "10:d=0.4",
+            "settb=1/100,setpts='if(eq(N,1),9,if(eq(N,3),30,N*5))'",
+            &["-enc_time_base:v", "1/100", "-video_track_timescale", "100"][..],
+        ),
+        (
+            "equal_timestamps.mkv",
+            "10:d=0.4",
+            "null",
+            &[
+                "-enc_time_base:v",
+                "1/1000",
+                "-bsf:v",
+                "setts=ts='if(eq(N,2),100,N*100)'",
+            ],
+        ),
+        (
+            "quarter_milliseconds.mp4",
+            "1000:d=0.004",
+            "settb=1/120000,setpts='if(eq(N,2),150,N*120)'",
+            &[
+                "-enc_time_base:v",
+                "1/120000",
+                "-video_track_timescale",
+                "120000",
+            ],
+        ),
+    ];
+    for (name, rate, timing, args) in clips {
+        let source = format!(
+            "nullsrc=s=32x32:r={rate},geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,{timing}"
+        );
+        let args = [&["-fps_mode", "passthrough"], args].concat();
+        let Some(path) = encode_clip(name, &source, &args) else {
+            return;
+        };
+        for frames in [&[1][..], &[2, 1], &[3, 2, 1], &[0, 1, 2, 3]] {
+            let resolver = open_cpu(&path).expect("open clip");
+            for frame in frames {
+                let shown = decoded_frame_index(&resolver, *frame);
+                assert_eq!(shown, *frame, "{name}: frame {frame} of {frames:?}");
+            }
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Copying MKV to MP4 keeps timestamps rounded to milliseconds in a time base 16 times finer.
+#[test]
+fn millisecond_timestamps_in_a_finer_time_base_keep_every_frame() {
+    let args = &["-fps_mode", "passthrough", "-enc_time_base:v", "1/1000"];
+    let Some(path) = encode_counting_clip("milliseconds.mp4", args) else {
+        return;
+    };
+    let resolver = open_cpu(&path).expect("open clip");
+    let shown: Vec<_> = (0..60)
+        .map(|frame| decoded_frame_index(&resolver, frame))
+        .collect();
+    assert_eq!(shown, (0..60).collect::<Vec<_>>());
+    let _ = fs::remove_file(path);
+}
+
+/// FFmpeg gives AVI remuxes a 1/600 s time base, which puts 20 ticks between these frames.
+#[test]
+fn avi_remuxes_keep_their_frames_places() {
+    let original = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/open_gop.mp4");
+    let remux = std::env::temp_dir().join(format!("lumen_engine_{}_remux.avi", std::process::id()));
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i", original])
+        .args(["-c", "copy"])
+        .arg(&remux)
+        .status();
+    let Ok(status) = status else {
+        eprintln!("ffmpeg CLI not installed; skipping the AVI remux");
+        return;
+    };
+    assert!(status.success(), "remux to AVI");
+    let pixels = |resolver: &FfmpegVideoResolver, frame| {
+        let frame = resolver.frame(frame).expect("decode frame");
+        yuv_frame(frame).data.clone()
+    };
+    let original = open_cpu(original.as_ref()).expect("open the MP4");
+    let stepping = open_cpu(&remux).expect("open the AVI");
+    for frame in [0, 1, 2, 11, 89, 88, 12, 10] {
+        let expected = pixels(&original, frame);
+        assert!(pixels(&stepping, frame * 20) == expected, "frame {frame}");
+        let alone = open_cpu(&remux).expect("open the AVI");
+        assert!(
+            pixels(&alone, frame * 20) == expected,
+            "frame {frame} alone"
+        );
+    }
+    let _ = fs::remove_file(remux);
+}
+
+/// The video starts 100 ms after the audio, so a frame at 10 fps passes before its first sample.
+#[test]
+fn video_that_starts_after_the_audio_counts_from_its_own_first_sample() {
+    let Some(path) = encode_clip(
+        "late_video.mov",
+        "sine=d=2.1",
+        &[
+            "-itsoffset",
+            "0.1",
+            "-f",
+            "lavfi",
+            "-i",
+            "nullsrc=s=32x32:r=10:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    ) else {
+        return;
+    };
+    let resolver = open_cpu(&path).expect("open clip");
+    assert_eq!(resolver.metadata().frame_count, 20);
+    for frame in [0, 1, 19, 5] {
+        assert_eq!(decoded_frame_index(&resolver, frame), frame);
+    }
+    let _ = fs::remove_file(path);
 }
 
 #[test]
@@ -526,7 +783,7 @@ fn a_hardware_decoder_stays_on_the_gpu_through_a_reopen_and_seeks() {
             };
             assert!(decoded.settle_on_gpu());
             assert!(!decoder.settle_on_cpu());
-            assert_eq!(decoder.frame_for_pts(decoded.frame.pts()), frame);
+            assert_eq!(decoder.grid_frame(decoded.frame.pts()).0, frame);
         }
     }
 }
