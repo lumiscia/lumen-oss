@@ -212,6 +212,11 @@ unsafe fn is_refused_image2(input: *const sys::AVFormatContext) -> bool {
     }
 }
 
+const MICROSECONDS: sys::AVRational = sys::AVRational {
+    num: 1,
+    den: sys::AV_TIME_BASE,
+};
+
 pub struct InputContext {
     path: String,
     pub(crate) ptr: *mut sys::AVFormatContext,
@@ -322,12 +327,14 @@ impl InputContext {
         (duration > 0).then_some(duration)
     }
 
-    /// Container duration measured from the first presentation timestamp. Matroska stores its end
-    /// time as the duration, so the start offset is removed there; other formats already exclude it.
+    /// Container duration without its start offset. Matroska stores its end time as the duration, so
+    /// the time before the first video frame is removed there; other formats already exclude the
+    /// container's start.
     pub fn presented_duration_us(&self) -> Option<i64> {
         let duration = self.duration_us()?;
         let start = if self.demuxer().contains("matroska") {
-            unsafe { (*self.ptr).start_time }.max(0)
+            let (start, time_base) = self.playback_start();
+            unsafe { sys::av_rescale_q(start, time_base, MICROSECONDS) }.max(0)
         } else {
             0
         };
@@ -342,18 +349,12 @@ impl InputContext {
                 .best_stream_index(AVMEDIA_TYPE_VIDEO)
                 .map(|index| *(*self.ptr).streams.add(index))
                 .map(|stream| ((*stream).start_time, (*stream).time_base));
-            let container = (
-                (*self.ptr).start_time,
-                sys::AVRational {
-                    num: 1,
-                    den: sys::AV_TIME_BASE,
-                },
-            );
+            let container = ((*self.ptr).start_time, MICROSECONDS);
             video
                 .into_iter()
                 .chain([container])
                 .find(|(start, _)| *start != sys::AV_NOPTS_VALUE)
-                .unwrap_or((0, container.1))
+                .unwrap_or((0, MICROSECONDS))
         }
     }
 

@@ -152,18 +152,29 @@ fn frame_counts_come_from_the_video_track() {
     assert_eq!(resolver.metadata().frame_count, 1);
     let _ = fs::remove_file(path);
 
-    // With the track tag renamed only the container's duration is left, and it includes the start
-    // offset.
-    let args = &["-output_ts_offset", "1.4", "-write_crc32", "0"];
+    // With the track tags renamed only the container's duration is left, and it includes the start
+    // offset and the audio before the video.
+    let args = &[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=2.4",
+        "-c:a",
+        "pcm_s16le",
+        "-vf",
+        "setpts=PTS+0.5/TB",
+        "-output_ts_offset",
+        "1.4",
+        "-write_crc32",
+        "0",
+    ];
     let Some(path) = encode_counting_clip("untagged.mkv", args) else {
         return;
     };
     let mut bytes = fs::read(&path).expect("read clip");
-    let tag = bytes
-        .windows(8)
-        .position(|window| window == b"DURATION")
-        .expect("duration tag");
-    bytes[tag..tag + 8].copy_from_slice(b"RENAMED_");
+    while let Some(tag) = bytes.windows(8).position(|window| window == b"DURATION") {
+        bytes[tag..tag + 8].copy_from_slice(b"RENAMED_");
+    }
     fs::write(&path, bytes).expect("write clip");
     let stream = open_input(&path.to_string_lossy())
         .expect("open input")
