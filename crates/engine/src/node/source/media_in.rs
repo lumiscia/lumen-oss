@@ -134,18 +134,21 @@ fn saturate_frame(frame: i64) -> u32 {
     u32::try_from(frame).unwrap_or(if frame < 0 { 0 } else { u32::MAX })
 }
 
-/// Source frames per composition frame, as a numerator and denominator.
-fn source_rate(media_fps: f64, comp_fps: f64, speed: f64) -> (f64, f64) {
-    let (num, den) = fraction(speed);
+/// Source frames per composition frame by the exact rates, as a numerator and denominator. `None`
+/// when `speed` isn't a simple fraction, as one worked out from a stored rate isn't.
+fn exact_rate(media_fps: f64, comp_fps: f64, speed: f64) -> Option<(f64, f64)> {
+    let (num, den) = simple_fraction(speed)?;
     if media_fps == comp_fps {
-        return (num, den);
+        return Some((num, den));
     }
-    match (ntsc_numerator(media_fps), ntsc_numerator(comp_fps)) {
-        (Some(media), Some(comp)) => (num * media, den * comp),
-        (Some(media), None) => (num * media, den * 1001.0 * comp_fps),
-        (None, Some(comp)) => (num * media_fps * 1001.0, den * comp),
-        (None, None) => (num * media_fps, den * comp_fps),
-    }
+    Some(
+        match (ntsc_numerator(media_fps), ntsc_numerator(comp_fps)) {
+            (Some(media), Some(comp)) => (num * media, den * comp),
+            (Some(media), None) => (num * media, den * 1001.0 * comp_fps),
+            (None, Some(comp)) => (num * media_fps * 1001.0, den * comp),
+            (None, None) => (num * media_fps, den * comp_fps),
+        },
+    )
 }
 
 /// `n` when `fps` stands for the NTSC rate `n / 1001`: as the nearest `f32` to it, or as a short
@@ -159,28 +162,25 @@ fn ntsc_numerator(fps: f64) -> Option<f64> {
     ((fps - ntsc).abs() <= ntsc * 1.5e-6).then_some(num)
 }
 
-/// The simplest fraction within rounding of `value`, such as 7/10 for 0.7, or `value` over 1 when
-/// its denominator is over a million.
-fn fraction(value: f64) -> (f64, f64) {
+/// The simplest fraction within rounding of `value`, such as 7/10 for 0.7, if its denominator is
+/// at most 100,000.
+fn simple_fraction(value: f64) -> Option<(f64, f64)> {
     let mut whole = value.floor();
     let mut rest = value - whole;
     let (mut last_num, mut last_den) = (1.0, 0.0);
     let (mut num, mut den) = (whole, 1.0);
     // The continued fraction of `value`.
-    while rest > 0.0 {
+    while rest > 0.0 && (num / den - value).abs() > value.abs() * (4.0 * f64::EPSILON) {
         let inverse = 1.0 / rest;
         whole = inverse.floor();
         rest = inverse - whole;
         (last_num, num) = (num, whole * num + last_num);
         (last_den, den) = (den, whole * den + last_den);
-        if den > 1_000_000.0 {
-            break;
-        }
-        if (num / den - value).abs() <= value.abs() * (4.0 * f64::EPSILON) {
-            return (num, den);
+        if den > 100_000.0 {
+            return None;
         }
     }
-    (value, 1.0)
+    num.is_finite().then_some((num, den))
 }
 
 /// Maps a (possibly fractional) composition frame to the source frame shown at that instant.
@@ -189,8 +189,8 @@ fn fraction(value: f64) -> (f64, f64) {
 /// `range` is the source frames to play, up to but not including its end, which is clamped to
 /// the source's `frame_count`.
 ///
-/// A whole frame converts by the exact fractions that `speed` and NTSC rates stand for. A time
-/// between frames converts by the rates as stored, to within `f64` rounding.
+/// A whole frame at a simple `speed` converts by the exact fractions that the speed and NTSC rates
+/// stand for, and any other by the rates as stored, to within `f64` rounding.
 pub(crate) fn map_to_source_frame(
     frame: impl Into<FrameTime>,
     composition_fps: f32,
@@ -214,13 +214,17 @@ pub(crate) fn map_to_source_frame(
         comp_fps
     };
     let scale = speed.abs();
+    // The exact rates are only for whole frames at simple speeds. Other times and speeds can come
+    // from the rates as stored, such as `1s`, a clip's time or `fps / 24`, and land on whole source
+    // frames only with the same rates.
+    let whole = frame.den() == 1.0 && frame.num().fract() == 0.0;
+    let exact = whole
+        .then(|| exact_rate(media_fps.into(), comp_fps.into(), scale))
+        .flatten();
     // The time is divided once, after it is multiplied out, so whole frames convert exactly.
     // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
-    // a looped `time_remap` target) up onto the next one. Only whole frames take the exact rates:
-    // other times can come from the rates as stored, such as a second or a clip's time, and land
-    // on whole source frames only with the same rates.
-    let relative = if frame.den() == 1.0 && frame.num().fract() == 0.0 {
-        let (num, den) = source_rate(media_fps.into(), comp_fps.into(), scale);
+    // a looped `time_remap` target) up onto the next one.
+    let relative = if let Some((num, den)) = exact {
         (frame.num() * num) / den
     } else if media_fps == comp_fps {
         (frame.num() * scale) / frame.den()
@@ -611,6 +615,10 @@ mod tests {
         assert_eq!(map(clip, 24.0, film, 1.0), Some(1));
         let clip = FrameTime::new(1001.0 * second, 24.0);
         assert_eq!(map(clip, 29.97, film, 1.0), Some(1000));
+        for fps in [film, 23.976, 30_000.0 / 1001.0, 29.97] {
+            let conformed = f64::from(fps) / 24.0;
+            assert_eq!(map(1.0.into(), fps, 24.0, conformed), Some(1), "{fps}");
+        }
     }
 
     #[test]
