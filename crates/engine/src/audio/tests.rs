@@ -585,6 +585,23 @@ fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
 }
 
 #[test]
+fn a_29_97_template_keeps_its_seconds_for_hours() {
+    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
+    let burst = audio(vec![audio_clip("burst", "tone", 3_603_600, 250, json!({}))]);
+    let document = document(
+        30.0,
+        120_000,
+        None,
+        json!({ "burst": template(29.97, 120_000, Some(burst), vec![]) }),
+        vec![clip_node(json!({ "composition": "burst" }))],
+    );
+    let start = 3_603_600 * RATE as u64 / 1000;
+    let mixed = mix(&composition(&document), &provider, start - 500, 1000, 1000);
+    let (first, _) = audible_span(&mixed, 1e-6).unwrap();
+    assert!(first.abs_diff(500) <= 1, "starts at {first}");
+}
+
+#[test]
 fn speed_resamples_the_source_so_pitch_follows() {
     let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
     let document = document(
