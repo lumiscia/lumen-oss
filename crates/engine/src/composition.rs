@@ -4,6 +4,7 @@ use crate::{
     audio::AudioTimeline,
     error::{At, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
+    fraction::canonical_fps,
     graph::{Graph, TemplateOutputs},
     node::{
         ClipPropValue, Node, NodeId, NodeKind, OutputPort, PortKind,
@@ -14,6 +15,8 @@ use crate::{
 
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
 pub struct TimelineSettings {
+    /// Frames per second. A built composition holds the exact NTSC rate for a short spelling of
+    /// one, such as 30000/1001 for 29.97.
     pub fps: f32,
     pub duration_frames: u32,
 }
@@ -330,9 +333,10 @@ impl CompositionBuilder {
             }
         };
         let (shaders, shader_sources) = shaders;
-        self.scene.graph.index_reads();
-        for template in self.compositions.values_mut() {
-            template.scene.graph.index_reads();
+        let templates = self.compositions.values_mut();
+        for scene in std::iter::once(&mut self.scene).chain(templates.map(|t| &mut t.scene)) {
+            scene.timeline.fps = canonical_fps(scene.timeline.fps);
+            scene.graph.index_reads();
         }
         Ok(Composition {
             shaders,

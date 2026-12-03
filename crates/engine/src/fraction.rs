@@ -20,10 +20,10 @@ pub(crate) fn rate(content_fps: f64, fps: f64, speed: f64) -> (f64, f64) {
     cancel(num * content_num * fps_den, den * content_den * fps_num)
 }
 
-/// The frame rate `fps` stands for, such as 30000/1001 for 29.97.
-pub(crate) fn exact_fps(fps: f32) -> f64 {
+/// The nearest `f32` to the frame rate `fps` stands for, which is 30000/1001 for 29.97.
+pub(crate) fn canonical_fps(fps: f32) -> f32 {
     let (num, den) = fps_fraction(f64::from(fps));
-    num / den
+    (num / den) as f32
 }
 
 /// The exact frame rate `fps` stands for. The nearest `f32` to an NTSC rate like 30000/1001, and
