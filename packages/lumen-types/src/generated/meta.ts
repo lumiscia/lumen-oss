@@ -3624,8 +3624,8 @@ export interface Render3dNode extends CompositionNodeBase<"render_3d"> {
     /**
      * Views through the camera's lens averaged for its depth of field, each a draw of the scene
      * at the supersampled size: more is a smoother blur. Does nothing while the camera's `f_stop`
-     * is 0 or its projection is orthographic, and at 1. The `depth` and `normal` outputs are
-     * drawn from the centre of the lens, sharp.
+     * is 0 or its projection is orthographic, and at 1. The `depth`, `normal`, `light` and
+     * `albedo` outputs are drawn from the centre of the lens, sharp.
      */
     readonly dof_samples?: ExpressionValue<number>;
     /**

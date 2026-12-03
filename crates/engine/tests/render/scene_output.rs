@@ -420,20 +420,20 @@ fn a_depth_render_of_a_scene_shares_its_loads_with_the_colour_render_and_skips_i
     );
     let (unfogged, _) = passes(fog_nodes(false, false), &media());
 
-    // The fox, the box and the plane draw once each, then the depth is stored: no shadow map, no
-    // mipmaps and no environment. The plane reads its source's texture as it is. Beside those
-    // four, the plane's source is taken into the working space and the frame is output, which a
-    // colour render of the scene shares.
+    // The fox, the box and the plane draw once each, then the depth is stored: no shadow map and no
+    // environment. The plane is blended and smaller than its source, which takes three mip levels.
+    // Beside those seven, the plane's source is taken into the working space and the frame is
+    // output. A colour render of the scene shares all but the three draws and the store.
     let mut depth_alone = fog_nodes(true, true);
     depth_alone.retain(|node| ![7, 9, 10].contains(&node["id"].as_u64().unwrap()));
     let (depth_passes, _) = passes(depth_alone, &media());
     assert_eq!(
-        depth_passes, 6,
+        depth_passes, 9,
         "the depth render records {depth_passes} passes"
     );
     assert_eq!(
         fogged - unfogged,
-        depth_passes - 2,
+        4,
         "beside the colour render, the depth render records only its own passes"
     );
 }

@@ -82,8 +82,7 @@ const LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(34, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
     LayoutEntry::staged(35, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
 ];
-/// What drawing depth or normals binds: the vertices, what cuts out masked and blended surfaces,
-/// and the normal map.
+/// What drawing depth or normals binds: the vertices, what colours the surfaces, and the normal map.
 const DATA_LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(0, VERTEX_FRAGMENT, LayoutKind::Uniform),
     LayoutEntry::staged(1, VERTEX_FRAGMENT, LayoutKind::Storage),
@@ -98,6 +97,34 @@ const DATA_LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(12, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
     LayoutEntry::staged(15, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
     LayoutEntry::staged(17, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(28, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(29, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(30, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(31, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+];
+/// What drawing depth or normals of masked and blended surfaces binds: what opaque ones do, and the
+/// shadow views that hide what projectors can't see.
+const CUTOUT_DATA_LAYOUT: &[LayoutEntry] = &[
+    LayoutEntry::staged(0, VERTEX_FRAGMENT, LayoutKind::Uniform),
+    LayoutEntry::staged(1, VERTEX_FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(2, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(3, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(5, wgpu::ShaderStages::VERTEX, LayoutKind::Uniform),
+    LayoutEntry::staged(6, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(7, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(8, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(9, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
+    LayoutEntry::staged(10, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(12, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
+    LayoutEntry::staged(15, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(17, wgpu::ShaderStages::FRAGMENT, LayoutKind::Sampler),
+    LayoutEntry::staged(20, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
+    LayoutEntry::staged(21, wgpu::ShaderStages::FRAGMENT, LayoutKind::DepthTexture),
+    LayoutEntry::staged(
+        22,
+        wgpu::ShaderStages::FRAGMENT,
+        LayoutKind::ComparisonSampler,
+    ),
     LayoutEntry::staged(28, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
     LayoutEntry::staged(29, wgpu::ShaderStages::FRAGMENT, LayoutKind::Storage),
     LayoutEntry::staged(30, wgpu::ShaderStages::VERTEX, LayoutKind::Storage),
@@ -301,6 +328,29 @@ const SCENE_3D_ALBEDO: RenderProgram = RenderProgram {
     fragment: "fs_albedo",
     ..SCENE_3D_LIGHT
 };
+/// The data programs above for masked and blended surfaces, which only they pay for.
+const SCENE_3D_DEPTH_CUTOUT: RenderProgram = RenderProgram {
+    label: "scene-3d-depth-cutout",
+    fragment: "fs_depth_cutout",
+    layout: CUTOUT_DATA_LAYOUT,
+    ..SCENE_3D_DEPTH
+};
+const SCENE_3D_NORMAL_CUTOUT: RenderProgram = RenderProgram {
+    label: "scene-3d-normal-cutout",
+    fragment: "fs_normal_cutout",
+    layout: CUTOUT_DATA_LAYOUT,
+    ..SCENE_3D_NORMAL
+};
+const SCENE_3D_LIGHT_CUTOUT: RenderProgram = RenderProgram {
+    label: "scene-3d-light-cutout",
+    fragment: "fs_light_cutout",
+    ..SCENE_3D_LIGHT
+};
+const SCENE_3D_ALBEDO_CUTOUT: RenderProgram = RenderProgram {
+    label: "scene-3d-albedo-cutout",
+    fragment: "fs_albedo_cutout",
+    ..SCENE_3D_ALBEDO
+};
 const SCENE_3D_DEPTH_STORE: ComputeProgram =
     ComputeProgram::spatial("scene-3d-depth-store", DEPTH_SHADER);
 const SCENE_3D_RESOLVE: ComputeProgram = ComputeProgram {
@@ -373,6 +423,8 @@ pub(crate) const FLAG_PART: u32 = 65536;
 pub(crate) const FLAG_PROJECTED: u32 = 131072;
 pub(crate) const FLAG_SHEEN_COLOR_MAP: u32 = 262144;
 pub(crate) const FLAG_SHEEN_ROUGHNESS_MAP: u32 = 524288;
+/// The object is drawn with the textured quad.
+pub(crate) const FLAG_QUAD: u32 = 1048576;
 pub(crate) const LIGHT_DIRECTIONAL: u32 = 0;
 pub(crate) const LIGHT_POINT: u32 = 1;
 pub(crate) const LIGHT_SPOT: u32 = 2;
@@ -394,7 +446,7 @@ pub(crate) struct GpuGlobals {
     pub(crate) tone_mapping: u32,
     pub(crate) exposure: f32,
     pub(crate) supersample: u32,
-    _pad: u32,
+    pub(crate) color_supersample: u32,
     pub(crate) camera_right: [f32; 3],
     pub(crate) depth_near: f32,
     pub(crate) camera_up: [f32; 3],
@@ -641,15 +693,32 @@ fn background_spec() -> RenderTargetSpec {
     )
 }
 
-/// The program drawing `output`, unless it is drawn lit, as colour and mattes are.
-fn data_program(output: Render3dOutput) -> Option<&'static RenderProgram> {
+/// The programs drawing `output`, of opaque surfaces and of cut-outs, unless it is drawn lit, as
+/// colour and mattes are.
+fn data_programs(output: Render3dOutput) -> Option<[&'static RenderProgram; 2]> {
     match output {
         Render3dOutput::Color | Render3dOutput::Matte => None,
-        Render3dOutput::Depth => Some(&SCENE_3D_DEPTH),
-        Render3dOutput::Normal => Some(&SCENE_3D_NORMAL),
-        Render3dOutput::Light => Some(&SCENE_3D_LIGHT),
-        Render3dOutput::Albedo => Some(&SCENE_3D_ALBEDO),
+        Render3dOutput::Depth => Some([&SCENE_3D_DEPTH, &SCENE_3D_DEPTH_CUTOUT]),
+        Render3dOutput::Normal => Some([&SCENE_3D_NORMAL, &SCENE_3D_NORMAL_CUTOUT]),
+        Render3dOutput::Light => Some([&SCENE_3D_LIGHT, &SCENE_3D_LIGHT_CUTOUT]),
+        Render3dOutput::Albedo => Some([&SCENE_3D_ALBEDO, &SCENE_3D_ALBEDO_CUTOUT]),
     }
+}
+
+/// Whether `object` is a cut-out, which data output draws only where enough of it shows.
+fn is_cutout(object: &Object<GpuMesh, TexRef>) -> bool {
+    object.surface.blending != Blending::Opaque
+}
+
+/// The samples along each axis that the colour of a `size` output takes of a pixel: `supersample`,
+/// or as many as fit in textures `max` a side.
+fn color_supersample(supersample: u32, size: Size, max: u32) -> u32 {
+    // The output fits, so a supersample of 1 always does.
+    let side = size.width.max(size.height);
+    (1..=supersample.clamp(1, 4))
+        .rev()
+        .find(|&samples| side.checked_mul(samples).is_some_and(|side| side <= max))
+        .unwrap_or(1)
 }
 
 /// What lights `scene`: its lights, or none where an environment map lights a scene without
@@ -667,6 +736,15 @@ fn no_lighting() -> Lighting {
         direct: Vec::new(),
         ambient: lumen_3d::glam::Vec3::ZERO,
     }
+}
+
+/// Whether `object` is a cut-out whose projector hides what it can't see.
+fn occluded_cutout(object: &Object<GpuMesh, TexRef>) -> bool {
+    is_cutout(object)
+        && object
+            .surface
+            .projector
+            .is_some_and(|projector| projector.occlusion)
 }
 
 /// Whether drawing `scene` needs its objects' bounds in the world, which only the shadows of its
@@ -724,12 +802,13 @@ const VARIANTS: [(DepthTest, Option<wgpu::Face>); 6] = [
 
 /// `object`'s row of the object table, adding its maps' rows of the map coordinates table to
 /// `map_uvs` when any moves its coordinates or reads the second set, and pointing at its row of
-/// the projector table, which holds `projectors`.
+/// the projector table, which holds `projectors`. `quad` is the textured quad's mesh.
 fn gpu_object(
     object: &Object<GpuMesh, TexRef>,
     row: &Row,
     map_uvs: &mut Vec<GpuMapUv>,
     projectors: &[Projector],
+    quad: Option<GpuMesh>,
 ) -> GpuObject {
     let surface = &object.surface;
     let mut flags = 0;
@@ -799,6 +878,9 @@ fn gpu_object(
     }
     if object.part.is_some() {
         flags |= FLAG_PART;
+    }
+    if Some(object.mesh) == quad {
+        flags |= FLAG_QUAD;
     }
     let normal = row.normal;
     GpuObject {
@@ -1056,10 +1138,10 @@ impl Render3d {
     }
 
     /// Draws `data`, depth, normals, light or albedo, of `collected`'s objects at `size` with
-    /// `data_program`, from [`data_program`]. Light and albedo are shaded as the lit scene is,
-    /// light with its lights and shadows, and albedo with the occlusion of its projectors. All but
-    /// depth draw transparent where nothing is drawn, as the cleared raster is, and opaque
-    /// elsewhere, so they draw straight into it.
+    /// `programs`, from [`data_programs`]. Light and albedo are shaded as the lit scene is,
+    /// light with its lights and shadows. Albedo and every output's cut-outs have the occlusion of
+    /// their projectors. All but depth draw transparent where nothing is drawn, as the cleared
+    /// raster is, and opaque elsewhere, so they draw straight into it.
     fn record_data(
         &self,
         cx: &mut FrameCx<'_>,
@@ -1067,11 +1149,15 @@ impl Render3d {
         collected: &Collected,
         size: Size,
         data: Render3dOutput,
-        data_program: &'static RenderProgram,
+        [opaque_program, cutout_program]: [&'static RenderProgram; 2],
     ) -> crate::Result<Raster> {
         let shaded = matches!(data, Render3dOutput::Light | Render3dOutput::Albedo);
+        // Projectors hide what they can't see of the cut-outs of every output.
+        let occluded = shaded || collected.scene.objects.iter().any(occluded_cutout);
         let placed;
-        let collected = if shaded && needs_bounds(&collected.scene) {
+        let collected = if (occluded && needs_bounds(&collected.scene))
+            || mips_need_bounds(collected, is_cutout)
+        {
             let mut owned = collected.clone();
             owned.place_bounds();
             placed = owned;
@@ -1102,13 +1188,17 @@ impl Render3d {
             return store_depth(cx, unread, false, size);
         }
         let aspect = size.width as f32 / size.height.max(1) as f32;
+        let max = cx.rec.device().limits().max_texture_dimension_2d;
+        let supersample = color_supersample(params.supersample, size, max);
+        let target_size = Size::new(size.width * supersample, size.height * supersample);
+        let mipped = mip_rasters(cx, collected, &camera, aspect, target_size, is_cutout)?;
         let lighting = match data {
             Render3dOutput::Light => scene_lighting(scene, !params.environment_map.is_empty()),
             _ => no_lighting(),
         };
         let projectors =
             projectors(&scene.objects, &draws).map_err(|details| render_error(self.id, details))?;
-        let direct = shaded.then(|| {
+        let direct = occluded.then(|| {
             self.direct_lights(
                 cx,
                 collected,
@@ -1129,20 +1219,24 @@ impl Render3d {
             &lighting,
             params,
             [0.0; 4],
-            1,
+            (1, supersample),
         ));
         let views = atlas.map_or(1, |atlas| atlas.views.len() as u32);
         let tables = Tables::new(cx, collected, &draws, views, (&projectors, atlas))?;
         let clamp = clamp_sampler(cx);
-        let mut lit_bindings = Vec::new();
-        if let Some(direct) = &direct {
+        let cutout = |run: &lumen_3d::Run<GpuMesh, TexRef>| run.key.masked || run.key.blend;
+        let lights_binding = direct
+            .as_ref()
+            .filter(|_| shaded)
+            .map(|direct| (4, direct.lights));
+        let mut shadow_bindings = None;
+        if shaded || draws.runs.iter().any(cutout) {
             let shadows = shadow_pass(cx, atlas, &draws, &tables, unread, clamp)?;
-            lit_bindings = vec![
-                (4, direct.lights),
+            shadow_bindings = Some([
                 (20, shadows.views),
                 (21, Res::Tex(shadows.map)),
                 (22, Res::Sampler(shadows.sampler)),
-            ];
+            ]);
         }
         let target = match depth_output {
             true => cx.rec.acquire(
@@ -1156,17 +1250,22 @@ impl Render3d {
             .rec
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
-            let program = cx.render_program(data_program, replace_spec(cull(&run.key)), 0)?;
-            let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
+            let cutout = cutout(run);
+            let program = match cutout {
+                true => cutout_program,
+                false => opaque_program,
+            };
+            let program = cx.render_program(program, replace_spec(cull(&run.key)), 0)?;
+            let raster = match cutout {
+                true => raster_binding(cx, &run.key, &mipped, unread, clamp),
+                false => plain_raster_binding(cx, &run.key, unread, clamp),
+            };
             let mut bindings = vec![(0, globals)];
-            bindings.extend(run_bindings(
-                run,
-                run_tables,
-                &tables,
-                unread,
-                raster_sampler,
-            ));
-            bindings.extend_from_slice(&lit_bindings);
+            bindings.extend(run_bindings(run, run_tables, &tables, raster));
+            bindings.extend(lights_binding);
+            if shaded || cutout {
+                bindings.extend(shadow_bindings.into_iter().flatten());
+            }
             let maps = &run.key.maps;
             let all_maps = [
                 (0, maps.base_color),
@@ -1317,10 +1416,13 @@ impl RecordNode for Render3d {
         let color = reads.contains(&Render3dOutput::Color);
         let mut lit = false;
         for output in reads {
-            if let Some(data_program) = data_program(output) {
-                for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
-                    programs.render(data_program, replace_spec(cull), 0)?;
+            if let Some(data_programs) = data_programs(output) {
+                for program in data_programs {
+                    for cull in [Some(wgpu::Face::Back), Some(wgpu::Face::Front), None] {
+                        programs.render(program, replace_spec(cull), 0)?;
+                    }
                 }
+                crate::gpu::mips::programs(programs)?;
                 if output == Render3dOutput::Depth {
                     programs.compute(&SCENE_3D_DEPTH_STORE)?;
                 }
@@ -1428,8 +1530,8 @@ impl RecordNode for Render3d {
             Cow::Owned(walk(cx)?)
         };
         let output = Render3dOutput::of_port(port).unwrap_or(self.default_output());
-        if let Some(program) = data_program(output) {
-            return self.record_data(cx, &params, &collected, size, output, program);
+        if let Some(programs) = data_programs(output) {
+            return self.record_data(cx, &params, &collected, size, output, programs);
         }
         if output == Render3dOutput::Matte {
             for name in collected.unused_mattes() {
@@ -1474,27 +1576,17 @@ impl Render3d {
         (want_color, mattes): (bool, usize),
     ) -> crate::Result<(Raster, Raster)> {
         let max = cx.rec.device().limits().max_texture_dimension_2d;
-        if needs_bounds(&collected.scene) {
+        if needs_bounds(&collected.scene) || mips_need_bounds(&collected, |_| true) {
             collected.place_bounds();
         }
         let background = params.environment_background && !params.environment_map.is_empty();
         let environment =
             super::environment::environment(cx, self.id, &params.environment_map, background)?;
         let camera = collected.scene.camera.unwrap_or_default();
-        // The output fits, so a supersample of 1 always does.
-        let mut supersample = params.supersample.clamp(1, 4);
-        while supersample > 1
-            && size
-                .width
-                .max(size.height)
-                .checked_mul(supersample)
-                .is_none_or(|side| side > max)
-        {
-            supersample -= 1;
-        }
+        let supersample = color_supersample(params.supersample, size, max);
         let target_size = Size::new(size.width * supersample, size.height * supersample);
         let aspect = size.width as f32 / size.height.max(1) as f32;
-        let mipped = mip_rasters(cx, &mut collected, &camera, aspect, target_size)?;
+        let mipped = mip_rasters(cx, &collected, &camera, aspect, target_size, |_| true)?;
         let scene = &collected.scene;
         let fog = linear_color(params.fog_color);
         let view = camera.view();
@@ -1530,7 +1622,7 @@ impl Render3d {
             &lighting,
             params,
             fog,
-            supersample,
+            (supersample, supersample),
         );
         let globals = cx.rec.uniform(&centre);
         let views = atlas.as_ref().map_or(1, |atlas| atlas.views.len() as u32);
@@ -1556,9 +1648,6 @@ impl Render3d {
             ));
         }
         let clamp = clamp_sampler(cx);
-        let mipped_sampler = cx
-            .rec
-            .sampler(super::mips::RASTER_SAMPLER, super::mips::raster_sampler);
         // Objects without a raster or a map still bind a texture and sampler in its place, which
         // their shader doesn't read, as meshes without skins bind their vertices.
         let unread = cx.transparent(size).tex;
@@ -1623,17 +1712,7 @@ impl Render3d {
                 maps.sheen_color,
                 maps.sheen_roughness,
             ];
-            let raster_sampler = if run.key.nearest {
-                nearest_sampler(cx)
-            } else if run
-                .key
-                .texture
-                .is_some_and(|texture| mipped.contains(&texture))
-            {
-                mipped_sampler
-            } else {
-                clamp
-            };
+            let raster = raster_binding(cx, &run.key, &mipped, unread, clamp);
             let mut bindings = vec![
                 (0, globals),
                 (4, lights),
@@ -1645,13 +1724,7 @@ impl Render3d {
                 (26, Res::Sampler(environment_sampler)),
                 (27, environment_brdf),
             ];
-            bindings.extend(run_bindings(
-                run,
-                run_tables,
-                &tables,
-                unread,
-                raster_sampler,
-            ));
+            bindings.extend(run_bindings(run, run_tables, &tables, raster));
             // The first five maps bind their textures from 10 and samplers from 15, and the
             // sheen's from 32 and 34.
             for (slot, map) in (0..).zip(maps) {
@@ -1959,19 +2032,13 @@ fn shadow_pass(
             {
                 let (base_color, base_color_sampler) =
                     map_binding(cx, run.key.maps.base_color, unread, clamp);
-                let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
+                let raster = plain_raster_binding(cx, &run.key, unread, clamp);
                 let mut bindings = vec![
                     (10, Res::Tex(base_color)),
                     (15, Res::Sampler(base_color_sampler)),
                     (20, shadow_views),
                 ];
-                bindings.extend(run_bindings(
-                    run,
-                    run_tables,
-                    tables,
-                    unread,
-                    raster_sampler,
-                ));
+                bindings.extend(run_bindings(run, run_tables, tables, raster));
                 let load = if cast == 0 {
                     TargetLoad::Clear
                 } else {
@@ -2194,7 +2261,10 @@ impl Tables {
         let objects: Vec<GpuObject> = draws
             .rows
             .iter()
-            .map(|row| gpu_object(&scene.objects[row.object], row, &mut map_uvs, projectors))
+            .map(|row| {
+                let object = &scene.objects[row.object];
+                gpu_object(object, row, &mut map_uvs, projectors, collected.quad)
+            })
             .collect();
         let objects = cx.rec.storage_parts(&[bytemuck::cast_slice(&objects)]);
         let mut projector_rows: Vec<GpuProjector> = projectors
@@ -2290,14 +2360,12 @@ fn instance_buffer(cx: &mut FrameCx<'_>, list: &super::collect::CopyList) -> cra
 }
 
 /// The bindings every pass drawing `run` shares: the object tables, `run`'s mesh, its uniform
-/// `rows` and the `instances` it copies, and its raster, or `unread`, read through
-/// `raster_sampler`.
+/// `rows` and the `instances` it copies, and its `raster` with the sampler that reads it.
 fn run_bindings(
     run: &lumen_3d::Run<GpuMesh, TexRef>,
     (rows, instances): (Res, Res),
     tables: &Tables,
-    unread: TexRef,
-    raster_sampler: lumen_gpu::SamplerRef,
+    (raster, raster_sampler): (TexRef, lumen_gpu::SamplerRef),
 ) -> [(u32, Res); 12] {
     let mesh = &run.key.mesh;
     [
@@ -2305,7 +2373,7 @@ fn run_bindings(
         (2, Res::Buffer(mesh.vertices)),
         (3, Res::Buffer(mesh.indices)),
         (5, rows),
-        (6, Res::Tex(run.key.texture.unwrap_or(unread))),
+        (6, Res::Tex(raster)),
         (7, Res::Sampler(raster_sampler)),
         (8, tables.joints),
         (9, Res::Buffer(mesh.data.unwrap_or(mesh.vertices))),
@@ -2333,18 +2401,39 @@ fn map_binding(
     }
 }
 
-/// The sampler a run reads its raster with outside the colour pass: `clamp`, or the nearest
-/// sampler for a raster shown unfiltered.
-fn plain_raster_sampler(
+/// The texture and sampler a run reads its raster with where it is filtered over what a sample
+/// shows of it: its chain of `mipped`, if it has one, or else its full-size level.
+fn raster_binding(
     cx: &mut FrameCx<'_>,
     key: &DrawKey<GpuMesh, TexRef>,
+    mipped: &Mipped,
+    unread: TexRef,
     clamp: lumen_gpu::SamplerRef,
-) -> lumen_gpu::SamplerRef {
-    if key.nearest {
+) -> (TexRef, lumen_gpu::SamplerRef) {
+    match key.texture.and_then(|texture| mipped.get(&texture)) {
+        Some(&chain) if !key.nearest => (
+            chain,
+            cx.rec
+                .sampler(super::mips::RASTER_SAMPLER, super::mips::raster_sampler),
+        ),
+        _ => plain_raster_binding(cx, key, unread, clamp),
+    }
+}
+
+/// The texture and sampler a run reads the full-size level of its raster with, at its nearest texel
+/// for a raster shown unfiltered; or `unread` without a raster.
+fn plain_raster_binding(
+    cx: &mut FrameCx<'_>,
+    key: &DrawKey<GpuMesh, TexRef>,
+    unread: TexRef,
+    clamp: lumen_gpu::SamplerRef,
+) -> (TexRef, lumen_gpu::SamplerRef) {
+    let sampler = if key.nearest {
         nearest_sampler(cx)
     } else {
         clamp
-    }
+    };
+    (key.texture.unwrap_or(unread), sampler)
 }
 
 /// Reads only a raster's full-size level, at its nearest texel.
@@ -2395,44 +2484,64 @@ fn depth_range(camera: &Camera, params: &super::Render3dParams) -> Result<(f32, 
     ))
 }
 
-/// Gives each raster that objects show smaller than it is a mip chain, in place of the raster in
-/// the objects that show it, so that they are filtered rather than sampled sparsely. Returns the
-/// textures it made.
+/// The mip chain of each raster that has one.
+type Mipped = foldhash::HashMap<TexRef, TexRef>;
+
+/// The raster `object` shows filtered, if it does.
+fn filtered_raster(object: &Object<GpuMesh, TexRef>) -> Option<TexRef> {
+    object.surface.texture.filter(|_| !object.surface.nearest)
+}
+
+/// Whether [`mip_rasters`] for the objects `filters` picks needs their bounds in the world.
+fn mips_need_bounds(
+    collected: &Collected,
+    filters: impl Fn(&Object<GpuMesh, TexRef>) -> bool,
+) -> bool {
+    let objects = || {
+        collected
+            .scene
+            .objects
+            .iter()
+            .filter(|object| filtered_raster(object).is_some())
+    };
+    objects().any(filters) && objects().any(|object| Some(object.mesh) != collected.quad)
+}
+
+/// Makes a mip chain for each raster that any of the objects `filters` picks shows, where objects
+/// show it smaller than it is, so that it is filtered rather than sampled sparsely.
 fn mip_rasters(
     cx: &mut FrameCx<'_>,
-    collected: &mut Collected,
+    collected: &Collected,
     camera: &Camera,
     aspect: f32,
     target: Size,
-) -> crate::Result<std::collections::HashSet<TexRef>> {
+    filters: impl Fn(&Object<GpuMesh, TexRef>) -> bool,
+) -> crate::Result<Mipped> {
     use super::mips;
-    if collected.rasters.is_empty() {
-        return Ok(Default::default());
+    let mut made = Mipped::default();
+    let objects = &collected.scene.objects;
+    if collected.rasters.is_empty()
+        || !objects
+            .iter()
+            .any(|object| filtered_raster(object).is_some() && filters(object))
+    {
+        return Ok(made);
     }
     let view_proj = camera.projection_matrix(aspect) * camera.view();
-    let rasters: std::collections::HashMap<TexRef, _> = collected
+    let sizes: foldhash::HashMap<TexRef, Size> = collected
         .rasters
         .iter()
-        .map(|&(node, raster)| (raster.tex, (node, raster)))
+        .map(|&(_, raster)| (raster.tex, raster.domain.storage_size))
         .collect();
-    if collected
-        .scene
-        .objects
-        .iter()
-        .any(|object| object.surface.texture.is_some() && Some(object.mesh) != collected.quad)
-    {
-        collected.place_bounds();
-    }
-    // The most texels of each raster any object shows in a pixel.
-    let mut worst: std::collections::HashMap<TexRef, f32> = Default::default();
-    for object in &collected.scene.objects {
-        let Some(tex) = object.surface.texture.filter(|_| !object.surface.nearest) else {
+    // The most texels of each raster any object shows in a pixel, and whether `filters` picks one
+    // that shows it. All objects count, so that every output of a render asks for the same chains.
+    let mut worst: foldhash::HashMap<TexRef, (f32, bool)> = Default::default();
+    for object in objects {
+        let Some((tex, &size)) =
+            filtered_raster(object).and_then(|tex| Some((tex, sizes.get(&tex)?)))
+        else {
             continue;
         };
-        let Some(&(_, raster)) = rasters.get(&tex) else {
-            continue;
-        };
-        let size = raster.domain.storage_size;
         // A shape's or model's surface can stretch a raster across any form, so a texel's
         // footprint isn't known from the object's bounds: its raster gets all its levels wherever
         // it is in view.
@@ -2443,13 +2552,13 @@ fn mip_rasters(
                 .then_some(f32::INFINITY)
         };
         if let Some(shown) = shown {
-            let worst = worst.entry(tex).or_insert(shown);
+            let (worst, picked) = worst.entry(tex).or_insert((shown, false));
             *worst = worst.max(shown);
+            *picked |= filters(object);
         }
     }
-    let mut made = std::collections::HashMap::new();
-    for (node, raster) in collected.rasters.clone() {
-        let Some(&shown) = worst.get(&raster.tex) else {
+    for &(node, raster) in &collected.rasters {
+        let Some(&(shown, true)) = worst.get(&raster.tex) else {
             continue;
         };
         let levels = mips::levels_for(raster.domain.storage_size, shown);
@@ -2460,14 +2569,7 @@ fn mip_rasters(
             );
         }
     }
-    for object in &mut collected.scene.objects {
-        if let Some(texture) = object.surface.texture.as_mut()
-            && let Some(&mipped) = made.get(texture)
-        {
-            *texture = mipped;
-        }
-    }
-    Ok(made.into_values().collect())
+    Ok(made)
 }
 
 /// The environment `loaded` lights the scene with, if any, seen through `view_proj`, world to
@@ -2496,7 +2598,7 @@ fn globals(
     lighting: &Lighting,
     params: &super::Render3dParams,
     fog: [f32; 4],
-    supersample: u32,
+    (supersample, color_supersample): (u32, u32),
 ) -> GpuGlobals {
     let axis = |axis: lumen_3d::glam::Vec3| camera.world.transform_vector3(axis).normalize_or(axis);
     // Only depth output reads the range, and it has refused a bad one by now.
@@ -2514,7 +2616,7 @@ fn globals(
         tone_mapping: params.tone_mapping as u32,
         exposure: (params.exposure as f32).exp2(),
         supersample,
-        _pad: 0,
+        color_supersample,
         camera_right: axis(lumen_3d::glam::Vec3::X).into(),
         depth_near,
         camera_up: axis(lumen_3d::glam::Vec3::Y).into(),

@@ -39,6 +39,8 @@ const FLAG_PROJECTED: u32 = 131072u;
 // Has a map of its `KHR_materials_sheen` layer's colour or roughness.
 const FLAG_SHEEN_COLOR_MAP: u32 = 262144u;
 const FLAG_SHEEN_ROUGHNESS_MAP: u32 = 524288u;
+// Drawn with the textured quad, whose edges are those of `Object::part` in its texture coordinates.
+const FLAG_QUAD: u32 = 1048576u;
 // No vertex extras, in `Object::extras`.
 const NO_EXTRAS: u32 = 0xffffffffu;
 // A run of objects drawn once, in `Run::first_instance`.
@@ -86,6 +88,8 @@ struct Globals {
     exposure: f32,
     // Samples per output pixel along each axis.
     supersample: u32,
+    // Samples of the colour per output pixel along each axis, which cut-outs are averaged over.
+    color_supersample: u32,
     // The camera's +X and +Y axes in world space, which normals are output in with `camera_back`.
     camera_right: vec3<f32>,
     // The distances along the camera's view that depth output maps to 0 and 1.
@@ -146,8 +150,8 @@ struct Object {
     matte: u32,
     // With `FLAG_PROJECTED`, its row of `projectors`.
     projector: u32,
-    // With `FLAG_PART`, the part of the textured quad drawn: its left, top, right and bottom
-    // edges in its texture coordinates.
+    // The part of the textured quad drawn, with `FLAG_PART` if not all of it: its left, top, right
+    // and bottom edges in its texture coordinates.
     part: vec4<f32>,
     // Its sheen's linear colour, then its roughness, read by the sheen programs.
     sheen: vec4<f32>,
@@ -535,10 +539,9 @@ fn in_projection(o: Object, world: vec3<f32>, face: vec3<f32>) -> bool {
 }
 
 // Whether `o` is solid where it reads `uv` and `uv1` with vertex alpha `alpha`, at `world` on a
-// face whose seen side's normal is `face`, which is where it blocks light and is drawn into depth
-// and normal output: everywhere for an opaque surface, where a masked one's alpha reaches its
-// cutoff and where a blended one's reaches half. A projected raster counts where the projector
-// reaches, whatever it can't see.
+// face whose seen side's normal is `face`, which is where it blocks light: everywhere for an opaque
+// surface, where a masked one's alpha reaches its cutoff and where a blended one's reaches half. A
+// projected raster counts where the projector reaches, whatever it can't see.
 fn solid(o: Object, uv: vec2<f32>, uv1: vec2<f32>, vertex_alpha: f32, world: vec3<f32>, face: vec3<f32>) -> bool {
     if (!has(o.flags, FLAG_MASK) && !has(o.flags, FLAG_BLEND)) {
         return true;
@@ -787,9 +790,9 @@ fn view_direction(world: vec3<f32>) -> vec3<f32> {
 // raster shown at its own size or larger isn't filtered twice. A raster shown smaller keeps each
 // sample's own place, since averaging distinct samples is what filters it, and moving them
 // together would shrink that filter. `dx` and `dy` are the change in `uv` over a sample, and
-// `position` the sample's place in the supersampled target.
-fn pixel_centre_uv(position: vec2<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
-    let scale = f32(max(globals.supersample, 1u));
+// `position` the sample's place in the target, `supersample` times the output's size.
+fn pixel_centre_uv(position: vec2<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, supersample: u32) -> vec2<f32> {
+    let scale = f32(max(supersample, 1u));
     let to_centre = (floor(position / scale) + vec2<f32>(0.5)) * scale - position;
     let size = vec2<f32>(textureDimensions(raster_tex));
     let texels_per_pixel = max(length(dx * size), length(dy * size)) * scale;
@@ -915,15 +918,23 @@ fn shadow_visibility(light: Light, world: vec3<f32>, face: vec3<f32>, pixel: vec
             index += select(5u, 4u, d.z > 0.0);
         }
     }
-    return mix(1.0, view_visibility(index, world, face, light.shadow_softness, pixel), fade);
+    return mix(1.0, view_visibility(index, world, face, light.shadow_softness, pixel, globals.supersample), fade);
 }
 
 // How much of `world` shadow view `index` sees, on a face whose geometric normal `face` points to
 // the view's side, past whatever its depth holds, filtered over a disc of taps `softness` world
 // units across. The taps turn from output pixel to output pixel, and the samples of one output
 // pixel each take an even share of its taps, so a pixel reads `SHADOW_TAPS` taps however much it
-// is supersampled. `pixel` is the sample's place in the supersampled target.
-fn view_visibility(index: u32, world: vec3<f32>, face: vec3<f32>, softness: f32, pixel: vec2<f32>) -> f32 {
+// is supersampled. `pixel` is the sample's place in the target, `supersample` times the output's
+// size.
+fn view_visibility(
+    index: u32,
+    world: vec3<f32>,
+    face: vec3<f32>,
+    softness: f32,
+    pixel: vec2<f32>,
+    supersample: u32,
+) -> f32 {
     let view = shadow_views[index];
     let texel = view.texel * select(1.0, max(dot(view.depth.xyz, world) + view.depth.w, 0.0), view.perspective != 0u);
     // Lifted off the surface by about a texel, so it doesn't shadow itself where a texel of the
@@ -965,7 +976,7 @@ fn view_visibility(index: u32, world: vec3<f32>, face: vec3<f32>, softness: f32,
     }
     let low = view.tile.xy * size + 0.5;
     let high = view.tile.zw * size - 0.5;
-    let scale = max(globals.supersample, 1u);
+    let scale = max(supersample, 1u);
     let output_pixel = floor(pixel / f32(scale));
     let sub = vec2<u32>(pixel - output_pixel * f32(scale));
     let samples = scale * scale;
@@ -986,8 +997,9 @@ fn view_visibility(index: u32, world: vec3<f32>, face: vec3<f32>, softness: f32,
 }
 
 // How much of `o`'s projected raster shows at `world`, on a face whose seen side's normal is
-// `face`: none where the projector doesn't reach, and, with occlusion, as much as it sees.
-fn projection_weight(o: Object, world: vec3<f32>, face: vec3<f32>, pixel: vec2<f32>) -> f32 {
+// `face`: none where the projector doesn't reach, and, with occlusion, as much as it sees. `pixel`
+// is the sample's place in the target, `supersample` times the output's size.
+fn projection_weight(o: Object, world: vec3<f32>, face: vec3<f32>, pixel: vec2<f32>, supersample: u32) -> f32 {
     if (!in_projection(o, world, face)) {
         return 0.0;
     }
@@ -995,7 +1007,7 @@ fn projection_weight(o: Object, world: vec3<f32>, face: vec3<f32>, pixel: vec2<f
     if (projector.shadow < 0) {
         return 1.0;
     }
-    return view_visibility(u32(projector.shadow), world, face, 0.0, pixel);
+    return view_visibility(u32(projector.shadow), world, face, 0.0, pixel, supersample);
 }
 
 struct Incoming {
@@ -1194,39 +1206,107 @@ struct Colors {
     shows: f32,
     // The base colour without the raster, linear with straight alpha.
     plain: vec4<f32>,
-    // The emissive light without the raster.
-    glow: vec3<f32>,
 }
 
-// What colours `o` where `in` draws it. It takes derivatives, so it is called before anything
-// branches.
-fn colors(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Colors {
-    let projected = has(o.flags, FLAG_PROJECTED);
-    let raster_uv = select(in.uv, projected_uv(o, in.world), projected);
-    let raster_dx = dpdx(raster_uv);
-    let raster_dy = dpdy(raster_uv);
+// Where `o`'s raster is read where its texture coordinates are `uv`, at `world`.
+fn raster_uv(o: Object, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
+    return select(uv, projected_uv(o, world), has(o.flags, FLAG_PROJECTED));
+}
+
+// What colours `o` at the sample `in` of a target `supersample` times the output's size, on a face
+// whose seen side's normal is `face`, where its raster's coordinates change by `raster_dx` and
+// `raster_dy` over a sample.
+fn colors(
+    in: VsOut,
+    o: Object,
+    uvs: Uvs,
+    face: vec3<f32>,
+    raster_dx: vec2<f32>,
+    raster_dy: vec2<f32>,
+    supersample: u32,
+) -> Colors {
     var texel = vec4<f32>(1.0);
     var shows = 0.0;
     if (has(o.flags, FLAG_RASTER)) {
-        let at = in_part(o, pixel_centre_uv(in.clip.xy, raster_uv, raster_dx, raster_dy), raster_dx, raster_dy);
+        let uv = raster_uv(o, in.uv, in.world);
+        let centred = pixel_centre_uv(in.clip.xy, uv, raster_dx, raster_dy, supersample);
+        let at = in_part(o, centred, raster_dx, raster_dy);
         texel = raster_texel(at.uv, at.dx, at.dy);
         shows = 1.0;
-        if (projected) {
-            let face = seen_face(world_dx, world_dy);
-            shows = projection_weight(o, in.world, face, in.clip.xy);
+        if (has(o.flags, FLAG_PROJECTED)) {
+            shows = projection_weight(o, in.world, face, in.clip.xy, supersample);
         }
-    }
-    var glow = o.emissive * in.tint;
-    if (has(o.flags, FLAG_EMISSIVE_MAP)) {
-        let at = map_coords(o, SLOT_EMISSIVE, uvs);
-        glow *= textureSampleGrad(emissive_map, emissive_sampler, at.uv, at.dx, at.dy).rgb;
     }
     var plain = o.base_color * in.color * vec4<f32>(in.tint, 1.0);
     if (has(o.flags, FLAG_BASE_COLOR_MAP)) {
         let at = map_coords(o, SLOT_BASE_COLOR, uvs);
         plain *= textureSampleGrad(base_color_map, base_color_sampler, at.uv, at.dx, at.dy);
     }
-    return Colors(texel, shows, plain, glow);
+    return Colors(texel, shows, plain);
+}
+
+// The base colour `colors` make with the raster, linear with straight alpha.
+fn base_of(colors: Colors) -> vec4<f32> {
+    return colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
+}
+
+// The least cover of a pixel that data output draws: half, less half a level of 8 bits, since
+// filtering rounds an alpha of exactly half to either side of it.
+const LEAST_COVER: f32 = 0.498;
+
+// A masked or blended surface where a pixel of data output draws it.
+struct Cutout {
+    // Whether the colour covers at least half of the pixel with it.
+    drawn: bool,
+    // The base colour of what the colour covers, linear.
+    base: vec3<f32>,
+}
+
+// How `o`, masked or blended, shows in the pixel `in`, going by the samples the colour takes of it:
+// each reads what the colour reads there, over the colour's footprint, and covers the pixel where
+// its alpha reaches a masked surface's cutoff, or as much as a blended one's alpha. The samples are
+// found from the changes over the pixel of `in` and `uvs`. Those off the edges of a textured quad
+// cover nothing, and any other surface is taken to go on past its edges. It takes derivatives, so it is called before anything branches.
+fn cutout(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Cutout {
+    let color_dx = dpdx(in.color);
+    let color_dy = dpdy(in.color);
+    let centre_uv = raster_uv(o, in.uv, in.world);
+    let count = max(globals.color_supersample, 1u);
+    let spacing = 1.0 / f32(count);
+    let raster_dx = dpdx(centre_uv) * spacing;
+    let raster_dy = dpdy(centre_uv) * spacing;
+    let face = seen_face(world_dx, world_dy);
+    let masked = has(o.flags, FLAG_MASK);
+    let quad = has(o.flags, FLAG_QUAD);
+    var covered = vec4<f32>(0.0);
+    for (var y = 0u; y < count; y += 1u) {
+        for (var x = 0u; x < count; x += 1u) {
+            let place = vec2<f32>(vec2<u32>(x, y)) + vec2<f32>(0.5);
+            // From the pixel's centre, in pixels.
+            let d = place * spacing - vec2<f32>(0.5);
+            var taken = in;
+            taken.clip = vec4<f32>(floor(in.clip.xy) * f32(count) + place, in.clip.zw);
+            taken.world = in.world + world_dx * d.x + world_dy * d.y;
+            taken.uv = in.uv + uvs.dx0 * d.x + uvs.dy0 * d.y;
+            taken.uv1 = in.uv1 + uvs.dx1 * d.x + uvs.dy1 * d.y;
+            taken.color = in.color + color_dx * d.x + color_dy * d.y;
+            let taken_uvs = Uvs(
+                taken.uv,
+                uvs.dx0 * spacing,
+                uvs.dy0 * spacing,
+                taken.uv1,
+                uvs.dx1 * spacing,
+                uvs.dy1 * spacing,
+            );
+            let base = base_of(colors(taken, o, taken_uvs, face, raster_dx, raster_dy, count));
+            let off = quad && (any(taken.uv < o.part.xy) || any(taken.uv > o.part.zw));
+            let shown = select(base.a, select(0.0, 1.0, base.a >= o.alpha_cutoff), masked);
+            let cover = select(shown, 0.0, off);
+            covered += vec4<f32>(base.rgb, 1.0) * cover;
+        }
+    }
+    let drawn = covered.a >= LEAST_COVER * f32(count * count);
+    return Cutout(drawn, covered.rgb / max(covered.a, 1e-6));
 }
 
 // The lit colour of the surface, with its sheen when `sheen` is set. Each entry point passes a
@@ -1239,11 +1319,25 @@ fn shade(in: VsOut, front: bool, sheen: bool) -> vec4<f32> {
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    let colors = colors(in, o, uvs, world_dx, world_dy);
+    let raster = raster_uv(o, in.uv, in.world);
+    let colors = colors(
+        in,
+        o,
+        uvs,
+        seen_face(world_dx, world_dy),
+        dpdx(raster),
+        dpdy(raster),
+        globals.supersample,
+    );
     let texel = colors.texel;
     let shows = colors.shows;
     let plain = colors.plain;
-    let glow = colors.glow;
+    // The emissive light without the raster.
+    var glow = o.emissive * in.tint;
+    if (has(o.flags, FLAG_EMISSIVE_MAP)) {
+        let at = map_coords(o, SLOT_EMISSIVE, uvs);
+        glow *= textureSampleGrad(emissive_map, emissive_sampler, at.uv, at.dx, at.dy).rgb;
+    }
     let shown_texel = mix(vec4<f32>(1.0), texel, shows);
     let emissive = glow * shown_texel.rgb;
     var base = plain * shown_texel;
@@ -1417,50 +1511,30 @@ fn shading_normal(
     return n;
 }
 
-// Depth output where the surface is solid: the distance along the camera's view, from 0 at
-// `depth_near` to 1 at `depth_far`, as opaque grey.
-@fragment
-fn fs_depth(in: VsOut) -> Shaded {
-    // Derivatives need uniform control flow, so they come before anything branches.
-    let face = seen_face(dpdx(in.world), dpdy(in.world));
-    if (!solid(objects[in.object], in.uv, in.uv1, in.color.a, in.world, face)) {
-        discard;
-    }
+// Both sets of `in`'s texture coordinates, with their change over a pixel of the target.
+fn uvs_of(in: VsOut) -> Uvs {
+    return Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
+}
+
+// Depth output: the distance along the camera's view, from 0 at `depth_near` to 1 at `depth_far`,
+// as opaque grey.
+fn depth_output(in: VsOut) -> Shaded {
     let distance = dot(globals.camera_position - in.world, globals.camera_back);
     let depth = clamp((distance - globals.depth_near) / (globals.depth_far - globals.depth_near), 0.0, 1.0);
     return Shaded(vec4<f32>(vec3<f32>(depth), 1.0), in.clip.z);
 }
 
-// Normal output where the surface is solid: the normal it is lit by, in the camera's space, mapped
-// from -1..1 to 0..1, and opaque.
-@fragment
-fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
-    // Derivatives need uniform control flow, so they come before anything branches.
-    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
-    let world_dx = dpdx(in.world);
-    let world_dy = dpdy(in.world);
-    let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
-        discard;
-    }
+// Normal output: the normal the surface is lit by, in the camera's space, mapped from -1..1 to
+// 0..1, and opaque.
+fn normal_output(in: VsOut, front: bool, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Shaded {
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
     let camera = vec3<f32>(dot(n, globals.camera_right), dot(n, globals.camera_up), dot(n, globals.camera_back));
     return Shaded(vec4<f32>(camera * 0.5 + 0.5, 1.0), in.clip.z);
 }
 
-// Light output where the surface is solid: the direct light reaching it, each light's radiance
-// times n·l, after its shadows where the surface receives them, summed as opaque light in the
-// working space.
-@fragment
-fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
-    // Derivatives need uniform control flow, so they come before anything branches.
-    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
-    let world_dx = dpdx(in.world);
-    let world_dy = dpdy(in.world);
-    let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
-        discard;
-    }
+// Light output: the direct light reaching the surface, each light's radiance times n·l, after its
+// shadows where the surface receives them, summed as opaque light in the working space.
+fn light_output(in: VsOut, front: bool, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Shaded {
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
     let face = lit_face(n, world_dx, world_dy);
     let receives = has(o.flags, FLAG_RECEIVE_SHADOWS);
@@ -1472,21 +1546,79 @@ fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     return Shaded(vec4<f32>(lumen_linear_to_working(light), 1.0), in.clip.z);
 }
 
-// Albedo output where the surface is solid: its base colour with its raster, maps and vertex
-// colours, before lighting, as opaque colour in the working space.
+// Albedo output: the surface's linear base colour `base` with its raster, maps and vertex colours,
+// before lighting, as opaque colour in the working space.
+fn albedo_output(in: VsOut, base: vec3<f32>) -> Shaded {
+    return Shaded(vec4<f32>(lumen_linear_to_working(base), 1.0), in.clip.z);
+}
+
+// The entry points below draw opaque surfaces into data output, and those ending in `_cutout` draw
+// masked and blended ones. Derivatives need uniform control flow, so they come before anything
+// branches.
+
 @fragment
-fn fs_albedo(in: VsOut) -> Shaded {
-    // Derivatives need uniform control flow, so they come before anything branches.
-    let uvs = Uvs(in.uv, dpdx(in.uv), dpdy(in.uv), in.uv1, dpdx(in.uv1), dpdy(in.uv1));
+fn fs_depth(in: VsOut) -> Shaded {
+    return depth_output(in);
+}
+
+@fragment
+fn fs_depth_cutout(in: VsOut) -> Shaded {
+    if (!cutout(in, objects[in.object], uvs_of(in), dpdx(in.world), dpdy(in.world)).drawn) {
+        discard;
+    }
+    return depth_output(in);
+}
+
+@fragment
+fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    return normal_output(in, front, objects[in.object], uvs_of(in), dpdx(in.world), dpdy(in.world));
+}
+
+@fragment
+fn fs_normal_cutout(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    let uvs = uvs_of(in);
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    let colors = colors(in, o, uvs, world_dx, world_dy);
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!cutout(in, o, uvs, world_dx, world_dy).drawn) {
         discard;
     }
-    let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);
-    return Shaded(vec4<f32>(lumen_linear_to_working(base.rgb), 1.0), in.clip.z);
+    return normal_output(in, front, o, uvs, world_dx, world_dy);
+}
+
+@fragment
+fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    return light_output(in, front, objects[in.object], uvs_of(in), dpdx(in.world), dpdy(in.world));
+}
+
+@fragment
+fn fs_light_cutout(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
+    let uvs = uvs_of(in);
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    let o = objects[in.object];
+    if (!cutout(in, o, uvs, world_dx, world_dy).drawn) {
+        discard;
+    }
+    return light_output(in, front, o, uvs, world_dx, world_dy);
+}
+
+@fragment
+fn fs_albedo(in: VsOut) -> Shaded {
+    let o = objects[in.object];
+    let face = seen_face(dpdx(in.world), dpdy(in.world));
+    let raster = raster_uv(o, in.uv, in.world);
+    let colors = colors(in, o, uvs_of(in), face, dpdx(raster), dpdy(raster), globals.supersample);
+    return albedo_output(in, base_of(colors).rgb);
+}
+
+@fragment
+fn fs_albedo_cutout(in: VsOut) -> Shaded {
+    let shown = cutout(in, objects[in.object], uvs_of(in), dpdx(in.world), dpdy(in.world));
+    if (!shown.drawn) {
+        discard;
+    }
+    return albedo_output(in, shown.base);
 }
 
 fn luminance(c: vec3<f32>) -> f32 {

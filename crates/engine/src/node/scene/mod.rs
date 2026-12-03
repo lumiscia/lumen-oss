@@ -837,11 +837,14 @@ pub enum ToneMapping {
 /// What `render_3d` draws into a raster, each also an output of it of the same name. Depth,
 /// normals and mattes hold data, with no transfer function applied; light and albedo are colour in
 /// the composition's blend space, linear light unless it is `srgb`. Depth, normals,
-/// light and albedo are drawn from opaque surfaces and shadow catchers, masked surfaces where they
-/// reach their cutoff, and blended ones, such as image planes, where their alpha reaches half,
-/// each with a draw of its own of the scene's walk. They skip the environment, the exposure and
-/// tone mapping, and all but light skip lighting and shadows. They ignore `supersample` and the
-/// lens: each pixel holds the nearest surface at its centre, never an average across an edge.
+/// light and albedo are drawn from opaque surfaces and shadow catchers, and from masked and blended
+/// ones, such as image planes, where the colour covers at least half of a pixel with them, each
+/// with a draw of its own of the scene's walk. The colour's cover is averaged over the samples that
+/// `supersample` takes of the pixel: a masked surface covers a sample where its alpha reaches its
+/// cutoff, and a blended one by its alpha. They skip the environment, the exposure and tone
+/// mapping, and all but light skip lighting and shadows. They are drawn without antialiasing,
+/// through the centre of the lens: each pixel holds the nearest surface at its centre, never an
+/// average across an edge.
 /// Mattes are drawn with the colour, and antialiased with it.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
@@ -882,7 +885,8 @@ pub enum Render3dOutput {
     Light = 4,
     /// Each surface's base colour before lighting, in linear light: its material's colour times
     /// its texture or raster, the model's base colour texture and vertex colours, as opaque
-    /// colour without its alpha; transparent where nothing is drawn. With `light`, a shader can
+    /// colour without its alpha, averaged over what the colour shows of a masked or blended one;
+    /// transparent where nothing is drawn. With `light`, a shader can
     /// pick a colour by the material and shade it by how lit it is, from one render.
     Albedo = 5,
 }
@@ -953,8 +957,8 @@ pub struct Render3dParams {
     pub supersample: u32,
     /// Views through the camera's lens averaged for its depth of field, each a draw of the scene
     /// at the supersampled size: more is a smoother blur. Does nothing while the camera's `f_stop`
-    /// is 0 or its projection is orthographic, and at 1. The `depth` and `normal` outputs are
-    /// drawn from the centre of the lens, sharp.
+    /// is 0 or its projection is orthographic, and at 1. The `depth`, `normal`, `light` and
+    /// `albedo` outputs are drawn from the centre of the lens, sharp.
     #[meta(min = 1, max = 64, enforced_min, step = 1)]
     pub dof_samples: u32,
     /// Exposure adjustment in stops before tone mapping.

@@ -9110,7 +9110,7 @@
                       }
                     ],
                     "default": 16,
-                    "description": "Views through the camera's lens averaged for its depth of field, each a draw of the scene\nat the supersampled size: more is a smoother blur. Does nothing while the camera's `f_stop`\nis 0 or its projection is orthographic, and at 1. The `depth` and `normal` outputs are\ndrawn from the centre of the lens, sharp.",
+                    "description": "Views through the camera's lens averaged for its depth of field, each a draw of the scene\nat the supersampled size: more is a smoother blur. Does nothing while the camera's `f_stop`\nis 0 or its projection is orthographic, and at 1. The `depth`, `normal`, `light` and\n`albedo` outputs are drawn from the centre of the lens, sharp.",
                     "title": "Dof Samples",
                     "x-lumen-constraints": {
                       "max": 64.0,
