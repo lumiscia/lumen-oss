@@ -1,4 +1,4 @@
-import { EncodedPacketSink, type InputVideoTrack } from "mediabunny";
+import { EncodedPacketSink, IsobmffInputFormat, type InputVideoTrack } from "mediabunny";
 
 import { LumenMediaError } from "./errors.js";
 import type { VideoFrameMetadata } from "./types.js";
@@ -50,7 +50,7 @@ export async function createVideoTimeline({
     );
   }
 
-  const firstTimestamp = await presentationStart(track);
+  const firstTimestamp = (await presentationStart(track)) ?? 0;
   const duration = (await track.computeDuration()) - firstTimestamp;
   if (!Number.isFinite(duration) || duration <= 0) {
     throw new LumenMediaError(
@@ -86,15 +86,19 @@ export async function createVideoTimeline({
 
 /**
  * The file time of the first picture shown, which source time counts from for the picture and for
- * the sound of the same file. An edit list hides samples by giving them times before 0.
+ * the sound of the same file, or null if the track has no packets. An MP4 or MOV edit list hides
+ * samples by giving them times before 0; other containers can simply start there.
  */
-export async function presentationStart(track: InputVideoTrack): Promise<number> {
-  const first = await track.getFirstTimestamp();
-  if (first >= 0) {
-    return first;
-  }
+export async function presentationStart(track: InputVideoTrack): Promise<number | null> {
   const sink = new EncodedPacketSink(track);
   const options = { metadataOnly: true };
+  const first = (await sink.getFirstPacket(options))?.timestamp;
+  if (first === undefined) {
+    return null;
+  }
+  if (first >= 0 || !((await track.input.getFormat()) instanceof IsobmffInputFormat)) {
+    return first;
+  }
   const keyPacket = await sink.getKeyPacket(0, options);
   let start = Number.POSITIVE_INFINITY;
   let shownPackets = 0;

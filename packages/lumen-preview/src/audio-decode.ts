@@ -22,6 +22,9 @@ const MAX_SWALLOWED_PACKETS = 8;
 
 const CHUNK_SECONDS = 10;
 
+/** Codecs whose encoder pads the start with sound that a decoder may trim. */
+const PADDED_CODECS: ReadonlySet<string | null> = new Set(["aac", "mp3", "opus"]);
+
 /** Sound a resampled chunk is given on either side of it, at the least. */
 const RESAMPLE_MARGIN_FRAMES = 1_024;
 
@@ -56,13 +59,18 @@ async function decodeTimed(blob: Blob, signal: AbortSignal): Promise<Float32Arra
       return null;
     }
 
+    const picture = await presentationStart(video);
+    if (picture === null) {
+      return null;
+    }
     const resolution = await audio.getTimeResolution();
     const delay = await matroskaCodecDelay(blob, audio.id);
-    const start = (await presentationStart(video)) + Math.round(delay * resolution) / resolution;
-    const packetTimes = await readPacketTimes(audio, start);
-    const { output, pieces } = await decodeContiguous(audio, expectedFrames(packetTimes));
+    const start = picture + Math.round(delay * resolution) / resolution;
+    const packets = await readPackets(audio, start);
+    const { output, pieces } = await decodeContiguous(audio, expectedFrames(packets));
+    const padded = PADDED_CODECS.has(await audio.getCodec());
     const tolerance = Math.max(1 / resolution, JITTER_SECONDS) * LUMEN_AUDIO_SAMPLE_RATE;
-    return arrangeRuns(output, placeRuns(pieces, pieceTimes(pieces, packetTimes), tolerance));
+    return arrangeRuns(output, placeRuns(pieces, pieceTimes(pieces, packets, padded), tolerance));
   } catch {
     signal.throwIfAborted();
     return null;
@@ -72,21 +80,25 @@ async function decodeTimed(blob: Blob, signal: AbortSignal): Promise<Float32Arra
   }
 }
 
-/** When each packet's sound plays, in output frames after `start`. */
-async function readPacketTimes(track: InputAudioTrack, start: number): Promise<number[]> {
-  const times: number[] = [];
-  const packets = new EncodedPacketSink(track).packets(undefined, undefined, {
-    metadataOnly: true,
-  });
-  for await (const packet of packets) {
-    times.push((packet.timestamp - start) * LUMEN_AUDIO_SAMPLE_RATE);
+/** A packet's time and stated length, in output frames, the time counted from the start. */
+export type AudioPacket = { time: number; duration: number };
+
+async function readPackets(track: InputAudioTrack, start: number): Promise<AudioPacket[]> {
+  const packets: AudioPacket[] = [];
+  const sink = new EncodedPacketSink(track);
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    packets.push({
+      time: (packet.timestamp - start) * LUMEN_AUDIO_SAMPLE_RATE,
+      duration: packet.duration * LUMEN_AUDIO_SAMPLE_RATE,
+    });
   }
-  return times;
+  return packets;
 }
 
 /** Room for what the packets decode to, the last of which is under a second long. */
-function expectedFrames(packetTimes: readonly number[]): number {
-  return Math.ceil((packetTimes.at(-1) ?? 0) - (packetTimes[0] ?? 0)) + LUMEN_AUDIO_SAMPLE_RATE;
+function expectedFrames(packets: readonly AudioPacket[]): number {
+  const span = (packets.at(-1)?.time ?? 0) - (packets[0]?.time ?? 0);
+  return Math.ceil(span) + LUMEN_AUDIO_SAMPLE_RATE;
 }
 
 /** What one packet decoded to, as a range of output frames. */
@@ -110,26 +122,28 @@ async function decodeContiguous(
 }
 
 /**
- * The time of each piece, from that of its packet. A decoder can swallow the first packets or trim
- * its first output, so packets match from the end and a short first piece ends where the next
- * starts. Without a match only the first piece has a time.
+ * The time of each piece, from that of its packet. A decoder can swallow the first packets, so
+ * packets match from the end. One that trims encoder padding makes its first piece shorter than the
+ * packet, and that piece starts later by what is missing. A container may state a packet's length as
+ * the time to the next, so the next piece's length bounds it. Without a match only the first piece
+ * has a time.
  */
 export function pieceTimes(
   pieces: readonly AudioPiece[],
-  packetTimes: readonly number[],
+  packets: readonly AudioPacket[],
+  padded: boolean,
 ): number[] {
-  const swallowed = packetTimes.length - pieces.length;
+  const swallowed = packets.length - pieces.length;
   if (swallowed < 0 || swallowed > MAX_SWALLOWED_PACKETS) {
-    return packetTimes.slice(0, 1);
+    return packets.slice(0, 1).map(({ time }) => time);
   }
-  const times = packetTimes.slice(swallowed);
+  const matched = packets.slice(swallowed);
+  const times = matched.map(({ time }) => time);
   const [first, second] = pieces;
-  const secondTime = times[1];
-  if (first && second && secondTime !== undefined) {
-    const length = first.to - first.from;
-    if (length < second.to - second.from) {
-      times[0] = secondTime - length;
-    }
+  const [packet] = matched;
+  if (padded && packet && first && second) {
+    const full = Math.min(packet.duration, second.to - second.from);
+    times[0] = packet.time + Math.max(0, full - (first.to - first.from));
   }
   return times;
 }
@@ -138,8 +152,8 @@ export function pieceTimes(
 export type AudioRun = { from: number; to: number; at: number };
 
 /**
- * Groups `pieces` into runs. A piece within `tolerance` of the sound before it continues it. A later
- * one leaves silence, and an earlier one loses what overlaps.
+ * Groups `pieces` into runs. A piece within `tolerance` of the sound before it follows straight on.
+ * A later one leaves silence, and an earlier one loses what overlaps.
  */
 export function placeRuns(
   pieces: readonly AudioPiece[],
@@ -162,7 +176,12 @@ export function placeRuns(
         clock += to - kept;
       }
     } else {
-      last.to = to;
+      // Dropped sound leaves a hole in `samples` that a run can't span.
+      if (from - last.to < 1) {
+        last.to = to;
+      } else {
+        runs.push({ from, to, at: clock });
+      }
       clock += to - from;
     }
   }

@@ -1,8 +1,8 @@
 import {
-  AudioSample,
-  AudioSampleSource,
   BufferTarget,
+  EncodedAudioPacketSource,
   EncodedPacket,
+  EncodedPacketSink,
   EncodedVideoPacketSource,
   MkvOutputFormat,
   Output,
@@ -14,17 +14,20 @@ import { matroskaCodecDelay } from "../src/media/matroska.js";
 
 const RATE = 48_000;
 
-/** A Matroska file with a picture from `pictureStart` and stereo sound of 0.5 at each of `times`. */
+/**
+ * A Matroska file with a picture from `pictureStart` and a packet of stereo sound of 0.5 at each of
+ * `times`, `seconds` long.
+ */
 async function movie(
   pictureStart: number,
   times: readonly number[],
-  seconds: number,
+  seconds: number | readonly number[],
   sampleRate = RATE,
 ) {
   const target = new BufferTarget();
   const output = new Output({ format: new MkvOutputFormat(), target });
   const video = new EncodedVideoPacketSource("vp8");
-  const audio = new AudioSampleSource({ codec: "pcm-f32" });
+  const audio = new EncodedAudioPacketSource("pcm-f32");
   output.addVideoTrack(video);
   output.addAudioTrack(audio);
   await output.start();
@@ -32,11 +35,12 @@ async function movie(
   await video.add(packet, {
     decoderConfig: { codec: "vp8", codedHeight: 2, codedWidth: 2 },
   });
-  for (const timestamp of times) {
-    const data = new Float32Array(seconds * sampleRate * 2).fill(0.5);
-    await audio.add(
-      new AudioSample({ data, format: "f32", numberOfChannels: 2, sampleRate, timestamp }),
-    );
+  for (const [index, timestamp] of times.entries()) {
+    const length = typeof seconds === "number" ? seconds : (seconds[index] ?? 0);
+    const data = new Float32Array(Math.round(length * sampleRate) * 2).fill(0.5);
+    await audio.add(new EncodedPacket(new Uint8Array(data.buffer), "key", timestamp, length), {
+      decoderConfig: { codec: "pcm-f32", numberOfChannels: 2, sampleRate },
+    });
   }
   await output.finalize();
   return new Blob([target.buffer as ArrayBuffer]);
@@ -80,6 +84,7 @@ describe("decodeStereo", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -93,6 +98,26 @@ describe("decodeStereo", () => {
   it("drops the sound before a late picture", async () => {
     const samples = await decode(await movie(0.25, [0, 1], 0.5));
     expect(edges(samples)).toEqual([0, 12_000, 36_000, 60_000]);
+  });
+
+  it("keeps a short first packet of untrimmed sound at its time", async () => {
+    const samples = await decode(await movie(0, [0, 1], [0.1, 0.5]));
+    expect(edges(samples)).toEqual([0, 4_800, 48_000, 72_000]);
+  });
+
+  it("decodes a file with no picture packets as sound alone", async () => {
+    vi.spyOn(EncodedPacketSink.prototype, "getFirstPacket").mockResolvedValue(null);
+    const channel = new Float32Array(100).fill(0.5);
+    vi.stubGlobal(
+      "OfflineAudioContext",
+      class {
+        async decodeAudioData() {
+          return { getChannelData: () => channel, length: 100, numberOfChannels: 2 };
+        }
+      },
+    );
+    const samples = await decode(await movie(0, [1], 0.5));
+    expect(edges(samples)).toEqual([0, 100]);
   });
 
   it("resamples long sound in chunks that meet exactly", async () => {
@@ -118,17 +143,25 @@ describe("pieceTimes", () => {
     { from: 0, to: 648 },
     { from: 648, to: 1608 },
   ];
+  const packets = (...times: number[]) => times.map((time) => ({ time, duration: 960 }));
 
-  it("ends a trimmed first piece where the next starts", () => {
-    expect(pieceTimes(pieces, [-312, 648])).toEqual([0, 648]);
+  it("starts a trimmed first piece later by what is missing, whatever follows it", () => {
+    expect(pieceTimes(pieces, packets(-312, 648), true)).toEqual([0, 648]);
+    const spaced = [{ time: 0, duration: 48_000 }, ...packets(48_000)];
+    expect(pieceTimes(pieces, spaced, true)).toEqual([312, 48_000]);
+  });
+
+  it("leaves a first piece as long as its packet says", () => {
+    const short = [{ time: 0, duration: 648 }, ...packets(48_000)];
+    expect(pieceTimes(pieces, short, true)).toEqual([0, 48_000]);
   });
 
   it("matches from the end when the decoder swallows a packet", () => {
-    expect(pieceTimes(pieces, [-960, 0, 648])).toEqual([0, 648]);
+    expect(pieceTimes(pieces, packets(-960, 0, 960), true)).toEqual([312, 960]);
   });
 
   it("times only the first piece when the pieces aren't one to a packet", () => {
-    expect(pieceTimes(pieces, [0])).toEqual([0]);
+    expect(pieceTimes(pieces, packets(0), true)).toEqual([0]);
   });
 });
 
@@ -143,6 +176,10 @@ describe("placeRuns", () => {
     expect(placeRuns(pieces, [0, 60, 160], 10)).toEqual([
       { from: 0, to: 100, at: 0 },
       { from: 140, to: 300, at: 100 },
+    ]);
+    expect(placeRuns(pieces, [0, 0, 100], 10)).toEqual([
+      { from: 0, to: 100, at: 0 },
+      { from: 200, to: 300, at: 100 },
     ]);
   });
 });

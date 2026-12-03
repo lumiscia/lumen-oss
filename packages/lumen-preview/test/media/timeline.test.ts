@@ -1,4 +1,4 @@
-import type { InputVideoTrack } from "mediabunny";
+import { MP4, MPEG_TS, type InputFormat, type InputVideoTrack } from "mediabunny";
 import { describe, expect, it, vi } from "vitest";
 
 import { createVideoTimeline } from "../../src/media/timeline.js";
@@ -7,6 +7,9 @@ vi.mock("mediabunny", async (importOriginal) => ({
   ...(await importOriginal<typeof import("mediabunny")>()),
   EncodedPacketSink: class {
     constructor(private readonly track: { packets: { timestamp: number }[] }) {}
+    async getFirstPacket() {
+      return this.track.packets[0] ?? null;
+    }
     async getKeyPacket() {
       return this.track.packets[0];
     }
@@ -16,7 +19,12 @@ vi.mock("mediabunny", async (importOriginal) => ({
   },
 }));
 
-function fakeTrack(averagePacketRate: number, packetTimes: readonly number[] = [0], end = 2) {
+function fakeTrack(
+  averagePacketRate: number,
+  packetTimes: readonly number[] = [0],
+  end = 2,
+  format: InputFormat = MP4,
+) {
   const computePacketStats = vi.fn(async () => ({
     averageBitrate: 0,
     averagePacketRate,
@@ -32,9 +40,9 @@ function fakeTrack(averagePacketRate: number, packetTimes: readonly number[] = [
     displayHeight: 90,
     displayWidth: 160,
     getCodecParameterString: async () => "avc1",
-    getFirstTimestamp: async () => packetTimes[0],
     getTimeResolution: async () => 1000,
     id: 1,
+    input: { getFormat: async () => format },
     number: 1,
     packets: packetTimes.map((timestamp) => ({ timestamp })),
   } as unknown as InputVideoTrack;
@@ -100,5 +108,12 @@ describe("createVideoTimeline", () => {
     const timeline = await createVideoTimeline({ ...options, fps: null, track });
 
     expect(timeline.metadata.firstTimestamp).toBe(0.03);
+  });
+
+  it("keeps a negative start that no edit list made", async () => {
+    const { track } = fakeTrack(10, [-0.6, -0.5], 0.4, MPEG_TS);
+    const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+    expect(timeline.metadata).toMatchObject({ firstTimestamp: -0.6, frameCount: 10 });
   });
 });

@@ -33,6 +33,9 @@ vi.mock("mediabunny", () => {
     BlobSource: FakeSource,
     BufferSource: FakeSource,
     UrlSource: FakeSource,
+    EncodedPacketSink: class {
+      getFirstPacket = async () => ({ timestamp: 0 });
+    },
     Input: class {
       disposed = false;
       constructor() {
@@ -53,7 +56,6 @@ vi.mock("mediabunny", () => {
           displayHeight: 1,
           displayWidth: 1,
           getCodecParameterString: async () => "avc1",
-          getFirstTimestamp: async () => 0,
           getTimeResolution: async () => 1000,
           id: 1,
           number: 1,
