@@ -151,7 +151,7 @@ fn exact_source_frame(frame: f64, media_fps: f64, comp_fps: f64, speed: f64) -> 
         }
     }
     let position = frame * num;
-    (position.abs() <= EXACT_LIMIT && den <= EXACT_LIMIT).then(|| (position / den).floor())
+    (position.abs() < EXACT_LIMIT && den < EXACT_LIMIT).then(|| (position / den).floor())
 }
 
 /// The fraction a frame rate stands for. One within 1.5 millionths of `n / 1001` stands for that
