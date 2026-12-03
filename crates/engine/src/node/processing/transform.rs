@@ -85,23 +85,32 @@ pub struct Transform {
     pub source: Option<OutputRef>,
 }
 
+const IGNORED_PIVOT: &str =
+    "a pivot only applies when `custom_pivot` is on; set custom_pivot: true";
+
 impl Transform {
-    /// A pivot is only read while `custom_pivot` is on, so one set without it would be ignored.
+    /// The pivot params set while `custom_pivot` is off, which a pivot is only read with. One
+    /// set by an expression counts as set.
+    fn ignored_pivots(&self) -> impl Iterator<Item = (&'static str, &Deferred<f64>)> {
+        let off = matches!(self.params.custom_pivot, Deferred::Value(false));
+        [
+            ("pivot_x", &self.params.pivot_x),
+            ("pivot_y", &self.params.pivot_y),
+        ]
+        .into_iter()
+        .filter(move |(_, pivot)| {
+            off && match pivot {
+                Deferred::Value(value) => *value != 0.0,
+                Deferred::Expr(_) => true,
+            }
+        })
+    }
+
     fn reject_ignored_pivot(&self) -> crate::Result<()> {
-        let moved = |pivot: &Deferred<f64>| match pivot {
-            Deferred::Value(value) => *value != 0.0,
-            Deferred::Expr(_) => true,
-        };
-        if matches!(self.params.custom_pivot, Deferred::Value(false))
-            && (moved(&self.params.pivot_x) || moved(&self.params.pivot_y))
-        {
-            return Err(RenderError::evaluating::<Transform>(
-                self.id,
-                "a pivot only applies when `custom_pivot` is on; set custom_pivot: true",
-            )
-            .into());
+        match self.ignored_pivots().next() {
+            Some(_) => Err(RenderError::evaluating::<Transform>(self.id, IGNORED_PIVOT).into()),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -489,6 +498,14 @@ impl crate::gpu::frame_graph::RecordNode for Transform {
         Some(&self.params.motion_blur)
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        self.ignored_pivots()
+            .find(|(_, pivot)| matches!(pivot, Deferred::Value(_)))
+            .map(|(param, _)| (param, IGNORED_PIVOT.to_string()))
+            .into_iter()
+            .collect()
+    }
+
     fn reads_reduced(&self) -> Option<crate::gpu::image_size::ReducedRead> {
         use crate::gpu::image_size::ReducedRead;
         let scale = self.magnification();
@@ -514,38 +531,42 @@ mod tests {
     use super::Transform;
     use crate::node::Deferred;
 
-    fn pivot_error(set: impl FnOnce(&mut Transform)) -> Option<String> {
-        let mut transform = Transform::default();
-        set(&mut transform);
-        transform
-            .reject_ignored_pivot()
-            .err()
-            .map(|error| error.to_string())
+    /// The code and path of each diagnostic `lumen check` gives a transform with `params`.
+    fn check(params: serde_json::Value) -> Vec<(&'static str, String)> {
+        let document = serde_json::json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [
+                { "id": 1, "type": "background" },
+                { "id": 2, "type": "transform", "params": params },
+                { "id": 3, "type": "media_output" }
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 2, "to_port": "source" },
+                { "from_node": 2, "to_node": 3, "to_port": "source" }
+            ]
+        });
+        crate::json::check_value(&document, None, None)
+            .into_iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.path))
+            .collect()
     }
 
     #[test]
     fn pivot_without_custom_pivot_is_rejected() {
-        assert_eq!(pivot_error(|_| {}), None);
+        use serde_json::json;
+        assert_eq!(check(json!({ "pivot_x": 0 })), []);
         assert_eq!(
-            pivot_error(|transform| transform.params.pivot_x = Deferred::value(0.0)),
-            None
+            check(json!({ "pivot_y": 12 })),
+            [("node.invalid_param", "/nodes/1/params/pivot_y".to_string())]
         );
-        let error = pivot_error(|transform| transform.params.pivot_y = Deferred::value(12.0))
-            .expect("a nonzero pivot is ignored");
+        assert_eq!(check(json!({ "pivot_x": 12, "custom_pivot": true })), []);
+
+        // An expression's value is only known at a render.
+        assert_eq!(check(json!({ "pivot_x": "=frame" })), []);
+        let mut transform = Transform::default();
+        transform.params.pivot_x = Deferred::Expr(crate::expr::Expression::parse("frame").unwrap());
+        let error = transform.reject_ignored_pivot().unwrap_err().to_string();
         assert!(error.contains("custom_pivot: true"), "{error}");
-        assert!(
-            pivot_error(|transform| {
-                transform.params.pivot_x =
-                    Deferred::Expr(crate::expr::Expression::parse("frame").unwrap());
-            })
-            .is_some()
-        );
-        assert_eq!(
-            pivot_error(|transform| {
-                transform.params.custom_pivot = Deferred::value(true);
-                transform.params.pivot_x = Deferred::value(12.0);
-            }),
-            None
-        );
     }
 }

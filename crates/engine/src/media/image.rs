@@ -1,6 +1,6 @@
 use std::{fs, io::Cursor, path::Path, sync::Arc};
 
-use image::{ColorType, DynamicImage, ImageDecoder};
+use image::{ColorType, DynamicImage, ImageDecoder, metadata::Orientation};
 
 use crate::error::{MediaError, MediaFailure};
 
@@ -76,16 +76,29 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
             )),
         ),
     };
+    // An image tagged with an orientation, as phone photos are, is shown upright.
+    let orientation = orientation(&mut decoder);
+    let decoded = decoder.total_bytes();
+    // A quarter turn is made beside the image it turns, once the decoder's own buffers are freed.
+    let turning = match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => decoded.saturating_mul(2),
+        Orientation::NoTransforms
+        | Orientation::Rotate180
+        | Orientation::FlipHorizontal
+        | Orientation::FlipVertical => 0,
+    };
+    image::Limits::default().reserve(turning).map_err(failure)?;
     let ingest = Ingest::of(color_type, &color, straight_alpha);
-    let peak = ingest.peak_bytes(
-        color_type,
-        decoder.total_bytes(),
-        u64::from(width) * u64::from(height),
-    );
+    let peak = ingest.peak_bytes(color_type, decoded, u64::from(width) * u64::from(height));
     let mut limits = image::Limits::default();
     limits.reserve(peak).map_err(failure)?;
     decoder.set_limits(limits).map_err(failure)?;
-    let image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    image.apply_orientation(orientation);
+    let (width, height) = (image.width(), image.height());
     let linear = |rgba| {
         MediaFrame::LinearRgba(Arc::new(LinearMediaFrame {
             rgba,
@@ -117,6 +130,17 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
         frame,
         color_warning,
     })
+}
+
+/// The orientation `decoder`'s image is tagged with. Some encoders start a WebP's EXIF chunk with
+/// the marker a JPEG's has, which `ImageDecoder::orientation` doesn't read past.
+fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
+    let marked = decoder
+        .exif_metadata()
+        .ok()
+        .flatten()
+        .and_then(|exif| Orientation::from_exif_chunk(exif.strip_prefix(b"Exif\0\0")?));
+    marked.unwrap_or_else(|| decoder.orientation().unwrap_or(Orientation::NoTransforms))
 }
 
 /// What an image's samples become.
@@ -263,6 +287,60 @@ mod tests {
         assert_eq!(first.height, 1);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_jpeg_is_turned_upright_by_its_exif_orientation() {
+        use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+
+        // A little-endian TIFF block with one entry: Orientation (0x0112), a SHORT of 6, which
+        // shows the coded image turned 90 degrees clockwise.
+        let mut exif = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0];
+        exif.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        // White on the left and black on the right, which end up on top and below.
+        let mut jpeg = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 100);
+        encoder.set_exif_metadata(exif).expect("exif");
+        encoder
+            .write_image(&[255, 255, 255, 0, 0, 0], 2, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+
+        let resolver = open(&jpeg, "jpg").expect("open jpeg");
+        let metadata = resolver.metadata();
+        assert_eq!((metadata.width, metadata.height), (1, 2));
+        let MediaFrame::CpuRgba(frame) = resolver.frame().expect("resolve") else {
+            panic!("expected an opaque frame");
+        };
+        assert_eq!((frame.width, frame.height), (1, 2));
+        assert!(
+            frame.rgba[0] > 200 && frame.rgba[4] < 55,
+            "{:?}",
+            frame.rgba
+        );
+    }
+
+    #[test]
+    fn an_animated_webp_is_turned_upright_past_its_exif_marker() {
+        // Two 3x2 frames, the first black with a red top left, saved by Pillow 13.0.0 with
+        // `frame.save("anim.webp", save_all=True, append_images=[second], lossless=True,
+        // exif=exif, duration=100)`, where `exif[0x112] = 6`.
+        const WEBP: &[u8] = b"RIFF\xae\x00\x00\x00WEBPVP8X\n\x00\x00\x00\n\x00\x00\x00\x02\
+            \x00\x00\x01\x00\x00ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00ANMF*\x00\x00\x00\
+            \x00\x00\x00\x00\x00\x00\x02\x00\x00\x01\x00\x00d\x00\x00\x02VP8L\x11\x00\x00\x00\
+            /\x02@\x00\x00\x0f\x10\xf3\x1f\xf3\x1f\x86\t\x88\xe8\x7f\x04\x00ANMF(\x00\x00\x00\
+            \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00d\x00\x00\x00VP8L\x0f\x00\x00\x00/\
+            \x00\x00\x00\x00\x07\xd0\xff\x88\xfe\x07\"\xa2\xff\x01\x00EXIF \x00\x00\x00Exif\x00\
+            \x00MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\
+            \x00\x00\x00\x00";
+
+        let resolver = open(WEBP, "webp").expect("open webp");
+        let metadata = resolver.metadata();
+        assert_eq!((metadata.width, metadata.height), (2, 3));
+        let MediaFrame::CpuRgba(frame) = resolver.frame().expect("resolve") else {
+            panic!("expected an opaque frame");
+        };
+        // The coded top left is shown at the top right.
+        assert_eq!(frame.rgba[..8], [0, 0, 0, 255, 255, 0, 0, 255]);
     }
 
     /// One uncompressed RGBA8 pixel whose alpha `ExtraSamples` declares.

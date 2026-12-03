@@ -130,6 +130,27 @@ impl Retention {
             track.narrow(frames);
         }
     }
+
+    /// Starts noting what an input read at another frame holds on, when something kept
+    /// records it.
+    fn enter_offset(&mut self) -> bool {
+        let keeping = self.keeping();
+        if keeping {
+            self.holds.push(HoldTrack::new());
+        }
+        keeping
+    }
+
+    /// Notes what the input [`Self::enter_offset`] started holds on, `offset` frames away, as
+    /// the frames of this one it holds on.
+    fn leave_offset(&mut self, entered: bool, offset: f64) {
+        if !entered {
+            return;
+        }
+        let mut track = self.holds.pop().unwrap_or_else(HoldTrack::new);
+        track.frames = (track.frames.0 - offset, track.frames.1 - offset);
+        self.absorb(&track);
+    }
 }
 
 /// The values the params reading the frame take that a node kept while they hold is recorded
@@ -210,6 +231,22 @@ impl FrameCx<'_> {
     #[cfg(feature = "3d")]
     pub(crate) fn held_on(&mut self, frames: (f64, f64)) {
         self.retention.held_on(frames);
+    }
+
+    /// Records what `read` reads at `frame` and returns to this frame. What it holds on, which
+    /// the models it draws give in its own frames, is kept on the frames of this one it covers.
+    pub(super) fn input_offset(
+        &mut self,
+        read: OutputRef,
+        frame: FrameTime,
+    ) -> crate::Result<Raster> {
+        let here = std::mem::replace(&mut self.frame, frame);
+        let entered = self.retention.enter_offset();
+        let raster = self.input(read);
+        self.retention
+            .leave_offset(entered, frame.value() - here.value());
+        self.frame = here;
+        raster
     }
 
     /// What keeps `raster`, what `read` reads, the same from frame to frame, if anything.

@@ -281,7 +281,7 @@ fn a_solid_past_its_limits_fails_naming_the_node() {
     );
 
     let error = render_error(extrude(
-        json!({ "id": 1, "type": "path_2d", "params": { "data": "M 0 0 L 1 0 L" } }),
+        json!({ "id": 1, "type": "path_2d", "params": { "data": "=\"M 0 0 L 1 0 L\"" } }),
         json!({}),
     ));
     assert!(

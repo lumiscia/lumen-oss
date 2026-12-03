@@ -9,7 +9,7 @@ use crate::support::scene::{
     CENTER, light, material, merge, model, ortho, render_3d_with, rgba_png, with_material,
 };
 use crate::support::{
-    BLUE, Case, Expect, GREEN, RED, Scene, TestMedia, WHITE, check, frame_of, gpu, render,
+    BLUE, Case, Expect, GREEN, RED, Scene, TestMedia, WHITE, check, frame_of, gpu, render, scene,
 };
 
 const FLOAT: u32 = 5126;
@@ -669,6 +669,38 @@ fn assert_the_last_pose_is_kept(composition: &Composition, media: &TestMedia) ->
         assert_eq!(passes[frame], 0, "frame {frame} records {passes:?}");
     }
     kept
+}
+
+#[test]
+fn a_motion_blurred_pose_is_kept_only_while_every_sample_sees_it_hold() {
+    // The square holds its first pose until frame 1.125, which frame 0's samples at -0.25 and
+    // 0.25 both see, and frame 1's sample at 1.25 doesn't.
+    let mut gltf = sliding(Some(0.0), unlit([0.0, 1.0, 0.0, 1.0]));
+    let values = gltf.floats("SCALAR", &[0.0, 16.0]);
+    gltf.json["animations"][0]["samplers"][0]["output"] = json!(values);
+    let media = TestMedia::default().model("slide.glb", gltf.glb());
+    let model = model(
+        1,
+        json!({ "source": "slide.glb", "animation": "move", "animation_loop": false,
+            "animation_offset": -1.125 }),
+    );
+    let composition: Composition = scene(
+        (8, 8),
+        json!([
+            model,
+            ortho(2, json!({})),
+            merge(3, &[1, 2], json!({})),
+            { "id": 4, "type": "render_3d", "params": { "supersample": 1 }, "in": { "scene": 3 } },
+            { "id": 5, "type": "motion_blur", "params": { "samples": 2, "shutter": 360 },
+              "in": { "source": 4 } },
+        ]),
+    )
+    .frames(2)
+    .fps(1.0)
+    .into();
+    let (kept, _) = run_frames(&composition, &media, 2, true);
+    let (drawn, _) = run_frames(&composition, &media, 2, false);
+    assert!(kept[1] == drawn[1], "frame 1 differs after frame 0");
 }
 
 #[test]

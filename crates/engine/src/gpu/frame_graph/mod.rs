@@ -1488,7 +1488,7 @@ impl<'a> FrameCx<'a> {
     }
 
     /// Records what `read` reads as sample `index` of the `motion_blur` being recorded, at
-    /// `frame`.
+    /// `frame`, and returns to this frame after.
     pub(crate) fn input_sample(
         &mut self,
         read: OutputRef,
@@ -1496,8 +1496,7 @@ impl<'a> FrameCx<'a> {
         frame: FrameTime,
     ) -> crate::Result<Raster> {
         self.sample = index;
-        self.frame = frame;
-        self.input(read)
+        self.input_offset(read, frame)
     }
 
     fn record_routed(&mut self, routed: Routed<'a>) -> crate::Result<Raster> {

@@ -199,10 +199,10 @@ fn bind_errors() {
         ));
     }
     rows.push(row(
-        "malformed path data",
+        "malformed path data from an expression",
         json!(filled_path(
             1,
-            json!({ "data": "M 0 0 L 10 10 C nope" }),
+            json!({ "data": "=\"M 0 0 L 10 10 C nope\"" }),
             json!({})
         )),
         "path_2d node 1001 evaluation failed: `data` is malformed",

@@ -47,9 +47,18 @@ fn main() {
     }
 }
 
-/// The line a failed run prints: the engine's diagnostic code, when the engine failed, and the
+/// What a failed run prints: a composition that didn't load gives each of its errors as `check`
+/// does, and any other failure the engine's diagnostic code, when the engine failed, and the
 /// whole chain of causes.
 fn failure_line(error: &anyhow::Error) -> String {
+    let parse = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<lumen_engine::json::ParseError>());
+    if let Some(parse) = parse {
+        let mut lines: Vec<String> = parse.diagnostics().iter().map(diagnostic_line).collect();
+        lines.push(format!("lumen failed: {error}"));
+        return lines.join("\n");
+    }
     let engine = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<lumen_engine::error::LumenError>());
@@ -337,6 +346,26 @@ mod tests {
         assert_eq!(
             failure_line(&anyhow::anyhow!("disk full")),
             "lumen failed: disk full"
+        );
+
+        let document = serde_json::json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [
+                { "id": 1, "type": "background", "params": { "typo": true } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        });
+        let parse = lumen_engine::json::parse(&document.to_string()).unwrap_err();
+        let message = parse.diagnostics()[0].message.clone();
+        let error = anyhow::Error::new(parse).context("failed to parse composition c.json");
+        assert_eq!(
+            failure_line(&error),
+            format!(
+                "error node.unknown_param at /nodes/0/params/typo: {message}\n\
+                 lumen failed: failed to parse composition c.json"
+            )
         );
     }
 }
