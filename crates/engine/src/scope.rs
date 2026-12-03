@@ -21,6 +21,24 @@ use crate::{
     },
 };
 
+/// How far a computed time may sit from a whole frame and still be that frame.
+///
+/// Times meant to land on a frame, like seconds times a frame rate, miss it by a few `f64`
+/// rounding steps, each about 1e-10 of a frame or less over the first million frames (over nine
+/// hours at 30 fps).
+const FRAME_SNAP: f64 = 1e-9;
+
+/// `frame`, or the whole frame it is within [`FRAME_SNAP`] of. Only for a time that arithmetic
+/// may have rounded: a time given just below a whole frame stays there.
+pub(crate) fn snap_frame(frame: f64) -> f64 {
+    let whole = frame.round();
+    if (frame - whole).abs() <= FRAME_SNAP {
+        whole
+    } else {
+        frame
+    }
+}
+
 /// A point in a composition's time, in its frames, as `num / den`.
 ///
 /// A clip converts time between frame rates by multiplying numerators and denominators, so
@@ -263,13 +281,56 @@ pub(crate) fn route_time_remap<'a>(
         node.id,
         &scope.expr_context(frame, media),
     ))?;
-    let frame = remap_frame(node.id, &params)?;
+    let target = remap_frame(node.id, &params)?;
+    // A target equal to `frame`'s value keeps `frame` exact, so a clip that converts it back to
+    // whole frames still lands on them.
+    let target = if target == frame.value() {
+        frame
+    } else {
+        target.into()
+    };
     Ok(Routed {
         instance: Some(node.id),
         ..Routed::same(
             scope,
             required_input(node.id, "source", node.source)?,
-            frame.into(),
+            target,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{FrameTime, Scope, route_time_remap};
+    use crate::node::{NodeId, NodeKind};
+
+    #[test]
+    fn an_identity_time_remap_keeps_the_exact_time() {
+        let composition = crate::json::parse_value(&json!({
+            "timeline": { "fps": 15, "duration_frames": 2 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [
+                { "id": 1, "type": "background" },
+                { "id": 2, "type": "time_remap", "params": { "frame": "=frame" } },
+                { "id": 3, "type": "media_output" },
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 2, "to_port": "source" },
+                { "from_node": 2, "to_node": 3, "to_port": "source" },
+            ],
+        }))
+        .unwrap();
+        let scope = Scope::root(&composition);
+        let Some(NodeKind::TimeRemap(remap)) = scope.node(NodeId::new(2)) else {
+            panic!("expected a time remap");
+        };
+        // Frame 1 of an 11 fps parent, which a clip at speed 11 turns back into frame 15, and a
+        // fraction over a tiny denominator.
+        for frame in [FrameTime::new(15.0, 11.0), FrameTime::new(2.5e-10, 1e-9)] {
+            let routed = route_time_remap(&scope, remap, frame, None).unwrap();
+            assert_eq!(routed.frame, frame);
+        }
+    }
 }

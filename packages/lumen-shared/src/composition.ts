@@ -569,6 +569,13 @@ function renderSettings(
   };
 }
 
+/**
+ * How far past a whole frame `durationSeconds * fps` may land and still be that frame. Float
+ * rounding misses by far less, as 0.14 s at 50 fps comes to 7.000000000000001, and no real
+ * duration is meant to end this close past a frame. The engine uses the same tolerance.
+ */
+const frameSnap = 1e-9;
+
 function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
   if (durationFrames !== undefined && durationSeconds !== undefined) {
@@ -581,7 +588,7 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
     duration_frames:
       durationSeconds === undefined
         ? (durationFrames ?? defaultTimeline.duration_frames)
-        : Math.ceil(durationSeconds * fps),
+        : Math.ceil(durationSeconds * fps - frameSnap),
     fps,
   };
 }

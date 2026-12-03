@@ -393,6 +393,12 @@ describe("Composition timeline defaults", () => {
     expect(composition.toJSON().timeline).toEqual({ duration_frames: 60, fps: 24 });
   });
 
+  test("counts a duration a hair past a whole frame in floating point as that frame", () => {
+    const composition = new Composition({ timeline: { durationSeconds: 0.14, fps: 50 } });
+
+    expect(composition.toJSON().timeline).toEqual({ duration_frames: 7, fps: 50 });
+  });
+
   test("writes durationFrames as the timeline's duration_frames", () => {
     const composition = new Composition({ timeline: { durationFrames: 45, fps: 24 } });
 

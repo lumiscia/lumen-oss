@@ -12,7 +12,7 @@ pub struct TimeRemapParams {
     /// First frame in the loop range.
     #[meta(min = 0, step = 1)]
     pub loop_start: i64,
-    /// Last frame in the loop range.
+    /// Frame the loop range ends before; the loop plays `loop_start` up to but not including it.
     #[meta(min = 0, step = 1)]
     pub loop_end: i64,
 }

@@ -102,6 +102,9 @@ pub struct Clip {
 pub struct ClipWindow {
     pub start: f64,
     pub duration: f64,
+    /// The content frame the window ends at when it plays its template to the end. `duration` is
+    /// the length up to it, converted to this composition's frames.
+    pub content_end: Option<f64>,
     pub offset: f64,
     pub speed: f64,
     /// Frames per second of the content and of the composition the clip is in.
@@ -121,41 +124,101 @@ impl ClipWindow {
     /// `hold` freezes on the last whole frame inside the window, and `loop` wraps back to the
     /// window's start. The frame rates scale the numerator and denominator instead of
     /// dividing, so whole frames stay exact. Matching rates leave the denominator alone, which
-    /// keeps a frame just below a whole one, as a looped `time_remap` target is.
+    /// keeps a frame just below a whole one, as a looped `time_remap` target is. A window that
+    /// plays its template to the end from a whole `offset` ends and loops on the content time,
+    /// so it ends exactly where the content does. When `speed` is the only fraction in the
+    /// product, a content time its rounding moved off a whole frame is put back on it.
     pub(crate) fn local_time(&self, frame: FrameTime) -> Option<FrameTime> {
         let den = frame.den();
         let elapsed = frame.num() - self.start * den;
-        let duration = self.duration * den;
         // NaN fails both comparisons, so a non-finite window or frame hides the clip.
         let started = elapsed >= 0.0;
         let has_duration = self.duration > 0.0;
         if !started || !has_duration {
             return None;
         }
-        let elapsed = if elapsed < duration {
-            elapsed
+        let whole_offset = self.offset.fract() == 0.0;
+        // Reducing the rates changes how a fractional `offset` rounds when it's added.
+        let (content_fps, fps) = if whole_offset || self.content_fps == self.fps {
+            self.reduced_rates()
+        } else {
+            (self.content_fps, self.fps)
+        };
+        let unit = den * fps;
+        let decimal_speed =
+            self.speed.fract() != 0.0 && whole_offset && nearest_whole(self.speed).fract() != 0.0;
+        // The content time past `offset`, as a numerator and denominator.
+        let content = |elapsed: f64| {
+            let shown = elapsed * self.speed * content_fps;
+            if decimal_speed && elapsed.fract() == 0.0 {
+                let frame = nearest_whole(shown / unit);
+                if frame.fract() == 0.0 {
+                    return (frame, 1.0);
+                }
+            }
+            (shown, unit)
+        };
+        let (shown, unit) = content(elapsed);
+        let length = self
+            .content_end
+            .filter(|_| whole_offset)
+            .map(|end| (end - self.offset) * unit);
+        let inside = match length {
+            Some(length) => shown < length,
+            None => elapsed < self.duration * den,
+        };
+        let (shown, unit) = if inside {
+            (shown, unit)
         } else {
             match self.end {
                 ClipEnd::Hide => return None,
                 ClipEnd::Hold => {
-                    ((self.start + self.duration).ceil() - 1.0 - self.start).max(0.0) * den
+                    let end = nearest_whole(self.start + self.duration).ceil();
+                    content((end - 1.0 - self.start).max(0.0) * den)
                 }
-                ClipEnd::Loop => elapsed.rem_euclid(duration),
+                ClipEnd::Loop => match length {
+                    Some(length) => (shown.rem_euclid(length), unit),
+                    None => content(elapsed.rem_euclid(self.duration * den)),
+                },
             }
         };
-        Some(if self.content_fps == self.fps {
-            FrameTime::new(elapsed * self.speed + self.offset * den, den)
-        } else {
-            FrameTime::new(
-                elapsed * self.speed * self.content_fps + self.offset * self.fps * den,
-                den * self.fps,
-            )
-        })
+        Some(FrameTime::new(shown + self.offset * unit, unit))
     }
 
     /// Content frames per frame of the composition the clip is in.
     pub fn rate(&self) -> f64 {
         self.speed * self.content_fps / self.fps
+    }
+
+    /// `content_fps` and `fps` divided by the largest number of at least 1 that both are whole
+    /// multiples of, so times through nested clips grow only by the rates' ratio, like 2:1 for
+    /// 59.94 into 29.97. Rates with no such common factor are returned as they are.
+    fn reduced_rates(&self) -> (f64, f64) {
+        if self.content_fps == self.fps {
+            return (1.0, 1.0);
+        }
+        // `%` is exact on floats. Once a remainder is below 1, so is every common factor.
+        let (mut a, mut b) = (self.content_fps, self.fps);
+        while b >= 1.0 {
+            (a, b) = (b, a % b);
+        }
+        if b == 0.0 {
+            (self.content_fps / a, self.fps / a)
+        } else {
+            (self.content_fps, self.fps)
+        }
+    }
+}
+
+/// `value`, or the whole number it is within a few rounding steps of. A decimal `speed`, its
+/// product with the elapsed frames and the division by the frame rate each round by at most half
+/// a step of `f64::EPSILON`, so this covers them and leaves any other time alone.
+fn nearest_whole(value: f64) -> f64 {
+    let whole = value.round();
+    if (value - whole).abs() <= whole.abs() * (4.0 * f64::EPSILON) {
+        whole
+    } else {
+        value
     }
 }
 
@@ -233,6 +296,9 @@ impl Clip {
         let window = ClipWindow {
             start,
             duration: 0.0,
+            content_end: template
+                .filter(|_| plays_to_end)
+                .map(|template| f64::from(template.scene.timeline.duration_frames)),
             offset,
             speed,
             content_fps: f64::from(content_fps),
@@ -332,12 +398,16 @@ impl crate::gpu::frame_graph::RecordNode for Clip {
 #[cfg(test)]
 mod tests {
     use super::{ClipEnd, ClipWindow};
-    use crate::node::source::media_in::{LoopMode, map_to_source_frame};
+    use crate::{
+        node::source::media_in::{LoopMode, map_to_source_frame},
+        scope::FrameTime,
+    };
 
     fn window(end: ClipEnd) -> ClipWindow {
         ClipWindow {
             start: 10.0,
             duration: 4.0,
+            content_end: None,
             offset: 2.0,
             speed: 0.5,
             content_fps: 30.0,
@@ -368,30 +438,119 @@ mod tests {
         assert_eq!(fractional.local_frame(100.0), Some(66.0 * 0.5 + 2.0));
     }
 
+    /// A window from frame 0 that plays `frames` of a template at `content_fps` to the end.
+    fn to_end(content_fps: f64, fps: f64, frames: f64, end: ClipEnd) -> ClipWindow {
+        let clip = ClipWindow {
+            start: 0.0,
+            offset: 0.0,
+            speed: 1.0,
+            content_fps,
+            fps,
+            content_end: Some(frames),
+            ..window(end)
+        };
+        ClipWindow {
+            duration: frames / clip.rate(),
+            ..clip
+        }
+    }
+
     #[test]
     fn whole_frames_survive_a_template_at_another_frame_rate() {
-        let clip = ClipWindow {
-            start: 3.0,
-            duration: 1000.0,
-            offset: 4.0,
-            speed: 1.0,
-            content_fps: 24.0,
-            fps: 30.0,
-            end: ClipEnd::Hide,
-        };
-        for frame in 3..250 {
+        let source = |clip: &ClipWindow, frame: u32, content_fps: f32, source_fps: f32| {
             let local = clip.local_time(f64::from(frame).into()).unwrap();
-            let source = map_to_source_frame(
+            map_to_source_frame(
                 local,
-                24.0,
-                30.0,
+                content_fps,
+                source_fps,
                 1000,
                 &(0..u32::MAX),
                 1.0,
                 LoopMode::Clamp,
+            )
+        };
+        let clip = ClipWindow {
+            start: 3.0,
+            offset: 4.0,
+            ..to_end(24.0, 30.0, 1000.0, ClipEnd::Hide)
+        };
+        for frame in 3..250 {
+            assert_eq!(
+                source(&clip, frame, 24.0, 30.0),
+                Some(frame - 3 + 5),
+                "at {frame}"
             );
-            assert_eq!(source, Some(frame - 3 + 5), "at {frame}");
         }
+        // 24 fps video in a 23.976 fps template on a 24 fps timeline.
+        let clip = to_end(f64::from(23.976_f32), 24.0, 48.0, ClipEnd::Hide);
+        for frame in 0..48 {
+            assert_eq!(
+                source(&clip, frame, 23.976, 24.0),
+                Some(frame),
+                "at {frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn played_to_its_end_a_window_ends_and_loops_on_whole_frames() {
+        // Two 240 fps frames loop five times in one 24 fps frame.
+        let looped = to_end(240.0, 24.0, 2.0, ClipEnd::Loop);
+        assert_eq!(looped.local_frame(1.0), Some(0.0));
+        // Seventeen 17 fps frames last seven 7 fps frames.
+        let at_end = |end| to_end(17.0, 7.0, 17.0, end).local_frame(7.0);
+        // Six 7 fps frames are nine 15 fps frames at speed 0.7, two loops and one frame in.
+        let decimal = ClipWindow {
+            speed: 0.7,
+            duration: 4.0 / (0.7 * 15.0 / 7.0),
+            ..to_end(15.0, 7.0, 4.0, ClipEnd::Loop)
+        };
+        assert_eq!(decimal.local_frame(6.0), Some(1.0));
+        // From a fractional offset, nineteen loops of 16.77 frames and 7.77 more.
+        let fractional = ClipWindow {
+            offset: 0.23,
+            speed: 2.0,
+            duration: (17.0 - 0.23) / (2.0 * 120.0 / 25.0),
+            ..to_end(120.0, 25.0, 17.0, ClipEnd::Loop)
+        };
+        assert_eq!(fractional.local_frame(34.0).map(f64::floor), Some(8.0));
+        assert_eq!(at_end(ClipEnd::Hide), None);
+        assert_eq!(at_end(ClipEnd::Loop), Some(0.0));
+        assert_eq!(at_end(ClipEnd::Hold).map(f64::floor), Some(14.0));
+    }
+
+    #[test]
+    fn whole_frames_survive_nested_clips_back_to_the_same_rate() {
+        let chains: [(f64, &[f32]); 2] = [
+            (37.0, &[29.97, 59.94, 29.97]),
+            (
+                19.0,
+                &[25.0, 120.0, 240.0, 120.0, 240.0, 120.0, 240.0, 24.0, 25.0],
+            ),
+        ];
+        for (frame, chain) in chains {
+            let local = chain.windows(2).fold(FrameTime::from(frame), |time, pair| {
+                let (content_fps, fps) = (f64::from(pair[1]), f64::from(pair[0]));
+                to_end(content_fps, fps, 1000.0, ClipEnd::Hide)
+                    .local_time(time)
+                    .unwrap()
+            });
+            assert_eq!(local.value(), frame, "{chain:?}");
+        }
+    }
+
+    #[test]
+    fn a_fractional_offset_reaches_whole_frames_at_another_frame_rate() {
+        let clip = ClipWindow {
+            speed: 0.3,
+            content_fps: 25.0,
+            fps: 30.0,
+            start: 0.0,
+            offset: 0.5,
+            duration: 60.0,
+            ..window(ClipEnd::Hide)
+        };
+        assert_eq!(clip.local_frame(18.0), Some(5.0));
     }
 
     #[test]
@@ -407,5 +566,17 @@ mod tests {
         let below = 2.0_f64.next_down();
         assert_eq!(clip.local_frame(below), Some(2.0 * below));
         assert!(2.0 * below < 4.0);
+        let offset = ClipWindow {
+            speed: 1.0,
+            offset: below / 2.0,
+            ..clip
+        };
+        assert_eq!(offset.local_frame(0.0), Some(below / 2.0));
+        let triple = ClipWindow {
+            speed: 3.0,
+            duration: 4.0,
+            ..clip
+        };
+        assert_eq!(triple.local_frame(below / 2.0), Some(3.0 * (below / 2.0)));
     }
 }

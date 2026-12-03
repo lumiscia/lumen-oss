@@ -18,6 +18,7 @@ use crate::{
             text_content::TextContent,
         },
     },
+    scope::snap_frame,
 };
 
 pub fn evaluate_builtin(
@@ -680,6 +681,7 @@ fn is_count(value: f64, max: f64) -> bool {
 /// Clamped progress through frames `start..end`; a step at `start` when `end <= start`.
 fn progress(ctx: &ExpressionContext<'_>, start: f64, end: f64) -> f64 {
     let frame = ctx.frame;
+    let (start, end) = (snap_frame(start), snap_frame(end));
     if end <= start {
         return if frame >= start { 1.0 } else { 0.0 };
     }

@@ -4289,7 +4289,7 @@ export interface TimeRemapNode extends CompositionNodeBase<"time_remap"> {
     readonly frame?: ExpressionValue<number>;
     /** Enables looping between the configured loop bounds. */
     readonly loop_enabled?: ExpressionValue<boolean>;
-    /** Last frame in the loop range. */
+    /** Frame the loop range ends before; the loop plays `loop_start` up to but not including it. */
     readonly loop_end?: ExpressionValue<number>;
     /** First frame in the loop range. */
     readonly loop_start?: ExpressionValue<number>;
