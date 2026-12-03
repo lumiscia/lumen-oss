@@ -2,7 +2,7 @@
 //! numbers and is divided once.
 
 /// How far a decimal worked out by an expression may be from the one it stands for.
-const SPEED_TOLERANCE: f64 = 4.0 * f64::EPSILON;
+const DECIMAL_TOLERANCE: f64 = 4.0 * f64::EPSILON;
 
 /// How far a rate may be from an NTSC one, as a part of it: 29.97 is a millionth below
 /// 30000/1001, and an `f32` rounds by less than a tenth of that.
@@ -11,7 +11,7 @@ const NTSC_TOLERANCE: f64 = 1.5e-6;
 /// Frames of content at `content_fps` per frame at `fps` when it plays at `speed`, as a numerator
 /// and denominator with no common factor.
 pub(crate) fn rate(content_fps: f64, fps: f64, speed: f64) -> (f64, f64) {
-    let (num, den) = fraction(speed, SPEED_TOLERANCE);
+    let (num, den) = fraction(speed);
     if content_fps == fps {
         return (num, den);
     }
@@ -20,10 +20,10 @@ pub(crate) fn rate(content_fps: f64, fps: f64, speed: f64) -> (f64, f64) {
     cancel(num * content_num * fps_den, den * content_den * fps_num)
 }
 
-/// The nearest `f32` to the frame rate `fps` stands for, which is 30000/1001 for 29.97.
-pub(crate) fn canonical_fps(fps: f32) -> f32 {
+/// The nearest `f64` to the frame rate `fps` stands for, which is 30000/1001 for 29.97.
+pub(crate) fn exact_fps(fps: f32) -> f64 {
     let (num, den) = fps_fraction(f64::from(fps));
-    (num / den) as f32
+    num / den
 }
 
 /// The exact frame rate `fps` stands for. The nearest `f32` to an NTSC rate like 30000/1001, and
@@ -41,10 +41,9 @@ fn fps_fraction(fps: f64) -> (f64, f64) {
     }
 }
 
-/// The simplest fraction within `tolerance` of `value`, as a part of it, or `value` over 1 when
-/// that has a denominator over a million. A `tolerance` of 0 takes only a fraction whose nearest
-/// `f64` is `value`.
-pub(crate) fn fraction(value: f64, tolerance: f64) -> (f64, f64) {
+/// The simplest fraction within rounding of `value`, or `value` over 1 when that has a
+/// denominator over a million.
+pub(crate) fn fraction(value: f64) -> (f64, f64) {
     const MAX_DEN: f64 = 1_000_000.0;
     let mut whole = value.floor();
     let mut rest = value - whole;
@@ -64,7 +63,7 @@ pub(crate) fn fraction(value: f64, tolerance: f64) -> (f64, f64) {
         if den > MAX_DEN || den.is_nan() {
             return (value, 1.0);
         }
-        if (num / den - value).abs() <= value.abs() * tolerance {
+        if (num / den - value).abs() <= value.abs() * DECIMAL_TOLERANCE {
             return (num, den);
         }
     }

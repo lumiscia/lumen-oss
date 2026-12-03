@@ -59,6 +59,7 @@ use crate::{
         },
         spec::{NamedEasing, easing_builtins},
     },
+    fraction::exact_fps,
     scope::snap_frame,
 };
 
@@ -887,7 +888,7 @@ fn global_hold(global: GlobalVar, ctx: &ExpressionContext<'_>) -> Hold {
             EVERY_FRAME,
             Line {
                 rising: true,
-                slope: 1.0 / f64::from(ctx.fps),
+                slope: 1.0 / exact_fps(ctx.fps),
                 offset: 0.0,
             },
         ),

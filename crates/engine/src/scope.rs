@@ -88,9 +88,18 @@ impl FrameTime {
         Self::new(self_num * num, self_den * den)
     }
 
-    /// This time plus `frames`, exactly when `frames` is the nearest `f64` to a fraction.
+    /// The time `frames` worked out by an expression stands for: the fraction it is within rounding
+    /// of, such as 30000/1001 for a second at 29.97 fps. One just below a whole frame stays there.
+    pub(crate) fn nearest(frames: f64) -> Self {
+        match fraction(frames) {
+            (_, 1.0) => frames.into(),
+            (num, den) => Self::new(num, den),
+        }
+    }
+
+    /// This time plus the time `frames` stands for.
     pub(crate) fn plus(self, frames: f64) -> Self {
-        let (num, den) = fraction(frames, 0.0);
+        let Self { num, den } = Self::nearest(frames);
         Self::new(self.num * den + num * self.den, self.den * den)
     }
 
@@ -317,7 +326,7 @@ pub(crate) fn route_time_remap<'a>(
     let target = if target == frame.value() {
         frame
     } else {
-        target.into()
+        FrameTime::nearest(target)
     };
     Ok(Routed {
         instance: Some(node.id),

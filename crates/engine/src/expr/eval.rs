@@ -11,6 +11,7 @@ use crate::{
         ast::{BinaryOp, BuiltinFn, ExprNode, Expression, ExpressionValue, GlobalVar, UnaryOp},
         builtins::{evaluate_builtin, measure_node, number_function, unusable_result},
     },
+    fraction::exact_fps,
     node::{NodeId, PropertyEval, PropertyRead},
 };
 
@@ -1020,7 +1021,7 @@ pub(super) fn global_value(
         GlobalVar::InstanceCount => in_instance(|scope| scope.count)?,
         GlobalVar::Frame => ctx.frame,
         GlobalVar::Time => ctx.time_seconds(),
-        GlobalVar::Fps => f64::from(ctx.fps),
+        GlobalVar::Fps => exact_fps(ctx.fps),
         GlobalVar::Width => f64::from(ctx.width),
         GlobalVar::Height => f64::from(ctx.height),
         GlobalVar::Glyph => in_glyph(|scope| scope.item.glyph)?,

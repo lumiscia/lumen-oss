@@ -13,7 +13,7 @@ mod parser;
 mod path;
 mod spec;
 
-use crate::{error::ExpressionError, graph::Graph};
+use crate::{error::ExpressionError, fraction::exact_fps, graph::Graph};
 
 pub(crate) use ast::parse_hex_color;
 pub use ast::{
@@ -79,7 +79,7 @@ impl ExpressionContext<'_> {
         if self.fps <= 0.0 {
             0.0
         } else {
-            self.frame / self.fps as f64
+            self.frame / exact_fps(self.fps)
         }
     }
 

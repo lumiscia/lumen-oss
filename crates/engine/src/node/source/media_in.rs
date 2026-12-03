@@ -520,6 +520,35 @@ mod tests {
     }
 
     #[test]
+    fn whole_seconds_land_on_whole_source_frames_at_ntsc_rates() {
+        for fps in [23.976, 29.97, 59.94, 30.0] {
+            for source_fps in [24.0, 25.0, 30.0, 60.0] {
+                for second in 1..=7200 {
+                    let target = f64::from(second) * crate::fraction::exact_fps(fps);
+                    let time = crate::scope::FrameTime::nearest(target);
+                    let range = 0..u32::MAX;
+                    assert_eq!(
+                        map_to_source_frame(
+                            time,
+                            fps,
+                            source_fps,
+                            u32::MAX,
+                            &range,
+                            1.0,
+                            LoopMode::Clamp
+                        ),
+                        Some(second * source_fps as u32),
+                        "{second}s at {fps} fps of {source_fps} fps"
+                    );
+                }
+            }
+        }
+        for below in [6.0_f64.next_down(), 1.0_f64.next_down()] {
+            assert_eq!(crate::scope::FrameTime::nearest(below).value(), below);
+        }
+    }
+
+    #[test]
     fn looped_remap_target_keeps_its_source_frame() {
         use crate::node::processing::time_remap::{TimeRemapParams, remap_frame};
         let params = TimeRemapParams {
