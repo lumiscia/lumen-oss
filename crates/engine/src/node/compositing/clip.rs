@@ -168,7 +168,8 @@ impl ClipWindow {
 
     /// Content frames per frame of the composition the clip is in.
     pub fn rate(&self) -> f64 {
-        self.speed * self.content_fps / self.fps
+        let (num, den) = rate(self.content_fps, self.fps, self.speed);
+        num / den
     }
 }
 
@@ -458,6 +459,10 @@ mod tests {
         // Two 240 fps frames loop five times in one 24 fps frame.
         let looped = to_end(240.0, 24.0, 2.0, ClipEnd::Loop);
         assert_eq!(looped.local_frame(1.0), Some(0.0));
+        // A thousand 29.97 fps frames last 1001 frames at 30 fps, for the sound as for the picture.
+        let ntsc = to_end(f64::from(29.97_f32), 30.0, 1000.0, ClipEnd::Loop);
+        assert_eq!(ntsc.local_frame(1001.0), Some(0.0));
+        assert!((ntsc.duration - 1001.0).abs() < 1e-9, "{}", ntsc.duration);
         // Seventeen 17 fps frames last seven 7 fps frames.
         let at_end = |end| to_end(17.0, 7.0, 17.0, end).local_frame(7.0);
         // Six 7 fps frames are nine 15 fps frames at speed 0.7, two loops and one frame in.
