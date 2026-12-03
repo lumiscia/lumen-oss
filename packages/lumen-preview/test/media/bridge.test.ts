@@ -54,6 +54,7 @@ vi.mock("mediabunny", () => {
           displayWidth: 1,
           getCodecParameterString: async () => "avc1",
           getFirstTimestamp: async () => 0,
+          getTimeResolution: async () => 1000,
           id: 1,
           number: 1,
         };
@@ -214,6 +215,19 @@ describe("LumenMediaBridge", () => {
 
       expect(mock.frames).toHaveLength(3);
       expect(mock.frames.every((frame) => frame.closed)).toBe(true);
+    });
+
+    it("shows the first picture that decodes until the next one starts", async () => {
+      const { target } = fakeTarget();
+      const bridge = new LumenMediaBridge(target);
+      await bridge.registerVideoSource("clip", "a.mp4", FPS);
+
+      mock.sampleStream = async function* () {
+        yield fakeSample(0.05);
+      };
+      await bridge.loadVideoFrame("clip", 0);
+
+      expect(target.setVideoFrame).toHaveBeenCalledOnce();
     });
 
     it("drops frames decoded for a source that was replaced under the same id", async () => {
