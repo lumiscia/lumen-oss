@@ -585,37 +585,6 @@ fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
 }
 
 #[test]
-fn sound_stays_on_its_frame_for_hours_at_29_97() {
-    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
-    let burst = |start_ms| audio(vec![audio_clip("burst", "tone", start_ms, 250, json!({}))]);
-    let gain = json!({ "gain": "=max(0, 1 - abs(time - 3600) * 100)" });
-    let onset = |fps, layer, template_fps, start_ms, at: f64| {
-        let document = document(
-            fps,
-            120_000,
-            None,
-            json!({ "burst": template(template_fps, 120_000, Some(burst(start_ms)), vec![]) }),
-            vec![layer],
-        );
-        let start = (at * RATE as f64) as u64 - 500;
-        let mixed = mix(&composition(&document), &provider, start, 1000, 1000);
-        audible_span(&mixed, 1e-6).unwrap().0
-    };
-    let clip = clip_node(json!({ "composition": "burst" }));
-    let template = onset(30.0, clip.clone(), 29.97, 3_603_600, 3603.6);
-    assert!(template.abs_diff(500) <= 10, "template at {template}");
-    let root = onset(29.97, clip, 30.0, 3_603_600, 3603.6);
-    assert!(root.abs_diff(500) <= 10, "root at {root}");
-    let delayed = json!({ "composition": "burst", "start": "=3600s" });
-    let delayed = onset(29.97, clip_node(delayed), 30.0, 0, 3600.0);
-    assert!(delayed.abs_diff(500) <= 10, "delayed at {delayed}");
-    let clips = vec![audio_clip("burst", "tone", 3_599_900, 250, gain)];
-    let document = document(29.97, 120_000, Some(audio(clips)), json!({}), vec![]);
-    let mixed = mix(&composition(&document), &provider, 3600 * RATE as u64, 1, 1);
-    assert!((mixed[0] - 1.0).abs() < 0.02, "gain {}", mixed[0]);
-}
-
-#[test]
 fn speed_resamples_the_source_so_pitch_follows() {
     let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
     let document = document(

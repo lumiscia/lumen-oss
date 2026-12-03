@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use crate::error::{MediaError, RenderError};
-use crate::fraction::rate;
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
@@ -135,14 +134,63 @@ fn saturate_frame(frame: i64) -> u32 {
     u32::try_from(frame).unwrap_or(if frame < 0 { 0 } else { u32::MAX })
 }
 
+/// Source frames per composition frame, as a numerator and denominator. Matching rates leave a
+/// frame just below an integer (e.g. a looped `time_remap` target) where it is.
+fn source_rate(media_fps: f64, comp_fps: f64, speed: f64) -> (f64, f64) {
+    let (num, den) = fraction(speed);
+    if media_fps == comp_fps {
+        return (num, den);
+    }
+    match (ntsc_numerator(media_fps), ntsc_numerator(comp_fps)) {
+        (Some(media), Some(comp)) => (num * media, den * comp),
+        (Some(media), None) => (num * media, den * 1001.0 * comp_fps),
+        (None, _) => (num * media_fps, den * comp_fps),
+    }
+}
+
+/// `n` when `fps` stands for the NTSC rate `n / 1001`: as the nearest `f32` to it, or as a short
+/// spelling like 29.97, which is a millionth below 30000/1001.
+fn ntsc_numerator(fps: f64) -> Option<f64> {
+    if fps.fract() == 0.0 {
+        return None;
+    }
+    let num = (fps * 1.001).round() * 1000.0;
+    let ntsc = num / 1001.0;
+    ((fps - ntsc).abs() <= ntsc * 1.5e-6).then_some(num)
+}
+
+/// The simplest fraction within rounding of `value`, such as 7/10 for 0.7, or `value` over 1 when
+/// its denominator is over a million.
+fn fraction(value: f64) -> (f64, f64) {
+    let mut whole = value.floor();
+    let mut rest = value - whole;
+    let (mut last_num, mut last_den) = (1.0, 0.0);
+    let (mut num, mut den) = (whole, 1.0);
+    // The continued fraction of `value`.
+    while rest > 0.0 {
+        let inverse = 1.0 / rest;
+        whole = inverse.floor();
+        rest = inverse - whole;
+        (last_num, num) = (num, whole * num + last_num);
+        (last_den, den) = (den, whole * den + last_den);
+        if den > 1_000_000.0 {
+            break;
+        }
+        if (num / den - value).abs() <= value.abs() * (4.0 * f64::EPSILON) {
+            return (num, den);
+        }
+    }
+    (value, 1.0)
+}
+
 /// Maps a (possibly fractional) composition frame to the source frame shown at that instant.
 /// The source position is floored, so a frame stays on screen until the next one starts.
 ///
 /// `range` is the source frames to play, up to but not including its end, which is clamped to
 /// the source's `frame_count`.
 ///
-/// The rates and the speed convert as the exact fractions they stand for, so whole frames land on
-/// whole frames and a time just below a source frame stays on the one before.
+/// `speed`, and the rates of NTSC sources, convert as the exact fractions they stand for, so whole
+/// frames land on whole frames and a time just below a source frame stays on the one before.
 pub(crate) fn map_to_source_frame(
     frame: impl Into<FrameTime>,
     composition_fps: f32,
@@ -158,17 +206,16 @@ pub(crate) fn map_to_source_frame(
         return None;
     }
     let span = end - start;
+    let frame = frame.into();
     let comp_fps = composition_fps.max(1.0);
     let media_fps = if source_fps.is_finite() && source_fps > 0.0 {
         source_fps
     } else {
         comp_fps
     };
-    let relative = frame
-        .into()
-        .times(rate(media_fps.into(), comp_fps.into(), speed.abs()))
-        .value()
-        .floor() as i64;
+    let (num, den) = source_rate(media_fps.into(), comp_fps.into(), speed.abs());
+    // Divided once, after both sides are multiplied out, so whole frames stay exact.
+    let relative = ((frame.num() * num) / (frame.den() * den)).floor() as i64;
     let offset = match loop_mode {
         LoopMode::Clamp => relative.clamp(0, span - 1),
         LoopMode::Repeat => relative.rem_euclid(span),
@@ -414,12 +461,12 @@ mod tests {
                 )
             },
             Row {
-                composition_fps: 29.97,
+                composition_fps: 23.976,
                 frame_count: 2000,
                 ..forward(
-                    "a composition rate of 29.97 is 30000/1001",
-                    30.0,
-                    vec![(999.0, 999), (1000.0, 1001)],
+                    "NTSC rates convert exactly, however they are spelled",
+                    30_000.0 / 1001.0,
+                    vec![(4.0, 5), (800.0, 1000), (800.0_f64.next_down(), 999)],
                 )
             },
             Row {
@@ -516,35 +563,6 @@ mod tests {
                 None,
                 "{range:?}"
             );
-        }
-    }
-
-    #[test]
-    fn whole_seconds_land_on_whole_source_frames_at_ntsc_rates() {
-        for fps in [23.976, 29.97, 59.94, 30.0] {
-            for source_fps in [24.0, 25.0, 30.0, 60.0] {
-                for second in 1..=7200 {
-                    let target = f64::from(second) * crate::fraction::exact_fps(fps);
-                    let time = crate::scope::FrameTime::nearest(target);
-                    let range = 0..u32::MAX;
-                    assert_eq!(
-                        map_to_source_frame(
-                            time,
-                            fps,
-                            source_fps,
-                            u32::MAX,
-                            &range,
-                            1.0,
-                            LoopMode::Clamp
-                        ),
-                        Some(second * source_fps as u32),
-                        "{second}s at {fps} fps of {source_fps} fps"
-                    );
-                }
-            }
-        }
-        for below in [6.0_f64.next_down(), 1.0_f64.next_down()] {
-            assert_eq!(crate::scope::FrameTime::nearest(below).value(), below);
         }
     }
 

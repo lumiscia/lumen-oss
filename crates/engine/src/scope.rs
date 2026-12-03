@@ -10,7 +10,6 @@ use crate::{
     composition::{Composition, Scene, SceneId, TemplateRef},
     error::{At, LumenError, RenderError},
     expr::{ExpressionContext, ExpressionValue},
-    fraction::{cancel, fraction},
     media::MediaStore,
     node::{
         DelegateEvalContext, DelegateEvaluable, Node, NodeId, NodeKind, OutputRef,
@@ -68,51 +67,13 @@ impl FrameTime {
         self.num
     }
 
+    pub fn den(self) -> f64 {
+        self.den
+    }
+
     /// The time in frames.
     pub fn value(self) -> f64 {
         self.num / self.den
-    }
-
-    /// This time multiplied by `num / den`.
-    pub(crate) fn times(self, (num, den): (f64, f64)) -> Self {
-        let scaled = Self {
-            num: self.num * num,
-            den: self.den * den,
-        };
-        if scaled.num.abs() <= Self::EXACT_LIMIT && scaled.den <= Self::EXACT_LIMIT {
-            return scaled;
-        }
-        // The common factors of both sides may be all that makes the parts too large.
-        let (self_num, den) = cancel(self.num, den);
-        let (num, self_den) = cancel(num, self.den);
-        Self::new(self_num * num, self_den * den)
-    }
-
-    /// The time `frames` worked out by an expression stands for: the fraction it is within rounding
-    /// of, such as 30000/1001 for a second at 29.97 fps. One just below a whole frame stays there.
-    pub(crate) fn nearest(frames: f64) -> Self {
-        match fraction(frames) {
-            (_, 1.0) => frames.into(),
-            (num, den) => Self::new(num, den),
-        }
-    }
-
-    /// This time plus the time `frames` stands for.
-    pub(crate) fn plus(self, frames: f64) -> Self {
-        let Self { num, den } = Self::nearest(frames);
-        Self::new(self.num * den + num * self.den, self.den * den)
-    }
-
-    pub(crate) fn is_before(self, other: Self) -> bool {
-        self.num * other.den < other.num * self.den
-    }
-
-    /// This time wrapped into `[0, length)`.
-    pub(crate) fn wrapped(self, length: Self) -> Self {
-        Self::new(
-            (self.num * length.den).rem_euclid(length.num * self.den),
-            self.den * length.den,
-        )
     }
 
     /// This time moved by `frames`.
@@ -326,7 +287,7 @@ pub(crate) fn route_time_remap<'a>(
     let target = if target == frame.value() {
         frame
     } else {
-        FrameTime::nearest(target)
+        target.into()
     };
     Ok(Routed {
         instance: Some(node.id),

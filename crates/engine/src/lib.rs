@@ -30,7 +30,6 @@ pub mod expr;
 // The derive macros' output names this module, so it is public for them and not for hosts.
 #[doc(hidden)]
 pub mod fingerprint;
-mod fraction;
 pub mod gpu;
 pub mod graph;
 pub mod json;
