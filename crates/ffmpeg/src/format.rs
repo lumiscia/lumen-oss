@@ -327,21 +327,33 @@ impl InputContext {
     pub fn presented_duration_us(&self) -> Option<i64> {
         let duration = self.duration_us()?;
         let start = if self.demuxer().contains("matroska") {
-            self.start_time_us().max(0)
+            unsafe { (*self.ptr).start_time }.max(0)
         } else {
             0
         };
         (duration > start).then_some(duration - start)
     }
 
-    /// The earliest presentation time of any stream, in microseconds, or 0 when there is none.
-    /// Players and [`crate::AudioRangeReader`] count time from here.
-    pub fn start_time_us(&self) -> i64 {
-        let start = unsafe { (*self.ptr).start_time };
-        if start == sys::AV_NOPTS_VALUE {
-            0
-        } else {
-            start
+    /// The timestamp source time counts from, and its time base: the first video frame's, or the
+    /// earliest of any stream when there is no video.
+    pub(crate) fn playback_start(&self) -> (i64, sys::AVRational) {
+        unsafe {
+            let video = self
+                .best_stream_index(AVMEDIA_TYPE_VIDEO)
+                .map(|index| *(*self.ptr).streams.add(index))
+                .map(|stream| ((*stream).start_time, (*stream).time_base));
+            let container = (
+                (*self.ptr).start_time,
+                sys::AVRational {
+                    num: 1,
+                    den: sys::AV_TIME_BASE,
+                },
+            );
+            video
+                .into_iter()
+                .chain([container])
+                .find(|(start, _)| *start != sys::AV_NOPTS_VALUE)
+                .unwrap_or((0, container.1))
         }
     }
 

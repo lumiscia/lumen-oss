@@ -355,7 +355,7 @@ fn avi_remuxes_keep_their_frames_places() {
 
 /// The video starts 100 ms after the audio, so a frame at 10 fps passes before its first sample.
 #[test]
-fn video_that_starts_after_the_audio_keeps_its_place_from_the_file_start() {
+fn video_that_starts_after_the_audio_counts_from_its_own_first_sample() {
     let Some(path) = encode_clip(
         "late_video.mov",
         "sine=d=2.1",
@@ -373,13 +373,9 @@ fn video_that_starts_after_the_audio_keeps_its_place_from_the_file_start() {
         return;
     };
     let resolver = open_cpu(&path).expect("open clip");
-    assert_eq!(resolver.metadata().frame_count, 21);
-    for (frame, sample) in [(0, 0), (1, 0), (2, 1), (20, 19), (5, 4)] {
-        assert_eq!(
-            decoded_frame_index(&resolver, frame),
-            sample,
-            "frame {frame}"
-        );
+    assert_eq!(resolver.metadata().frame_count, 20);
+    for frame in [0, 1, 19, 5] {
+        assert_eq!(decoded_frame_index(&resolver, frame), frame);
     }
     let _ = fs::remove_file(path);
 }

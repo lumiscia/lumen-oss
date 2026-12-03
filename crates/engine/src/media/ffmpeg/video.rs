@@ -126,14 +126,10 @@ struct LibavStreamDecoder {
     /// The size of the last frame decoded on the CPU, which sets how many the cache has room to
     /// prefetch.
     last_frame_bytes: usize,
-    /// Frames on the source's grid, from the container's start to the video's end.
     frame_count: u32,
     fps: f64,
     time_base_seconds: f64,
     start_time: i64,
-    /// The grid frame the video stream's first sample starts at: the whole frames, to the nearest,
-    /// from the container's start, which audio is read from, to the stream's start.
-    first_frame: u32,
     input: InputContext,
     /// `None` between releasing a failed hardware decoder and opening its CPU replacement, and after
     /// that replacement failed to open.
@@ -230,26 +226,24 @@ impl LibavStreamDecoder {
                 MediaError::decode(&source, "stream has no valid time base".to_string())
             })?;
         let fps = resolve_stream_fps(&stream, &source)?;
-        let first_frame = leading_frames(&stream, input.start_time_us(), fps);
-        let frame_count =
-            match resolve_frame_count(&stream, first_frame, input.presented_duration_us(), fps) {
-                Some(frame_count) => Some(frame_count),
-                None if input.is_image() => {
-                    let frame_count = count_frames(&mut input, stream_index);
-                    // An image packet can hold the whole file, so the spent input goes before the next
-                    // one reads it again.
-                    drop(input);
-                    input = open_input(&source)?;
-                    frame_count
-                }
-                None => None,
+        let frame_count = match resolve_frame_count(&stream, input.presented_duration_us(), fps) {
+            Some(frame_count) => Some(frame_count),
+            None if input.is_image() => {
+                let frame_count = count_frames(&mut input, stream_index);
+                // An image packet can hold the whole file, so the spent input goes before the next
+                // one reads it again.
+                drop(input);
+                input = open_input(&source)?;
+                frame_count
             }
-            .ok_or_else(|| {
-                MediaError::decode(
-                    &source,
-                    "unable to determine stream frame count".to_string(),
-                )
-            })?;
+            None => None,
+        }
+        .ok_or_else(|| {
+            MediaError::decode(
+                &source,
+                "unable to determine stream frame count".to_string(),
+            )
+        })?;
         let (decoder, gpu_decode_status) = open_video_decoder(&source, &input, &stream, &options)?;
         if let Some(reason) = gpu_decode_status.unavailable_reason() {
             tracing::warn!(reason, "hardware decode unavailable, decoding on the CPU");
@@ -274,10 +268,9 @@ impl LibavStreamDecoder {
             fps,
             time_base_seconds,
             start_time: stream.start_time,
-            first_frame,
             input,
             decoder: Some(decoder),
-            next_frame_hint: first_frame,
+            next_frame_hint: 0,
             held: None,
             ahead: None,
             seek: None,
@@ -333,8 +326,6 @@ impl LibavStreamDecoder {
             return Err(failure.clone());
         }
 
-        // Frames before the video stream starts show its first sample.
-        let frame = frame.max(self.first_frame);
         if self.should_seek(frame) {
             self.seek_to_frame(frame)?;
         }
@@ -562,7 +553,7 @@ impl LibavStreamDecoder {
             return (self.next_frame_hint, true);
         };
         let elapsed = pts.saturating_sub(self.start_time) as f64 * self.time_base_seconds;
-        let position = f64::from(self.first_frame) + elapsed * self.fps;
+        let position = elapsed * self.fps;
         let nearest = position.round();
         let tolerance = self.time_base_seconds.max(GRID_TOLERANCE_SECONDS);
         let tolerance = (tolerance * self.fps).min(0.5) + 1e-9;
@@ -712,7 +703,7 @@ impl LibavStreamDecoder {
     }
 
     fn frame_to_timestamp(&self, frame: u32) -> i64 {
-        let seconds = (f64::from(frame) - f64::from(self.first_frame)) / self.fps;
+        let seconds = f64::from(frame) / self.fps;
         (seconds / self.time_base_seconds).round() as i64 + self.start_time
     }
 
@@ -1087,23 +1078,11 @@ fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, Med
         })
 }
 
-/// Whole frames, to the nearest, from the container's start to the video stream's.
-fn leading_frames(stream: &VideoStreamInfo, container_start_us: i64, fps: f64) -> u32 {
-    let Some(time_base) = stream.time_base.as_f64() else {
-        return 0;
-    };
-    let offset = stream.start_time as f64 * time_base - container_start_us as f64 / 1_000_000.0;
-    (offset * fps).round().clamp(0.0, f64::from(u32::MAX)) as u32
-}
-
-/// Grid frames from the container's start to the video's end: the `leading` frames before the
-/// stream starts, then the stream's own frame count or duration. A stream-copied cut keeps preroll
-/// packets that an edit list hides, and the stream still counts them, so where both are known the
-/// duration caps the count. Only a stream with neither falls back to the container's duration,
-/// which other streams can lengthen.
+/// The stream's frame count, capped by what its duration holds. A stream-copied cut keeps preroll
+/// packets that an edit list hides, and the stream still counts them. Only a stream with neither
+/// falls back to the container's duration, which other streams can lengthen.
 fn resolve_frame_count(
     stream: &VideoStreamInfo,
-    leading: u32,
     container_duration_us: Option<i64>,
     fps: f64,
 ) -> Option<u32> {
@@ -1115,14 +1094,11 @@ fn resolve_frame_count(
     let explicit = stream
         .frame_count
         .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-    let own = match (explicit, presented) {
+    match (explicit, presented) {
         (Some(explicit), Some(presented)) => Some(explicit.min(presented)),
         (explicit, presented) => explicit.or(presented),
-    };
-    match own {
-        Some(own) => Some(leading.saturating_add(own)),
-        None => container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)),
     }
+    .or_else(|| container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)))
 }
 
 fn open_input(source: &str) -> Result<InputContext, MediaError> {

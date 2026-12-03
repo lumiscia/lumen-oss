@@ -127,6 +127,83 @@ fn peak(range: &lumen_ffmpeg::AudioFrame, from: usize, to: usize) -> f32 {
 }
 
 #[test]
+fn audio_counts_from_the_first_video_frame() {
+    const OFFSET: usize = SAMPLE_RATE / 10;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let wav = dir.path().join("ramp.wav");
+    fs::write(&wav, ramp_wav(SAMPLE_RATE)).expect("write wav");
+    let path = dir.path().join("late_video.mov");
+    let video = "color=c=black:s=16x16:r=10:d=2";
+    if !generate(
+        &[
+            "-i",
+            wav.to_str().expect("wav path"),
+            "-itsoffset",
+            "0.1",
+            "-f",
+            "lavfi",
+            "-i",
+            video,
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "pcm_f32le",
+        ],
+        &path,
+    ) {
+        return;
+    }
+    let mut reader = AudioRangeReader::open(path.to_string_lossy().to_string()).expect("open");
+    // From the start, after a seek, and back at the start.
+    for start in [0, 130_000, 100] {
+        let range = reader.read(start as u64, 500).expect("read range");
+        assert_eq!(range.samples, 500);
+        for index in 0..500 {
+            assert_eq!(
+                range.interleaved_f32[index * 2],
+                ramp(OFFSET + start + index),
+                "sample {index} of the range from {start}"
+            );
+        }
+    }
+
+    // AAC's encoder delay comes before the video and the sound it encodes.
+    for name in ["delay.mkv", "delay.ts"] {
+        let path = dir.path().join(name);
+        if !generate(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "aevalsrc=if(gte(t\\,1)\\,0.8*sin(2*PI*1000*t)\\,0):d=2:s=48000",
+                "-f",
+                "lavfi",
+                "-i",
+                video,
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ],
+            &path,
+        ) {
+            return;
+        }
+        let range = AudioRangeReader::open(path.to_string_lossy().to_string())
+            .expect("open")
+            .read(0, 2 * SAMPLE_RATE)
+            .expect("read range");
+        let onset = range
+            .interleaved_f32
+            .iter()
+            .step_by(2)
+            .position(|sample| sample.abs() > 0.2)
+            .expect("tone");
+        assert!(onset.abs_diff(SAMPLE_RATE) < 240, "{name}: tone at {onset}");
+    }
+}
+
+#[test]
 fn a_range_is_the_same_whether_reached_by_rewinding_or_decoding_on() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("resampled.wav");
