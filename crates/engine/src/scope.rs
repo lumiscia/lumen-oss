@@ -10,6 +10,7 @@ use crate::{
     composition::{Composition, Scene, SceneId, TemplateRef},
     error::{At, LumenError, RenderError},
     expr::{ExpressionContext, ExpressionValue},
+    fraction::{cancel, fraction},
     media::MediaStore,
     node::{
         DelegateEvalContext, DelegateEvaluable, Node, NodeId, NodeKind, OutputRef,
@@ -67,13 +68,42 @@ impl FrameTime {
         self.num
     }
 
-    pub fn den(self) -> f64 {
-        self.den
-    }
-
     /// The time in frames.
     pub fn value(self) -> f64 {
         self.num / self.den
+    }
+
+    /// This time multiplied by `num / den`.
+    pub(crate) fn times(self, (num, den): (f64, f64)) -> Self {
+        let scaled = Self {
+            num: self.num * num,
+            den: self.den * den,
+        };
+        if scaled.num.abs() <= Self::EXACT_LIMIT && scaled.den <= Self::EXACT_LIMIT {
+            return scaled;
+        }
+        // The common factors of both sides may be all that makes the parts too large.
+        let (self_num, den) = cancel(self.num, den);
+        let (num, self_den) = cancel(num, self.den);
+        Self::new(self_num * num, self_den * den)
+    }
+
+    /// This time plus `frames`, exactly when `frames` is the nearest `f64` to a fraction.
+    pub(crate) fn plus(self, frames: f64) -> Self {
+        let (num, den) = fraction(frames, 0.0);
+        Self::new(self.num * den + num * self.den, self.den * den)
+    }
+
+    pub(crate) fn is_before(self, other: Self) -> bool {
+        self.num * other.den < other.num * self.den
+    }
+
+    /// This time wrapped into `[0, length)`.
+    pub(crate) fn wrapped(self, length: Self) -> Self {
+        Self::new(
+            (self.num * length.den).rem_euclid(length.num * self.den),
+            self.den * length.den,
+        )
     }
 
     /// This time moved by `frames`.

@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::error::{MediaError, RenderError};
+use crate::fraction::rate;
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
@@ -140,8 +141,8 @@ fn saturate_frame(frame: i64) -> u32 {
 /// `range` is the source frames to play, up to but not including its end, which is clamped to
 /// the source's `frame_count`.
 ///
-/// Frame rates are `f32`, so a rate with no exact binary form, like NTSC's 30000/1001, converts
-/// whole frames only to within `f64` rounding.
+/// The rates and the speed convert as the exact fractions they stand for, so whole frames land on
+/// whole frames and a time just below a source frame stays on the one before.
 pub(crate) fn map_to_source_frame(
     frame: impl Into<FrameTime>,
     composition_fps: f32,
@@ -157,23 +158,17 @@ pub(crate) fn map_to_source_frame(
         return None;
     }
     let span = end - start;
-    let frame = frame.into();
     let comp_fps = composition_fps.max(1.0);
     let media_fps = if source_fps.is_finite() && source_fps > 0.0 {
         source_fps
     } else {
         comp_fps
     };
-    // The time is divided once, after it is multiplied out, so whole frames convert exactly.
-    // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
-    // a looped `time_remap` target) up onto the next one.
-    let scale = speed.abs();
-    let relative = if media_fps == comp_fps {
-        (frame.num() * scale) / frame.den()
-    } else {
-        (frame.num() * media_fps as f64 * scale) / (frame.den() * comp_fps as f64)
-    }
-    .floor() as i64;
+    let relative = frame
+        .into()
+        .times(rate(media_fps.into(), comp_fps.into(), speed.abs()))
+        .value()
+        .floor() as i64;
     let offset = match loop_mode {
         LoopMode::Clamp => relative.clamp(0, span - 1),
         LoopMode::Repeat => relative.rem_euclid(span),
@@ -397,6 +392,44 @@ mod tests {
                     "a PAL to film conform plays one source frame per frame",
                     25.0,
                     vec![(1.0, 1), (2.0, 2), (23.0, 23)],
+                )
+            },
+            Row {
+                composition_fps: 24.0,
+                speed: 0.7,
+                frame_count: 2000,
+                ..forward(
+                    "a decimal speed reaches whole frames, and stays below them just before",
+                    24.0,
+                    vec![(90.0, 63), (90.0_f64.next_down(), 62), (180.0, 126)],
+                )
+            },
+            Row {
+                composition_fps: 24.0,
+                frame_count: 2000,
+                ..forward(
+                    "an NTSC source reaches whole frames",
+                    30_000.0 / 1001.0,
+                    vec![(800.0, 999), (1001.0, 1250), (1001.0_f64.next_down(), 1249)],
+                )
+            },
+            Row {
+                composition_fps: 29.97,
+                frame_count: 2000,
+                ..forward(
+                    "a composition rate of 29.97 is 30000/1001",
+                    30.0,
+                    vec![(999.0, 999), (1000.0, 1001)],
+                )
+            },
+            Row {
+                composition_fps: 24.0,
+                speed: 0.7,
+                frame_count: 2000,
+                ..forward(
+                    "an NTSC source at a decimal speed reaches whole frames",
+                    30_000.0 / 1001.0,
+                    vec![(143.0, 125), (572.0, 500)],
                 )
             },
             Row {
