@@ -64,9 +64,11 @@ export interface VideoFramePixels extends DecodedImageFrame {
 export interface VideoFrameMetadata {
   width: number;
   height: number;
+  /** Seconds from the first picture shown to the end of the last. */
   duration: number;
   fps: number;
   frameCount: number;
+  /** The file time of source frame 0, in seconds. */
   firstTimestamp: number;
   mimeType: string | null;
   trackId: number;
