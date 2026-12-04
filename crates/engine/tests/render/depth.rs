@@ -123,6 +123,52 @@ fn the_deepest_chains_allowed_render_on_a_default_stack_with_the_costliest_expre
     }
 }
 
+/// `chain` of transforms with its text replaced by a `render_2d` of a filled path, placed by
+/// `merges` `merge_2d` nodes in a row.
+fn chain_to_a_drawing(links: u64, merges: u64) -> Value {
+    let mut document = chain("transform", json!({ "rotate": 1 }), links);
+    document["nodes"][0] = json!({ "id": 1, "type": "render_2d" });
+    let nodes = document["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "id": 1001, "type": "path_2d", "params": {
+        "data": "M 0 0 L 10 0 L 0 10 Z"
+    } }));
+    nodes.push(json!({ "id": 1002, "type": "fill_2d", "params": { "paint": "#30dc40" } }));
+    let last = 1002 + merges;
+    for id in 1003..=last {
+        nodes.push(json!({ "id": id, "type": "merge_2d" }));
+    }
+    let connections = document["connections"].as_array_mut().unwrap();
+    connections.push(json!({ "from_node": 1001, "to_node": 1002, "to_port": "geometry" }));
+    for id in 1003..=last {
+        connections.push(json!({ "from_node": id - 1, "to_node": id, "to_port": "drawings" }));
+    }
+    connections.push(json!({ "from_node": last, "to_node": 1, "to_port": "drawing" }));
+    document
+}
+
+#[test]
+fn the_nodes_of_a_drawing_do_not_count_towards_the_depth() {
+    for merges in [0, 2000] {
+        assert!(first_frame_error(chain_to_a_drawing(46, merges)).is_none());
+        let error = first_frame_error(chain_to_a_drawing(47, merges)).expect("49 rasters deep");
+        assert_eq!(error.node.map(|node| node.0), Some(1));
+    }
+}
+
+#[test]
+fn the_deepest_drawing_allowed_evaluates_on_a_default_stack() {
+    on_default_stack(|| {
+        let document = chain_to_a_drawing(46, 2000).to_string();
+        let request = lumen_engine::json::EvaluateRequest {
+            node: lumen_engine::node::NodeId::new(1002),
+            param: "opacity".to_string(),
+            frame: 0.0,
+            instance: None,
+        };
+        assert!(lumen_engine::json::evaluate_param(&document, &request).is_ok());
+    });
+}
+
 #[test]
 fn a_deep_read_of_an_input_that_is_already_recorded_is_not_too_deep() {
     // The merge records its base, a background, first. The overlay's 46 transforms read that

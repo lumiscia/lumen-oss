@@ -12,7 +12,7 @@ use crate::{
     expr::{ExpressionContext, ExpressionValue},
     media::MediaStore,
     node::{
-        DelegateEvalContext, DelegateEvaluable, Node, NodeId, NodeKind, OutputRef,
+        DelegateEvalContext, DelegateEvaluable, Node, NodeId, NodeKind, OutputRef, PortKind,
         processing::{
             motion_blur::MotionBlur,
             time_remap::{TimeRemap, remap_frame},
@@ -91,11 +91,17 @@ impl From<f64> for FrameTime {
     }
 }
 
-/// Most nodes a walk of the graph may be inside at once, counting from the output through clips
-/// and the compositions they play. Recording and media prediction recurse once per node, so this
-/// bounds their stack, with room on a 2 MiB thread in a debug build for the costliest expression
+/// Most nodes that [`nests`] a walk of the graph may be inside at once, counting from the output
+/// through clips and the compositions they play. Recording recurses once per such node, so this
+/// bounds its stack, with room on a 2 MiB thread in a debug build for the costliest expression
 /// the evaluator allows at the bottom of the heaviest chain.
 pub(crate) const MAX_GRAPH_DEPTH: u32 = 48;
+
+/// Whether being inside `node` counts towards [`MAX_GRAPH_DEPTH`]: a raster node does, and a clip
+/// even where it plays a scene. Recording walks the drawings and scenes below one without recursing.
+pub(crate) fn nests(node: &NodeKind) -> bool {
+    node.output_kind() == PortKind::Raster
+}
 
 /// The props a template instance was given, by name.
 pub type PropValues = BTreeMap<String, ExpressionValue>;

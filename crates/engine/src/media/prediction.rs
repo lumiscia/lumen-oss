@@ -7,7 +7,7 @@ use crate::{
     error::{LumenError, MediaError},
     expr::ExpressionContext,
     node::{NodeId, NodeKind, source::media_in},
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope},
+    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, nests},
 };
 
 use super::MediaStore;
@@ -80,10 +80,14 @@ pub fn collect_frame_requirements<M: MediaStore>(
         scope,
         media_store,
         frame: f64::from(frame).into(),
+        instances: Vec::new(),
         sampling: false,
         depth: 0,
     };
-    context.collect_node(output, &mut walk)?;
+    let mut pending = vec![(output, context)];
+    while let Some((node_id, context)) = pending.pop() {
+        context.collect_node(node_id, &mut walk, &mut pending)?;
+    }
     let requirements = FrameRequirements::from(walk.requirements);
     tracing::trace!(
         target: "lumen_media",
@@ -102,35 +106,43 @@ pub fn collect_frame_requirements<M: MediaStore>(
 struct Walk {
     requirements: RenderRequirements,
     visited: HashSet<(NodeId, Vec<NodeId>, u64)>,
-    instances: Vec<NodeId>,
 }
 
 struct RequirementContext<'a, M: MediaStore> {
     scope: Scope<'a>,
     media_store: &'a M,
     frame: FrameTime,
+    /// The time remaps, clips and sampling `motion_blur`s the node is read through.
+    instances: Vec<NodeId>,
     /// Inside a `motion_blur` that samples.
     sampling: bool,
-    /// How many nodes the traversal is inside, which recording limits the same way.
+    /// How many nodes that [`nests`] the traversal is inside, which recording limits the same way.
     depth: u32,
 }
 
 impl<'a, M: MediaStore> RequirementContext<'a, M> {
-    fn collect_node(&self, node_id: NodeId, walk: &mut Walk) -> Result<(), LumenError> {
+    /// Gathers what `node_id` requires itself, and leaves the inputs it reads on `pending`, first
+    /// on top.
+    fn collect_node(
+        &self,
+        node_id: NodeId,
+        walk: &mut Walk,
+        pending: &mut Vec<(NodeId, Self)>,
+    ) -> Result<(), LumenError> {
         if !walk.visited.insert((
             node_id,
-            walk.instances.clone(),
+            self.instances.clone(),
             self.frame.value().to_bits(),
         )) {
             return Ok(());
         }
-        if self.depth == MAX_GRAPH_DEPTH {
-            return Err(self.scope.too_deep(node_id));
-        }
-
         let Some(node) = self.scope.node(node_id) else {
             return Ok(());
         };
+        let nests = nests(node);
+        if nests && self.depth == MAX_GRAPH_DEPTH {
+            return Err(self.scope.too_deep(node_id));
+        }
         if let NodeKind::MediaIn(media_in_node) = node {
             return self
                 .collect_media_in(media_in_node, &mut walk.requirements)
@@ -149,21 +161,22 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
             self.frame,
             Some(self.media_store),
             self.sampling,
-        )? {
+        )?
+        .into_iter()
+        .rev()
+        {
+            let mut instances = self.instances.clone();
+            instances.extend(instance);
             let context = RequirementContext {
                 scope,
                 media_store: self.media_store,
                 frame,
+                instances,
                 sampling: self.sampling
                     || (instance.is_some() && matches!(node, NodeKind::MotionBlur(_))),
-                depth: self.depth + 1,
+                depth: self.depth + u32::from(nests),
             };
-            walk.instances.extend(instance);
-            let result = context.collect_node(input.node, walk);
-            if instance.is_some() {
-                walk.instances.pop();
-            }
-            result?;
+            pending.push((input.node, context));
         }
         Ok(())
     }

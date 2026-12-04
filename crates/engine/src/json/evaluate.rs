@@ -12,7 +12,7 @@ use crate::{
     diagnostic::Diagnostic,
     error::{At, DocumentError, RenderError},
     node::{Node, NodeId, NodeKind, PropertyEval},
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, route},
+    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, nests, route},
 };
 
 /// Which param of which node to evaluate, and when.
@@ -108,7 +108,10 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
         frames: Vec::new(),
         seen: HashSet::new(),
     };
-    walk.visit(scope, scope.output, request.frame.into(), false, 0)?;
+    let mut pending = vec![(scope.output, scope.clone(), request.frame.into(), false, 0)];
+    while let Some((node_id, scope, frame, sampling, depth)) = pending.pop() {
+        walk.visit(&scope, node_id, frame, sampling, depth, &mut pending)?;
+    }
     let at = At::node(request.node);
     match walk.frames.as_slice() {
         [frame] => Ok(*frame),
@@ -133,6 +136,10 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
     }
 }
 
+/// A node to visit, with its scope, frame, whether it is inside a `motion_blur` that samples, and
+/// its depth.
+type Visit<'a> = (NodeId, Scope<'a>, FrameTime, bool, u32);
+
 /// The walk of the graph from the output that finds the frames a node is evaluated at.
 struct Walk {
     target: NodeId,
@@ -142,15 +149,16 @@ struct Walk {
 }
 
 impl Walk {
-    /// Visits `node_id` of the root at `frame`, then the inputs `route` reads from it. Templates
-    /// hold no node of the root, so they aren't entered.
-    fn visit(
+    /// Visits `node_id` of the root at `frame`, and leaves the inputs `route` reads from it on
+    /// `pending`, first on top. Templates hold no node of the root, so they aren't entered.
+    fn visit<'a>(
         &mut self,
-        scope: &Scope<'_>,
+        scope: &Scope<'a>,
         node_id: NodeId,
         frame: FrameTime,
         sampling: bool,
         depth: u32,
+        pending: &mut Vec<Visit<'a>>,
     ) -> crate::Result<()> {
         if !self
             .seen
@@ -164,23 +172,24 @@ impl Walk {
             }
             return Ok(());
         }
-        if depth == MAX_GRAPH_DEPTH {
-            return Err(scope.too_deep(node_id));
-        }
         let Some(node) = scope.node(node_id) else {
             return Ok(());
         };
+        let nests = nests(node);
+        if nests && depth == MAX_GRAPH_DEPTH {
+            return Err(scope.too_deep(node_id));
+        }
         for Routed {
             input,
             frame,
             scope,
             instance,
-        } in route(scope, node, frame, None, sampling)?
+        } in route(scope, node, frame, None, sampling)?.into_iter().rev()
         {
             if scope.id == SceneId::Root {
                 let sampling =
                     sampling || (instance.is_some() && matches!(node, NodeKind::MotionBlur(_)));
-                self.visit(&scope, input.node, frame, sampling, depth + 1)?;
+                pending.push((input.node, scope, frame, sampling, depth + u32::from(nests)));
             }
         }
         Ok(())

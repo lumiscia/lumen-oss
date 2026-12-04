@@ -27,7 +27,7 @@ use crate::{
         processing::time_remap::{TimeRemap, remap_frame},
         required_input,
     },
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Scope, route},
+    scope::{FrameTime, MAX_GRAPH_DEPTH, Scope, nests, route},
 };
 
 /// Root samples between the points where gains and clip timing are evaluated. Gains move
@@ -594,7 +594,7 @@ impl<'a> Planner<'a> {
                     let inputs = route(&walk.scope, node, walk.frame.into(), self.media, true)?;
                     found.stack.extend(inputs.into_iter().map(|input| Walk {
                         node: input.input.node,
-                        depth: walk.depth + 1,
+                        depth: walk.depth + u32::from(nests(node)),
                         ..walk.clone()
                     }));
                 }
