@@ -27,7 +27,6 @@ import type {
 export const DEFAULT_VIDEO_FRAME_CACHE_CAPACITY = 512 * 1024 * 1024;
 const MIN_SEQUENTIAL_FRAME_GAP = 24;
 const SEQUENTIAL_FRAME_GAP_SECONDS = 2;
-const VIDEO_SAMPLE_TIMESTAMP_EPSILON_SECONDS = 1e-10;
 
 type VideoSetup = {
   colorSpace: VideoColorSpaceInit;
@@ -46,7 +45,6 @@ type SequentialDecodeState = {
   currentSample: VideoSample | null;
   iterator: AsyncGenerator<VideoSample, void, unknown>;
   lastFrame: number;
-  lastTimestamp: number;
   nextSample: VideoSample | null;
 };
 
@@ -323,7 +321,6 @@ export class VideoSession {
 
         results.set(request.frame, this.createPayloadFromSample(sample, setup));
         state.lastFrame = request.frame;
-        state.lastTimestamp = request.timestamp;
         activeFrame = undefined;
       }
     } catch (error) {
@@ -357,7 +354,6 @@ export class VideoSession {
         currentSample,
         iterator,
         lastFrame: -1,
-        lastTimestamp: -Infinity,
         nextSample,
       };
 
@@ -377,6 +373,7 @@ export class VideoSession {
     return result.done ? null : result.value;
   }
 
+  /** The last sample to start by `targetTimestamp`, or the first one if none does. */
   private async readSequentialSample(
     state: SequentialDecodeState,
     targetTimestamp: number,
@@ -386,14 +383,7 @@ export class VideoSession {
       return null;
     }
 
-    if (currentSample.timestamp - targetTimestamp > VIDEO_SAMPLE_TIMESTAMP_EPSILON_SECONDS) {
-      return null;
-    }
-
-    while (
-      state.nextSample &&
-      state.nextSample.timestamp <= targetTimestamp + VIDEO_SAMPLE_TIMESTAMP_EPSILON_SECONDS
-    ) {
+    while (state.nextSample && state.nextSample.timestamp <= targetTimestamp) {
       currentSample.close();
       state.currentSample = state.nextSample;
       state.nextSample = await this.readNextSequentialSample(state.iterator);
@@ -427,10 +417,6 @@ export class VideoSession {
     const state = this.sequentialDecodeState;
     if (!state) {
       return true;
-    }
-
-    if (firstRequest.timestamp + VIDEO_SAMPLE_TIMESTAMP_EPSILON_SECONDS < state.lastTimestamp) {
-      return false;
     }
 
     if (firstRequest.frame <= state.lastFrame) {

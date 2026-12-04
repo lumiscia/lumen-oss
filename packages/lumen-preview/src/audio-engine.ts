@@ -1,8 +1,8 @@
 import type { AudioPlan } from "@lumiscia/lumen-types";
 
 import { toMediaError, type LumenMediaError } from "./media/errors.js";
-import { sourceInputToBlob } from "./media/source.js";
 import type { MediaSourceInput } from "./media/types.js";
+import { decodeStereo } from "./audio-decode.js";
 import { assetHint } from "./asset-hint.js";
 import { createModuleWorker } from "./module-worker.js";
 import {
@@ -622,38 +622,4 @@ export class LumenAudioEngine {
 
 function msToLumenAudioSample(ms: number): number {
   return Math.floor((Math.max(0, ms) * LUMEN_AUDIO_SAMPLE_RATE) / MS_PER_SECOND);
-}
-
-async function decodeStereo(source: MediaSourceInput, signal: AbortSignal): Promise<Float32Array> {
-  const blob = await sourceInputToBlob(source, signal);
-  const decoder = new OfflineAudioContext(LUMEN_AUDIO_CHANNELS, 1, LUMEN_AUDIO_SAMPLE_RATE);
-  const decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
-  const stereo =
-    decoded.numberOfChannels === LUMEN_AUDIO_CHANNELS ? decoded : await renderStereo(decoded);
-  return interleaveStereo(stereo);
-}
-
-/** Lets the browser apply its channel-layout-aware up and down mix. */
-function renderStereo(buffer: AudioBuffer): Promise<AudioBuffer> {
-  const context = new OfflineAudioContext(
-    LUMEN_AUDIO_CHANNELS,
-    buffer.length,
-    LUMEN_AUDIO_SAMPLE_RATE,
-  );
-  const source = context.createBufferSource();
-  source.buffer = buffer;
-  source.connect(context.destination);
-  source.start();
-  return context.startRendering();
-}
-
-function interleaveStereo(buffer: AudioBuffer): Float32Array {
-  const output = new Float32Array(buffer.length * LUMEN_AUDIO_CHANNELS);
-  for (let channel = 0; channel < LUMEN_AUDIO_CHANNELS; channel += 1) {
-    const samples = buffer.getChannelData(channel);
-    for (let frame = 0; frame < buffer.length; frame += 1) {
-      output[frame * LUMEN_AUDIO_CHANNELS + channel] = samples[frame] ?? 0;
-    }
-  }
-  return output;
 }
