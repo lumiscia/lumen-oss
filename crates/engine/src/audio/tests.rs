@@ -736,9 +736,9 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
     composition(&document("=prop('level') * time", true));
 }
 
-#[test]
-fn clips_nested_past_the_depth_limit_fail_instead_of_recursing() {
-    let depth = crate::scope::MAX_GRAPH_DEPTH as usize;
+/// A composition whose output plays `clips` template clips one inside another, down to a template
+/// with a sounding audio clip and `leaf_layers` layers. Each clip costs its `merge` and itself.
+fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Composition {
     let mut compositions = serde_json::Map::new();
     compositions.insert(
         "t0".to_string(),
@@ -746,10 +746,10 @@ fn clips_nested_past_the_depth_limit_fail_instead_of_recursing() {
             30.0,
             30,
             Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
-            vec![],
+            leaf_layers,
         ),
     );
-    for level in 1..depth {
+    for level in 1..clips {
         compositions.insert(
             format!("t{level}"),
             template(
@@ -762,21 +762,76 @@ fn clips_nested_past_the_depth_limit_fail_instead_of_recursing() {
             ),
         );
     }
-    let document = document(
+    composition(&document(
         30.0,
         30,
         None,
         Value::Object(compositions),
         vec![clip_node(
-            json!({ "composition": format!("t{}", depth - 1) }),
+            json!({ "composition": format!("t{}", clips - 1) }),
         )],
-    );
-    let composition = composition(&document);
+    ))
+}
+
+#[test]
+fn audio_is_allowed_exactly_the_depth_limit_of_nodes() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
-    let error = AudioMixer::new(&composition, &provider)
+    // The output and each clip's `merge` and clip are 47 nodes, so the leaf's source is the 48th.
+    let clips = crate::scope::MAX_GRAPH_DEPTH as usize / 2 - 1;
+    let allowed = nested_clips(clips, vec![]);
+    let mixed = mix(&allowed, &provider, 0, 64, 64);
+    assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
+    // A layer in the leaf puts the `merge`'s inputs a node deeper.
+    let too_deep = nested_clips(clips, vec![json!({ "type": "background" })]);
+    let error = AudioMixer::new(&too_deep, &provider)
         .mix_range(0, 16)
         .unwrap_err();
-    assert!(error.to_string().contains("nested"), "{error}");
+    assert!(
+        error.to_string().contains("more than 48 nodes deep"),
+        "{error}"
+    );
+    // Past the limit before any sound.
+    let error = AudioMixer::new(&nested_clips(clips * 2, vec![]), &provider)
+        .mix_range(0, 16)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("more than 48 nodes deep"),
+        "{error}"
+    );
+}
+
+#[test]
+fn audio_allows_a_deep_read_of_an_input_a_render_reads_first() {
+    // The merge's base, a background, is also the 49th node read through its overlay.
+    let mut nodes = vec![
+        json!({ "id": 1, "type": "background" }),
+        json!({ "id": 2, "type": "clip", "params": { "composition": "sound" } }),
+        json!({ "id": 3, "type": "merge" }),
+        json!({ "id": 4, "type": "media_output" }),
+    ];
+    let mut connections = vec![
+        json!({ "from_node": 1, "to_node": 3, "to_port": "base" }),
+        json!({ "from_node": 2, "to_node": 3, "to_port": "mask" }),
+        json!({ "from_node": 3, "to_node": 4, "to_port": "source" }),
+    ];
+    for id in 10..56 {
+        nodes.push(json!({ "id": id, "type": "transform" }));
+        let from = if id == 10 { 1 } else { id - 1 };
+        connections.push(json!({ "from_node": from, "to_node": id, "to_port": "source" }));
+    }
+    connections.push(json!({ "from_node": 55, "to_node": 3, "to_port": "overlay" }));
+    let sound = template(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
+        vec![],
+    );
+    let mut document = document(30.0, 30, None, json!({ "sound": sound }), vec![]);
+    document["nodes"] = nodes.into();
+    document["connections"] = connections.into();
+    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
+    let mixed = mix(&composition(&document), &provider, 0, 64, 64);
+    assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
 }
 
 #[test]

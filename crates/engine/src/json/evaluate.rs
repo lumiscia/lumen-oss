@@ -12,7 +12,7 @@ use crate::{
     diagnostic::Diagnostic,
     error::{At, DocumentError, RenderError},
     node::{Node, NodeId, NodeKind, PropertyEval},
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, route},
+    scope::{FrameTime, Routed, Scope, route},
 };
 
 /// Which param of which node to evaluate, and when.
@@ -108,17 +108,18 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
         frames: Vec::new(),
         seen: HashSet::new(),
     };
-    walk.visit(scope, scope.output, request.frame.into(), false, 0)?;
+    let mut pending = vec![(scope.output, scope.clone(), request.frame.into(), false)];
+    while let Some((node_id, scope, frame, sampling)) = pending.pop() {
+        walk.visit(&scope, node_id, frame, sampling, &mut pending)?;
+    }
     let at = At::node(request.node);
     match walk.frames.as_slice() {
         [frame] => Ok(*frame),
-        [] if reads(scope, scope.output, request.node, &mut HashSet::new()) => {
-            Err(RenderError::NodeNotEvaluated {
-                at,
-                frame: request.frame,
-            }
-            .into())
+        [] if output_reads(scope, request.node) => Err(RenderError::NodeNotEvaluated {
+            at,
+            frame: request.frame,
         }
+        .into()),
         [] => Ok(request.frame.into()),
         frames => Err(RenderError::AmbiguousNodeFrame {
             at,
@@ -133,6 +134,9 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
     }
 }
 
+/// A node to visit, with its scope, frame, and whether it is inside a `motion_blur` that samples.
+type Visit<'a> = (NodeId, Scope<'a>, FrameTime, bool);
+
 /// The walk of the graph from the output that finds the frames a node is evaluated at.
 struct Walk {
     target: NodeId,
@@ -142,15 +146,15 @@ struct Walk {
 }
 
 impl Walk {
-    /// Visits `node_id` of the root at `frame`, then the inputs `route` reads from it. Templates
-    /// hold no node of the root, so they aren't entered.
-    fn visit(
+    /// Visits `node_id` of the root at `frame`, and leaves the inputs `route` reads from it on
+    /// `pending`, first on top. Templates hold no node of the root, so they aren't entered.
+    fn visit<'a>(
         &mut self,
-        scope: &Scope<'_>,
+        scope: &Scope<'a>,
         node_id: NodeId,
         frame: FrameTime,
         sampling: bool,
-        depth: u32,
+        pending: &mut Vec<Visit<'a>>,
     ) -> crate::Result<()> {
         if !self
             .seen
@@ -164,9 +168,6 @@ impl Walk {
             }
             return Ok(());
         }
-        if depth == MAX_GRAPH_DEPTH {
-            return Err(scope.too_deep(node_id));
-        }
         let Some(node) = scope.node(node_id) else {
             return Ok(());
         };
@@ -175,28 +176,38 @@ impl Walk {
             frame,
             scope,
             instance,
-        } in route(scope, node, frame, None, sampling)?
+        } in route(scope, node, frame, None, sampling)?.into_iter().rev()
         {
             if scope.id == SceneId::Root {
                 let sampling =
                     sampling || (instance.is_some() && matches!(node, NodeKind::MotionBlur(_)));
-                self.visit(&scope, input.node, frame, sampling, depth + 1)?;
+                pending.push((input.node, scope, frame, sampling));
             }
         }
         Ok(())
     }
 }
 
-/// Whether `target` is `node_id` or among its inputs, however deep.
-fn reads(scope: &Scope<'_>, node_id: NodeId, target: NodeId, seen: &mut HashSet<NodeId>) -> bool {
-    node_id == target
-        || seen.insert(node_id)
-            && scope.node(node_id).is_some_and(|node| {
+/// Whether `target` is `scope`'s output or among its inputs, however deep.
+fn output_reads(scope: &Scope<'_>, target: NodeId) -> bool {
+    let mut seen = HashSet::new();
+    let mut pending = vec![scope.output];
+    while let Some(node_id) = pending.pop() {
+        if node_id == target {
+            return true;
+        }
+        if seen.insert(node_id)
+            && let Some(node) = scope.node(node_id)
+        {
+            pending.extend(
                 node.input_ports()
                     .into_iter()
                     .flatten()
-                    .any(|input| reads(scope, input.node, target, seen))
-            })
+                    .map(|input| input.node),
+            );
+        }
+    }
+    false
 }
 
 #[cfg(test)]

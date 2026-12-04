@@ -540,7 +540,7 @@ impl FrameGraph {
                 media,
                 settings,
                 retention: Retention::default(),
-                depth: 0,
+                depth: crate::scope::Depth::default(),
                 bound: BoundFrame::new(),
                 text_atlas,
                 atlas_texture: &mut *atlas_texture,
@@ -973,8 +973,8 @@ pub(crate) struct FrameCx<'a> {
     media: Option<&'a dyn MediaStore>,
     settings: RecordSettings,
     retention: Retention,
-    /// How many nodes the walk is recording inside.
-    depth: u32,
+    /// How many nodes that count towards the depth limit the walk is recording inside.
+    depth: crate::scope::Depth,
     pub(crate) bound: BoundFrame,
     text_atlas: &'a Arc<Mutex<lumen_text::GlyphAtlas>>,
     atlas_texture: &'a mut Option<Arc<wgpu::Texture>>,
@@ -1536,13 +1536,11 @@ impl<'a> FrameCx<'a> {
         let Some(routed) = clip.route(&self.scope, self.frame, self.media)? else {
             return Ok(None);
         };
-        if self.depth == crate::scope::MAX_GRAPH_DEPTH {
-            return Err(self.scope.too_deep(clip.id));
-        }
+        let outer = self.depth;
+        self.depth = outer.record(&self.scope, clip.id)?;
         let template = routed.scope.template_name();
-        self.depth += 1;
         let result = self.in_routed(routed, |cx, input| walk(cx, input.node));
-        self.depth -= 1;
+        self.depth = outer;
         result.map(Some).map_err(|error| in_scene(error, template))
     }
 
