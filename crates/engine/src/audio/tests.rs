@@ -801,6 +801,40 @@ fn audio_is_allowed_exactly_the_depth_limit_of_nodes() {
 }
 
 #[test]
+fn audio_allows_a_deep_read_of_an_input_a_render_reads_first() {
+    // The merge's base, a background, is also the 49th node read through its overlay.
+    let mut nodes = vec![
+        json!({ "id": 1, "type": "background" }),
+        json!({ "id": 2, "type": "clip", "params": { "composition": "sound" } }),
+        json!({ "id": 3, "type": "merge" }),
+        json!({ "id": 4, "type": "media_output" }),
+    ];
+    let mut connections = vec![
+        json!({ "from_node": 1, "to_node": 3, "to_port": "base" }),
+        json!({ "from_node": 2, "to_node": 3, "to_port": "mask" }),
+        json!({ "from_node": 3, "to_node": 4, "to_port": "source" }),
+    ];
+    for id in 10..56 {
+        nodes.push(json!({ "id": id, "type": "transform" }));
+        let from = if id == 10 { 1 } else { id - 1 };
+        connections.push(json!({ "from_node": from, "to_node": id, "to_port": "source" }));
+    }
+    connections.push(json!({ "from_node": 55, "to_node": 3, "to_port": "overlay" }));
+    let sound = template(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
+        vec![],
+    );
+    let mut document = document(30.0, 30, None, json!({ "sound": sound }), vec![]);
+    document["nodes"] = nodes.into();
+    document["connections"] = connections.into();
+    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
+    let mixed = mix(&composition(&document), &provider, 0, 64, 64);
+    assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
+}
+
+#[test]
 fn nested_audio_sounds_right_after_a_parent_loop_restarts() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
     let document = document(

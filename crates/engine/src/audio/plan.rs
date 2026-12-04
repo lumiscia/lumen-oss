@@ -594,11 +594,13 @@ impl<'a> Planner<'a> {
                 }
                 node => {
                     let inputs = route(&walk.scope, node, walk.frame.into(), self.media, true)?;
-                    found.stack.extend(inputs.into_iter().map(|input| Walk {
-                        node: input.input.node,
-                        depth,
-                        ..walk.clone()
-                    }));
+                    found
+                        .stack
+                        .extend(inputs.into_iter().rev().map(|input| Walk {
+                            node: input.input.node,
+                            depth,
+                            ..walk.clone()
+                        }));
                 }
             }
         }

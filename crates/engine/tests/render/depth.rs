@@ -158,14 +158,26 @@ fn the_nodes_of_a_drawing_do_not_count_towards_the_depth() {
 #[test]
 fn the_deepest_drawing_allowed_evaluates_on_a_default_stack() {
     on_default_stack(|| {
-        let document = chain_to_a_drawing(46, 2000).to_string();
-        let request = lumen_engine::json::EvaluateRequest {
-            node: lumen_engine::node::NodeId::new(1002),
-            param: "opacity".to_string(),
-            frame: 0.0,
-            instance: None,
-        };
-        assert!(lumen_engine::json::evaluate_param(&document, &request).is_ok());
+        let mut document = chain_to_a_drawing(46, 4000);
+        let nodes = document["nodes"].as_array_mut().unwrap();
+        nodes.push(json!({ "id": 900, "type": "transform" }));
+        nodes.push(json!({ "id": 901, "type": "background" }));
+        document["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "from_node": 901, "to_node": 900, "to_port": "source" }));
+        let document = document.to_string();
+        // The fill at the bottom of the drawing, and a background the output doesn't read.
+        for (node, param) in [(1002, "opacity"), (901, "paint")] {
+            let request = lumen_engine::json::EvaluateRequest {
+                node: lumen_engine::node::NodeId::new(node),
+                param: param.to_string(),
+                frame: 0.0,
+                instance: None,
+            };
+            let value = lumen_engine::json::evaluate_param(&document, &request);
+            assert!(value.is_ok(), "{value:?}");
+        }
     });
 }
 

@@ -115,13 +115,11 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
     let at = At::node(request.node);
     match walk.frames.as_slice() {
         [frame] => Ok(*frame),
-        [] if reads(scope, scope.output, request.node, &mut HashSet::new()) => {
-            Err(RenderError::NodeNotEvaluated {
-                at,
-                frame: request.frame,
-            }
-            .into())
+        [] if output_reads(scope, request.node) => Err(RenderError::NodeNotEvaluated {
+            at,
+            frame: request.frame,
         }
+        .into()),
         [] => Ok(request.frame.into()),
         frames => Err(RenderError::AmbiguousNodeFrame {
             at,
@@ -190,16 +188,26 @@ impl Walk {
     }
 }
 
-/// Whether `target` is `node_id` or among its inputs, however deep.
-fn reads(scope: &Scope<'_>, node_id: NodeId, target: NodeId, seen: &mut HashSet<NodeId>) -> bool {
-    node_id == target
-        || seen.insert(node_id)
-            && scope.node(node_id).is_some_and(|node| {
+/// Whether `target` is `scope`'s output or among its inputs, however deep.
+fn output_reads(scope: &Scope<'_>, target: NodeId) -> bool {
+    let mut seen = HashSet::new();
+    let mut pending = vec![scope.output];
+    while let Some(node_id) = pending.pop() {
+        if node_id == target {
+            return true;
+        }
+        if seen.insert(node_id)
+            && let Some(node) = scope.node(node_id)
+        {
+            pending.extend(
                 node.input_ports()
                     .into_iter()
                     .flatten()
-                    .any(|input| reads(scope, input.node, target, seen))
-            })
+                    .map(|input| input.node),
+            );
+        }
+    }
+    false
 }
 
 #[cfg(test)]
