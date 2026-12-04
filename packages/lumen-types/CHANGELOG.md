@@ -1,5 +1,18 @@
 # @lumiscia/lumen-types
 
+## 0.7.0-beta.2
+
+### Minor Changes
+
+- ebf1532: `lens_blur`'s `blades` and `rotation` are now `aperture_blades` and `aperture_rotation`, the names `camera_3d` gives them. `lens_distortion`'s `center` is now in canvas pixels, as `radial_blur`'s and `zoom_blur`'s is, and the canvas centre when absent, so `[0.5, 0.5]` becomes `[width / 2, height / 2]`.
+- 8220888: `raster_multimerge` is now `multimerge`, matching `merge` and the other raster nodes, and the builder's `nodes.raster_multimerge` is `nodes.multimerge`. The old name no longer loads, so `{ "type": "raster_multimerge" }` becomes `{ "type": "multimerge" }`.
+
+### Patch Changes
+
+- aa9cdb7: `color_grade` with the identity LUT or a `strength` of 0, `levels` at its defaults, and `hue_saturation` at its defaults now pass the raster through unchanged instead of clipping colour brighter than white. A `.cube` file's `DOMAIN_MIN` and `DOMAIN_MAX` now map the colour before it is clamped, so a table covering a range past 1 reads its last entry at the top of it. An inline `lut` is sampled at its own stops, so `nearest` reads a stop rather than a point on a ramp, and `linear` reaches a stop's colour exactly. `channels` has an `other_is_matte` param, which reads `other` as a packed matte such as `render_3d`'s `matte` output: `{ "type": "channels", "params": { "alpha": "other_red", "other_is_matte": true } }`, or `channels({ alpha: "other_red", other_is_matte: true })` in the TypeScript SDK. `boolean`'s `union` and `xor` cover both inputs' areas, `intersect` the area they share and `subtract` the area of `a`, so swapping the inputs of a union no longer changes the result.
+- 7ca3dfb: Some wiring and values that failed only at render now fail when the composition loads: a `wgsl_shader` with more than 16 `source` inputs, a `material_3d` or `model_3d` with a `projector` but no `texture`, a `render_3d` with a literal `supersample` or `dof_samples` of 0 (an expression that evaluates to 0 still counts as 1), an `instance_2d` or `instance_3d` whose `count` reads `instance` or `instance_count`, and a `material_3d` with `alpha_mode` `mask` and `shadow_catcher` written as `1`. The schema and generated types now match what the loader accepts: `count` on `instance_2d` and `instance_3d` has a maximum of 100000, array elements of a shader uniform that are themselves arrays have 3 or 4 components, and a radial gradient's `focal` may be `null`. Each `nodeSpecs` param has an `acceptsExpressions` flag, and `ordered_dither`'s `levels` has a maximum of 65535, above which it saturates.
+- ee44b04: A boolean param takes a comparison such as `frame.gte(108)` in the SDK, as it does `"=frame >= 108"` in JSON. `NodeOutputName` and `NodeOutputPortKind` keep the named outputs of every node kind when given a union of kinds, so `"depth"` is a `NodeOutputName`. A template whose `build` returns a bare node id is typed as fitting a raster or a scene input, where it was a raster. A template can name a shader its root registers: the missing-shader check runs when the root is serialised. When an `onError` handler calls `session.attach(host)` after a failed start or a worker crash, the new worker takes engine calls.
+
 ## 0.7.0-beta.1
 
 ### Minor Changes
