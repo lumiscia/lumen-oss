@@ -100,6 +100,9 @@ impl Default for LensBlurParams {
 /// where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a
 /// sharp subject keeps its edges in front of a blurred background.
 ///
+/// For a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of field. Use
+/// `lens_blur` for a cheaper blur, tilt-shift, or depth from elsewhere.
+///
 /// An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread
 /// over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as
 /// above, and in between the blur and the foreground over it shrink by that share. `mask_mode`

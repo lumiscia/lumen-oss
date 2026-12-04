@@ -684,6 +684,8 @@ Blurs a raster as an out-of-focus lens does: every point spreads into an evenly 
 
 Without `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp within `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red channel of `depth`, read where each pixel is, and 0 where it stores nothing, so a `render_3d`'s `depth` output gives depth of field and any greyscale raster works, as a gradient that is dark in a band across the frame gives tilt-shift. `focus` is in that 0 to 1 range, not in world units. A blurred pixel nearer than its neighbours spreads over them even where they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a sharp subject keeps its edges in front of a blurred background.
 
+For a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of field. Use `lens_blur` for a cheaper blur, tilt-shift, or depth from elsewhere.
+
 An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as above, and in between the blur and the foreground over it shrink by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
 
 The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
