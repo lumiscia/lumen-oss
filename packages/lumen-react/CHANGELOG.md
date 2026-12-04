@@ -1,5 +1,33 @@
 # @lumiscia/lumen-react
 
+## 0.7.0-beta.2
+
+### Patch Changes
+
+- Updated dependencies [1644308]
+- Updated dependencies [d17eeb0]
+- Updated dependencies [1644308]
+- Updated dependencies [ecca44f]
+- Updated dependencies [db4b232]
+- Updated dependencies [ebf1532]
+- Updated dependencies [05416ac]
+- Updated dependencies [8124482]
+- Updated dependencies [4ceedd2]
+- Updated dependencies [ebf1532]
+- Updated dependencies [ecfb26c]
+- Updated dependencies [20c5b8d]
+- Updated dependencies [8220888]
+- Updated dependencies [aa9cdb7]
+- Updated dependencies [cdf01af]
+- Updated dependencies [1644308]
+- Updated dependencies [7ca3dfb]
+- Updated dependencies [1644308]
+- Updated dependencies [1644308]
+- Updated dependencies [ee44b04]
+- Updated dependencies [1644308]
+- Updated dependencies [183ad3f]
+  - @lumiscia/lumen-preview@0.7.0-beta.2
+
 ## 0.7.0-beta.1
 
 ### Patch Changes

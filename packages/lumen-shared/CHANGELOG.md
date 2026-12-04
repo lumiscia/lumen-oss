@@ -1,5 +1,23 @@
 # @lumiscia/lumen-shared
 
+## 0.7.0-beta.2
+
+### Minor Changes
+
+- 8220888: `raster_multimerge` is now `multimerge`, matching `merge` and the other raster nodes, and the builder's `nodes.raster_multimerge` is `nodes.multimerge`. The old name no longer loads, so `{ "type": "raster_multimerge" }` becomes `{ "type": "multimerge" }`.
+
+### Patch Changes
+
+- 05416ac: `new Expr("frame + 1").mul(2)` is `(frame + 1) * 2`: an expression made with the `Expr` constructor is bracketed when it is an operand, as one made with `expr` is. A preview session's awaited `seek()` settles when a subscriber disposes the session during it. `whenReady()` resolves with the retry's outcome when `onError` starts another load, and waits for the replacement worker's first frame after `attach()` is called again.
+- 8124482: Times that land on a frame boundary now land on that frame instead of a hair off it. A `tween` or `progress` timed in seconds or milliseconds ends on the frame it is timed for, a looped clip restarts on its first frame at each cycle boundary, a clip that plays its template to the end stops after the template's last frame at any frame rate, an identity `time_remap` no longer changes a nested clip's frame, and nested clips at related rates like 29.97 and 59.94 fps keep whole frames. The TypeScript builder's `durationSeconds` no longer adds a frame when seconds times fps rounds a hair past a whole frame. The node reference now says that `time_remap`'s `loop_end` is excluded from the loop, as it always was.
+- ee44b04: A boolean param takes a comparison such as `frame.gte(108)` in the SDK, as it does `"=frame >= 108"` in JSON. `NodeOutputName` and `NodeOutputPortKind` keep the named outputs of every node kind when given a union of kinds, so `"depth"` is a `NodeOutputName`. A template whose `build` returns a bare node id is typed as fitting a raster or a scene input, where it was a raster. A template can name a shader its root registers: the missing-shader check runs when the root is serialised. When an `onError` handler calls `session.attach(host)` after a failed start or a worker crash, the new worker takes engine calls.
+- Updated dependencies [ebf1532]
+- Updated dependencies [8220888]
+- Updated dependencies [aa9cdb7]
+- Updated dependencies [7ca3dfb]
+- Updated dependencies [ee44b04]
+  - @lumiscia/lumen-types@0.7.0-beta.2
+
 ## 0.7.0-beta.1
 
 ### Minor Changes
