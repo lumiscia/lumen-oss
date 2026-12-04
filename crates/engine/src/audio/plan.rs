@@ -27,7 +27,7 @@ use crate::{
         processing::time_remap::{TimeRemap, remap_frame},
         required_input,
     },
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Scope, nests, route},
+    scope::{Depth, FrameTime, Scope, route},
 };
 
 /// Root samples between the points where gains and clip timing are evaluated. Gains move
@@ -357,7 +357,8 @@ struct Walk<'a> {
     chain: Vec<Link<'a>>,
     /// The `clip` and `time_remap` nodes on the way and which restart of its loop each is in.
     path: Vec<(NodeId, i64)>,
-    depth: u32,
+    /// How many nodes that count towards the depth limit the walk is inside, before `node`.
+    depth: Depth,
 }
 
 /// The template a `clip` plays, and the clip that sets its props.
@@ -566,6 +567,7 @@ impl<'a> Planner<'a> {
             return Ok(found.instances);
         };
         let rate = self.root_fps / SAMPLE_RATE;
+        let depth = Depth::default().record(&root, root.output)?;
         found.stack.push(Walk {
             scope: root,
             node: source,
@@ -574,27 +576,27 @@ impl<'a> Planner<'a> {
             rate,
             chain: Vec::new(),
             path: Vec::new(),
-            depth: 1,
+            depth,
         });
         let mut seen = HashSet::new();
         while let Some(walk) = found.stack.pop() {
-            if walk.depth > MAX_GRAPH_DEPTH {
-                return Err(walk.scope.too_deep(walk.node));
-            }
             if !seen.insert((walk.path.clone(), walk.node)) {
                 continue;
             }
-            match walk.scope.node(walk.node) {
-                None => {}
-                Some(NodeKind::Clip(clip)) => self.enter_clip(clip, &walk, &mut found)?,
-                Some(NodeKind::TimeRemap(remap)) => {
-                    self.enter_time_remap(remap, &walk, &mut found)?
+            let Some(node) = walk.scope.node(walk.node) else {
+                continue;
+            };
+            let depth = walk.depth.enter(&walk.scope, node)?;
+            match node {
+                NodeKind::Clip(clip) => self.enter_clip(clip, &walk, depth, &mut found)?,
+                NodeKind::TimeRemap(remap) => {
+                    self.enter_time_remap(remap, &walk, depth, &mut found)?
                 }
-                Some(node) => {
+                node => {
                     let inputs = route(&walk.scope, node, walk.frame.into(), self.media, true)?;
                     found.stack.extend(inputs.into_iter().map(|input| Walk {
                         node: input.input.node,
-                        depth: walk.depth + u32::from(nests(node)),
+                        depth,
                         ..walk.clone()
                     }));
                 }
@@ -608,6 +610,7 @@ impl<'a> Planner<'a> {
         &self,
         clip: &'a Clip,
         walk: &Walk<'a>,
+        depth: Depth,
         found: &mut Found<'a>,
     ) -> crate::Result<()> {
         let ctx = walk.scope.expr_context(walk.frame.into(), self.media);
@@ -691,7 +694,7 @@ impl<'a> Planner<'a> {
                 ]
                 .concat(),
                 path: [walk.path.as_slice(), &[(clip.id, repeat)]].concat(),
-                depth: walk.depth + 1,
+                depth,
             };
             let restart = window.start + repeat as f64 * window.duration;
             let props = props_at(if begin > 0.0 { restart } else { walk.frame })?;
@@ -734,6 +737,7 @@ impl<'a> Planner<'a> {
         &self,
         remap: &'a TimeRemap,
         walk: &Walk<'a>,
+        depth: Depth,
         found: &mut Found<'a>,
     ) -> crate::Result<()> {
         let params_at = |frame: f64| {
@@ -813,7 +817,7 @@ impl<'a> Planner<'a> {
                 ]
                 .concat(),
                 path: [walk.path.as_slice(), &[(remap.id, repeat)]].concat(),
-                depth: walk.depth + 1,
+                depth,
             });
         }
         Ok(())

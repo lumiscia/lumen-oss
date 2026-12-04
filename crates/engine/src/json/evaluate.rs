@@ -12,7 +12,7 @@ use crate::{
     diagnostic::Diagnostic,
     error::{At, DocumentError, RenderError},
     node::{Node, NodeId, NodeKind, PropertyEval},
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, nests, route},
+    scope::{FrameTime, Routed, Scope, route},
 };
 
 /// Which param of which node to evaluate, and when.
@@ -108,9 +108,9 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
         frames: Vec::new(),
         seen: HashSet::new(),
     };
-    let mut pending = vec![(scope.output, scope.clone(), request.frame.into(), false, 0)];
-    while let Some((node_id, scope, frame, sampling, depth)) = pending.pop() {
-        walk.visit(&scope, node_id, frame, sampling, depth, &mut pending)?;
+    let mut pending = vec![(scope.output, scope.clone(), request.frame.into(), false)];
+    while let Some((node_id, scope, frame, sampling)) = pending.pop() {
+        walk.visit(&scope, node_id, frame, sampling, &mut pending)?;
     }
     let at = At::node(request.node);
     match walk.frames.as_slice() {
@@ -136,9 +136,8 @@ fn local_frame(scope: &Scope<'_>, request: &EvaluateRequest) -> crate::Result<Fr
     }
 }
 
-/// A node to visit, with its scope, frame, whether it is inside a `motion_blur` that samples, and
-/// its depth.
-type Visit<'a> = (NodeId, Scope<'a>, FrameTime, bool, u32);
+/// A node to visit, with its scope, frame, and whether it is inside a `motion_blur` that samples.
+type Visit<'a> = (NodeId, Scope<'a>, FrameTime, bool);
 
 /// The walk of the graph from the output that finds the frames a node is evaluated at.
 struct Walk {
@@ -157,7 +156,6 @@ impl Walk {
         node_id: NodeId,
         frame: FrameTime,
         sampling: bool,
-        depth: u32,
         pending: &mut Vec<Visit<'a>>,
     ) -> crate::Result<()> {
         if !self
@@ -175,10 +173,6 @@ impl Walk {
         let Some(node) = scope.node(node_id) else {
             return Ok(());
         };
-        let nests = nests(node);
-        if nests && depth == MAX_GRAPH_DEPTH {
-            return Err(scope.too_deep(node_id));
-        }
         for Routed {
             input,
             frame,
@@ -189,7 +183,7 @@ impl Walk {
             if scope.id == SceneId::Root {
                 let sampling =
                     sampling || (instance.is_some() && matches!(node, NodeKind::MotionBlur(_)));
-                pending.push((input.node, scope, frame, sampling, depth + u32::from(nests)));
+                pending.push((input.node, scope, frame, sampling));
             }
         }
         Ok(())

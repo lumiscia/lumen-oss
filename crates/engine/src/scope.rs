@@ -91,16 +91,35 @@ impl From<f64> for FrameTime {
     }
 }
 
-/// Most nodes that [`nests`] a walk of the graph may be inside at once, counting from the output
-/// through clips and the compositions they play. Recording recurses once per such node, so this
-/// bounds its stack, with room on a 2 MiB thread in a debug build for the costliest expression
-/// the evaluator allows at the bottom of the heaviest chain.
+/// Most nodes that count towards a [`Depth`] a walk of the graph may be inside at once, from the
+/// output through clips and the compositions they play. Recording recurses once per such node, so
+/// this bounds its stack, with room on a 2 MiB thread in a debug build for the costliest
+/// expression the evaluator allows at the bottom of the heaviest chain.
 pub(crate) const MAX_GRAPH_DEPTH: u32 = 48;
 
-/// Whether being inside `node` counts towards [`MAX_GRAPH_DEPTH`]: a raster node does, and a clip
-/// even where it plays a scene. Recording walks the drawings and scenes below one without recursing.
-pub(crate) fn nests(node: &NodeKind) -> bool {
-    node.output_kind() == PortKind::Raster
+/// How many nodes that count towards [`MAX_GRAPH_DEPTH`] a walk of the graph is inside.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Depth(u32);
+
+impl Depth {
+    /// The depth of `node`'s inputs, or an error when `node` is too deep. Only raster nodes count,
+    /// which clips are even where they play a scene: recording walks the drawings and scenes below
+    /// a raster without recursing.
+    pub(crate) fn enter(self, scope: &Scope<'_>, node: &NodeKind) -> crate::Result<Self> {
+        if node.output_kind() == PortKind::Raster {
+            self.record(scope, node.id())
+        } else {
+            Ok(self)
+        }
+    }
+
+    /// [`Self::enter`] for node `node_id` of `scope`, which counts.
+    pub(crate) fn record(self, scope: &Scope<'_>, node_id: NodeId) -> crate::Result<Self> {
+        if self.0 == MAX_GRAPH_DEPTH {
+            return Err(scope.too_deep(node_id));
+        }
+        Ok(Self(self.0 + 1))
+    }
 }
 
 /// The props a template instance was given, by name.
@@ -159,7 +178,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The error for a walk reaching node `node_id` of this scope inside [`MAX_GRAPH_DEPTH`] nodes.
-    pub(crate) fn too_deep(&self, node_id: NodeId) -> LumenError {
+    fn too_deep(&self, node_id: NodeId) -> LumenError {
         RenderError::TooDeeplyNested {
             at: self.at(node_id),
             limit: MAX_GRAPH_DEPTH,

@@ -20,7 +20,7 @@ use crate::{
         compositing::switch::{selected_layer, selected_layer_for_frame},
         required_input,
     },
-    scope::{FrameTime, MAX_GRAPH_DEPTH},
+    scope::FrameTime,
 };
 
 /// The frames a kept output stays correct for, and what it drew.
@@ -420,14 +420,12 @@ impl FrameCx<'_> {
                 raster
             }
             None => {
-                if self.depth == MAX_GRAPH_DEPTH {
-                    return Err(self.scope.too_deep(node_id));
-                }
+                let outer = self.depth;
+                self.depth = outer.record(&self.scope, node_id)?;
                 let passes = self.rec.pass_count();
                 self.retention.enter(is_static, tracked);
-                self.depth += 1;
                 let raster = super::record_node(node, port, self);
-                self.depth -= 1;
+                self.depth = outer;
                 let track = self.retention.leave(is_static, tracked);
                 let raster = raster?;
                 self.st.memo.insert((key, port), raster);

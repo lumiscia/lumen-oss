@@ -7,7 +7,7 @@ use crate::{
     error::{LumenError, MediaError},
     expr::ExpressionContext,
     node::{NodeId, NodeKind, source::media_in},
-    scope::{FrameTime, MAX_GRAPH_DEPTH, Routed, Scope, nests},
+    scope::{Depth, FrameTime, Routed, Scope},
 };
 
 use super::MediaStore;
@@ -82,7 +82,7 @@ pub fn collect_frame_requirements<M: MediaStore>(
         frame: f64::from(frame).into(),
         instances: Vec::new(),
         sampling: false,
-        depth: 0,
+        depth: Depth::default(),
     };
     let mut pending = vec![(output, context)];
     while let Some((node_id, context)) = pending.pop() {
@@ -116,8 +116,8 @@ struct RequirementContext<'a, M: MediaStore> {
     instances: Vec<NodeId>,
     /// Inside a `motion_blur` that samples.
     sampling: bool,
-    /// How many nodes that [`nests`] the traversal is inside, which recording limits the same way.
-    depth: u32,
+    /// How many nodes that count towards the depth limit the traversal is inside.
+    depth: Depth,
 }
 
 impl<'a, M: MediaStore> RequirementContext<'a, M> {
@@ -139,10 +139,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
         let Some(node) = self.scope.node(node_id) else {
             return Ok(());
         };
-        let nests = nests(node);
-        if nests && self.depth == MAX_GRAPH_DEPTH {
-            return Err(self.scope.too_deep(node_id));
-        }
+        let depth = self.depth.enter(&self.scope, node)?;
         if let NodeKind::MediaIn(media_in_node) = node {
             return self
                 .collect_media_in(media_in_node, &mut walk.requirements)
@@ -174,7 +171,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                 instances,
                 sampling: self.sampling
                     || (instance.is_some() && matches!(node, NodeKind::MotionBlur(_))),
-                depth: self.depth + u32::from(nests),
+                depth,
             };
             pending.push((input.node, context));
         }
