@@ -11,14 +11,14 @@
 
 use std::collections::HashSet;
 
-use draco_core::{DataType, DecodeLimits, DecoderBuffer, Mesh, MeshDecoder};
+use draco_core::{DataType, DecodeLimits, DecoderBuffer, ErrorKind, Mesh, MeshDecoder};
 use gltf_json::accessor::ComponentType;
 use gltf_json::validation::Checked;
 use gltf_json::{Accessor, Index};
 use serde_json::{Map, Value};
 
 use super::buffers::Buffers;
-use super::{ModelError, guarded, invalid};
+use super::{ModelError, guarded, invalid, unsupported};
 
 const EXTENSION: &str = "KHR_draco_mesh_compression";
 /// The most bytes of attribute values a Draco stream may decode to for each vertex declared,
@@ -104,10 +104,19 @@ impl<'a> Stream<'a> {
             let mut mesh = Mesh::new();
             MeshDecoder::new()
                 .decode(&mut buffer, &mut mesh)
-                .map_err(|error| {
-                    invalid(format!(
+                .map_err(|error| match error.kind() {
+                    ErrorKind::BitstreamVersionUnsupported => unsupported(
+                        "a Draco-compressed primitive in the model is in a Draco bitstream \
+                         older than 2.2, from before Draco 1.0",
+                    ),
+                    ErrorKind::UnsupportedFeature => unsupported(format!(
+                        "a Draco-compressed primitive in the model uses a Draco feature that \
+                         isn't supported: {}",
+                        error.message()
+                    )),
+                    _ => invalid(format!(
                         "a Draco-compressed primitive in the model is corrupt: {error}"
-                    ))
+                    )),
                 })?;
             Ok(mesh)
         })?;
