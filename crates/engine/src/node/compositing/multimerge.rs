@@ -119,55 +119,64 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         &self,
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,
     ) -> crate::Result<crate::gpu::frame_graph::Raster> {
-        let layers = self
-            .layers
-            .iter()
-            .map(|&layer| cx.input(layer))
-            .collect::<crate::Result<Vec<_>>>()?;
-        let Some((&first, overlays)) = layers.split_first() else {
+        let mut layers = self.layers.iter();
+        let Some(&first) = layers.next() else {
             return Ok(cx.transparent(cx.canvas_size()));
         };
+        let first = cx.input(first)?;
         let evaluated = self.params.eval(&DelegateEvalContext {
             node_id: self.id,
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
-        // Compositing transparent over a pixel leaves it as it was, so the stack is written
-        // only where some layer has texels, and a pass changes its base only within its
-        // overlay's texels.
-        let domain = cx.domain_within(
-            first.domain.display_size(),
-            Some(layers.iter().fold(first.domain.data_rect, |union, layer| {
-                union.union(layer.domain.data_rect)
-            })),
-        );
+        let display = first.domain.display_size();
         let program = cx.program(&MULTIMERGE)?;
-        // Passes alternate between two textures. Each of the first two writes its whole
-        // texture; after that a texture still holds the stack from two passes before, which
-        // differs from the stack now only within this pass's overlays' texels and the last's.
+        // Each layer is recorded just before the pass that composites it, so that its texture is
+        // free again once that pass has read it. Compositing transparent over a pixel leaves it as
+        // it was, so the stack is written only where the layers so far have texels, and a pass
+        // changes its base only within its overlays' texels.
+        let mut ready = Vec::with_capacity(MAX_PASS_OVERLAYS);
+        let mut bounds = first.domain.data_rect;
+        let mut domain = cx.domain_within(display, Some(bounds));
+        // Passes alternate between two textures, made again whenever the stack's domain grows.
+        // Each of the first two passes into them writes its whole texture; after that a texture
+        // still holds the stack from two passes before, which differs from the stack now only
+        // within this pass's overlays' texels and the last's.
         let mut targets: [Option<lumen_gpu::TexRef>; 2] = [None; 2];
+        let mut pass = 0;
         let mut current = first;
-        let mut rest = overlays;
         let mut last_rect = lumen_gpu::RectI::new(0, 0, 0, 0);
-        for pass in 0.. {
-            if rest.is_empty() {
+        loop {
+            while ready.len() < MAX_PASS_OVERLAYS
+                && let Some(&layer) = layers.next()
+            {
+                ready.push(cx.input(layer)?);
+            }
+            if ready.is_empty() {
                 break;
             }
-            let (taken, after) = rest.split_at(pass_len(rest));
-            rest = after;
-            let tex =
-                *targets[pass % 2].get_or_insert_with(|| cx.storage_target(domain.storage_size));
+            let taken: Vec<_> = ready.drain(..pass_len(&ready)).collect();
             let rect = taken
                 .iter()
                 .fold(lumen_gpu::RectI::new(0, 0, 0, 0), |union, overlay| {
                     union.union(overlay.domain.data_rect)
                 });
+            bounds = bounds.union(rect);
+            let grown = cx.domain_within(display, Some(bounds));
+            if grown != domain {
+                domain = grown;
+                targets = [None; 2];
+                pass = 0;
+            }
+            let tex =
+                *targets[pass % 2].get_or_insert_with(|| cx.storage_target(domain.storage_size));
             let changed = if pass < 2 {
                 domain.data_rect
             } else {
                 rect.union(last_rect).intersection(domain.data_rect)
             };
             last_rect = rect;
+            pass += 1;
             let mut overlay_origins = [[0; 4]; MAX_PASS_OVERLAYS];
             // Bindings past the pass's overlays are never read.
             let mut textures = [current.tex; MAX_PASS_OVERLAYS];
