@@ -921,6 +921,12 @@
             "description": "A quality preset name. Every host has `draft`, `standard`, `high` and `lossless`, and its\nquality config can add others. Without one the host's default applies.",
             "type": "string"
           },
+          "scale": {
+            "description": "Renders at this fraction of the composition's size, such as `0.5` for half. The output is\nthe width and height times the scale, rounded up, and looks like the full render scaled.\nExpressions still see the composition's own size. Above 1 renders larger. Without one, 1.",
+            "exclusiveMinimum": 0,
+            "format": "float",
+            "type": "number"
+          },
           "webhookUrl": {
             "description": "A URL to notify when the render ends. `lumen-server` delivers no webhooks and refuses it.",
             "type": "string"

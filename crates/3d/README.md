@@ -31,7 +31,7 @@ Each decoder sees its input only once the reader has checked what it declares ag
 
 - Meshopt buffer views, at their decoded size, to a budget of 256 bytes for each byte of the file, at least 16 MiB and at most 512 MiB.
 - Draco primitives, at the whole allowance their decoder is given (128 bytes for each declared vertex, within what is left, and four for each index), to a budget of their own of 256 bytes for each byte of the file, at least 16 MiB and at most 96 MiB. The decoder peaks at about six times its output, near 600 MiB at that ceiling. A stream holding attributes the extension doesn't name is rejected after decoding.
-- KTX2 and WebP images, together, at 1024 pixels with their mips for each of their encoded bytes, with one floor of 8M pixels for the model: room for one 2048 × 2048 texture however small its file.
+- JPEG, KTX2 and WebP images, together, at 1024 pixels with their mips for each of their encoded bytes, with one floor of 8M pixels for the model: room for one 2048 × 2048 texture however small its file. A real JPEG holds at most 512 pixels a byte, as it spends at least a bit on each 8 × 8 block, so this refuses only one whose header claims a size its data can't fill.
 
 `basisu` trusts a KTX2 file's offsets, so the reader checks the whole container first, and inflates Zstandard levels itself: a level's frame may declare a window of no more than its length rounded up to a power of two, and 8 MiB at most, and inflates to exactly the length the level declares. A WebP file's chunks are walked first too: it must hold one still image, the size of its canvas. What a decoder returns must then agree with the accessors and image sizes the file declares.
 

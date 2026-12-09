@@ -323,16 +323,47 @@ fn ignoring_size(error: ModelError) -> ModelError {
     }
 }
 
+/// A 16 x 16 JPEG whose frame header declares `width` x `height` pixels.
+fn jpeg_declaring(width: u16, height: u16) -> Vec<u8> {
+    use ::image::ImageEncoder;
+    let mut out = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new(&mut out)
+        .write_image(
+            &[200; 16 * 16 * 3],
+            16,
+            16,
+            ::image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    let frame = out
+        .windows(2)
+        .position(|marker| marker == [0xFF, 0xC0])
+        .unwrap();
+    out[frame + 5..][..4].copy_from_slice(&[height.to_be_bytes(), width.to_be_bytes()].concat());
+    out
+}
+
 #[test]
 fn an_image_declaring_a_huge_size_is_rejected_before_decoding() {
-    let image = resized_header(png(1, 1, [0; 4]), 100_000, 100_000);
-    let error = textured(Glb::triangle(), &image).read().unwrap_err();
-    assert_eq!(
-        error,
-        too_large_error(
-            "the model has more pixels across one image than the 8192 it may".to_string()
-        )
-    );
+    let jpeg = jpeg_declaring(8192, 8192);
+    let cases = [
+        (
+            resized_header(png(1, 1, [0; 4]), 100_000, 100_000),
+            "the model has more pixels across one image than the 8192 it may".to_string(),
+        ),
+        (
+            jpeg.clone(),
+            format!(
+                "the model's JPEG, KTX2 and WebP images decode to more than the 8388608 pixels \
+                 their {} bytes may",
+                jpeg.len()
+            ),
+        ),
+    ];
+    for (image, expected) in cases {
+        let error = textured(Glb::triangle(), &image).read().unwrap_err();
+        assert_eq!(ignoring_size(error), too_large_error(expected));
+    }
 }
 
 #[test]
@@ -1583,8 +1614,8 @@ fn compressed_data_past_its_budget_is_rejected_before_decoding() {
     };
     let pixels = |bytes: usize| {
         too_large_error(format!(
-            "the model's KTX2 and WebP images decode to more than the 8388608 pixels their \
-             {bytes} bytes may"
+            "the model's JPEG, KTX2 and WebP images decode to more than the 8388608 pixels \
+             their {bytes} bytes may"
         ))
     };
     assert_cases(vec![
@@ -1759,8 +1790,8 @@ fn compressed_images_share_one_pixel_budget() {
     assert_eq!(
         ignoring_size(read_without_panicking(&large_etc1s(true).bytes()).unwrap_err()),
         too_large_error(
-            "the model's KTX2 and WebP images decode to more than the 8388608 pixels their 1342 \
-             bytes may"
+            "the model's JPEG, KTX2 and WebP images decode to more than the 8388608 pixels \
+             their 1342 bytes may"
                 .to_string()
         )
     );
@@ -1842,8 +1873,8 @@ fn files_made_to_reach_past_the_limits_are_errors_without_panicking() {
             include_bytes!("../../tests/fixtures/review-floor.glb"),
             cfg!(feature = "webp"),
             too_large_error(
-                "the model's KTX2 and WebP images decode to more than the 8388608 pixels their \
-                 880 bytes may"
+                "the model's JPEG, KTX2 and WebP images decode to more than the 8388608 pixels \
+                 their 880 bytes may"
                     .to_string(),
             ),
         ),

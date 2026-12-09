@@ -12,6 +12,10 @@ use super::{
 
 /// The memory the image decoder may use for one image.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
+/// The most pixels a JPEG may declare for each byte of its file. Its decoder allocates the size
+/// the header declares however little data follows, and a real JPEG spends at least one bit on
+/// each 8 x 8 block of each component, so holds no more than 512 pixels a byte.
+const MAX_JPEG_PIXELS_PER_BYTE: u64 = 1024;
 
 #[derive(Debug, Clone)]
 struct CachedImage {
@@ -54,13 +58,29 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
         .map_err(|err| MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image]))?;
     let failure =
         |err: image::ImageError| image_failure(source, &encoded, &err).wanting(&[AssetKind::Image]);
-    let mut decoder = image::ImageReader::new(Cursor::new(&encoded[..]))
+    let reader = image::ImageReader::new(Cursor::new(&encoded[..]))
         .with_guessed_format()
-        .map_err(|err| failure(err.into()))?
-        .into_decoder()
-        .map_err(failure)?;
+        .map_err(|err| failure(err.into()))?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().map_err(failure)?;
     let color_type = decoder.color_type();
     let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    let allowed = (encoded.len() as u64).saturating_mul(MAX_JPEG_PIXELS_PER_BYTE);
+    if format == Some(image::ImageFormat::Jpeg) && pixels > allowed {
+        return Err(MediaFailure::too_large(
+            source,
+            format!(
+                "the JPEG declares {width} x {height} pixels, more than the {allowed} its {} \
+                 bytes can hold",
+                encoded.len()
+            ),
+            allowed,
+            Some(pixels),
+        )
+        .wanting(&[AssetKind::Image])
+        .into());
+    }
     let has_alpha = color_type.has_alpha();
     let straight_alpha = has_alpha && !declares_associated_alpha(&encoded);
     let (color, color_warning) = match decoder.icc_profile() {
@@ -92,7 +112,7 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
     };
     image::Limits::default().reserve(turning).map_err(failure)?;
     let ingest = Ingest::of(color_type, &color, straight_alpha);
-    let peak = ingest.peak_bytes(color_type, decoded, u64::from(width) * u64::from(height));
+    let peak = ingest.peak_bytes(color_type, decoded, pixels);
     let mut limits = image::Limits::default();
     limits.reserve(peak).map_err(failure)?;
     decoder.set_limits(limits).map_err(failure)?;
@@ -316,6 +336,25 @@ mod tests {
             frame.rgba[0] > 200 && frame.rgba[4] < 55,
             "{:?}",
             frame.rgba
+        );
+    }
+
+    #[test]
+    fn a_jpeg_declaring_more_pixels_than_its_bytes_hold_is_refused_before_decoding() {
+        use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg)
+            .write_image(&[200; 16 * 16 * 3], 16, 16, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        let frame = jpeg.windows(2).position(|marker| marker == [0xFF, 0xC0]);
+        let frame = frame.expect("a baseline frame header");
+        jpeg[frame + 5..][..4].copy_from_slice(&[0x2E, 0xE0, 0x2E, 0xE0]);
+        let error = open(&jpeg, "jpg").expect_err("12000 x 12000 pixels in a small file");
+        assert!(
+            matches!(&error, MediaError::Failed(failure)
+                if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
+            "{error}"
         );
     }
 

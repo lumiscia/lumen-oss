@@ -178,7 +178,7 @@ describe("Lumen render and download", () => {
     expect(new Headers(requests[0]?.init.headers).get("idempotency-key")).toBe("key-1");
   });
 
-  test("render sends quality, codec, bit depth and alpha only when they are set", async () => {
+  test("render sends quality, codec, bit depth, alpha and scale only when they are set", async () => {
     const { requests, stub } = recordingFetch(() => ({
       render: { id: "render-1", status: "queued" },
     }));
@@ -187,14 +187,17 @@ describe("Lumen render and download", () => {
     await lumen.render({} as never);
     await lumen.render({} as never, { codec: "hevc", quality: "high", bitDepth: 10 });
     await lumen.render({} as never, { alpha: true, output: { format: "webm" } });
+    await lumen.render({} as never, { scale: 0.5 });
 
     const bodies = requests.map((request) => JSON.parse(String(request.init.body)));
     expect(bodies[0]).not.toHaveProperty("quality");
     expect(bodies[0]).not.toHaveProperty("codec");
     expect(bodies[0]).not.toHaveProperty("bitDepth");
     expect(bodies[0]).not.toHaveProperty("alpha");
+    expect(bodies[0]).not.toHaveProperty("scale");
     expect(bodies[1]).toMatchObject({ codec: "hevc", quality: "high", bitDepth: 10 });
     expect(bodies[2]).toMatchObject({ alpha: true, output: { format: "webm" } });
+    expect(bodies[3]).toMatchObject({ scale: 0.5 });
   });
 
   test("render sends the output description in the server's shape, and only when it is set", async () => {
