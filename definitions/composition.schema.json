@@ -1329,6 +1329,7 @@
         "font_size": {
           "anyOf": [
             {
+              "maximum": 1000000.0,
               "minimum": 0.0,
               "type": "number"
             },
@@ -1339,6 +1340,7 @@
           "description": "Font size in pixels. Where spans of one family, weight and style meet, a ligature or\nother cluster across the boundary takes the size of the span it starts in.",
           "title": "Font Size",
           "x-lumen-constraints": {
+            "max": 1000000.0,
             "min": 0.0,
             "step": 1.0
           },
@@ -1409,6 +1411,8 @@
         "letter_spacing": {
           "anyOf": [
             {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
               "type": "number"
             },
             {
@@ -1418,6 +1422,8 @@
           "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
           "title": "Letter Spacing",
           "x-lumen-constraints": {
+            "max": 1000000.0,
+            "min": -1000000.0,
             "step": 0.1
           },
           "x-lumen-kind": "float"
@@ -9926,7 +9932,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A primitive solid: box, sphere, plane, cylinder, torus or cone, centred on its position. Lit,\nsingle-sided and white unless a `material_3d` is wired into `material`. Its material's\n`texture` shows upright seen from outside: whole on each face of a box, the top and bottom\nfaces upright to a camera on +Z tilted to look at them, and whole on a plane seen from above,\nits top edge towards -Z. A sphere, cylinder, cone or torus wraps it around Y, its left edge at\n-Z and running towards -X, so a camera on +Z sees its middle. A sphere maps it\nequirectangularly from the top pole to the bottom one, and a cylinder's or cone's side from\ntop to bottom, with the circle inscribed in the texture on each cap, upright as on a box. A\ntorus wraps the texture's height around its tube, from the inner equator over the top, so its\nmiddle row runs around the outer equator.\n\nA box takes a material for each face from `top_material`, `bottom_material`, `left_material`,\n`right_material`, `front_material` and `back_material`, which are its +Y, -Y, -X, +X, +Z and\n-Z faces in its own axes before `rotation`; the front faces a camera looking down -Z. A face\nwith none wired uses `material`, and each face shows its own material's texture. A face\nmaterial wired into any other shape fails the render naming the input. The faces draw as one\nobject each, merged where neighbours share a material, from the same mesh, so a box with face\nmaterials costs a draw for each run of faces, and under `instance_3d` each draws all its\ncopies.",
+            "description": "A primitive solid: box, sphere, plane, cylinder, torus or cone, centred on its position. Lit,\nsingle-sided and white unless a `material_3d` is wired into `material`. Its material's\n`texture` shows upright seen from outside: whole on each face of a box, the top and bottom\nfaces upright to a camera on +Z tilted to look at them, and whole on a plane seen from above,\nits top edge towards -Z. A sphere, cylinder, cone or torus wraps it around Y, its left edge at\n-Z and running towards -X, so a camera on +Z sees its middle. A sphere maps it\nequirectangularly from the top pole to the bottom one, and a cylinder's or cone's side from\ntop to bottom, with the circle inscribed in the texture on each cap, upright as on a box. A\ntorus wraps the texture's height around its tube, from the inner equator over the top, so its\nmiddle row runs around the outer equator.\n\nA box takes a material for each face from `top_material`, `bottom_material`, `left_material`,\n`right_material`, `front_material` and `back_material`, which are its +Y, -Y, -X, +X, +Z and\n-Z faces in its own axes before `rotation`; the front faces a camera looking down -Z. A face\nwith none wired uses `material`, and each face shows its own material's texture. A face\nmaterial wired into any other shape fails `check`, naming the input. The faces draw as one\nobject each, merged where neighbours share a material, from the same mesh, so a box with face\nmaterials costs a draw for each run of faces, and under `instance_3d` each draws all its\ncopies.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -10712,6 +10718,7 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -10723,6 +10730,7 @@
                     "description": "Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,\n`letter_spacing` and `line_height`, and those of spans. A literal outside these ranges\nfails the check, and a value from an expression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -10854,6 +10862,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -10864,6 +10874,8 @@
                     "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.1
                     },
                     "x-lumen-kind": "float"
@@ -10871,6 +10883,7 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -10882,6 +10895,7 @@
                     "description": "Distance between lines in pixels. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -10924,6 +10938,7 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -10935,6 +10950,7 @@
                     "description": "Maximum line width in pixels. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11348,6 +11364,7 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11359,6 +11376,7 @@
                     "description": "Font size in pixels: the height of the font's em square. 0 draws nothing, and so does\nanything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and\n`line_height`. A literal outside these ranges fails the check, and a value from an\nexpression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11420,6 +11438,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -11430,6 +11450,8 @@
                     "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.1
                     },
                     "x-lumen-kind": "float"
@@ -11437,6 +11459,7 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11448,6 +11471,7 @@
                     "description": "Distance between lines in pixels. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11456,6 +11480,7 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11467,6 +11492,7 @@
                     "description": "Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11669,6 +11695,7 @@
                   "bevel_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11680,6 +11707,7 @@
                     "description": "How far the bevel rounds off each glyph's edges in world units, in from the outline and in\nfrom the front and back, up to half of `depth`; 0 is none. The outline keeps its size\nwhere the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the\nwidest one that fits it, so at regular weights bevels past about 0.04 of the font size\nstop growing on most glyphs.",
                     "title": "Bevel Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.005
                     },
@@ -11706,6 +11734,7 @@
                   "depth": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11717,6 +11746,7 @@
                     "description": "Thickness along Z in world units, centred on `position`, so the front faces +Z at half of\nit. 0 is flat.",
                     "title": "Depth",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11749,6 +11779,7 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11760,6 +11791,7 @@
                     "description": "Font size in world units: the height of the font's em square, so capitals are about 0.7\nof it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is\nwide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,\n`bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times\nit, and at most 1000000 themselves. A literal outside these ranges fails the check, and a\nvalue from an expression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11821,6 +11853,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -11831,6 +11865,8 @@
                     "description": "Extra space after every glyph in world units. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.01
                     },
                     "x-lumen-kind": "float"
@@ -11838,6 +11874,7 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11849,6 +11886,7 @@
                     "description": "Distance between lines in world units. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11871,6 +11909,7 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11882,6 +11921,7 @@
                     "description": "Maximum line width in world units, at which lines wrap. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.1
                     },

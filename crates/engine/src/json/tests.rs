@@ -2309,17 +2309,22 @@ fn fixed_scene_wiring_errors_fail_check_at_the_node_and_param() {
 
 #[cfg(feature = "3d")]
 #[test]
-fn a_projector_without_a_texture_fails_check_at_the_node_and_port() {
+fn inputs_their_literal_params_leave_unused_fail_check_at_the_node_and_port() {
     let diagnostics = check_value(
         &scene_document(
             serde_json::json!([
                 { "id": 4, "type": "material_3d" },
                 { "id": 5, "type": "camera_3d" },
-                { "id": 6, "type": "model_3d" }
+                { "id": 6, "type": "model_3d" },
+                { "id": 7, "type": "background" },
+                { "id": 8, "type": "model_3d" },
+                { "id": 9, "type": "shape_3d", "params": { "shape": "sphere" } }
             ]),
             serde_json::json!([
                 { "from_node": 5, "to_node": 4, "to_port": "projector" },
-                { "from_node": 5, "to_node": 6, "to_port": "projector" }
+                { "from_node": 5, "to_node": 6, "to_port": "projector" },
+                { "from_node": 7, "to_node": 8, "to_port": "texture" },
+                { "from_node": 4, "to_node": 9, "to_port": "top_material" }
             ]),
         ),
         None,
@@ -2339,6 +2344,15 @@ fn a_projector_without_a_texture_fails_check_at_the_node_and_port() {
             (
                 "/nodes/5/params/projector",
                 "node 6: a `projector` needs a `texture` to project"
+            ),
+            (
+                "/nodes/7/params/texture_material",
+                "node 8: a `texture` input needs `texture_material` to name the material it \
+                 shows on"
+            ),
+            (
+                "/nodes/8/params/top_material",
+                "node 9: input `top_material` is for a box, but `shape` is `sphere`"
             ),
         ]
     );

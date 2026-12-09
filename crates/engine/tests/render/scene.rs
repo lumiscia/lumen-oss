@@ -208,9 +208,33 @@ fn a_mirrored_object_shows_and_is_lit_as_its_unmirrored_twin() {
                     merge(2, &[1], json!({ "scale": [-1, 1, 1] })),
                 ],
             ),
+            like_the_plain_plane(
+                "mirrored with its camera by their merge_3d",
+                vec![
+                    facing_plane(json!({})),
+                    json!({ "id": 2, "type": "camera_3d", "params": { "position": [0, 0, 5] } }),
+                    merge(3, &[1, 2], json!({ "scale": [-1, 1, 1] })),
+                ],
+            ),
         ]
         .into_iter()
         .flatten()
+        .chain([Case::new(
+            "a projection seen through a camera mirrored alone shows",
+            render_3d(vec![
+                plate(10),
+                json!({ "id": 11, "type": "material_3d", "params": { "unlit": true },
+                    "in": { "texture": 10, "projector": 20 } }),
+                json!({ "id": 20, "type": "camera_3d", "params": { "position": [0, 0, 5] } }),
+                with_material(facing_plane(json!({})), 11),
+                json!({ "id": 2, "type": "camera_3d", "params": { "position": [0, 0, 5] } }),
+                merge(4, &[2], json!({ "scale": [-1, 1, 1] })),
+                merge(3, &[1, 4], json!({})),
+            ]),
+            Expect::Probes(vec![(CENTER, CENTER, BLUE)]),
+        )
+        .media(solid_plate(TestMedia::default(), "blue", BLUE))
+        .tolerance(2)])
         .collect(),
     );
 }
@@ -1008,6 +1032,10 @@ fn a_closed_lens_or_one_sample_draws_a_pinhole_and_an_open_lens_blurs_what_is_ou
             (
                 "one sample through an open lens",
                 through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": 1 })),
+            ),
+            (
+                "samples from an expression below 0, which count as 1",
+                through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": "=-3" })),
             ),
         ] {
             assert!(draw(scene).rgba == pinhole.rgba, "{name} is not a pinhole");

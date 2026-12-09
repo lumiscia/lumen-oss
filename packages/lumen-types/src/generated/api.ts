@@ -393,6 +393,12 @@ export interface RenderRequest {
    * quality config can add others. Without one the host's default applies.
    */
   readonly quality?: string;
+  /**
+   * Renders at this fraction of the composition's size, such as `0.5` for half. The output is
+   * the width and height times the scale, rounded up, and looks like the full render scaled.
+   * Expressions still see the composition's own size. Above 1 renders larger. Without one, 1.
+   */
+  readonly scale?: number;
   /** A URL to notify when the render ends. `lumen-server` delivers no webhooks and refuses it. */
   readonly webhookUrl?: string;
 }

@@ -222,3 +222,19 @@ fn colour_and_matte_read_from_one_render_share_its_walk_and_draw() {
     assert_eq!(red.pixel(15, 32), white, "red selects box a");
     assert_eq!(red.pixel(45, 32), colour.pixel(45, 32), "and leaves box b");
 }
+
+#[test]
+fn a_matte_of_no_names_is_transparent_and_draws_nothing() {
+    let gpu = gpu();
+    let draw = |scene_nodes: Vec<Value>| {
+        let params = json!({ "output": "matte", "mattes": [] });
+        let composition: Composition = scene(SIZE, json!(rendered(params, scene_nodes))).into();
+        let mut renderer = gpu.renderer();
+        let texels = render_working_space(&mut renderer, &composition, 0.0, &TestMedia::default());
+        (texels, renderer.submitted_pass_count())
+    };
+    let (texels, passes) = draw(three_cubes());
+    assert!(texels.iter().all(|&texel| texel == [0.0; 4]));
+    let (_, empty_scene) = draw(vec![merge(4, &[], json!({}))]);
+    assert_eq!(passes, empty_scene);
+}

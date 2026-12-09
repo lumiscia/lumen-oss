@@ -46,6 +46,11 @@ export interface RenderOptions {
    * `bitDepth` and `alpha` apply to videos only, and a host rejects them with another format.
    */
   readonly output?: RenderOutput;
+  /**
+   * Renders at this fraction of the composition's size, such as 0.5 for half. Above 0; unset, 1.
+   * A video encoder needs an even width and height of at least 2, which an odd scale can miss.
+   */
+  readonly scale?: number;
 }
 
 /** What every render has, whatever its status. */

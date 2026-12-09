@@ -12,7 +12,7 @@ use super::text_3d::check_length;
 use super::{
     Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, MASKED_CATCHER, Material3d,
     MaterialAlphaModeDelegate, Merge3d, Model3d, PROJECTOR_WITHOUT_TEXTURE, Particles3d, Shape3d,
-    Text3d, Text3dParams,
+    TEXTURE_WITHOUT_MATERIAL, Text3d, Text3dParams,
 };
 use crate::{
     error::{LumenError, RenderError},
@@ -87,6 +87,14 @@ impl RecordNode for Shape3d {
 
     fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
         Err(not_a_raster::<Shape3d>(self.id))
+    }
+
+    fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
+        let shape = self.params.shape.clone().into_evaluated().ok();
+        shape
+            .and_then(|shape| self.face_input_error(shape))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -235,7 +243,13 @@ impl RecordNode for Model3d {
     }
 
     fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
-        projector_errors(self.projector, self.texture)
+        let mut errors = projector_errors(self.projector, self.texture);
+        if self.texture.is_some()
+            && matches!(&self.params.texture_material, Deferred::Value(name) if name.is_empty())
+        {
+            errors.push(("texture_material", TEXTURE_WITHOUT_MATERIAL.to_string()));
+        }
+        errors
     }
 }
 

@@ -2189,6 +2189,11 @@ fn rejects_outputs_that_cannot_be_rendered_before_queueing_them() {
         );
     }
 
+    for scale in [json!(0), json!(-0.5)] {
+        let body = json!({ "composition": long_composition(10), "scale": scale });
+        assert_eq!(rejection(server.post(&body)), invalid, "{body}");
+    }
+
     // Valid outputs are accepted, and a request without one still is.
     for output in [
         json!({ "frames": { "start": 2, "end": 9 } }),
@@ -2239,6 +2244,25 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
         at += 46 + name + extra + comment;
     }
     names
+}
+
+#[test]
+fn a_scaled_render_is_the_composition_size_times_the_scale_with_gpu() {
+    let server = Server::start(&[]);
+    let Some((id, progress)) = render_outcome(
+        &server,
+        &json!({
+            "composition": solid_composition(),
+            "output": { "format": "png" },
+            "scale": 0.3,
+        }),
+    ) else {
+        return;
+    };
+    assert_eq!(progress["status"], "succeeded", "{progress}");
+    let (bytes, _, _) = artifact_headers(&server, &id);
+    let image = image::load_from_memory(&bytes).expect("png");
+    assert_eq!((image.width(), image.height()), (5, 5));
 }
 
 #[test]
