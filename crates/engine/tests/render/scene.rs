@@ -208,6 +208,14 @@ fn a_mirrored_object_shows_and_is_lit_as_its_unmirrored_twin() {
                     merge(2, &[1], json!({ "scale": [-1, 1, 1] })),
                 ],
             ),
+            like_the_plain_plane(
+                "mirrored with its camera by their merge_3d",
+                vec![
+                    facing_plane(json!({})),
+                    json!({ "id": 2, "type": "camera_3d", "params": { "position": [0, 0, 5] } }),
+                    merge(3, &[1, 2], json!({ "scale": [-1, 1, 1] })),
+                ],
+            ),
         ]
         .into_iter()
         .flatten()
@@ -1008,6 +1016,10 @@ fn a_closed_lens_or_one_sample_draws_a_pinhole_and_an_open_lens_blurs_what_is_ou
             (
                 "one sample through an open lens",
                 through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": 1 })),
+            ),
+            (
+                "samples from an expression below 0, which count as 1",
+                through_a_lens(json!({ "f_stop": 2 }), json!({ "dof_samples": "=-3" })),
             ),
         ] {
             assert!(draw(scene).rgba == pinhole.rgba, "{name} is not a pinhole");
