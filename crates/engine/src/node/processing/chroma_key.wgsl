@@ -46,10 +46,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Limit the key's dominant channel to the larger of the other two. Scaling by alpha doesn't
     // change which is larger, so this works on the premultiplied colour, which a pixel that is
-    // neither keyed nor suppressed keeps exactly.
-    var suppressed = texel.rgb;
+    // neither keyed nor suppressed keeps exactly. A texel `unpremultiply` clears stays clear.
+    var suppressed = select(vec3<f32>(0.0), texel.rgb, color.a > 0.0);
     let dominant = params.modes.x;
     let others = max(suppressed[(dominant + 1u) % 3u], suppressed[(dominant + 2u) % 3u]);
     suppressed[dominant] = mix(suppressed[dominant], min(suppressed[dominant], others), params.spill.x);
-    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(vec4<f32>(suppressed, texel.a) * keep));
+    textureStore(output_tex, vec2<i32>(id.xy), lumen_finite(vec4<f32>(suppressed, color.a) * keep));
 }

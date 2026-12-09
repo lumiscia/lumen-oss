@@ -2161,13 +2161,14 @@ export interface DisplacementMapNode extends CompositionNodeBase<"displacement_m
  * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
  * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
  * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
- * own pixels are raised only part of the way, so a `radius` of 0 leaves the edge where it is at
- * any `softness`. A negative `radius` makes every pixel within that distance of transparency, or
- * of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the
- * colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking,
- * and `softness` fades the new edge over that many pixels. Growing widens the output past the
- * source's area by the radius, up to the source's size as `blur` does; shrinking keeps the
- * source's area. With `radius` and `softness` 0, the raster is unchanged.
+ * own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only
+ * fades outward from the edge. A negative `radius` makes every pixel within that distance of
+ * transparency, or of an edge of the raster's area that is not an edge of the canvas,
+ * transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing
+ * nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing
+ * widens the output past the source's area by the radius, up to the source's size as `blur`
+ * does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is
+ * unchanged.
  * 
  * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
  * `radius` 4 result outlines a rasterized letter.
@@ -2176,7 +2177,8 @@ export interface ErodeDilateNode extends CompositionNodeBase<"erode_dilate"> {
   readonly params?: {
     /**
      * How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves
-     * the edge where it is.
+     * the edge where it is and the shape's own pixels as they are, though a `softness` above 0
+     * still fades outward from the edge, giving the transparent pixels beside it some alpha.
      */
     readonly radius?: ExpressionValue<number>;
     /** Whether corners round off or stay square. */
@@ -5173,13 +5175,14 @@ export const nodeInputPorts = {
    * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
    * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
    * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
-   * own pixels are raised only part of the way, so a `radius` of 0 leaves the edge where it is at
-   * any `softness`. A negative `radius` makes every pixel within that distance of transparency, or
-   * of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the
-   * colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking,
-   * and `softness` fades the new edge over that many pixels. Growing widens the output past the
-   * source's area by the radius, up to the source's size as `blur` does; shrinking keeps the
-   * source's area. With `radius` and `softness` 0, the raster is unchanged.
+   * own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only
+   * fades outward from the edge. A negative `radius` makes every pixel within that distance of
+   * transparency, or of an edge of the raster's area that is not an edge of the canvas,
+   * transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing
+   * nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing
+   * widens the output past the source's area by the radius, up to the source's size as `blur`
+   * does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is
+   * unchanged.
    * 
    * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
    * `radius` 4 result outlines a rasterized letter.
