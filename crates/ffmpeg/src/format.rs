@@ -151,6 +151,10 @@ impl Packet {
     pub fn dts(&self) -> Option<i64> {
         self.inner.dts()
     }
+
+    pub fn is_key(&self) -> bool {
+        self.inner.is_key()
+    }
 }
 
 /// Demuxers media can be read with. Everything here keeps a file's data inside that file. Demuxers
@@ -362,6 +366,12 @@ impl InputContext {
     /// FFmpeg's frame timestamps there are off by the reorder delay or missing.
     pub(crate) fn has_presentation_timestamps(&self) -> bool {
         self.demuxer() != "avi"
+    }
+
+    /// Whether video frames read from this input may lack timestamps: MPEG-PS leaves them off
+    /// keyframes, and raw H.264 and HEVC streams have none.
+    pub fn lacks_frame_timestamps(&self) -> bool {
+        matches!(self.demuxer().as_ref(), "mpeg" | "h264" | "hevc")
     }
 
     /// Whether an image demuxer read this input. They report no frame count or duration.

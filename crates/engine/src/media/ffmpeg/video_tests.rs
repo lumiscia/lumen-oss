@@ -95,10 +95,11 @@ fn first_alpha(frame: &YuvFrame) -> Option<f32> {
 
 #[test]
 fn frame_indexes_count_from_the_stream_start_time() {
-    // MPEG-TS seeks land between keyframes, so that case only reads forward.
+    // The clip's only keyframe is its first. MPEG-TS and FLV seeks land by time, after it.
     for (name, frames) in [
         ("offset.mp4", &[0, 5, 40, 12][..]),
-        ("offset.ts", &[0, 5, 40][..]),
+        ("offset.ts", &[59, 0, 40, 5][..]),
+        ("offset.flv", &[59, 0, 40, 5][..]),
     ] {
         let Some(path) = encode_counting_clip(name, &["-output_ts_offset", "1.4"]) else {
             return;
@@ -534,15 +535,15 @@ fn a_missing_file_fails_to_open() {
 }
 
 #[test]
-fn missing_duration_is_an_error_instead_of_a_one_frame_clip() {
-    let Some(path) = encode_counting_clip("elementary.h264", &["-f", "h264"]) else {
-        return;
-    };
-    let error = open_cpu(&path)
-        .err()
-        .expect("no duration to count frames from");
-    assert!(error.to_string().contains("frame count"), "{error}");
-    let _ = fs::remove_file(path);
+fn formats_without_frame_timestamps_are_unsupported() {
+    for (name, format) in [("elementary.h264", "h264"), ("program.mpg", "mpeg")] {
+        let Some(path) = encode_counting_clip(name, &["-f", format]) else {
+            return;
+        };
+        let error = open_cpu(&path).err().expect("refused");
+        assert_eq!(error.code(), "media.unsupported", "{name}: {error}");
+        let _ = fs::remove_file(path);
+    }
 }
 
 #[test]

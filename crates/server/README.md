@@ -224,8 +224,8 @@ A render reads manifest media from one place: a directory created for that job, 
 
 Video and audio are only read from containers that keep their data inside the file:
 
-- **Video:** MP4 and MOV, plus Matroska and WebM, MPEG-TS, MPEG-PS, AVI, FLV, ASF/WMV, Ogg, MXF, and IVF. Raw H.264 and HEVC streams carry no duration, so they fail to open. Put them in a container first.
-- **Audio:** MP3, AAC, WAV, W64, FLAC, AIFF, CAF, AC-3, E-AC-3, DTS, AMR, and WavPack, plus the audio forms of the containers above.
+- **Video:** MP4 and MOV, plus Matroska and WebM, MPEG-TS, AVI, FLV, ASF/WMV, Ogg, MXF, and IVF. MPEG-PS files and raw H.264 and HEVC streams are refused as `media.unsupported`, because they don't carry a timestamp for every frame. Remux them into MP4, MKV or MPEG-TS first.
+- **Audio:** MP3, AAC, WAV, W64, FLAC, AIFF, CAF, AC-3, E-AC-3, DTS, AMR, and WavPack, plus the audio forms of the containers above and of MPEG-PS.
 - **Stills read as video:** PNG, JPEG, WebP, BMP, and TIFF hold one frame for the whole clip. GIF and APNG play their animation. Other image formats, such as TGA, EXR, and SVG, are refused.
 
 Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Images on `media_in` nodes with `kind: "image"` are decoded from their bytes without FFmpeg.
