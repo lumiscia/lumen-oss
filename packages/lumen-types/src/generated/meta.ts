@@ -3968,7 +3968,8 @@ export interface TextNode extends CompositionNodeBase<"text"> {
      * Text to render: a string, or spans that each override the style these params give. A
      * node draws at most 16384 glyphs unless the host sets another limit, counting a stroked
      * glyph twice and each decoration rect once; whitespace is not drawn, and more is a render
-     * error.
+     * error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at
+     * hundreds of pixels can be; MSDF glyphs take less of it.
      */
     readonly content?: ExpressionValue<TextContent>;
     /**
@@ -3986,13 +3987,17 @@ export interface TextNode extends CompositionNodeBase<"text"> {
      * or expressions, but the whole map cannot be an expression.
      */
     readonly font_features?: FontFeatures;
-    /** Font size in pixels. */
+    /**
+     * Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,
+     * `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges
+     * fails the check, and a value from an expression is clamped into them.
+     */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
     /**
-     * Font weight. Variable fonts render any value in their weight range. Weights above 1000
-     * render as 1000.
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
      */
     readonly font_weight?: ExpressionValue<number>;
     /**
@@ -4158,12 +4163,16 @@ export interface Text2dNode extends CompositionNodeBase<"text_2d"> {
     /**
      * Font size in pixels: the height of the font's em square. 0 draws nothing, and so does
      * anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and
-     * `line_height`.
+     * `line_height`. A literal outside these ranges fails the check, and a value from an
+     * expression is clamped into them.
      */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
-    /** Font weight. Variable fonts render any value in their weight range. */
+    /**
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
+     */
     readonly font_weight?: ExpressionValue<number>;
     /** Extra space after every glyph in pixels. Negative values tighten the text. */
     readonly letter_spacing?: ExpressionValue<number>;
@@ -4252,12 +4261,16 @@ export interface Text3dNode extends CompositionNodeBase<"text_3d"> {
      * of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is
      * wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,
      * `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times
-     * it, and at most 1000000 themselves.
+     * it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a
+     * value from an expression is clamped into them.
      */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
-    /** Font weight. Variable fonts render any value in their weight range. */
+    /**
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
+     */
     readonly font_weight?: ExpressionValue<number>;
     /** Extra space after every glyph in world units. Negative values tighten the text. */
     readonly letter_spacing?: ExpressionValue<number>;

@@ -119,7 +119,7 @@ fn the_shared_atlas_outlives_a_release_of_resources_until_its_own() {
 }
 
 #[test]
-fn glyphs_beyond_the_atlas_are_not_uploaded_again_on_every_bind() {
+fn glyphs_beyond_the_atlas_fail_the_render_and_oversized_ones_upload_once() {
     const CONTENT: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let gpu = gpu();
     let media = TestMedia::default();
@@ -129,23 +129,14 @@ fn glyphs_beyond_the_atlas_are_not_uploaded_again_on_every_bind() {
     };
 
     let overflowing = text(CONTENT, 1800);
-    let first = renderer
+    let error = renderer
         .bind_frame(&overflowing, 0, &media, RenderTarget::Owned)
-        .unwrap();
-    let placed = first.atlas_region_count();
+        .expect_err("the glyphs overflow the atlas")
+        .to_string();
     assert!(
-        (1..CONTENT.len()).contains(&placed),
-        "{placed} of {} glyphs fit, so the layout overflows",
-        CONTENT.len()
+        error.contains("text node 1") && error.contains("glyph atlas"),
+        "{error}"
     );
-    renderer.upload_frame(&first).unwrap();
-    for frame in 1..4 {
-        let repeated = renderer
-            .bind_frame(&overflowing, frame, &media, RenderTarget::Owned)
-            .unwrap();
-        assert_eq!(repeated.atlas_region_count(), 0, "frame {frame}");
-        renderer.upload_frame(&repeated).unwrap();
-    }
 
     // A glyph too big for the atlas is drawn from one distance field, uploaded once.
     let oversized = text("W", 20000);

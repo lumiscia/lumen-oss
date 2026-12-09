@@ -65,13 +65,13 @@ Params:
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"top"`; literal only) Vertical text alignment: `top`, `middle` and `bottom` put that edge of the text at `position`. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`color`** ([paint](#type-paint); default `[255,255,255,255]`) Text color, and that of spans without their own.
-- **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error.
+- **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at hundreds of pixels can be; MSDF glyphs take less of it.
 - **`fit`** (`"none"` | `"shrink"`; default `"none"`; literal only) Whether the text shrinks to fit `max_width`, `max_lines` and `max_height` without breaking a word, before any lines are dropped. Every font size, letter spacing, `line_height`, baseline shift, paragraph spacing, decoration size and stroke width scales by the largest factor up to 1 that fits.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 1; default `16`) Font size in pixels.
+- **`font_size`** (number, at least 0; default `16`) Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. Weights above 1000 render as 1000.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
 - **`glyph_offset`** ([number, number]; default `[0,0]`) Offset of each glyph in pixels. The `glyph_*` params are evaluated for every glyph, and can read its `glyph`, `word`, `line` and `span` index and their counts.
 - **`glyph_opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each glyph, applied before `opacity`.
 - **`glyph_rotation`** (number; default `0`) Clockwise rotation of each glyph in degrees, about the middle of its advance and line.
@@ -368,9 +368,9 @@ Params:
 - **`content`** (string; default `"Text"`) Text to outline, in one style. Line breaks start new lines. Whitespace has no outline, and glyphs that their font draws from colour or bitmap tables, such as emoji, have none either and are left out with a `font.no_outlines` warning. A node outlines at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and one glyph's outline has at most 4096 commands; more is a render error.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 0; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`.
+- **`font_size`** (number, at least 0; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
 - **`letter_spacing`** (number; default `0`) Extra space after every glyph in pixels. Negative values tighten the text.
 - **`line_height`** (number, at least 0; default `0`) Distance between lines in pixels. Use 0 for 1.2 × the font size.
 - **`max_width`** (number, at least 0; default `0`) Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.
@@ -1459,9 +1459,9 @@ Params:
 - **`depth`** (number, at least 0; default `0.25`) Thickness along Z in world units, centred on `position`, so the front faces +Z at half of it. 0 is flat.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 0; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves.
+- **`font_size`** (number, at least 0; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
 - **`letter_spacing`** (number; default `0`) Extra space after every glyph in world units. Negative values tighten the text.
 - **`line_height`** (number, at least 0; default `0`) Distance between lines in world units. Use 0 for 1.2 × the font size.
 - **`matte`** (string; default `""`) The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.
@@ -1701,7 +1701,7 @@ Fields:
 - **`color`** ([paint](#type-paint)) Text color.
 - **`font_family`** (string) Font family name.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); literal as a whole) OpenType features, merged over the node's: a feature set here wins and the others are kept. Within a word, the first span's features apply to all of it.
-- **`font_size`** (number, at least 1) Font size in pixels. Where spans of one family, weight and style meet, a ligature or other cluster across the boundary takes the size of the span it starts in.
+- **`font_size`** (number, at least 0) Font size in pixels. Where spans of one family, weight and style meet, a ligature or other cluster across the boundary takes the size of the span it starts in.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`) Font style.
 - **`font_weight`** (integer, 1 to 1000) Font weight. Variable fonts render any value in their weight range.
 - **`highlight`** ([textHighlight](#type-texthighlight) | `null`; literal as a whole) Box behind the text. `null` turns off the node's highlight. Its fields take literals or expressions, but the whole highlight cannot be an expression.

@@ -125,7 +125,7 @@ impl RecordNode for Text2d {
             ("letter_spacing", &params.letter_spacing, true),
             ("line_height", &params.line_height, false),
         ];
-        literal_text_errors(&params.font_weight, &lengths, "pixels")
+        literal_text_errors(Some(&params.font_weight), &lengths, "pixels")
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {

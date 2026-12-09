@@ -5,15 +5,14 @@ use crate::node::source::text::{
     TextAlignmentHorizontal, TextAlignmentVertical, TextFontStyle, TextTransform,
 };
 use crate::node::source::text_content::FontFeatures;
-use crate::node::vector::drawing::check_weight;
+#[cfg(feature = "3d")]
+use crate::node::vector::drawing::{clamp_length, clamp_weight};
 use crate::node::{NodeId, NodeParams, OutputRef};
 
 /// Greatest ratio of depth, bevel size, line width, letter spacing and line height to font size,
 /// so that the text lays out within the range in which shaping is exact.
-#[cfg(feature = "3d")]
 const MAX_EMS: f64 = 1e5;
 /// Font sizes below this draw nothing.
-#[cfg(feature = "3d")]
 pub(super) const MIN_FONT_SIZE: f64 = 1e-6;
 
 /// Checks that `value`, the length param `param` in world units, is a finite number small enough
@@ -43,11 +42,13 @@ pub struct Text3dParams {
     /// of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is
     /// wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,
     /// `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times
-    /// it, and at most 1000000 themselves.
+    /// it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a
+    /// value from an expression is clamped into them.
     #[meta(min = 0, enforced_min, step = 0.05)]
     pub font_size: f64,
-    /// Font weight. Variable fonts render any value in their weight range.
-    #[meta(min = 1, max = 1000)]
+    /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
+    /// to 1000 fails the check, and a value from an expression is clamped into that range.
+    #[meta(min = 1, enforced_min, max = 1000, enforced_max)]
     pub font_weight: i64,
     /// Font style.
     #[meta()]
@@ -102,34 +103,42 @@ pub struct Text3dParams {
     pub placement: Placement3d,
 }
 
-#[cfg(feature = "3d")]
 impl Text3dParams {
-    /// Fails with what is wrong with a number among the params, which are finite numbers and,
-    /// where sizes, not negative, and small enough to lay out and extrude.
-    pub(super) fn check(&self) -> Result<(), String> {
-        check_weight(self.font_weight)?;
-        let lengths = [
-            ("font_size", self.font_size, false),
-            ("max_width", self.max_width, false),
-            ("letter_spacing", self.letter_spacing, true),
-            ("line_height", self.line_height, false),
-            ("depth", self.depth, false),
-            ("bevel_size", self.bevel_size, false),
-        ];
-        for (param, value, signed) in lengths {
-            check_length(param, value, signed)?;
-        }
-        if self.font_size >= MIN_FONT_SIZE {
-            for (param, value, _) in &lengths[1..] {
-                if value.abs() > MAX_EMS * self.font_size {
-                    return Err(format!(
-                        "`{param}` is {value:e}, more than {MAX_EMS:e} times the `font_size` of {}",
-                        self.font_size
-                    ));
-                }
+    /// What is wrong with a length that is more than [`MAX_EMS`] times a `font_size` large
+    /// enough to draw.
+    pub(super) fn ems_error(param: &str, value: f64, font_size: f64) -> Option<String> {
+        (font_size >= MIN_FONT_SIZE && value.abs() > MAX_EMS * font_size).then(|| {
+            format!(
+                "`{param}` is {value:e}, more than {MAX_EMS:e} times the `font_size` of {font_size}"
+            )
+        })
+    }
+
+    /// These params with each number clamped into the range a literal must be in: a weight from
+    /// 1 to 1000, finite lengths of at most 1000000 that are not negative unless signed, or 0 for
+    /// NaN, and lengths of at most [`MAX_EMS`] times a `font_size` large enough to draw.
+    #[cfg(feature = "3d")]
+    pub(super) fn clamped(&self) -> Self {
+        let font_size = clamp_length(self.font_size, false);
+        let length = |value: f64, signed: bool| {
+            let value = clamp_length(value, signed);
+            if font_size >= MIN_FONT_SIZE {
+                let max = MAX_EMS * font_size;
+                value.clamp(if signed { -max } else { 0.0 }, max)
+            } else {
+                value
             }
+        };
+        Self {
+            font_size,
+            font_weight: clamp_weight(self.font_weight),
+            max_width: length(self.max_width, false),
+            letter_spacing: length(self.letter_spacing, true),
+            line_height: length(self.line_height, false),
+            depth: length(self.depth, false),
+            bevel_size: length(self.bevel_size, false),
+            ..self.clone()
         }
-        Ok(())
     }
 }
 
@@ -188,52 +197,31 @@ pub struct Text3d {
 mod tests {
     use super::*;
 
-    fn rejected(params: Text3dParams) -> String {
-        params.check().expect_err("the params are not valid")
-    }
-
     #[test]
-    fn numbers_that_overflow_or_make_no_sense_are_rejected_by_name() {
-        assert!(Text3dParams::default().check().is_ok());
-        let params = |change: fn(&mut Text3dParams)| {
+    fn numbers_out_of_range_are_clamped_into_it() {
+        let clamped = |change: fn(&mut Text3dParams)| {
             let mut params = Text3dParams::default();
             change(&mut params);
-            params
+            params.clamped()
         };
-        assert!(rejected(params(|p| p.depth = 1e40)).contains("`depth` must be at most 1e6"));
-        assert!(rejected(params(|p| p.depth = f64::INFINITY)).contains("`depth` must be a finite"));
-        assert!(
-            rejected(params(|p| p.font_size = f64::NAN)).contains("`font_size` must be a finite")
-        );
-        assert!(
-            rejected(params(|p| p.bevel_size = -0.1)).contains("`bevel_size` must be at least 0")
-        );
-        assert!(
-            rejected(params(|p| p.max_width = -1.0)).contains("`max_width` must be at least 0")
-        );
-        assert!(rejected(params(|p| p.line_height = f64::MAX)).contains("`line_height`"));
-        assert!(rejected(params(|p| p.letter_spacing = -2e6)).contains("`letter_spacing`"));
-        assert!(
-            rejected(params(|p| p.font_weight = 5000)).contains("`font_weight` must be from 1")
-        );
-        // Tightening is allowed, but not by more than the text can be laid out in.
-        assert!(params(|p| p.letter_spacing = -0.2).check().is_ok());
-        let squeezed = rejected(params(|p| {
+        assert_eq!(clamped(|p| p.depth = 1e40).depth, 1e5);
+        assert_eq!(clamped(|p| p.depth = f64::INFINITY).depth, 1e5);
+        assert_eq!(clamped(|p| p.font_size = f64::NAN).font_size, 0.0);
+        assert_eq!(clamped(|p| p.bevel_size = -0.1).bevel_size, 0.0);
+        assert_eq!(clamped(|p| p.letter_spacing = -2e6).letter_spacing, -1e5);
+        assert_eq!(clamped(|p| p.letter_spacing = -0.2).letter_spacing, -0.2);
+        assert_eq!(clamped(|p| p.font_weight = 5000).font_weight, 1000);
+        assert_eq!(clamped(|p| p.font_size = 2e6).font_size, 1e6);
+        let squeezed = clamped(|p| {
             p.font_size = 1e-3;
             p.depth = 1e3;
-        }));
-        assert!(
-            squeezed.contains("`depth`") && squeezed.contains("`font_size`"),
-            "{squeezed}"
-        );
-        // A size too small to draw is not an error, and ignores the ratios.
-        assert!(
-            params(|p| {
-                p.font_size = 1e-9;
-                p.depth = 1.0;
-            })
-            .check()
-            .is_ok()
-        );
+        });
+        assert_eq!(squeezed.depth, 1e2);
+        // A size too small to draw ignores the ratios.
+        let tiny = clamped(|p| {
+            p.font_size = 1e-9;
+            p.depth = 1.0;
+        });
+        assert_eq!(tiny.depth, 1.0);
     }
 }

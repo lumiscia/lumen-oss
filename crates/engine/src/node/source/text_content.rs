@@ -49,10 +49,10 @@ pub struct SpanLayout {
     pub font_family: Option<String>,
     /// Font size in pixels. Where spans of one family, weight and style meet, a ligature or
     /// other cluster across the boundary takes the size of the span it starts in.
-    #[meta(min = 1, step = 1)]
+    #[meta(min = 0, enforced_min, step = 1)]
     pub font_size: Option<f64>,
     /// Font weight. Variable fonts render any value in their weight range.
-    #[meta(min = 1, max = 1000)]
+    #[meta(min = 1, enforced_min, max = 1000, enforced_max)]
     pub font_weight: Option<i64>,
     /// Font style.
     #[meta()]

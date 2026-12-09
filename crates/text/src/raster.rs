@@ -486,6 +486,9 @@ fn render_color_bitmap(
         return None;
     }
     let scale = size_px / bitmap.ppem_y;
+    if (width.max(height) as f32 * scale) < 0.5 {
+        return Some(ImageOutcome::Empty);
+    }
     let needs_resize = (scale - 1.0).abs() > 1e-4;
     let resized = |length: u32| {
         if needs_resize {

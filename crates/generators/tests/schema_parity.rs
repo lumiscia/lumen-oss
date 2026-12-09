@@ -940,12 +940,6 @@ fn editor_hint_ranges_are_not_enforced() {
             true,
         ),
         (
-            "text font weight above 1000",
-            "text",
-            json!({ "font_weight": 2000 }),
-            true,
-        ),
-        (
             "text motion blur above 360",
             "text",
             json!({ "motion_blur": 720 }),
@@ -977,6 +971,11 @@ fn enforced_ranges_match_engine_parsing() {
         ("background", "width", json!(0), json!(-1)),
         ("background", "height", json!(0), json!(-1)),
         ("clip", "duration", json!(-1), json!(-2)),
+        ("text", "font_size", json!(0), json!(-1)),
+        ("text", "font_weight", json!(1), json!(0)),
+        ("text", "max_width", json!(0), json!(-1)),
+        ("text", "line_height", json!(0), json!(-1)),
+        ("text_2d", "font_weight", json!(1), json!(0)),
     ];
     for (kind, param, lowest, below) in rows {
         let composition =
