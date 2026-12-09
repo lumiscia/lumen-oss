@@ -36,7 +36,7 @@ pub(crate) use build::DrawingCache;
 pub(crate) use collect::{Outline, Source, resolve_outline};
 pub use instance::{
     Instance2d, Instance2dCopies, Instance2dCopy, Instance2dData, Instance2dParams,
-    Instance2dParamsDelegate,
+    Instance2dParamsDelegate, MAX_INSTANCES_2D,
 };
 #[cfg(feature = "3d")]
 pub(crate) use outline::{Contour, flatten};
@@ -239,12 +239,12 @@ pub struct Shape2dParams {
     /// Geometry primitive the outline follows.
     #[meta()]
     pub geometry_kind: ShapeGeometryKind,
-    /// Shape width in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel
-    /// wide.
+    /// Shape width in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel
+    /// wide and anything over 10000000 draws 10000000 wide.
     #[meta(min = 0, step = 1)]
     pub width: f64,
-    /// Shape height in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel
-    /// tall.
+    /// Shape height in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel
+    /// tall and anything over 10000000 draws 10000000 tall.
     #[meta(min = 0, step = 1)]
     pub height: f64,
     /// Corner radius for rectangle geometry.
@@ -732,8 +732,9 @@ pub struct Render2dParams {
     /// the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the
     /// `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at
     /// the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't
-    /// blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose
-    /// samples blur the motion instead.
+    /// blur; a `motion_blur` node around this one blurs those. A `merge_2d`'s `clip` is placed
+    /// where it is at the frame too, so it cuts sharply while it moves. Off inside a
+    /// `motion_blur`, whose samples blur the motion instead.
     #[meta(name = "Motion blur", min = 0, max = 360, step = 1)]
     pub motion_blur: f64,
 }

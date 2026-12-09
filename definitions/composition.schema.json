@@ -791,7 +791,7 @@
       "items": {
         "$ref": "#/$defs/instance2dCopy"
       },
-      "maxItems": 100000,
+      "maxItems": 16384,
       "type": "array",
       "x-lumen-type": "Instance2dCopies"
     },
@@ -5168,14 +5168,14 @@
                   "copies": {
                     "$ref": "#/$defs/instance2dCopies",
                     "default": [],
-                    "description": "Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,\ntint }` with any field left out taking the default of the param of that name. The list\ncan't hold expressions and holds at most 100000 copies. An empty list places none of its\nown. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,\n`tint` and `data` must not be set, and `check` fails if they are.",
+                    "description": "Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,\ntint }` with any field left out taking the default of the param of that name. The list\ncan't hold expressions and holds at most 16384 copies. An empty list places none of its\nown. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,\n`tint` and `data` must not be set, and `check` fails if they are.",
                     "title": "Copies",
                     "x-lumen-kind": "instance_2d_copies"
                   },
                   "count": {
                     "anyOf": [
                       {
-                        "maximum": 100000.0,
+                        "maximum": 16384.0,
                         "minimum": 0.0,
                         "type": "integer"
                       },
@@ -5184,10 +5184,10 @@
                       }
                     ],
                     "default": 1,
-                    "description": "Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once\nper frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded\ndown and clamped to 0..100000. Not set together with `copies`.",
+                    "description": "Copies to place, from 0 to 16384. 0 draws nothing. Takes an expression, evaluated once\nper frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded\ndown and clamped to 0..16384. Not set together with `copies`.",
                     "title": "Count",
                     "x-lumen-constraints": {
-                      "max": 100000.0,
+                      "max": 16384.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -9017,7 +9017,7 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual\nfilm look and 360 smears over the whole frame. Only where each drawable is placed blurs:\nthe `position`, `scale`, `rotation` and `anchor` of its geometry node and of the\n`merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at\nthe frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't\nblur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose\nsamples blur the motion instead.",
+                    "description": "Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual\nfilm look and 360 smears over the whole frame. Only where each drawable is placed blurs:\nthe `position`, `scale`, `rotation` and `anchor` of its geometry node and of the\n`merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at\nthe frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't\nblur; a `motion_blur` node around this one blurs those. A `merge_2d`'s `clip` is placed\nwhere it is at the frame too, so it cuts sharply while it moves. Off inside a\n`motion_blur`, whose samples blur the motion instead.",
                     "title": "Motion blur",
                     "x-lumen-constraints": {
                       "max": 360.0,
@@ -9831,7 +9831,7 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Shape height in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel\ntall.",
+                    "description": "Shape height in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel\ntall and anything over 10000000 draws 10000000 tall.",
                     "title": "Height",
                     "x-lumen-constraints": {
                       "min": 0.0,
@@ -9894,7 +9894,7 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Shape width in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel\nwide.",
+                    "description": "Shape width in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel\nwide and anything over 10000000 draws 10000000 wide.",
                     "title": "Width",
                     "x-lumen-constraints": {
                       "min": 0.0,

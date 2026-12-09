@@ -265,8 +265,14 @@ pub(crate) fn resolve_outline<'e, N: JsonNode, G>(
             }
             NodeKind::Shape2d(shape) => {
                 let params = shape.params.eval(&ctx)?;
-                // `max` also turns NaN to 0, which draws nothing.
-                let size = [params.width, params.height].map(|side| side.max(0.0) as f32);
+                // A NaN side is 0, which draws nothing.
+                let size = [params.width, params.height].map(|side| {
+                    if side.is_nan() {
+                        0.0
+                    } else {
+                        side.clamp(0.0, MAX_PATH_COORDINATE) as f32
+                    }
+                });
                 (
                     Source::Shape {
                         kind: params.geometry_kind,
@@ -520,13 +526,18 @@ impl Record {
             || drawable.parent.moves.is_some()
     }
 
+    /// Where `drawable`'s outline is placed at the frame.
+    pub(super) fn at_frame(&self, drawable: &Use) -> GpuDrawableTransform {
+        then(
+            self.geometries[drawable.geometry].transform.frame,
+            drawable.parent.frame,
+        )
+    }
+
     /// Where `drawable`'s outline is drawn: where it is placed at the frame, or while it moves
     /// within the shutter, the pose its taps are taken from.
     pub(super) fn drawn(&self, drawable: &Use) -> GpuDrawableTransform {
-        let frame = then(
-            self.geometries[drawable.geometry].transform.frame,
-            drawable.parent.frame,
-        );
+        let frame = self.at_frame(drawable);
         if !self.moves(drawable) || scales(&frame)[0] >= MIN_SCALE {
             return frame;
         }
@@ -695,6 +706,34 @@ fn moved_clip(clip: Option<u32>, start: usize, base: usize) -> Option<u32> {
     })
 }
 
+/// `transform`, unless a param of `node` that places by it is NaN or infinite.
+fn finite(node: &NodeKind, transform: DrawableTransform) -> crate::Result<DrawableTransform> {
+    let DrawableTransform {
+        position,
+        scale,
+        rotation,
+        anchor,
+        ..
+    } = transform;
+    let params = [
+        ("position", [position.0, position.1]),
+        ("scale", [scale.0, scale.1]),
+        ("rotation", [rotation, 0.0]),
+        ("anchor", [anchor.0, anchor.1]),
+    ];
+    match params
+        .into_iter()
+        .find(|(_, values)| !values.iter().all(|value| value.is_finite()))
+    {
+        Some((name, _)) => Err(RenderError::evaluating_node(
+            node,
+            format!("`{name}` is not a finite number"),
+        )
+        .into()),
+        None => Ok(transform),
+    }
+}
+
 fn number<N: JsonNode>(node_id: NodeId, name: &str, value: f64, min: f64) -> crate::Result<f32> {
     if value.is_nan() {
         return Err(
@@ -775,14 +814,14 @@ impl<'e> Collector<'_, 'e> {
                     .eval(&DelegateEvalContext::new(node_id, &self.expr))?;
                 let own = self.placement(
                     node,
-                    params.transform.drawable(),
+                    finite(node, params.transform.drawable())?,
                     |placed| placed.to_gpu_from((0.0, 0.0)),
                     |expr| {
                         let transform = merge
                             .params
                             .transform
                             .eval(&DelegateEvalContext::new(node_id, expr))?;
-                        Ok(transform.drawable())
+                        finite(node, transform.drawable())
                     },
                 )?;
                 let world = self.record.then(&own, &parent);
@@ -986,7 +1025,7 @@ impl<'e> Collector<'_, 'e> {
             .expect("the outline's source was reached");
         let transform = self.placement(
             source,
-            outline.transform,
+            finite(source, outline.transform)?,
             |placed| {
                 if placed.position == laid_out {
                     placed.to_gpu()
@@ -994,7 +1033,7 @@ impl<'e> Collector<'_, 'e> {
                     placed.to_gpu_from(laid_out)
                 }
             },
-            |expr| source_transform(outline.node, self.cx, expr),
+            |expr| finite(source, source_transform(outline.node, self.cx, expr)?),
         )?;
         let index = self.record.geometries.len();
         self.record.geometries.push(Geometry {
@@ -1147,6 +1186,10 @@ impl Collector<'_, '_> {
                 }
                 Placement::still(within(parent.frame, local))
             };
+            finite(node, placed)?;
+            for end in ends.iter().flatten() {
+                finite(node, end[index])?;
+            }
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });

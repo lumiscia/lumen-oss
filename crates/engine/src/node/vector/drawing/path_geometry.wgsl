@@ -344,8 +344,8 @@ fn shaped_stroke_distance(
     var after_index = select(next_index + 1u, next.contour_start, (next.flags & POINT_END) != 0u);
     var after = path_points.points[after_index];
     // A closed contour that returns to its start point ends in a segment of no length, which the
-    // join passes over to the contour's first segment.
-    if (all(after.position == b)) {
+    // join passes over to the contour's first segment. An open contour that returns there ends.
+    if ((next.flags & POINT_CLOSED) != 0u && all(after.position == b)) {
         end_sides.y = stroke_sides(after_index, after).y;
         after_index = select(after_index + 1u, after.contour_start, (after.flags & POINT_END) != 0u);
         after = path_points.points[after_index];
@@ -369,8 +369,9 @@ fn shaped_stroke_distance(
         let extension = select(vec2<f32>(params.cap_extension), vec2<f32>(0.0), open | vec2<bool>(round_cap));
         let start_along = from_a.x * segment_length - extension.x;
         let end_along = from_a.y * segment_length + extension.y;
-        // A shadow shrunk by a negative spread can shorten a dash past nothing.
-        if (end_along < start_along) {
+        // A shadow shrunk by a negative spread can shorten a dash past nothing, and a dash of no
+        // length draws only its caps.
+        if (end_along < start_along || (end_along == start_along && !round_cap)) {
             continue;
         }
         let start = a + direction * start_along;

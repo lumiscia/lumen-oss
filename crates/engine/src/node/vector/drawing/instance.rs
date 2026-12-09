@@ -5,9 +5,10 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::Transform2d;
+use super::collect::MAX_DRAWABLES;
 use crate::error::LumenError;
 use crate::expr::{
-    BuiltinFn, DataList, ExprNode, Expression, ExpressionContext, ExpressionValue,
+    BinaryOp, BuiltinFn, DataList, ExprNode, Expression, ExpressionContext, ExpressionValue,
     InstanceEvaluator, InstanceScope,
 };
 use crate::json::{StringParam, classify_string, try_parse_color};
@@ -19,16 +20,19 @@ use crate::node::{
     OutputRef, ParamTypeDef, ParamValue, PropertyKind,
 };
 
+/// Most copies an `instance_2d` may place, as a drawing holds at most that many drawables.
+pub const MAX_INSTANCES_2D: u32 = MAX_DRAWABLES as u32;
+
 /// How many `instance_2d` nodes may hold one another.
 pub(super) const MAX_NESTING: u32 = 8;
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Instance2dParams {
-    /// Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once
+    /// Copies to place, from 0 to 16384. 0 draws nothing. Takes an expression, evaluated once
     /// per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded
-    /// down and clamped to 0..100000. Not set together with `copies`.
-    #[meta(min = 0, enforced_min, max = 100000, enforced_max, step = 1)]
-    pub count: InstanceCount,
+    /// down and clamped to 0..16384. Not set together with `copies`.
+    #[meta(min = 0, enforced_min, max = 16384, enforced_max, step = 1)]
+    pub count: InstanceCount<MAX_INSTANCES_2D>,
     #[meta(
         flatten,
         doc(
@@ -51,7 +55,7 @@ pub struct Instance2dParams {
     pub tint: [u8; 4],
     /// Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,
     /// tint }` with any field left out taking the default of the param of that name. The list
-    /// can't hold expressions and holds at most 100000 copies. An empty list places none of its
+    /// can't hold expressions and holds at most 16384 copies. An empty list places none of its
     /// own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,
     /// `tint` and `data` must not be set, and `check` fails if they are.
     #[meta()]
@@ -159,7 +163,8 @@ impl Instance2d {
     }
 
     /// The per-copy param that reads `data` wrongly and what is wrong, if one does: a name that
-    /// isn't a string literal or that `data` doesn't list. `count` can't read `data` at all.
+    /// isn't a string literal or that `data` doesn't list, or a list that a literal `count` runs
+    /// past and that the param reads for every copy. `count` can't read `data` at all.
     pub(crate) fn data_read_problem(&self) -> Option<(&'static str, String)> {
         let params = &self.params;
         let transform = &params.transform;
@@ -203,6 +208,24 @@ impl Instance2d {
                     )),
                 });
             });
+            if problem.is_none()
+                && let Deferred::Value(count) = &params.count
+                && param != "count"
+            {
+                always_read(expression?.ast(), &mut |name| {
+                    let Some((_, numbers)) = names.iter().find(|(listed, _)| listed == name) else {
+                        return;
+                    };
+                    if problem.is_none() && numbers.len() < count.0 as usize {
+                        problem = Some(format!(
+                            "`{param}` reads `data.{name}` for every copy, but it holds {} \
+                             numbers for {} copies",
+                            numbers.len(),
+                            count.0
+                        ));
+                    }
+                });
+            }
             problem.map(|problem| (param, problem))
         })
     }
@@ -436,6 +459,22 @@ impl<T: ParamValue + Copy> Batched<T> {
     }
 }
 
+/// Calls `read` with the name of each `data` list that `node` reads wherever it is evaluated,
+/// leaving out reads in a conditional's branches and on the right of `and` and `or`, which only
+/// some copies may evaluate.
+fn always_read(node: &ExprNode, read: &mut impl FnMut(&str)) {
+    match node {
+        ExprNode::Builtin(BuiltinFn::InstanceData, args) => {
+            if let [ExprNode::Literal(ExpressionValue::String(name))] = args.as_slice() {
+                read(name);
+            }
+        }
+        ExprNode::Conditional(condition, ..) => always_read(condition, read),
+        ExprNode::Binary(lhs, BinaryOp::And | BinaryOp::Or, _) => always_read(lhs, read),
+        node => node.children().for_each(|child| always_read(child, read)),
+    }
+}
+
 fn expression<T>(param: &Deferred<T>) -> Option<&crate::expr::Expression> {
     match param {
         Deferred::Expr(expression) => Some(expression),
@@ -593,9 +632,9 @@ impl ParamValue for Instance2dCopies {
         let items = value
             .as_array()
             .ok_or_else(|| format!("`{path}` must be an array of copies, got {value}"))?;
-        if items.len() > MAX_INSTANCES as usize {
+        if items.len() > MAX_INSTANCES_2D as usize {
             return Err(format!(
-                "`{path}` has {} copies, more than {MAX_INSTANCES}",
+                "`{path}` has {} copies, more than {MAX_INSTANCES_2D}",
                 items.len()
             ));
         }
