@@ -212,12 +212,18 @@ impl Retained {
         }
     }
 
-    /// Drops the slot `key` for one kept in its place, holding its textures until
-    /// [`Self::release_replaced`], as passes recorded this frame may read them.
-    pub(super) fn replace(&mut self, key: SlotKey) {
+    /// Drops the slot `key` while the frame's passes may still read it. A texture of this frame
+    /// goes back at once, as `resolve` frees it after its last read; one resolved in an earlier
+    /// frame waits for [`Self::release_replaced`].
+    pub(super) fn replace(&mut self, recorder: &mut Recorder, key: SlotKey) {
         if let Some(slot) = self.slots.remove(&key) {
-            self.replaced.push(slot.raster.tex);
-            self.replaced.extend(slot.full);
+            for tex in std::iter::once(slot.raster.tex).chain(slot.full) {
+                if tex.in_frame() {
+                    recorder.release(tex);
+                } else {
+                    self.replaced.push(tex);
+                }
+            }
             self.bytes -= slot.bytes;
         }
     }
@@ -232,7 +238,7 @@ impl Retained {
 
     pub(super) fn drop_pending(&mut self, recorder: &mut Recorder) {
         for key in std::mem::take(&mut self.pending) {
-            self.release(recorder, key);
+            self.replace(recorder, key);
         }
     }
 

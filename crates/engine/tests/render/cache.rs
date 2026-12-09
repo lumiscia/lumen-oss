@@ -892,3 +892,31 @@ fn a_kept_output_replaced_in_a_frame_that_read_it_renders_as_that_frame_alone() 
         assert!(actual == expected, "frame {frame}");
     }
 }
+
+#[test]
+fn a_slot_kept_again_at_each_sample_of_a_motion_blur_frees_what_each_sample_replaced() {
+    // The time remap spreads the samples four frames or more apart, where the transform moves,
+    // and the transform holds still between neighbouring frames, so each sample keeps it in
+    // place of the last.
+    let peak = |samples: i64| {
+        let composition: Composition = scene(
+            CANVAS,
+            json!([
+                square(1, json!([2, 2]), 12, [255, 204, 0, 255]),
+                { "id": 2, "type": "transform", "in": { "source": 1 },
+                    "params": { "translate_x": "=floor(frame / 4) / 256" } },
+                { "id": 3, "type": "time_remap", "in": { "source": 2 },
+                    "params": { "frame": "=frame * 1024" } },
+                { "id": 4, "type": "motion_blur", "in": { "source": 3 },
+                    "params": { "samples": samples, "shutter": 360 } },
+            ]),
+        )
+        .frames(2048)
+        .into();
+        let mut renderer = gpu().renderer();
+        at(&mut renderer, &composition, 1.0);
+        renderer.frame_graph_stats().recorder.peak_frame_bytes
+    };
+    let (few, many) = (peak(4), peak(64));
+    assert!(many == few, "{many} bytes at 64 samples, {few} at 4");
+}
