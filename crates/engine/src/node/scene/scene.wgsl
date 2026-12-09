@@ -515,6 +515,13 @@ fn seen_face(world_dx: vec3<f32>, world_dy: vec3<f32>) -> vec3<f32> {
     return unit(cross(world_dy, world_dx));
 }
 
+// `seen_face` for the render camera, whose view reverses the derivatives' turn when its axes are
+// mirrored.
+fn camera_seen_face(world_dx: vec3<f32>, world_dy: vec3<f32>) -> vec3<f32> {
+    let mirrored = dot(cross(globals.camera_right, globals.camera_up), globals.camera_back) < 0.0;
+    return select(1.0, -1.0, mirrored) * seen_face(world_dx, world_dy);
+}
+
 // Where `o`'s projector shows its raster at `world`, in the raster's texture coordinates.
 fn projected_uv(o: Object, world: vec3<f32>) -> vec2<f32> {
     let clip = projectors[o.projector].view_proj * vec4<f32>(world, 1.0);
@@ -1212,7 +1219,7 @@ fn colors(in: VsOut, o: Object, uvs: Uvs, world_dx: vec3<f32>, world_dy: vec3<f3
         texel = raster_texel(at.uv, at.dx, at.dy);
         shows = 1.0;
         if (projected) {
-            let face = seen_face(world_dx, world_dy);
+            let face = camera_seen_face(world_dx, world_dy);
             shows = projection_weight(o, in.world, face, in.clip.xy);
         }
     }
@@ -1422,7 +1429,7 @@ fn shading_normal(
 @fragment
 fn fs_depth(in: VsOut) -> Shaded {
     // Derivatives need uniform control flow, so they come before anything branches.
-    let face = seen_face(dpdx(in.world), dpdy(in.world));
+    let face = camera_seen_face(dpdx(in.world), dpdy(in.world));
     if (!solid(objects[in.object], in.uv, in.uv1, in.color.a, in.world, face)) {
         discard;
     }
@@ -1440,7 +1447,7 @@ fn fs_normal(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, camera_seen_face(world_dx, world_dy))) {
         discard;
     }
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
@@ -1458,7 +1465,7 @@ fn fs_light(in: VsOut, @builtin(front_facing) front: bool) -> Shaded {
     let world_dx = dpdx(in.world);
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, camera_seen_face(world_dx, world_dy))) {
         discard;
     }
     let n = shading_normal(o, in.normal, view_direction(in.world), front, uvs, world_dx, world_dy);
@@ -1482,7 +1489,7 @@ fn fs_albedo(in: VsOut) -> Shaded {
     let world_dy = dpdy(in.world);
     let o = objects[in.object];
     let colors = colors(in, o, uvs, world_dx, world_dy);
-    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, seen_face(world_dx, world_dy))) {
+    if (!solid(o, in.uv, in.uv1, in.color.a, in.world, camera_seen_face(world_dx, world_dy))) {
         discard;
     }
     let base = colors.plain * mix(vec4<f32>(1.0), colors.texel, colors.shows);

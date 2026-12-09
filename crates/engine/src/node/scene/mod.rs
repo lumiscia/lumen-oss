@@ -317,7 +317,7 @@ impl Default for Shape3dParams {
 /// `right_material`, `front_material` and `back_material`, which are its +Y, -Y, -X, +X, +Z and
 /// -Z faces in its own axes before `rotation`; the front faces a camera looking down -Z. A face
 /// with none wired uses `material`, and each face shows its own material's texture. A face
-/// material wired into any other shape fails the render naming the input. The faces draw as one
+/// material wired into any other shape fails `check`, naming the input. The faces draw as one
 /// object each, merged where neighbours share a material, from the same mesh, so a box with face
 /// materials costs a draw for each run of faces, and under `instance_3d` each draws all its
 /// copies.
