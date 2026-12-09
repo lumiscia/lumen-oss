@@ -698,10 +698,14 @@ fn replace_spec(cull: Option<wgpu::Face>) -> RenderTargetSpec {
     }
 }
 
-/// The faces a run culls: none for a double-sided one, else those pointing away, which wind
-/// clockwise, or counterclockwise once mirrored.
-fn cull(key: &DrawKey<GpuMesh, TexRef>) -> Option<wgpu::Face> {
-    match (key.double_sided, key.mirrored) {
+/// The faces a run culls seen through `camera`: none for a double-sided one, else those pointing
+/// away, which wind clockwise, or counterclockwise when either the object or the camera, but not
+/// both, is mirrored.
+fn cull(key: &DrawKey<GpuMesh, TexRef>, camera: &Camera) -> Option<wgpu::Face> {
+    match (
+        key.double_sided,
+        key.mirrored != lumen_3d::mirrors(&camera.world),
+    ) {
         (true, _) => None,
         (false, false) => Some(wgpu::Face::Back),
         (false, true) => Some(wgpu::Face::Front),
@@ -724,12 +728,15 @@ const VARIANTS: [(DepthTest, Option<wgpu::Face>); 6] = [
 
 /// `object`'s row of the object table, adding its maps' rows of the map coordinates table to
 /// `map_uvs` when any moves its coordinates or reads the second set, and pointing at its row of
-/// the projector table, which holds `projectors`.
+/// the projector table, which holds `projectors`. It is marked mirrored when its faces wind the
+/// other way round on screen, as they do when either it or the camera, as `camera_mirrored`
+/// says, but not both, is mirrored.
 fn gpu_object(
     object: &Object<GpuMesh, TexRef>,
     row: &Row,
     map_uvs: &mut Vec<GpuMapUv>,
     projectors: &[Projector],
+    camera_mirrored: bool,
 ) -> GpuObject {
     let surface = &object.surface;
     let mut flags = 0;
@@ -785,7 +792,7 @@ fn gpu_object(
             flags |= flag;
         }
     }
-    if object.mirrored() {
+    if object.mirrored() != camera_mirrored {
         flags |= FLAG_MIRRORED;
     }
     if surface.receive_shadows {
@@ -1156,7 +1163,8 @@ impl Render3d {
             .rec
             .acquire(size, DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
-            let program = cx.render_program(data_program, replace_spec(cull(&run.key)), 0)?;
+            let program =
+                cx.render_program(data_program, replace_spec(cull(&run.key, &camera)), 0)?;
             let raster_sampler = plain_raster_sampler(cx, &run.key, clamp);
             let mut bindings = vec![(0, globals)];
             bindings.extend(run_bindings(
@@ -1370,8 +1378,12 @@ impl RecordNode for Render3d {
             ("dof_samples", &self.params.dof_samples),
         ]
         .into_iter()
-        .filter(|(_, samples)| matches!(samples, Deferred::Value(0)))
-        .map(|(param, _)| (param, format!("`{param}` must be at least 1, got 0")))
+        .filter_map(|(param, samples)| match samples {
+            Deferred::Value(value) if *value < 1 => {
+                Some((param, format!("`{param}` must be at least 1, got {value}")))
+            }
+            _ => None,
+        })
         .collect()
     }
 
@@ -1446,6 +1458,10 @@ impl RecordNode for Render3d {
             false => 0,
         };
         let color = both || output != Render3dOutput::Matte;
+        // A matte of no names is transparent, with nothing to draw.
+        if !color && mattes == 0 {
+            return Ok(cx.transparent(size));
+        }
         let draw = |cx: &mut FrameCx<'_>| {
             self.record_lit(cx, &params, collected.into_owned(), size, (color, mattes))
         };
@@ -1482,7 +1498,7 @@ impl Render3d {
             super::environment::environment(cx, self.id, &params.environment_map, background)?;
         let camera = collected.scene.camera.unwrap_or_default();
         // The output fits, so a supersample of 1 always does.
-        let mut supersample = params.supersample.clamp(1, 4);
+        let mut supersample = params.supersample.clamp(1, 4) as u32;
         while supersample > 1
             && size
                 .width
@@ -1587,7 +1603,8 @@ impl Render3d {
             brdf: environment_brdf,
         } = environment_bindings;
 
-        let lens = lens_samples(&camera, params.dof_samples);
+        let samples = params.dof_samples.clamp(0, i64::from(MAX_DOF_SAMPLES)) as u32;
+        let lens = lens_samples(&camera, samples);
         // A pinhole records each run as it is built; a lens keeps them to record once per view.
         let mut lit_draws = Vec::with_capacity(if lens.is_empty() { 0 } else { draws.runs.len() });
         for (drawn, (run, &run_tables)) in draws.runs.iter().zip(&tables.runs).enumerate() {
@@ -1596,7 +1613,7 @@ impl Render3d {
             } else {
                 DepthTest::Write
             };
-            let cull = cull(&run.key);
+            let cull = cull(&run.key, &camera);
             let (target, variant) = if run.key.shadow_catcher {
                 (replace_spec(cull), CATCHER_VARIANT)
             } else {
@@ -2190,11 +2207,15 @@ impl Tables {
         (projectors, atlas): (&[Projector], Option<&ShadowAtlas>),
     ) -> crate::Result<Self> {
         let scene = &collected.scene;
+        let camera_mirrored = lumen_3d::mirrors(&scene.camera.unwrap_or_default().world);
         let mut map_uvs = Vec::new();
         let objects: Vec<GpuObject> = draws
             .rows
             .iter()
-            .map(|row| gpu_object(&scene.objects[row.object], row, &mut map_uvs, projectors))
+            .map(|row| {
+                let object = &scene.objects[row.object];
+                gpu_object(object, row, &mut map_uvs, projectors, camera_mirrored)
+            })
             .collect();
         let objects = cx.rec.storage_parts(&[bytemuck::cast_slice(&objects)]);
         let mut projector_rows: Vec<GpuProjector> = projectors

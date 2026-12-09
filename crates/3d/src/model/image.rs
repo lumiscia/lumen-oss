@@ -56,8 +56,8 @@ fn pixel_bytes(bytes: &[u8]) -> Result<(ImageFormat, Cow<'_, [u8]>), ModelError>
     }
 }
 
-/// The pixels, with their mips, and the encoded bytes of a model's KTX2 and WebP images, which
-/// together may hold no more pixels than [`COMPRESSED_IMAGE_PIXELS_PER_BYTE`] allows.
+/// The pixels, with their mips, and the encoded bytes of a model's JPEG, KTX2 and WebP images,
+/// which together may hold no more pixels than [`COMPRESSED_IMAGE_PIXELS_PER_BYTE`] allows.
 #[derive(Default)]
 pub(super) struct Expansion {
     pixels: u64,
@@ -65,11 +65,11 @@ pub(super) struct Expansion {
 }
 
 impl Expansion {
-    /// Counts the image of `bytes` encoded bytes whose header is `header`, when it is KTX2 or
-    /// WebP.
+    /// Counts the image of `bytes` encoded bytes whose header is `header`, when it is JPEG, KTX2
+    /// or WebP.
     pub(super) fn add(&mut self, header: Header, bytes: usize) {
         let expands = match header.format {
-            Format::Raster(format) => format != ImageFormat::Png && format != ImageFormat::Jpeg,
+            Format::Raster(format) => format != ImageFormat::Png,
             #[cfg(feature = "ktx2")]
             Format::Ktx2(_) => true,
         };
@@ -89,8 +89,8 @@ impl Expansion {
         if self.pixels > allowed {
             return Err(ModelError::TooLarge {
                 details: format!(
-                    "the model's KTX2 and WebP images decode to more than the {allowed} pixels \
-                     their {} bytes may",
+                    "the model's JPEG, KTX2 and WebP images decode to more than the {allowed} \
+                     pixels their {} bytes may",
                     self.bytes
                 ),
                 limit: allowed,

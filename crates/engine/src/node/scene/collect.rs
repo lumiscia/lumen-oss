@@ -667,20 +667,6 @@ fn side_runs(
     ])
 }
 
-/// The first of a shape's face inputs that is wired, by name.
-fn wired_face_input(shape: &Shape3d) -> Option<&'static str> {
-    [
-        ("top_material", shape.top_material),
-        ("bottom_material", shape.bottom_material),
-        ("left_material", shape.left_material),
-        ("right_material", shape.right_material),
-        ("front_material", shape.front_material),
-        ("back_material", shape.back_material),
-    ]
-    .into_iter()
-    .find_map(|(name, material)| material.map(|_| name))
-}
-
 /// The frames, both ends included, around `frame` on which a model plays a clip that spans `span`
 /// seconds as `params` say, at `fps`, and shows the same pose. A looping clip never does, and a
 /// clip without a span, or a composition without a frame rate, always does.
@@ -1302,18 +1288,6 @@ impl Collected {
                 let size = vec3(params.size).max(Vec3::ZERO);
                 let world = parent * placement(&params.placement).matrix() * Mat4::from_scale(size);
                 let faces = box_faces(shape);
-                if params.shape != Shape3dKind::Box
-                    && let Some(input) = wired_face_input(shape)
-                {
-                    return Err(RenderError::evaluating::<Shape3d>(
-                        node_id,
-                        format!(
-                            "input `{input}` is for a box, but `shape` is {:?}",
-                            params.shape
-                        ),
-                    )
-                    .into());
-                }
                 let surface = match faces {
                     Some(_) => Surface::default(),
                     None => self.material_surface::<Shape3d>(
@@ -1612,12 +1586,7 @@ impl Collected {
         }
         let replaced = match (params.texture_material.as_str(), node.texture) {
             ("", None) => None,
-            ("", Some(_)) => {
-                return Err(error(
-                    "a `texture` input needs `texture_material` to name the material it shows on"
-                        .to_string(),
-                ));
-            }
+            ("", Some(_)) => return Err(error(super::TEXTURE_WITHOUT_MATERIAL.to_string())),
             (name, texture) => {
                 let material = scene.material(name).map_err(error)?;
                 match texture {

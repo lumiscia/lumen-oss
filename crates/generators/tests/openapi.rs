@@ -166,6 +166,7 @@ fn requests_and_media_match_the_schema() {
                 },
                 jpeg_quality: Some(80),
             }),
+            scale: Some(0.5),
         },
     );
     assert_valid(

@@ -231,8 +231,8 @@ pub(crate) trait RecordNode {
         Vec::new()
     }
 
-    /// The params whose literal values need an input that isn't wired, with what is wrong, for
-    /// checks that run before a render.
+    /// What is wrong between the node's literal params and the inputs wired to it, by the param
+    /// or input at fault, for checks that run before a render.
     fn unwired_input_param_errors(&self) -> Vec<(&'static str, String)> {
         Vec::new()
     }

@@ -120,9 +120,11 @@ pub const COMPRESSED_BYTES_PER_FILE_BYTE: usize = 256;
 /// The most bytes all of a model's Draco primitives may decode to, whose decoder peaks at about
 /// six times what it produces.
 pub const MAX_DRACO_DECODED_BYTES: usize = 96 << 20;
-/// A model's KTX2 and WebP images, whose encoding doesn't bound how many pixels they expand to,
-/// may hold no more pixels together, counting every mip level, than this many for each of their
-/// bytes, or [`MIN_COMPRESSED_IMAGE_PIXELS`] for smaller images.
+/// A model's JPEG, KTX2 and WebP images, whose decoders allocate the size their headers declare
+/// however little data follows, may hold no more pixels together, counting every mip level, than
+/// this many for each of their bytes, or [`MIN_COMPRESSED_IMAGE_PIXELS`] for smaller images. A
+/// JPEG spends at least one bit on each 8 x 8 block of each component, so none holds more than
+/// 512 pixels a byte, or 683 with its mips.
 pub const COMPRESSED_IMAGE_PIXELS_PER_BYTE: u64 = 1024;
 /// Room for one 2048 x 2048 texture and its mips, however small its file.
 pub const MIN_COMPRESSED_IMAGE_PIXELS: u64 = 1 << 23;

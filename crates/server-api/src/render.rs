@@ -39,6 +39,12 @@ pub struct RenderRequest {
     /// `quality`, `codec`, `bitDepth` and `alpha` apply to the video formats only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<RenderOutput>,
+    /// Renders at this fraction of the composition's size, such as `0.5` for half. The output is
+    /// the width and height times the scale, rounded up, and looks like the full render scaled.
+    /// Expressions still see the composition's own size. Above 1 renders larger. Without one, 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "metadata", schemars(extend("exclusiveMinimum" = 0)))]
+    pub scale: Option<f32>,
 }
 
 /// The body of `POST /renders/check`. A render request is one too.
