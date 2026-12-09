@@ -865,3 +865,30 @@ fn a_node_evaluates_again_only_its_moving_param_and_binds_with_the_values_found(
         assert!(pixels == expected, "frame {frame}");
     }
 }
+
+#[test]
+fn a_kept_output_replaced_in_a_frame_that_read_it_renders_as_that_frame_alone() {
+    // From frame 1 the time remap reads transform 2 at frame 5, where it moves, after this frame
+    // has read it as kept; the blur draws a layer of its own size every frame.
+    let composition: Composition = canvas(vec![
+        square(1, json!([2, 2]), 6, [255, 204, 0, 255]),
+        json!({ "id": 2, "type": "transform", "in": { "source": 1 },
+            "params": { "translate_x": "=if(frame < 5, 0, 1)" } }),
+        json!({ "id": 3, "type": "time_remap", "in": { "source": 2 },
+            "params": { "frame": "=frame + 4" } }),
+        json!({ "id": 4, "type": "transform", "in": { "source": 3 },
+            "params": { "translate_x": 16 } }),
+        square(5, json!([2, 10]), 4, [0, 0, 0, 255]),
+        json!({ "id": 6, "type": "blur", "in": { "source": 5 },
+            "params": { "radius": "=frame % 3 + 1" } }),
+        merge(7, &[2, 4, 6]),
+    ])
+    .into();
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    for frame in 0..4 {
+        let actual = at(&mut renderer, &composition, f64::from(frame));
+        let expected = uncached(&mut reference, &composition, f64::from(frame));
+        assert!(actual == expected, "frame {frame}");
+    }
+}

@@ -185,6 +185,9 @@ pub(super) struct Retained {
     pub(super) held_memo: HashMap<(MemoKey, crate::node::OutputPort), HoldTrack>,
     /// Passes reads of retained outputs skipped.
     pub(super) skipped_passes: u64,
+    /// The textures of slots replaced this frame, which its passes may still read until it is
+    /// resolved.
+    pub(super) replaced: Vec<TexRef>,
 }
 
 impl Retained {
@@ -209,6 +212,24 @@ impl Retained {
         }
     }
 
+    /// Drops the slot `key` for one kept in its place, holding its textures until
+    /// [`Self::release_replaced`], as passes recorded this frame may read them.
+    pub(super) fn replace(&mut self, key: SlotKey) {
+        if let Some(slot) = self.slots.remove(&key) {
+            self.replaced.push(slot.raster.tex);
+            self.replaced.extend(slot.full);
+            self.bytes -= slot.bytes;
+        }
+    }
+
+    /// Lets go of the textures of the slots replaced this frame, once its passes are resolved or
+    /// dropped.
+    pub(super) fn release_replaced(&mut self, recorder: &mut Recorder) {
+        for tex in self.replaced.drain(..) {
+            recorder.release(tex);
+        }
+    }
+
     pub(super) fn drop_pending(&mut self, recorder: &mut Recorder) {
         for key in std::mem::take(&mut self.pending) {
             self.release(recorder, key);
@@ -216,6 +237,7 @@ impl Retained {
     }
 
     pub(super) fn drop_all(&mut self, recorder: &mut Recorder) {
+        self.release_replaced(recorder);
         self.pending.clear();
         self.sources.clear();
         let keys: Vec<_> = self.slots.keys().copied().collect();
