@@ -253,6 +253,10 @@ const MASKED_CATCHER: &str = "a shadow catcher's alpha sets its coverage; it can
 /// Why a `projector` does nothing.
 const PROJECTOR_WITHOUT_TEXTURE: &str = "a `projector` needs a `texture` to project";
 
+/// Why a model's `texture` input shows on nothing.
+const TEXTURE_WITHOUT_MATERIAL: &str =
+    "a `texture` input needs `texture_material` to name the material it shows on";
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
 )]
@@ -313,7 +317,7 @@ impl Default for Shape3dParams {
 /// `right_material`, `front_material` and `back_material`, which are its +Y, -Y, -X, +X, +Z and
 /// -Z faces in its own axes before `rotation`; the front faces a camera looking down -Z. A face
 /// with none wired uses `material`, and each face shows its own material's texture. A face
-/// material wired into any other shape fails the render naming the input. The faces draw as one
+/// material wired into any other shape fails `check`, naming the input. The faces draw as one
 /// object each, merged where neighbours share a material, from the same mesh, so a box with face
 /// materials costs a draw for each run of faces, and under `instance_3d` each draws all its
 /// copies.
@@ -343,6 +347,40 @@ pub struct Shape3d {
     pub front_material: Option<OutputRef>,
     #[input(material, optional)]
     pub back_material: Option<OutputRef>,
+}
+
+impl Shape3d {
+    /// The first face input wired, which only a box has.
+    fn wired_face_input(&self) -> Option<&'static str> {
+        [
+            ("top_material", self.top_material),
+            ("bottom_material", self.bottom_material),
+            ("left_material", self.left_material),
+            ("right_material", self.right_material),
+            ("front_material", self.front_material),
+            ("back_material", self.back_material),
+        ]
+        .into_iter()
+        .find_map(|(name, material)| material.map(|_| name))
+    }
+
+    /// What is wrong with the face input wired, if any, on a `shape` other than a box.
+    fn face_input_error(&self, shape: Shape3dKind) -> Option<(&'static str, String)> {
+        use crate::node::NodeEnum;
+
+        let input = self
+            .wired_face_input()
+            .filter(|_| shape != Shape3dKind::Box)?;
+        let name = Shape3dKind::enum_def()
+            .options
+            .iter()
+            .find(|option| option.value == shape as i64)
+            .map_or("", |option| option.name);
+        Some((
+            input,
+            format!("input `{input}` is for a box, but `shape` is `{name}`"),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
@@ -958,13 +996,13 @@ pub struct Render3dParams {
     /// costs about its square, soft shadows far less: the samples of a pixel share its shadow
     /// filter.
     #[meta(min = 1, max = 4, enforced_min, step = 1)]
-    pub supersample: u32,
+    pub supersample: i64,
     /// Views through the camera's lens averaged for its depth of field, each a draw of the scene
     /// at the supersampled size: more is a smoother blur. Does nothing while the camera's `f_stop`
     /// is 0 or its projection is orthographic, and at 1. The `depth` and `normal` outputs are
     /// drawn from the centre of the lens, sharp.
     #[meta(min = 1, max = 64, enforced_min, step = 1)]
-    pub dof_samples: u32,
+    pub dof_samples: i64,
     /// Exposure adjustment in stops before tone mapping.
     #[meta(step = 0.1)]
     pub exposure: f64,

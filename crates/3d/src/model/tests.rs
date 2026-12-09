@@ -1798,7 +1798,7 @@ fn compressed_images_share_one_pixel_budget() {
 }
 
 #[test]
-fn draco_streams_hold_only_named_attributes_and_fallbacks_read_first() {
+fn draco_streams_are_checked_against_their_extension_and_version() {
     if !cfg!(feature = "draco") {
         return;
     }
@@ -1833,6 +1833,20 @@ fn draco_streams_hold_only_named_attributes_and_fallbacks_read_first() {
                 bin.fill(0xFF);
             },
             invalid("a buffer view index is out of range"),
+        ),
+        // A stream of bitstream 2.1, which the decoder doesn't read.
+        (
+            0,
+            |json, bin| {
+                let view = &json["meshes"][0]["primitives"][0]["extensions"][DRACO]["bufferView"];
+                let view = &json["bufferViews"][view.as_u64().unwrap() as usize];
+                let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+                bin[start + 5..][..2].copy_from_slice(&[2, 1]);
+            },
+            unsupported(
+                "a Draco-compressed primitive in the model is in a Draco bitstream older than \
+                 2.2, from before Draco 1.0",
+            ),
         ),
     ]);
 }
