@@ -22,7 +22,7 @@ impl TextSystem {
     ) -> AtlasRender {
         let mut atlas = GlyphAtlas::new(size);
         atlas.begin_frame();
-        let prepared = self.prepare_glyphs(&mut atlas, layout, mode, &[], &mut None);
+        let prepared = self.prepare_glyphs(&mut atlas, layout, mode, &[]);
         let mut pixels = vec![0_u8; size as usize * size as usize * 4];
         for upload in &prepared.uploads {
             let row_len = upload.size[0] as usize * 4;
@@ -47,7 +47,7 @@ fn prepare(
     layout: &TextLayout,
     mode: TextRenderMode,
 ) -> PreparedGlyphs {
-    system.prepare_glyphs(atlas, layout, mode, &[], &mut None)
+    system.prepare_glyphs(atlas, layout, mode, &[])
 }
 
 #[test]
@@ -363,18 +363,11 @@ fn raster_ink_follows_fractional_y() {
 fn overflowed_glyph_recovers_when_working_set_shrinks() {
     let mut system = TextSystem::new();
     let mut atlas = GlyphAtlas::new(64);
-    let mut overfull = None;
     let mut request = TextLayoutRequest::new("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     request.spans[0].font_size = 40.0;
     let mut layout = system.shape(&request).place([0.0; 2]);
     atlas.begin_frame();
-    let full = system.prepare_glyphs(
-        &mut atlas,
-        &layout,
-        TextRenderMode::Raster,
-        &[],
-        &mut overfull,
-    );
+    let full = system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Raster, &[]);
     atlas.commit(atlas.frame);
     assert!(full.dropped_glyphs > 0);
     let dropped = layout
@@ -386,13 +379,7 @@ fn overflowed_glyph_recovers_when_working_set_shrinks() {
     layout.glyphs = vec![dropped];
 
     atlas.begin_frame();
-    let recovered = system.prepare_glyphs(
-        &mut atlas,
-        &layout,
-        TextRenderMode::Raster,
-        &[],
-        &mut overfull,
-    );
+    let recovered = system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Raster, &[]);
     assert_eq!(recovered.dropped_glyphs, 0);
     assert!(!recovered.instances.is_empty());
     assert!(!recovered.uploads.is_empty());
@@ -428,36 +415,14 @@ fn overflowed_layout_recovers_when_other_layout_becomes_stale() {
     let mut second = TextLayoutRequest::new("A");
     second.spans[0].font_size = 40.0;
     let second = system.shape(&second).place([0.0; 2]);
-    let mut overfull = None;
     atlas.begin_frame();
     let placed = prepare(&mut system, &mut atlas, &first, TextRenderMode::Raster);
     assert!(!placed.instances.is_empty());
-    let blocked = system.prepare_glyphs(
-        &mut atlas,
-        &second,
-        TextRenderMode::Raster,
-        &[],
-        &mut overfull,
-    );
+    let blocked = system.prepare_glyphs(&mut atlas, &second, TextRenderMode::Raster, &[]);
     assert!(blocked.dropped_glyphs > 0);
     atlas.commit(atlas.frame);
     atlas.begin_frame();
-    let suppressed = system.prepare_glyphs(
-        &mut atlas,
-        &second,
-        TextRenderMode::Raster,
-        &[],
-        &mut overfull,
-    );
-    assert!(suppressed.uploads.is_empty());
-    atlas.begin_frame();
-    let recovered = system.prepare_glyphs(
-        &mut atlas,
-        &second,
-        TextRenderMode::Raster,
-        &[],
-        &mut overfull,
-    );
+    let recovered = system.prepare_glyphs(&mut atlas, &second, TextRenderMode::Raster, &[]);
     assert_eq!(recovered.dropped_glyphs, 0);
     assert!(!recovered.uploads.is_empty());
 }
@@ -767,13 +732,7 @@ mod msdf_tests {
         let colour = system.shape(&colour).place([0.0; 2]);
         let mut atlas = GlyphAtlas::new(1024);
         atlas.begin_frame();
-        let colour = system.prepare_glyphs(
-            &mut atlas,
-            &colour,
-            TextRenderMode::Raster,
-            &[1.0],
-            &mut None,
-        );
+        let colour = system.prepare_glyphs(&mut atlas, &colour, TextRenderMode::Raster, &[1.0]);
         assert_eq!(colour.instances.len(), 2);
         assert_eq!((colour.strokes.len(), colour.dropped_glyphs), (0, 0));
     }
@@ -787,7 +746,7 @@ mod msdf_tests {
         let mut atlas = GlyphAtlas::new(256);
         for mode in [TextRenderMode::Msdf, TextRenderMode::Raster] {
             atlas.begin_frame();
-            let prepared = system.prepare_glyphs(&mut atlas, &layout, mode, &[64.0], &mut None);
+            let prepared = system.prepare_glyphs(&mut atlas, &layout, mode, &[64.0]);
             atlas.commit(atlas.frame);
             let [stroke] = prepared.strokes[..] else {
                 panic!("{mode:?}: expected one stroke");
@@ -813,8 +772,7 @@ mod msdf_tests {
         for half_width in [1000.0, 7000.0] {
             let start = std::time::Instant::now();
             atlas.begin_frame();
-            let prepared =
-                system.prepare_glyphs(&mut atlas, &layout, mode, &[half_width], &mut None);
+            let prepared = system.prepare_glyphs(&mut atlas, &layout, mode, &[half_width]);
             assert_eq!(prepared.instances.len(), 1, "{half_width}");
             assert_eq!(
                 (prepared.strokes.len(), prepared.dropped_glyphs),
@@ -832,18 +790,27 @@ mod msdf_tests {
     }
 
     #[test]
-    fn strokes_of_text_below_a_pixel_are_not_dropped() {
+    fn strokes_much_wider_than_their_text_are_not_dropped() {
         let mut system = TextSystem::new();
-        let mut request = TextLayoutRequest::new("Grow");
-        request.spans[0].font_size = 0.02;
-        let layout = system.shape(&request).place([20.0; 2]);
-        let mut atlas = GlyphAtlas::new(1024);
-        atlas.begin_frame();
-        // A field of this stroke would reach 1200 texels from the outline.
-        let prepared =
-            system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Msdf, &[0.5], &mut None);
-        assert_eq!(prepared.dropped_glyphs, 0);
-        assert_eq!(msdf_instances(&prepared), 4);
+        // Their fields would reach hundreds to thousands of texels from the outline.
+        for (font_size, half_width) in [
+            (0.02, 0.5),
+            (0.5, 10.0),
+            (1.0, 10.0),
+            (1.3, 10.0),
+            (2.0, 10.0),
+            (3.0, 10.0),
+        ] {
+            let mut request = TextLayoutRequest::new("ABCDEFGHIJ");
+            request.spans[0].font_size = font_size;
+            let layout = system.shape(&request).place([20.0; 2]);
+            let mut atlas = GlyphAtlas::new(4096);
+            atlas.begin_frame();
+            let prepared =
+                system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Msdf, &[half_width]);
+            assert_eq!(prepared.dropped_glyphs, 0, "{font_size}");
+            assert_eq!(msdf_instances(&prepared), 10, "{font_size}");
+        }
     }
 
     #[test]
@@ -868,84 +835,21 @@ mod msdf_tests {
     }
 
     #[test]
-    fn animated_widths_keep_an_overfull_field_working_set() {
-        let mut system = TextSystem::new();
-        let mut request = TextLayoutRequest::new("IOH");
-        request.spans[0].font_size = 48.0;
-        let layout = system.shape(&request).place([0.0; 2]);
-        let mut atlas = GlyphAtlas::new(64);
-        let mut overfull = None;
-        for (frame, half_width) in [0.25, 0.25, 0.4, 0.7, 0.9].into_iter().enumerate() {
-            atlas.begin_frame();
-            let prepared = system.prepare_glyphs(
-                &mut atlas,
-                &layout,
-                TextRenderMode::Msdf,
-                &[half_width],
-                &mut overfull,
-            );
-            atlas.commit(atlas.frame);
-            assert!(prepared.dropped_glyphs > 0, "frame {frame}");
-            if frame > 0 {
-                assert!(prepared.uploads.is_empty(), "frame {frame} uploaded");
-            }
-        }
-    }
-
-    #[test]
-    fn moving_the_origin_keeps_an_overfull_field_working_set() {
-        let mut system = TextSystem::new();
-        let mut request = TextLayoutRequest::new("IOH");
-        request.spans[0].font_size = 48.0;
-        let shaped = system.shape(&request);
-        let mut atlas = GlyphAtlas::new(64);
-        let mut overfull = None;
-        for (frame, origin) in [0.0, 0.0, 0.5].into_iter().enumerate() {
-            let layout = shaped.place([origin, 0.0]);
-            atlas.begin_frame();
-            let prepared = system.prepare_glyphs(
-                &mut atlas,
-                &layout,
-                TextRenderMode::Msdf,
-                &[0.25],
-                &mut overfull,
-            );
-            atlas.commit(atlas.frame);
-            assert!(prepared.dropped_glyphs > 0, "frame {frame}");
-            // Fields do not depend on the subpixel position, so the working set is the same.
-            if frame > 0 {
-                assert!(prepared.uploads.is_empty(), "frame {frame} uploaded");
-            }
-        }
-    }
-
-    #[test]
     fn oversized_fallbacks_stay_stable_when_the_atlas_overflows() {
         let mut system = TextSystem::new();
         let mut request = TextLayoutRequest::new("HWI");
         request.spans[0].font_size = 1500.0;
         let layout = system.shape(&request).place([0.0; 2]);
         let mut atlas = GlyphAtlas::new(512);
-        let mut overfull = None;
         let mut frames = Vec::new();
         for _ in 0..6 {
             atlas.begin_frame();
-            let prepared = system.prepare_glyphs(
-                &mut atlas,
-                &layout,
-                TextRenderMode::Raster,
-                &[],
-                &mut overfull,
-            );
+            let prepared = system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Raster, &[]);
             atlas.commit(atlas.frame);
-            frames.push((prepared.instances.len(), prepared.uploads.len()));
+            frames.push(prepared.instances.len());
         }
-        let (instances, _) = frames[0];
-        assert!(instances > 0);
-        for (frame, (count, uploads)) in frames.iter().enumerate() {
-            assert_eq!(*count, instances, "frame {frame}");
-            assert!(frame == 0 || *uploads == 0, "frame {frame} uploaded");
-        }
+        assert!(frames[0] > 0);
+        assert!(frames.iter().all(|count| *count == frames[0]), "{frames:?}");
     }
 
     #[test]

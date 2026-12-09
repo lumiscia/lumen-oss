@@ -698,23 +698,13 @@ impl TextInstance {
             .map_err(|_| RenderError::Internal {
                 details: "text atlas lock was poisoned".to_string(),
             })?;
-        let mut prepared = text_system.prepare_glyphs(
-            &mut atlas,
-            &layout,
-            mode,
-            &state.half_widths,
-            &mut state.overfull,
-        );
+        let mut prepared =
+            text_system.prepare_glyphs(&mut atlas, &layout, mode, &state.half_widths);
         let atlas_size = atlas.size();
         drop(atlas);
         drop(text_system);
         let atlas_ms = atlas_started.map_or(0.0, |started| trace_now_ms() - started);
 
-        // Dropped glyphs fail the frame, so the next frame places them again rather than waiting
-        // for the atlas to change.
-        if prepared.dropped_glyphs > 0 {
-            state.overfull = None;
-        }
         // Glyphs the atlas dropped are still drawn text, so they count toward the limit.
         self.check_capacity(
             state.decorations.len()
@@ -1169,7 +1159,6 @@ pub(crate) struct TextState {
     paints: Vec<GpuTextPaint>,
     /// Rect instances of the decorations: those under the glyphs, then those over them.
     decorations: Vec<lumen_text::GpuGlyphInstance>,
-    overfull: Option<u64>,
     /// The stroke of each span, kept across frames like the buffers below.
     strokes: Vec<Option<SpanStroke>>,
     /// The half width of each span's stroke, or none when no span draws one.
@@ -1267,7 +1256,7 @@ impl TextLayoutParams {
         request.max_height = self.max_height.map(|height| height.max(0.0) as f32);
         request.overflow = self.overflow.into();
         request.min_fit_scale = (self.fit == TextFit::Shrink)
-            .then(|| (self.min_font_size / self.font_size.max(1.0)) as f32);
+            .then(|| (self.min_font_size / clamp_length(self.font_size, false)) as f32);
         request
     }
 

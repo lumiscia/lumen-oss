@@ -52,6 +52,17 @@ pub(crate) fn msdf_key(key: CacheKey) -> CacheKey {
 const MAX_STROKE_TIER: u32 = 10;
 const _: () = assert!(MAX_STROKE_TIER <= crate::GLYPH_RANGE_MASK);
 
+/// Widest range, in ems of its field, of a stroke drawn from a distance field. A stroke up to
+/// about its font size to each side fits it, and a wider one, as on text drawn far smaller than
+/// its field, is drawn from its raster outline instead, whose pixels are fewer than the field's.
+const MAX_STROKE_RANGE_EMS: f32 = 4.0;
+
+/// Whether a stroke field of range `tier` for a key from [`stroke_key`] is within
+/// [`MAX_STROKE_RANGE_EMS`].
+pub(crate) fn stroke_field_fits(key: CacheKey, tier: u32) -> bool {
+    stroke_range(tier) <= MAX_STROKE_RANGE_EMS * f32::from_bits(key.font_size_bits)
+}
+
 /// The distance range in texels of a stroke field of range `tier`.
 fn stroke_range(tier: u32) -> f32 {
     2.0 * MSDF_PX_RANGE * (1 << tier) as f32
