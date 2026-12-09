@@ -1155,13 +1155,6 @@ impl Collector<'_, '_> {
             ]),
             _ => None,
         };
-        for placed in copies
-            .iter()
-            .map(|(placed, _)| placed)
-            .chain(ends.iter().flatten().flatten())
-        {
-            finite(node, *placed)?;
-        }
         let inner: Vec<Use> = self.record.uses.drain(start..).collect();
         let inner_clips: Vec<(Clip, Use)> = self.clips.drain(clip_start..).collect();
         // Copies are placed in the pixels inside `parent`, which the drawables already include.
@@ -1193,6 +1186,10 @@ impl Collector<'_, '_> {
                 }
                 Placement::still(within(parent.frame, local))
             };
+            finite(node, placed)?;
+            for end in ends.iter().flatten() {
+                finite(node, end[index])?;
+            }
             let tint = *tints.entry([r, g, b]).or_insert_with(|| {
                 [r, g, b].map(|channel| space.working_channel(f32::from(channel) / 255.0))
             });

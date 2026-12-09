@@ -443,6 +443,33 @@ fn render_2d_fails_on_placements_that_are_not_finite() {
     }
 }
 
+#[test]
+fn render_2d_skips_copies_faded_out_before_their_placement_is_checked() {
+    let copies = |params: Value| {
+        scene(
+            SIZE,
+            json!([
+                { "id": 1, "type": "shape_2d", "params": { "width": 40, "height": 30, "position": [20, 20] } },
+                { "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } },
+                { "id": 3, "type": "instance_2d", "params": params, "in": { "drawing": 2 } },
+                { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+            ]),
+        )
+    };
+    check(vec![
+        Case::new(
+            "a copy at no opacity with an infinite scale is not drawn",
+            copies(json!({
+                "count": 2,
+                "scale": "=vec2(pow(10, 400 * instance), 1)",
+                "opacity": "=1 - instance",
+            })),
+            Expect::Matches(copies(json!({ "count": 1 })).into()),
+        )
+        .tolerance(0),
+    ]);
+}
+
 /// Three filled pixels side by side, which a `switch_2d` picks one of by frame.
 fn pixels() -> Scene {
     let mut nodes = Vec::new();
