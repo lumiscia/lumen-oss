@@ -104,6 +104,7 @@ export class Lumen {
           ...(options.bitDepth !== undefined ? { bitDepth: options.bitDepth } : {}),
           ...(options.alpha !== undefined ? { alpha: options.alpha } : {}),
           ...(options.output !== undefined ? { output: options.output } : {}),
+          ...(options.scale !== undefined ? { scale: options.scale } : {}),
         },
         idempotencyKey: options.idempotencyKey,
         signal: options.signal,
