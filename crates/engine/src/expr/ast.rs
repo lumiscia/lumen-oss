@@ -221,7 +221,7 @@ pub struct Expression {
 }
 
 impl ExprNode {
-    pub(super) fn children(&self) -> impl Iterator<Item = &ExprNode> {
+    pub(crate) fn children(&self) -> impl Iterator<Item = &ExprNode> {
         let (boxed, args): ([Option<&ExprNode>; 3], &[ExprNode]) = match self {
             Self::Unary(_, value) => ([Some(value), None, None], &[]),
             Self::Binary(lhs, _, rhs) => ([Some(lhs), Some(rhs), None], &[]),

@@ -2550,15 +2550,15 @@ export interface Instance2dNode extends CompositionNodeBase<"instance_2d"> {
     /**
      * Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,
      * tint }` with any field left out taking the default of the param of that name. The list
-     * can't hold expressions and holds at most 100000 copies. An empty list places none of its
+     * can't hold expressions and holds at most 16384 copies. An empty list places none of its
      * own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,
      * `tint` and `data` must not be set, and `check` fails if they are.
      */
     readonly copies?: Instance2dCopies;
     /**
-     * Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once
+     * Copies to place, from 0 to 16384. 0 draws nothing. Takes an expression, evaluated once
      * per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded
-     * down and clamped to 0..100000. Not set together with `copies`.
+     * down and clamped to 0..16384. Not set together with `copies`.
      */
     readonly count?: ExpressionValue<number>;
     /**
@@ -3591,8 +3591,9 @@ export interface Render2dNode extends CompositionNodeBase<"render_2d"> {
      * the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the
      * `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at
      * the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't
-     * blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose
-     * samples blur the motion instead.
+     * blur; a `motion_blur` node around this one blurs those. A `merge_2d`'s `clip` is placed
+     * where it is at the frame too, so it cuts sharply while it moves. Off inside a
+     * `motion_blur`, whose samples blur the motion instead.
      */
     readonly motion_blur?: ExpressionValue<number>;
   };
@@ -3758,8 +3759,8 @@ export interface Shape2dNode extends CompositionNodeBase<"shape_2d"> {
     /** Geometry primitive the outline follows. */
     readonly geometry_kind?: ShapeGeometryKind;
     /**
-     * Shape height in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel
-     * tall.
+     * Shape height in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel
+     * tall and anything over 10000000 draws 10000000 tall.
      */
     readonly height?: ExpressionValue<number>;
     /** Shape origin in pixels: its top left corner. */
@@ -3769,8 +3770,8 @@ export interface Shape2dNode extends CompositionNodeBase<"shape_2d"> {
     /** Scale multiplier per axis, about the anchor. */
     readonly scale?: ExpressionValue<Vec2>;
     /**
-     * Shape width in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel
-     * wide.
+     * Shape width in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel
+     * wide and anything over 10000000 draws 10000000 wide.
      */
     readonly width?: ExpressionValue<number>;
   };

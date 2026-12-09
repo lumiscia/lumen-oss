@@ -402,6 +402,47 @@ fn render_2d() {
     check(cases);
 }
 
+#[test]
+fn render_2d_fails_on_placements_that_are_not_finite() {
+    let nan = "0 * pow(10, 400)";
+    for (geometry, placing, expected) in [
+        (
+            json!({ "rotation": "=pow(10, 400)" }),
+            json!({ "type": "merge_2d" }),
+            "shape_2d node 1 evaluation failed: `rotation` is not a finite number",
+        ),
+        (
+            json!({}),
+            json!({ "type": "merge_2d", "params": { "position": format!("=vec2({nan}, 0)") } }),
+            "merge_2d node 3 evaluation failed: `position` is not a finite number",
+        ),
+        (
+            json!({}),
+            json!({ "type": "instance_2d", "params": { "count": 2, "scale": format!("=vec2(1, instance * {nan})") } }),
+            "instance_2d node 3 evaluation failed: `scale` is not a finite number",
+        ),
+    ] {
+        let mut placing = placing;
+        placing["id"] = json!(3);
+        let key = if placing["type"] == "merge_2d" {
+            "drawings"
+        } else {
+            "drawing"
+        };
+        placing["in"] = json!({ key: 2 });
+        let error = crate::support::render_error(scene(
+            SIZE,
+            json!([
+                { "id": 1, "type": "shape_2d", "params": geometry },
+                { "id": 2, "type": "fill_2d", "in": { "geometry": 1 } },
+                placing,
+                { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+            ]),
+        ));
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
 /// Three filled pixels side by side, which a `switch_2d` picks one of by frame.
 fn pixels() -> Scene {
     let mut nodes = Vec::new();
@@ -940,7 +981,7 @@ fn render_2d_blurs_what_moves_within_its_shutter() {
 }
 
 #[test]
-fn render_2d_blurs_what_moves_under_a_still_clip() {
+fn render_2d_blurs_what_moves_under_a_clip_but_not_the_clip() {
     // The square slides across the clip's right edge, at x = 60.
     let clipped = |motion_blur: f64, samples: Option<i64>| {
         let mut nodes = vec![
@@ -955,6 +996,20 @@ fn render_2d_blurs_what_moves_under_a_still_clip() {
         }
         scene((96, 48), json!(nodes)).frames(8)
     };
+    // The clip's right edge crosses the still square at the frame, at x = 48.
+    let wiping = |motion_blur: f64| {
+        scene(
+            (96, 48),
+            json!([
+                { "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": [40, 16] } },
+                { "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } },
+                { "id": 3, "type": "shape_2d", "params": { "width": 96, "height": 48, "position": "=vec2(frame * 24 - 72, 0)" } },
+                { "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
+                { "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": 4 } }
+            ]),
+        )
+        .frames(8)
+    };
     check(vec![
         Case::new(
             "a square sliding under a still clip matches a motion_blur of many samples",
@@ -962,5 +1017,12 @@ fn render_2d_blurs_what_moves_under_a_still_clip() {
             Expect::Matches(clipped(0.0, Some(64)).into()),
         )
         .frames([2.0]),
+        Case::new(
+            "a moving clip cuts where it is at the frame",
+            wiping(180.0),
+            Expect::Matches(wiping(0.0).into()),
+        )
+        .frames([1.0])
+        .tolerance(0),
     ]);
 }

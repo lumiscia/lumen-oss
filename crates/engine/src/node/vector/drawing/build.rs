@@ -988,12 +988,18 @@ pub(super) fn build<'t>(
         paints: record.paints.clone(),
         ..Drawing::default()
     };
-    // Each drawable's placement and opacity, or `None` when it draws nothing.
+    // Each drawable's placement and opacity, or `None` when it draws nothing. A clip is placed
+    // where it is at the frame, as it doesn't blur.
     let placed: Vec<Option<GpuDrawableTransform>> = record
         .uses
         .iter()
-        .map(|drawable| {
-            let transform = record.drawn(drawable);
+        .enumerate()
+        .map(|(index, drawable)| {
+            let transform = if index < record.clips.len() {
+                record.at_frame(drawable)
+            } else {
+                record.drawn(drawable)
+            };
             let visible =
                 transform.opacity * drawable.opacity > 0.0 && scales(&transform)[0] >= MIN_SCALE;
             visible.then_some(transform)
@@ -1167,13 +1173,6 @@ pub(super) fn build<'t>(
             }
         };
         if let Some(&clip) = clip {
-            if record.moves(drawable) {
-                return Err(RenderError::evaluating::<Merge2d>(
-                    clip.node,
-                    "the `clip` moves within the render_2d's motion_blur shutter, which can't blur a clip",
-                )
-                .into());
-            }
             clips.push(drawing.push_clip(clip, &shared[range], transform, inside)?);
             continue;
         }

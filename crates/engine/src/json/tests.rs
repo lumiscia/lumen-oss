@@ -140,7 +140,7 @@ fn graph_error(nodes: Value, connections: Value) -> String {
 }
 
 #[test]
-fn instance_2d_copies_beside_the_params_they_replace_or_data_it_lacks_fail_check() {
+fn instance_2d_params_that_cant_place_their_copies_fail_check() {
     for (params, expected) in [
         (
             serde_json::json!({
@@ -165,6 +165,18 @@ fn instance_2d_copies_beside_the_params_they_replace_or_data_it_lacks_fail_check
         (
             serde_json::json!({ "count": "=instance + 1" }),
             "`count` is evaluated once for all copies, so it can't read `instance`",
+        ),
+        (
+            serde_json::json!({ "count": 16385 }),
+            "must be an integer from 0 to 16384, got 16385",
+        ),
+        (
+            serde_json::json!({
+                "count": 4,
+                "data": { "height": [1, 2, 3] },
+                "position": "=vec2(instance, instance_data('height'))"
+            }),
+            "`position` reads `data.height` for every copy, but it holds 3 numbers for 4 copies",
         ),
     ] {
         let error = graph_error(
