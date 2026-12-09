@@ -514,6 +514,7 @@ impl FrameGraph {
             self.state.pending_captures.clear();
             self.state.pending_capture_renders.clear();
             self.drop_pending();
+            self.state.retained.release_replaced(&mut self.recorder);
             let generation = font_generation(media);
             if self.state.font_generation != generation
                 || self.state.retained.sources_changed(media)
@@ -591,6 +592,7 @@ impl FrameGraph {
             .recorder
             .resolve(raster.tex, external)
             .map_err(gpu_error)?;
+        self.state.retained.release_replaced(&mut self.recorder);
         self.state.output = Some(Raster { tex, ..raster });
         for key in &self.state.retained.pending {
             let slot = self
@@ -611,6 +613,7 @@ impl FrameGraph {
     /// the media cache can free them.
     pub(crate) fn abandon_frame(&mut self) {
         self.drop_pending();
+        self.state.retained.release_replaced(&mut self.recorder);
         self.recorder.begin_frame();
         self.state.media.video_uploads.clear();
         self.state.media.yuv_uploads.clear();
