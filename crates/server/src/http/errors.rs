@@ -91,6 +91,18 @@ impl ApiError {
         )
     }
 
+    /// The [`Self::queue_full`] answer for a check that would wait behind more than
+    /// `--max-queued-renders` others.
+    pub fn checks_full(max_queued: usize) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::RenderQueueFull,
+            format!(
+                "every check slot is busy and {max_queued} checks are already waiting; try again later"
+            ),
+        )
+    }
+
     pub fn not_found() -> Self {
         Self::new(
             StatusCode::NOT_FOUND,

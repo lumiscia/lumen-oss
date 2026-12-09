@@ -14,14 +14,19 @@ use crate::{
 
 /// Declares the node kinds. Each line names a variant and its type, which derives
 /// `lumen_macros::Node` and implements `RecordNode`. The generated definitions list the kinds in
-/// this order.
+/// this order. Each variant boxes its node, so a node takes the memory its own kind needs.
 macro_rules! node_kinds {
     ($($(#[$meta:meta])* $variant:ident($node:ty),)+) => {
         #[derive(Debug, lumen_macros::StructuralHash)]
-        #[allow(clippy::large_enum_variant)]
         pub enum NodeKind {
-            $($(#[$meta])* $variant($node),)+
+            $($(#[$meta])* $variant(Box<$node>),)+
         }
+
+        $($(#[$meta])* impl From<$node> for NodeKind {
+            fn from(node: $node) -> Self {
+                Self::$variant(Box::new(node))
+            }
+        })+
 
         impl NodeKind {
             #[cfg(feature = "metadata")]
@@ -45,7 +50,7 @@ macro_rules! node_kinds {
                 params: Option<&serde_json::Map<String, serde_json::Value>>,
             ) -> Result<Self, Vec<DocumentError>> {
                 match kind {
-                    $($(#[$meta])* <$node as JsonNode>::KIND => Ok(Self::$variant(<$node>::from_json(id, params)?)),)+
+                    $($(#[$meta])* <$node as JsonNode>::KIND => Ok(<$node>::from_json(id, params)?.into()),)+
                     other => Err(vec![DocumentError::UnknownNodeType {
                         at: crate::error::At::node(id),
                         kind: other.to_string(),
@@ -311,4 +316,16 @@ node_kinds! {
     Particles3d(scene::Particles3d),
     #[cfg(feature = "3d")]
     Render3d(scene::Render3d),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Deferred, NodeKind};
+
+    #[test]
+    fn a_node_takes_the_memory_its_kind_needs() {
+        // Every kind is boxed, and a param holding an expression boxes it.
+        assert_eq!(size_of::<NodeKind>(), 2 * size_of::<usize>());
+        assert_eq!(size_of::<Deferred<f64>>(), 16);
+    }
 }

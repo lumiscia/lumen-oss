@@ -120,7 +120,7 @@ export const errorCodes = [
   { code: "method_not_allowed", description: "The route doesn't take this method." },
   { code: "invalid_request", description: "Another request the router refused, such as a path segment that doesn't parse." },
   { code: "render_not_found", description: "No render has this id, or it was evicted." },
-  { code: "render_queue_full", description: "Every render slot is busy and the queue is full." },
+  { code: "render_queue_full", description: "Every render slot is busy and the queue is full, or the same for checks." },
   { code: "artifact_not_ready", description: "The render has not succeeded yet, so it has no artifact." },
   { code: "webhooks_unsupported", description: "`webhookUrl` was set, and `lumen-server` delivers no webhooks." },
   { code: "check_failed", description: "Checking the composition failed inside the server." },
