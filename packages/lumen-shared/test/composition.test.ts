@@ -201,19 +201,18 @@ describe("Composition inputs", () => {
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
   });
 
-  test("reading a node value after adding a spread copy of it throws", () => {
+  test("a spread variant of a node value is a second node, read through its own handle", () => {
     const composition = new Composition();
-    const render = nodes.render_3d({ scene: nodes.merge_3d({}) });
-    const copy = composition.addNode({ ...render, id: 5 });
+    const base = nodes.render_3d({ scene: nodes.merge_3d({}) });
+    const variant = composition.addNode({ ...base, id: 5, params: { supersample: 2 } });
+    composition.addNode({
+      type: "merge",
+      inputs: { base: variant.out.depth, mask: base.out.depth },
+    });
 
-    expect(() => composition.addOutput(render.out.depth)).toThrow(
-      "A copy of this `render_3d` node value was added as node `5`",
-    );
-    composition.addOutput(copy.out.depth);
-    expect(composition.toJSON().nodes.map((node) => node.type)).toEqual([
-      "merge_3d",
-      "render_3d",
-      "media_output",
+    expect(composition.toJSON().connections.filter((c) => c.to_port !== "scene")).toEqual([
+      { from_node: 5, from_port: "depth", to_node: 2, to_port: "base" },
+      { from_node: 1, from_port: "depth", to_node: 2, to_port: "mask" },
     ]);
   });
 
@@ -511,11 +510,13 @@ describe("Composition render settings", () => {
     expect(composition.toJSON().render_settings).toEqual({ height: 1080, width: 1280 });
   });
 
-  test("toJSON returns a copy, so changing it leaves the composition as it was", () => {
-    const composition = new Composition();
+  test("toJSON returns what JSON.stringify writes, so changing it leaves the composition as it was", () => {
+    const at = new Date(0);
+    const composition = new Composition({ metadata: { at, render: () => 1 } });
     composition.addNode({ type: "background", params: { paint: "#ff0000" } });
     const json = composition.toJSON() as { -readonly [K in keyof LumenComposition]: any };
 
+    expect(json.metadata).toEqual({ at: at.toJSON() });
     json.nodes[0].params.paint = "#00ff00";
     json.timeline.fps = 60;
     json.render_settings.width = 10;

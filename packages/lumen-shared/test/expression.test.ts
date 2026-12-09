@@ -469,8 +469,16 @@ describe("expression helpers", () => {
     // 3 nodes for `keyframes(frame, 'smooth', ..)` and 3 for each `key(at, value)`.
     expect(() => sampledKeys(() => 1, { start: 0, end: 3331, step: 1 })).not.toThrow();
     expect(() => sampledKeys(() => 1, { start: 0, end: 3332, step: 1 })).toThrow(
-      "`sampledKeys` would build an expression of 10002 nodes from 3333 keys, more than the engine's limit of 10000.",
+      "`sampledKeys` from frame 0 to 3332 every 1 frames would build an expression of more than the engine's limit of 10000 nodes.",
     );
+  });
+
+  test("sampledKeys rejects a range too long to fit before sampling it", () => {
+    let calls = 0;
+    expect(() => sampledKeys(() => ++calls, { start: 0, end: 1e12, step: 1 })).toThrow(
+      "more than the engine's limit of 10000 nodes",
+    );
+    expect(calls).toBe(0);
   });
 
   test("sampledKeys keeps to the engine's expression size limit", () => {
@@ -498,6 +506,27 @@ describe("expression helpers", () => {
     expect(
       String(moves(vec2(1, 2), [{ by: [3, 4], start: 5, duration: 10, ease: ease.outExpo }])),
     ).toBe("=(vec2(1, 2) + (vec2(3, 4) * tween(0, 1, 5, 10, 'out_expo')))");
+  });
+
+  test("a run of one operator prints flat, so its brackets don't nest per step", () => {
+    const depth = (source: string) => {
+      let open = 0;
+      let deepest = 0;
+      for (const char of source) {
+        open += char === "(" ? 1 : char === ")" ? -1 : 0;
+        deepest = Math.max(deepest, open);
+      }
+      return deepest;
+    };
+    const steps = (count: number) =>
+      String(
+        moves(
+          0,
+          Array.from({ length: count }, (_, start) => ({ by: 1, start, duration: 1 })),
+        ),
+      );
+    expect(depth(steps(100))).toBe(depth(steps(2)));
+    expect(String(frame.sub(1).sub(2).add(3))).toBe("=((frame - 1 - 2) + 3)");
   });
 
   test("literal escapes a leading = and expr wraps raw expression text", () => {

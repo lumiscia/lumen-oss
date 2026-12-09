@@ -123,6 +123,13 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   if (!Number.isFinite(step) || step <= 0) {
     throw new RangeError(`\`sampledKeys\` expects a positive step, got ${step}.`);
   }
+  const tooLarge = new RangeError(
+    `\`sampledKeys\` from frame ${start} to ${end} every ${step} frames would build an expression of more than the engine's limit of ${maxExpressionNodes} nodes. Use a larger \`step\`.`,
+  );
+  // Each key is at least `key`, its frame and its value.
+  if (3 + 3 * Math.floor((end - start) / step) > maxExpressionNodes) {
+    throw tooLarge;
+  }
   const frames = [start];
   for (let at = start + step; at < end; at = start + frames.length * step) {
     frames.push(at);
@@ -144,9 +151,7 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
     return sampledKey(at, rounded);
   });
   if (nodes > maxExpressionNodes) {
-    throw new RangeError(
-      `\`sampledKeys\` would build an expression of ${nodes} nodes from ${frames.length} keys, more than the engine's limit of ${maxExpressionNodes}. Use a larger \`step\`.`,
-    );
+    throw tooLarge;
   }
   return keyframes(frame, "smooth", first!, ...rest) as Expr<never>;
 }

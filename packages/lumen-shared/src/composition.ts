@@ -12,7 +12,7 @@ import {
 
 import { Expr, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
-import { isNodeOutput, spreadFrom, withOutputs } from "./output.js";
+import { isNodeOutput, withOutputs } from "./output.js";
 import type {
   AudioClipOptions,
   AudioTrackOptions,
@@ -121,8 +121,6 @@ export class Composition {
   readonly #shaders = new Map<string, string>();
   /** The node each node value became. */
   readonly #values = new WeakMap<object, CompositionNode>();
-  /** The node a spread copy of each node value with `out` became, while the value itself isn't added. */
-  readonly #copies = new WeakMap<object, CompositionNode>();
   #nextNodeId = 0;
   #audio: LumenComposition["audio"];
   #blendSpace: LumenComposition["blend_space"];
@@ -155,7 +153,9 @@ export class Composition {
    * Adds a node. `inputs` connects nodes to its ports in order, as `connect` would after it; a
    * variadic port such as `layers` takes an array. An input may be a node value, added before
    * this node and after the values it reads in turn. A value read by several inputs is one node.
-   * `node` itself is always added, so adding the same object twice makes two nodes. A clip
+   * `node` itself is always added, so adding the same object twice makes two nodes. A spread copy
+   * of a node value, such as `{ ...render, params }`, is a new node description without outputs of
+   * its own: read its outputs from the node `addNode` returns for it. A clip
    * returns a reference that outputs what its template does. A reference has the `out` of a node
    * value of its kind.
    */
@@ -222,12 +222,6 @@ export class Composition {
         stack.pop();
         continue;
       }
-      const copy = node === root ? undefined : this.#copies.get(node);
-      if (copy !== undefined && owners.get(copy) === this) {
-        throw new Error(
-          `A copy of this \`${node.type}\` node value was added as node \`${copy.id}\`, and reading the value itself would add it again as another node. Read the node \`addNode\` returned for the copy, and its \`out\`, or add the value itself first.`,
-        );
-      }
       if (reading.has(node)) {
         throw new Error(`A \`${node.type}\` node value reads itself through its inputs.`);
       }
@@ -246,13 +240,11 @@ export class Composition {
     const {
       [clipTemplate]: template,
       [shaderDefinition]: shader,
-      [spreadFrom]: original,
       inputs,
       ...input
     } = node as NodeInput & {
       readonly [clipTemplate]?: ClipTemplate;
       readonly [shaderDefinition]?: ShaderDefinition;
-      readonly [spreadFrom]?: NodeInput;
     };
     const sources = Object.entries(
       (inputs ?? {}) as Readonly<Record<string, NodeSource | readonly NodeSource[]>>,
@@ -292,9 +284,6 @@ export class Composition {
     owners.set(nextNode, this);
     if (this.#valueNode(node) === undefined) {
       this.#values.set(node, nextNode);
-    }
-    if (original !== undefined && original !== node && this.#valueNode(original) === undefined) {
-      this.#copies.set(original, nextNode);
     }
     for (const { toPort, fromNodes } of sources) {
       for (const fromNode of fromNodes) {
@@ -518,7 +507,7 @@ export class Composition {
         );
       }
     }
-    return structuredClone(this.#serialize());
+    return JSON.parse(JSON.stringify(this.#serialize())) as LumenComposition;
   }
 
   #serialize(): LumenComposition {

@@ -186,8 +186,21 @@ export class Expr<T extends Value = Value> {
   }
 }
 
+/** The operator and unbracketed source of each `binary` result, so a run of it prints flat. */
+const runs = new WeakMap<Expr, { readonly operator: string; readonly source: string }>();
+
+/**
+ * `(lhs operator rhs)`. When `lhs` is itself `operator`'s result, its brackets are dropped, as
+ * `(a + b + c)`: operators group to the left, so the meaning is the same, and a long run doesn't
+ * nest a bracket per operand.
+ */
 export function binary<T extends Value>(lhs: AnyArg, operator: string, rhs: AnyArg): Expr<T> {
-  return grouped<T>(`(${operand(lhs)} ${operator} ${operand(rhs)})`);
+  const run = lhs instanceof Expr ? runs.get(lhs) : undefined;
+  const left = run?.operator === operator ? run.source : operand(lhs);
+  const source = `${left} ${operator} ${operand(rhs)}`;
+  const expression = grouped<T>(`(${source})`);
+  runs.set(expression, { operator, source });
+  return expression;
 }
 
 const groupedExpressions = new WeakSet<Expr>();

@@ -27,7 +27,7 @@ export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>
         if (type?.startsWith("vec3") && typeof value === "string" && value.length === 9) {
           throw new Error(`Uniform \`${name}\` is a vec3, so its colour cannot have alpha.`);
         }
-        const length = Number(/^array<.*, (\d+)>$/.exec(type ?? "")?.[1]);
+        const length = Number(/^\s*array\s*<.*,\s*(\d+)\s*,?\s*>\s*$/.exec(type ?? "")?.[1]);
         if (Array.isArray(value) && value.length > length) {
           throw new Error(
             `Uniform \`${name}\` is a \`${type}\`, so it takes at most ${length} elements, got ${value.length}.`,
