@@ -28,7 +28,7 @@ use super::{
 const SEEK_REOPEN_THRESHOLD: u32 = 120;
 /// Seeks to an earlier keyframe after one that landed past its target, before reopening the input
 /// at the start.
-const SEEK_RETRIES: u8 = 3;
+const SEEK_RETRIES: u8 = 2;
 /// How far from a grid line a sample may be and still be on it, unless a time-base tick is longer.
 /// Files are often copied between containers, so a fine time base can hold timestamps rounded to a
 /// coarser one, commonly 1/1000 or 1/600 s.
@@ -130,6 +130,8 @@ struct LibavStreamDecoder {
     fps: f64,
     time_base_seconds: f64,
     start_time: i64,
+    /// Whether seeks land by time, between keyframes, as in formats without an index.
+    seeks_by_time: bool,
     input: InputContext,
     /// `None` between releasing a failed hardware decoder and opening its CPU replacement, and after
     /// that replacement failed to open.
@@ -155,11 +157,12 @@ struct LibavStreamDecoder {
 /// A seek lands on a keyframe by the container's index, which for MP4 is by decode time. An open
 /// GOP's keyframe decodes before the frames shown just ahead of it, and a decoder starting there
 /// drops those frames, so its first frame can come after the one asked for. Formats without an
-/// index, such as MPEG-TS, land between keyframes.
+/// index, such as MPEG-TS, land by time, between keyframes.
 struct PendingSeek {
     /// The earliest timestamp of the first packet read after the seek.
     landed: Option<i64>,
-    /// Whether a keyframe has been read since the seek. The packets before it aren't decoded.
+    /// Whether a keyframe has been read since a seek that landed by time. The packets before it
+    /// aren't decoded.
     keyframe: bool,
     retries: u8,
 }
@@ -274,6 +277,7 @@ impl LibavStreamDecoder {
             fps,
             time_base_seconds,
             start_time: stream.start_time,
+            seeks_by_time: input.seeks_by_time(),
             input,
             decoder: Some(decoder),
             next_frame_hint: 0,
@@ -674,32 +678,29 @@ impl LibavStreamDecoder {
     }
 
     /// Seeks to the keyframe before the one `seek` landed on, whose first frame came after
-    /// `target_frame` or that reached the end. A format without an index lands by time, near the
-    /// same place again, so each retry after the first steps back another second. Once the retries
-    /// run out, or that seek fails, the input reopens at the start.
+    /// `target_frame` or that reached the end. A seek by time lands near the same place again, so
+    /// it steps back a second more on each retry. Once the retries run out, or that seek fails, the
+    /// input reopens at the start.
     fn seek_before_landing(
         &mut self,
         target_frame: u32,
         seek: PendingSeek,
     ) -> Result<(), MediaError> {
-        let second = (1.0 / self.time_base_seconds).round() as i64;
+        let step_back = if self.seeks_by_time {
+            let second = (1.0 / self.time_base_seconds).round() as i64;
+            second.saturating_mul(i64::from(seek.retries) + 1)
+        } else {
+            0
+        };
         let earlier = seek
             .landed
             .filter(|_| seek.retries < SEEK_RETRIES)
-            .map(|landed| {
-                landed
-                    .saturating_sub(1)
-                    .saturating_sub(second.saturating_mul(i64::from(seek.retries)))
-            });
+            .map(|landed| landed.saturating_sub(1).saturating_sub(step_back));
         match earlier {
             Some(timestamp) if self.input.seek_stream(self.stream_index, timestamp).is_ok() => {
                 self.after_seek(target_frame, seek.retries + 1)
             }
-            _ => {
-                self.reopen()?;
-                self.next_frame_hint = target_frame;
-                Ok(())
-            }
+            _ => self.reopen(),
         }
     }
 
@@ -720,7 +721,7 @@ impl LibavStreamDecoder {
         self.ahead = None;
         self.seek = Some(PendingSeek {
             landed: None,
-            keyframe: false,
+            keyframe: !self.seeks_by_time,
             retries,
         });
         Ok(())
@@ -1022,7 +1023,7 @@ impl VideoFrameResolver for FfmpegVideoResolver {
     }
 }
 
-const UNTIMED_FORMAT: &str = "MPEG-PS files and raw H.264 and HEVC streams don't carry a timestamp for every frame; remux the video into MP4, MKV or MPEG-TS, giving a raw stream its frame rate (FFmpeg `-r <fps> -i <file> -c copy`)";
+const UNTIMED_FORMAT: &str = "MPEG-PS files and raw H.264 and HEVC streams don't carry a timestamp for every frame; remux or re-encode the video into MP4 or MKV";
 
 const CONSTANT_LUMINANCE: &str = "BT.2020 constant-luminance YCbCr is not supported; re-encode it with BT.2020 non-constant luminance (FFmpeg `-colorspace bt2020nc`)";
 

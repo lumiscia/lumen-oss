@@ -95,11 +95,12 @@ fn first_alpha(frame: &YuvFrame) -> Option<f32> {
 
 #[test]
 fn frame_indexes_count_from_the_stream_start_time() {
-    // The clip's only keyframe is its first. MPEG-TS and FLV seeks land by time, after it.
+    // The clip's only keyframe is its first. MPEG-TS and FLV seeks land by time, after it, and a
+    // seek back to frame 58 reaches the end without finding one.
     for (name, frames) in [
         ("offset.mp4", &[0, 5, 40, 12][..]),
-        ("offset.ts", &[59, 0, 40, 5][..]),
-        ("offset.flv", &[59, 0, 40, 5][..]),
+        ("offset.ts", &[59, 58, 0, 40, 5][..]),
+        ("offset.flv", &[59, 58, 0, 40, 5][..]),
     ] {
         let Some(path) = encode_counting_clip(name, &["-output_ts_offset", "1.4"]) else {
             return;
@@ -720,6 +721,24 @@ fn seeks_after_a_reopen_decode_the_right_frames_and_leave_the_source_unsettled()
 /// The fixture is an open GOP, with CRA keyframes every 12 frames and a RASL frame before each:
 /// `ffmpeg -f lavfi -i testsrc2=s=128x72:r=30:d=3 -g 12 -c:v libx265 -preset veryfast -crf 24
 /// -tag:v hvc1 -pix_fmt yuv420p open_gop.mp4`.
+#[test]
+fn a_reopen_after_the_retries_places_an_untimed_first_sample_at_the_start() {
+    let Some(path) = encode_counting_clip("untimed_reopen.ts", &[]) else {
+        return;
+    };
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    let spent = PendingSeek {
+        landed: Some(decoder.start_time + 1),
+        keyframe: false,
+        retries: SEEK_RETRIES,
+    };
+    decoder.seek_before_landing(50, spent).expect("reopen");
+    assert_eq!(decoder.grid_frame(None), (0, true));
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn stepping_back_before_an_open_gop_keyframe_decodes_the_frame_asked_for() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/open_gop.mp4");

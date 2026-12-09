@@ -374,6 +374,12 @@ impl InputContext {
         matches!(self.demuxer().as_ref(), "mpeg" | "h264" | "hevc")
     }
 
+    /// Whether seeks land by time rather than on a keyframe the container indexes, as in MPEG-TS
+    /// and FLV.
+    pub fn seeks_by_time(&self) -> bool {
+        matches!(self.demuxer().as_ref(), "mpegts" | "flv")
+    }
+
     /// Whether an image demuxer read this input. They report no frame count or duration.
     pub fn is_image(&self) -> bool {
         let name = self.demuxer();
