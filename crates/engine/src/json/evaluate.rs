@@ -69,20 +69,22 @@ fn evaluate(composition: &Composition, request: &EvaluateRequest) -> crate::Resu
     let frame = local_frame(&scope, request)?;
     let mut ctx = scope.expr_context(frame, None);
     // `count` is the one param of an instance node that isn't evaluated for a copy.
-    let count = match node {
-        NodeKind::Instance2d(instances) => Some(&instances.params.count),
-        #[cfg(feature = "3d")]
-        NodeKind::Instance3d(instances) => Some(&instances.params.count),
-        _ => None,
-    };
-    if let (Some(count), Some(index)) = (count, request.instance)
+    if let Some(index) = request.instance
         && request.param != "count"
     {
-        let count = count.eval(request.node, "count", &ctx)?;
-        ctx.instance = Some(InstanceScope {
-            index,
-            count: count.0,
-        });
+        let count = match node {
+            NodeKind::Instance2d(instances) => {
+                Some(instances.params.count.eval(request.node, "count", &ctx)?.0)
+            }
+            #[cfg(feature = "3d")]
+            NodeKind::Instance3d(instances) => {
+                Some(instances.params.count.eval(request.node, "count", &ctx)?.0)
+            }
+            _ => None,
+        };
+        if let Some(count) = count {
+            ctx.instance = Some(InstanceScope { index, count });
+        }
     }
     if let NodeKind::Instance2d(instances) = node
         && let Some(value) = instances.evaluate_copy_param(&request.param, &ctx)

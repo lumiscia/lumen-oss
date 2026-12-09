@@ -299,6 +299,39 @@ fn feathered_shapes_over_opaque_ones_show_them() -> Case {
     )
 }
 
+/// Long ellipses over an opaque square, one feathered and one shrunk by an offset, hide only the
+/// tiles they cover fully: none of the square shows differently than when each is drawn alone.
+fn long_ellipses_over_opaque_ones_show_them() -> Case {
+    let size = (640, 192);
+    let ellipse = |y: u32| json!({ "geometry_kind": "ellipse", "width": 640, "height": 96, "position": [0, y] });
+    let nodes = |together: bool| {
+        let mut nodes = vec![
+            json!({ "id": 1, "type": "shape_2d", "params": { "width": 640, "height": 192 } }),
+            json!({ "id": 2, "type": "fill_2d", "params": { "paint": BLACK }, "in": { "geometry": 1 } }),
+            json!({ "id": 3, "type": "shape_2d", "params": ellipse(0) }),
+            json!({ "id": 4, "type": "fill_2d", "params": { "paint": WHITE, "feather": 48 }, "in": { "geometry": 3 } }),
+            json!({ "id": 5, "type": "shape_2d", "params": ellipse(96) }),
+            json!({ "id": 6, "type": "offset_2d", "params": { "offset": -24 }, "in": { "geometry": 5 } }),
+            json!({ "id": 7, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 6 } }),
+        ];
+        if together {
+            nodes.push(json!({ "id": 8, "type": "merge_2d", "in": { "drawings": [2, 4, 7] } }));
+            nodes.push(json!({ "id": 9, "type": "render_2d", "in": { "drawing": 8 } }));
+        } else {
+            for (id, drawing) in [(8, 2), (9, 4), (10, 7)] {
+                nodes.push(json!({ "id": id, "type": "render_2d", "in": { "drawing": drawing } }));
+            }
+            nodes.push(json!({ "id": 11, "type": "multimerge", "in": { "layers": [8, 9, 10] } }));
+        }
+        scene(size, json!(nodes))
+    };
+    Case::new(
+        "long ellipses over an opaque square",
+        nodes(true),
+        Expect::Matches(nodes(false).into()),
+    )
+}
+
 /// Transparent fills of a shape and a path cast no shadow, where an opaque one beside them does.
 fn transparent_fills_cast_no_shadow() -> Case {
     let fill = |id: u32, geometry: u32, paint: [u8; 4]| json!({ "id": id, "type": "fill_2d", "params": { "paint": paint }, "in": { "geometry": geometry } });
@@ -398,8 +431,77 @@ fn render_2d() {
     cases.push(sheared_merges_draw_as_turned_paths());
     cases.push(feathered_shapes_fade_as_paths_do());
     cases.push(feathered_shapes_over_opaque_ones_show_them());
+    cases.push(long_ellipses_over_opaque_ones_show_them());
     cases.push(transparent_fills_cast_no_shadow());
     check(cases);
+}
+
+#[test]
+fn render_2d_fails_on_placements_that_are_not_finite() {
+    let nan = "0 * pow(10, 400)";
+    for (geometry, placing, expected) in [
+        (
+            json!({ "rotation": "=pow(10, 400)" }),
+            json!({ "type": "merge_2d" }),
+            "shape_2d node 1 evaluation failed: `rotation` is not a finite number",
+        ),
+        (
+            json!({}),
+            json!({ "type": "merge_2d", "params": { "position": format!("=vec2({nan}, 0)") } }),
+            "merge_2d node 3 evaluation failed: `position` is not a finite number",
+        ),
+        (
+            json!({}),
+            json!({ "type": "instance_2d", "params": { "count": 2, "scale": format!("=vec2(1, instance * {nan})") } }),
+            "instance_2d node 3 evaluation failed: `scale` is not a finite number",
+        ),
+    ] {
+        let mut placing = placing;
+        placing["id"] = json!(3);
+        let key = if placing["type"] == "merge_2d" {
+            "drawings"
+        } else {
+            "drawing"
+        };
+        placing["in"] = json!({ key: 2 });
+        let error = crate::support::render_error(scene(
+            SIZE,
+            json!([
+                { "id": 1, "type": "shape_2d", "params": geometry },
+                { "id": 2, "type": "fill_2d", "in": { "geometry": 1 } },
+                placing,
+                { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+            ]),
+        ));
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+#[test]
+fn render_2d_skips_copies_faded_out_before_their_placement_is_checked() {
+    let copies = |params: Value| {
+        scene(
+            SIZE,
+            json!([
+                { "id": 1, "type": "shape_2d", "params": { "width": 40, "height": 30, "position": [20, 20] } },
+                { "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } },
+                { "id": 3, "type": "instance_2d", "params": params, "in": { "drawing": 2 } },
+                { "id": 4, "type": "render_2d", "in": { "drawing": 3 } }
+            ]),
+        )
+    };
+    check(vec![
+        Case::new(
+            "a copy at no opacity with an infinite scale is not drawn",
+            copies(json!({
+                "count": 2,
+                "scale": "=vec2(pow(10, 400 * instance), 1)",
+                "opacity": "=1 - instance",
+            })),
+            Expect::Matches(copies(json!({ "count": 1 })).into()),
+        )
+        .tolerance(0),
+    ]);
 }
 
 /// Three filled pixels side by side, which a `switch_2d` picks one of by frame.
@@ -940,7 +1042,7 @@ fn render_2d_blurs_what_moves_within_its_shutter() {
 }
 
 #[test]
-fn render_2d_blurs_what_moves_under_a_still_clip() {
+fn render_2d_blurs_what_moves_under_a_clip_but_not_the_clip() {
     // The square slides across the clip's right edge, at x = 60.
     let clipped = |motion_blur: f64, samples: Option<i64>| {
         let mut nodes = vec![
@@ -955,6 +1057,20 @@ fn render_2d_blurs_what_moves_under_a_still_clip() {
         }
         scene((96, 48), json!(nodes)).frames(8)
     };
+    // The clip's right edge crosses the still square at the frame, at x = 48.
+    let wiping = |motion_blur: f64| {
+        scene(
+            (96, 48),
+            json!([
+                { "id": 1, "type": "shape_2d", "params": { "width": 16, "height": 16, "position": [40, 16] } },
+                { "id": 2, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 1 } },
+                { "id": 3, "type": "shape_2d", "params": { "width": 96, "height": 48, "position": "=vec2(frame * 24 - 72, 0)" } },
+                { "id": 4, "type": "merge_2d", "in": { "drawings": [2], "clip": 3 } },
+                { "id": 5, "type": "render_2d", "params": { "motion_blur": motion_blur }, "in": { "drawing": 4 } }
+            ]),
+        )
+        .frames(8)
+    };
     check(vec![
         Case::new(
             "a square sliding under a still clip matches a motion_blur of many samples",
@@ -962,5 +1078,12 @@ fn render_2d_blurs_what_moves_under_a_still_clip() {
             Expect::Matches(clipped(0.0, Some(64)).into()),
         )
         .frames([2.0]),
+        Case::new(
+            "a moving clip cuts where it is at the frame",
+            wiping(180.0),
+            Expect::Matches(wiping(0.0).into()),
+        )
+        .frames([1.0])
+        .tolerance(0),
     ]);
 }

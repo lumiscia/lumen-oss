@@ -163,7 +163,20 @@ fn shape_coverage() -> Vec<Case> {
         )
     };
 
+    let wide = |width: f64| {
+        shape(
+            (64, 64),
+            json!({ "position": [20, 20], "width": width, "height": 30, "fill_paint": RED }),
+        )
+    };
+
     vec![
+        Case::new(
+            "a shape wider than f32 holds to the pixel draws as one 10000000 wide",
+            wide(1e12),
+            Expect::Matches(wide(1e7).into()),
+        )
+        .tolerance(0),
         Case::new(
             "a fractional width covers the fraction of its last pixel",
             fractional_width(2.5),
@@ -1046,6 +1059,26 @@ fn cap_and_join_rows() -> Vec<Case> {
             "a bevel join cuts across the corner",
             stroked(corner, 20.0, json!({ "join": "bevel" })),
             Expect::Probes(vec![(121, 33, WHITE), (125, 34, CLEAR), (129, 30, CLEAR)]),
+        ),
+        Case::new(
+            "an open path back at its first point ends in caps, not a join",
+            stroked(
+                "M 40 40 L 120 40 L 120 70 L 40 70 L 40 40",
+                20.0,
+                json!({ "cap": "butt", "join": "miter" }),
+            ),
+            Expect::Probes(vec![(45, 34, WHITE), (34, 45, WHITE), (34, 34, CLEAR)]),
+        ),
+        Case::new(
+            "a butt-capped dash of no length draws nothing",
+            stroked(
+                "M 20 10 L 70 60",
+                10.0,
+                json!({ "stroke_dash": [0, 20], "cap": "butt" }),
+            ),
+            Expect::Custom(Box::new(|frames| {
+                assert!(!has_alpha_above(&frames[0], 0));
+            })),
         ),
         Case::new(
             "a sharp angle past the miter limit bevels",

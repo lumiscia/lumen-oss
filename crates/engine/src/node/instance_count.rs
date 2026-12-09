@@ -11,36 +11,35 @@ use crate::node::{Deferred, Delegated, NodeParamType, ParamValue, PropertyKind, 
 /// scene may draw, so a single copy of each of that many objects fills it.
 pub const MAX_INSTANCES: u32 = 100_000;
 
-/// How many copies an instance node places, from 0 to [`MAX_INSTANCES`].
+/// How many copies an instance node places, from 0 to `MAX`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::StructuralHash)]
-pub struct InstanceCount(pub u32);
+pub struct InstanceCount<const MAX: u32 = MAX_INSTANCES>(pub u32);
 
-impl InstanceCount {
+impl<const MAX: u32> InstanceCount<MAX> {
     fn new(count: i64) -> Option<Self> {
         u32::try_from(count)
             .ok()
-            .filter(|count| *count <= MAX_INSTANCES)
+            .filter(|count| *count <= MAX)
             .map(Self)
     }
 }
 
-impl ParamValue for InstanceCount {
+impl<const MAX: u32> ParamValue for InstanceCount<MAX> {
     const ACCEPTS_EXPRESSIONS: bool = true;
 
     fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
         let count = i64::from_json_value(value, path)?;
-        Self::new(count).ok_or_else(|| {
-            format!("`{path}` must be an integer from 0 to {MAX_INSTANCES}, got {count}")
-        })
+        Self::new(count)
+            .ok_or_else(|| format!("`{path}` must be an integer from 0 to {MAX}, got {count}"))
     }
 
     fn to_json_value(&self) -> Value {
         Value::from(self.0)
     }
 
-    /// Rounds down and clamps to 0..=[`MAX_INSTANCES`].
+    /// Rounds down and clamps to 0..=`MAX`.
     fn from_expression(value: ExpressionValue) -> crate::Result<Self> {
-        let count = truncated_int(value)?.clamp(0, i64::from(MAX_INSTANCES));
+        let count = truncated_int(value)?.clamp(0, i64::from(MAX));
         Ok(Self(count as u32))
     }
 
@@ -49,15 +48,15 @@ impl ParamValue for InstanceCount {
     }
 }
 
-impl Delegated for InstanceCount {
-    type Delegate = Deferred<InstanceCount>;
+impl<const MAX: u32> Delegated for InstanceCount<MAX> {
+    type Delegate = Deferred<InstanceCount<MAX>>;
 
     fn into_delegate(self) -> Self::Delegate {
         Deferred::value(self)
     }
 }
 
-impl NodeParamType for InstanceCount {
+impl<const MAX: u32> NodeParamType for InstanceCount<MAX> {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
     }
@@ -88,7 +87,9 @@ pub(crate) fn copies_conflict(params: &Map<String, Value>, per_copy: &[&str]) ->
 
 /// What is wrong with an instance node's `count` if it reads `instance` or `instance_count`,
 /// which are the copy being placed and exist only once `count` has been evaluated.
-pub(crate) fn count_read_problem(count: &Deferred<InstanceCount>) -> Option<String> {
+pub(crate) fn count_read_problem<const MAX: u32>(
+    count: &Deferred<InstanceCount<MAX>>,
+) -> Option<String> {
     let Deferred::Expr(expression) = count else {
         return None;
     };

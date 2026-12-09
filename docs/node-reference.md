@@ -158,8 +158,8 @@ Inputs:
 Params:
 
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
-- **`copies`** ([instance2dCopies](#type-instance2dcopies); default `[]`; literal as a whole) Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity, tint }` with any field left out taking the default of the param of that name. The list can't hold expressions and holds at most 100000 copies. An empty list places none of its own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set, and `check` fails if they are.
-- **`count`** (integer, 0 to 100000; default `1`) Copies to place, from 0 to 100000. 0 draws nothing. Takes an expression, evaluated once per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded down and clamped to 0..100000. Not set together with `copies`.
+- **`copies`** ([instance2dCopies](#type-instance2dcopies); default `[]`; literal as a whole) Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity, tint }` with any field left out taking the default of the param of that name. The list can't hold expressions and holds at most 16384 copies. An empty list places none of its own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`, `tint` and `data` must not be set, and `check` fails if they are.
+- **`count`** (integer, 0 to 16384; default `1`) Copies to place, from 0 to 16384. 0 draws nothing. Takes an expression, evaluated once per frame for all copies: it can read `frame` but not `instance` or `data`, and is rounded down and clamped to 0..16384. Not set together with `copies`.
 - **`data`** ([instance2dData](#type-instance2ddata); default `{}`; literal as a whole) Numbers for each copy, as named lists that the per-copy params read with `instance_data('name')`: `{ "height": [200, 254.2, 163.9] }` gives copy 1 an `instance_data('height')` of 254.2. Names are identifiers, and each list holds at most 100000 literal numbers. A copy past the end of a list it reads fails the render. Not set together with `copies`.
 - **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each copy. Evaluated for every copy, and can read `instance`, `instance_count` and `data`. Opacities of nested `instance_2d` nodes multiply.
 - **`position`** ([number, number]; default `[0,0]`) Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.
@@ -242,7 +242,7 @@ Inputs:
 
 Params:
 
-- **`motion_blur`** (number, 0 to 360; default `0`) Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual film look and 360 smears over the whole frame. Only where each drawable is placed blurs: the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't blur; a `motion_blur` node around this one blurs those. Off inside a `motion_blur`, whose samples blur the motion instead.
+- **`motion_blur`** (number, 0 to 360; default `0`) Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual film look and 360 smears over the whole frame. Only where each drawable is placed blurs: the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at the frame, so an animated path, trim, dash, offset or text content, or a fade, doesn't blur; a `motion_blur` node around this one blurs those. A `merge_2d`'s `clip` is placed where it is at the frame too, so it cuts sharply while it moves. Off inside a `motion_blur`, whose samples blur the motion instead.
 
 ## `shadow_2d`
 
@@ -269,11 +269,11 @@ Params:
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`border_radius`** (number, at least 0; default `0`) Corner radius for rectangle geometry.
 - **`geometry_kind`** (`"rectangle"` | `"ellipse"`; default `"rectangle"`; literal only) Geometry primitive the outline follows.
-- **`height`** (number, at least 0; default `1`) Shape height in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel tall.
+- **`height`** (number, at least 0; default `1`) Shape height in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel tall and anything over 10000000 draws 10000000 tall.
 - **`position`** ([number, number]; default `[0,0]`) Shape origin in pixels: its top left corner.
 - **`rotation`** (number; default `0`) Clockwise rotation in degrees, about the anchor.
 - **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis, about the anchor.
-- **`width`** (number, at least 0; default `1`) Shape width in pixels; 0 draws nothing and anything thinner than a pixel draws a pixel wide.
+- **`width`** (number, at least 0; default `1`) Shape width in pixels; 0 draws nothing, anything thinner than a pixel draws a pixel wide and anything over 10000000 draws 10000000 wide.
 
 ## `stroke_2d`
 
@@ -1576,7 +1576,7 @@ Value: { color: [color](#type-color) | expression; offset: number | expression }
 
 Copies an `instance_2d` places, each given literally. The list can't be an expression.
 
-Value: array of [instance2dCopy](#type-instance2dcopy), at most 100000 items.
+Value: array of [instance2dCopy](#type-instance2dcopy), at most 16384 items.
 
 ### Type `instance2dCopy`
 

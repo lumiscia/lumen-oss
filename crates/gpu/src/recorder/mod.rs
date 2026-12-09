@@ -79,6 +79,12 @@ impl TexRef {
     fn frame_index(self) -> Option<usize> {
         (self.0 & FRAME_TEXTURE != 0).then_some((self.0 & !FRAME_TEXTURE) as usize)
     }
+
+    /// Whether this names a texture of the frame being recorded, which `resolve` gives a pooled
+    /// one.
+    pub fn in_frame(self) -> bool {
+        self.frame_index().is_some()
+    }
 }
 
 /// A texture with a mip chain, adopted whole and level by level.

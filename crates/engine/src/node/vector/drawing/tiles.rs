@@ -362,7 +362,14 @@ impl ShapeCover {
         // transform's mean scale, which is at most its largest.
         let feather = 0.5 * drawable.fill_feather * largest / smallest;
         let inset = radius + (-drawable.fill_offset).max(0.0) + feather + 1.0 / smallest;
-        let inner = [half[0] - inset, half[1] - inset];
+        // The ellipse scaled by 1 - inset / its smaller half-axis lies at least `inset` inside
+        // it everywhere, where one with `inset` taken from both half-axes reaches past that along
+        // a long ellipse's sides.
+        let inner = if ellipse {
+            half.map(|side| side * (1.0 - inset / half[0].min(half[1])))
+        } else {
+            [half[0] - inset, half[1] - inset]
+        };
         (inner[0] > 0.0 && inner[1] > 0.0).then_some(Self {
             ellipse,
             centre,

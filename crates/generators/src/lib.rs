@@ -132,7 +132,7 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
         },
         vector::{
             dash::{MAX_DASH_LENGTH, MAX_DASH_LENGTHS},
-            drawing::{CastShadowDelegate, MAX_SHADOWS},
+            drawing::{CastShadowDelegate, MAX_INSTANCES_2D, MAX_SHADOWS},
             paint::{GradientPaintDelegate, GradientStopDelegate, MAX_GRADIENT_STOPS},
         },
     };
@@ -308,7 +308,7 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
         json!({
             "description": "Copies an `instance_2d` places, each given literally. The list can't be an expression.",
             "type": "array",
-            "maxItems": MAX_INSTANCES,
+            "maxItems": MAX_INSTANCES_2D,
             "items": { "$ref": "#/$defs/instance2dCopy" }
         }),
     );

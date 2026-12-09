@@ -407,6 +407,13 @@ fn sbix_glyph_for_size<'a>(
     best
 }
 
+fn is_apple_color_emoji(font_ref: &skrifa::FontRef<'_>) -> bool {
+    font_ref
+        .localized_strings(skrifa::string::StringId::FAMILY_NAME)
+        .english_or_first()
+        .is_some_and(|name| name.chars().eq("Apple Color Emoji".chars()))
+}
+
 pub(crate) fn has_colour_bitmap_glyph(font_ref: &skrifa::FontRef<'_>, glyph: u16) -> bool {
     let glyph_id = GlyphId::from(glyph);
     if let Ok(sbix) = font_ref.sbix()
@@ -536,9 +543,16 @@ fn render_color_bitmap(
             } else {
                 0.0
             };
+            // Apple Color Emoji leaves its sbix glyphs' origin offset at 0 and expects them to
+            // hang 100 font units below the baseline, as CoreText draws them.
+            let bearing_y = if bitmap.inner_bearing_y == 0.0 && is_apple_color_emoji(font_ref) {
+                -100.0
+            } else {
+                bitmap.bearing_y
+            };
             (
                 bitmap.bearing_x * scale_fu + bitmap.inner_bearing_x,
-                bitmap.bearing_y * scale_fu + bitmap.inner_bearing_y + height as f32,
+                bearing_y * scale_fu + bitmap.inner_bearing_y + height as f32,
             )
         }
     };
@@ -1003,5 +1017,28 @@ mod tests {
         };
         assert_eq!(render(64.0), vec![128, 0, 0, 128, 0, 0, 0, 0]);
         assert_eq!(render(32.0), vec![64, 0, 0, 64]);
+    }
+
+    #[test]
+    fn apple_color_emoji_hangs_below_the_baseline() {
+        let Ok(bytes) = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc") else {
+            return;
+        };
+        let font_ref = skrifa::FontRef::from_index(&bytes, 0).unwrap();
+        let glyph_id = font_ref.charmap().map('😀').expect("the font maps 😀");
+        let key = CacheKey {
+            font_id: fontdb::ID::dummy(),
+            glyph_id: glyph_id.to_u32() as u16,
+            font_size_bits: 64.0_f32.to_bits(),
+            x_bin: cosmic_text::SubpixelBin::Zero,
+            y_bin: cosmic_text::SubpixelBin::Zero,
+            font_weight: Weight::NORMAL,
+            flags: CacheKeyFlags::DISABLE_HINTING,
+        };
+        let Some(ImageOutcome::Rendered(image)) = render_color_bitmap(&font_ref, key, None) else {
+            panic!("expected a rendered emoji");
+        };
+        // 100 of 800 font units at 64 px.
+        assert_eq!(image.placement.top - image.placement.height as i32, -8);
     }
 }

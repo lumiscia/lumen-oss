@@ -456,7 +456,7 @@ impl FrameCx<'_> {
         values: Vec<ExpressionValue>,
     ) {
         // A slot kept for other frames makes way.
-        self.st.retained.release(self.rec, key);
+        self.st.retained.replace(self.rec, key);
         self.rec.retain(raster.tex);
         let bytes = self.rec.texture_bytes(raster.tex);
         self.st.retained.bytes += bytes;
