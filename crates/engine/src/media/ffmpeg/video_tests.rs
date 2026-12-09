@@ -201,8 +201,8 @@ fn frame_counts_come_from_the_video_track() {
     );
 }
 
-/// Samples at 0, 1.5 and 2 s, an average of 1 fps. The frame at 1 s still shows the first, and the
-/// frame at 2 s the third, alone, in order and stepping back.
+/// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
+/// latest sample by its time, alone, in order and stepping back.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let Some(path) = encode_clip(
@@ -219,11 +219,11 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
         frame_index(&decoder.decode_frame(frame, &mut cache).expect("decode"))
     };
     let mut in_order = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
-    assert_eq!(in_order.frame_count, 3);
-    let shown: Vec<_> = (0..3).map(|frame| decode(&mut in_order, frame)).collect();
-    assert_eq!(shown, [0, 0, 2]);
+    assert_eq!((in_order.fps, in_order.frame_count), (2.0, 6));
+    let shown: Vec<_> = (0..6).map(|frame| decode(&mut in_order, frame)).collect();
+    assert_eq!(shown, [0, 0, 0, 1, 2, 2]);
     let mut stepping = LibavStreamDecoder::open(source, Default::default()).expect("open");
-    for (frame, sample) in [(2, 2), (1, 0), (2, 2)] {
+    for (frame, sample) in [(4, 2), (3, 1), (2, 0), (5, 2)] {
         assert_eq!(decode(&mut stepping, frame), sample, "frame {frame}");
     }
 

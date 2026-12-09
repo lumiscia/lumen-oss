@@ -1079,8 +1079,10 @@ fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, Med
 }
 
 /// The stream's frame count, capped by what its duration holds. A stream-copied cut keeps preroll
-/// packets that an edit list hides, and the stream still counts them. Only a stream with neither
-/// falls back to the container's duration, which other streams can lengthen.
+/// packets that an edit list hides, and the stream still counts them. The stream counts samples,
+/// which are frames only at their average rate, so at any other rate its duration alone counts.
+/// Only a stream with neither falls back to the container's duration, which other streams can
+/// lengthen.
 fn resolve_frame_count(
     stream: &VideoStreamInfo,
     container_duration_us: Option<i64>,
@@ -1094,9 +1096,13 @@ fn resolve_frame_count(
     let explicit = stream
         .frame_count
         .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    let at_average = stream
+        .avg_frame_rate
+        .as_f64()
+        .is_none_or(|average| average <= 0.0 || average == fps);
     match (explicit, presented) {
-        (Some(explicit), Some(presented)) => Some(explicit.min(presented)),
-        (explicit, presented) => explicit.or(presented),
+        (Some(explicit), Some(presented)) if at_average => Some(explicit.min(presented)),
+        (explicit, presented) => presented.or(explicit),
     }
     .or_else(|| container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)))
 }
