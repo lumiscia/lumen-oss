@@ -71,12 +71,12 @@ fn failure_line(error: &anyhow::Error) -> String {
 /// Prints what is wrong with the composition, and whether it renders.
 fn check(args: &CheckArgs) -> Result<bool> {
     let raw = args.source.read_composition()?;
-    let media_store = args.source.media_store()?;
+    let media_store = args.source.media_store()?.explaining_missing_sources();
     let known_font = |family: &str| media_store.resolve(family, AssetKind::Font).is_ok();
     let report = CheckReport::new(lumen_engine::json::check(
         &raw,
         Some(&known_font),
-        Some(media_store.assets()),
+        Some(&media_store),
     ));
     let diagnostics = &report.diagnostics;
     match args.format {

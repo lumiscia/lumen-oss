@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::{AssetResolver, AssetSources};
 use crate::{expr::ExpressionValue, node::Node};
 
 #[test]
@@ -1342,7 +1343,7 @@ fn a_wgsl_shader_needs_no_source() {
     let document = serde_json::json!({
         "timeline": { "fps": 30, "duration_frames": 1 },
         "render_settings": { "width": 64, "height": 64 },
-        "shaders": { "gen": "@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3<u32>) { textureStore(output, vec2<i32>(id.xy), vec4<f32>(1.0, 0.0, 0.0, 1.0)); }" },
+        "shaders": { "gen": "@compute @workgroup_size(8,8) fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) { textureStore(output, vec2<i32>(id.xy), vec4<f32>(1.0, 0.0, 0.0, 1.0)); }" },
         "nodes": [
             { "id": 0, "type": "wgsl_shader", "params": { "shader": "shader:gen", "uniforms": {} } },
             { "id": 1, "type": "media_output" }
@@ -2057,7 +2058,7 @@ fn model_sources_must_reference_model_assets() {
             serde_json::json!([]),
         ),
         None,
-        Some(&Assets),
+        Some(&AssetSources(&Assets)),
     );
     let assets: Vec<_> = codes_and_paths(&diagnostics)
         .into_iter()
@@ -2128,7 +2129,11 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
     });
     let unknown = |_: &str| false;
     assert_eq!(
-        codes_and_paths(&check_value(&document, Some(&unknown), Some(&Assets))),
+        codes_and_paths(&check_value(
+            &document,
+            Some(&unknown),
+            Some(&AssetSources(&Assets))
+        )),
         [
             ("media.not_found", "/nodes/2/params/source", Some(3)),
             (
@@ -2153,7 +2158,11 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
     );
     // Without the asset store, references aren't checked, nor taken for families.
     assert!(check_value(&document, Some(&unknown), None).is_empty());
-    let no_assets = check_value(&document, None, Some(&crate::media::NoAssets));
+    let no_assets = check_value(
+        &document,
+        None,
+        Some(&AssetSources(&crate::media::NoAssets)),
+    );
     assert_eq!(no_assets.len(), 13);
     assert!(
         no_assets
@@ -2418,6 +2427,23 @@ fn shader_references_and_names_are_checked() {
     let mut fixed = document.clone();
     fixed["shaders"] = serde_json::json!({ "grain": valid, "missing": valid });
     assert!(check_value(&fixed, None, None).is_empty());
+
+    let misnamed = shader_document(
+        serde_json::json!({}),
+        &["@compute @workgroup_size(8, 8, 1) fn main() {}"],
+        valid,
+    );
+    let diagnostics = check_value(&misnamed, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [("node.invalid_param", "/nodes/1/params/shader", Some(2))]
+    );
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("the entry point must be named `cs_main`, not `main`"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]

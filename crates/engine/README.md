@@ -133,7 +133,9 @@ entry or an inline source: `=if(frame < 120, 'shader:grain', 'shader:halftone')`
 }
 ```
 
-Building a composition checks each entry, and each distinct inline source, once. A broken entry
+Every shader's entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. Building a
+composition checks each entry, and each distinct inline source, once: its bindings, uniform struct,
+workgroup size and entry point. WGSL that doesn't compile is found only by rendering. A broken entry
 is one error at `/shaders/<name>` that lists the nodes using it, and a broken inline source is one
 error at the first node holding it that lists the others. A literal `shader:<name>` naming no
 entry fails the check; an expression picking one fails the frame that picks it. Rendering finds
@@ -360,7 +362,8 @@ pub struct Diagnostic {
 
 ```rust
 let fonts = |family: &str| my_fonts.contains(family);
-for diagnostic in lumen_engine::json::check(&json, Some(&fonts), Some(&my_assets)) {
+let sources = lumen_engine::media::AssetSources(&my_assets);
+for diagnostic in lumen_engine::json::check(&json, Some(&fonts), Some(&sources)) {
     eprintln!("{} at {}: {}", diagnostic.code, diagnostic.path, diagnostic.message);
 }
 ```
@@ -413,16 +416,19 @@ TypeScript package its `nodeMediaSources` table. In the browser bindings it is
 `check` covers what can be told from the composition alone. These fail, or warn, only while
 rendering:
 
-- media that is missing or fails to decode;
+- media that fails to decode, and media that is missing unless the host checks its sources;
 - expressions that fail on some frames only, such as a division that is only invalid at frame 0;
-- `wgsl_shader` code that doesn't compile, beyond the bindings, uniform struct and workgroup size
-  `check` reads;
+- `wgsl_shader` code that doesn't compile, beyond the bindings, uniform struct, workgroup size and
+  `cs_main` entry point `check` reads;
 - encoders that won't open;
 - fonts that fall back at shaping time, including families set by expressions.
 
-Passing the host's asset store also checks each `asset:` reference a source field holds as a
-literal: one the store doesn't have is `media.not_found`, and one of another kind is
-`media.wrong_kind`. Rendering raises the same errors.
+Passing a `SourceChecker` also checks each source a source field holds as a literal, without
+opening it. `AssetSources` checks each `asset:` reference against the host's asset store: one the
+store doesn't have is `media.not_found`, and one of another kind is `media.wrong_kind`.
+`LocalMediaStore` checks those and also finds each path under its media root as a render does, so
+a missing file, or a path outside the root, is `media.not_found`. Rendering raises the same
+errors.
 
 ### Media failures
 

@@ -1026,7 +1026,8 @@ mod fingerprint_tests {
     #[test]
     fn composition_shader_sources_change_the_fingerprint() {
         let mut value = scene();
-        value["shaders"] = json!({ "fill": "// one" });
+        value["shaders"] =
+            json!({ "fill": "@compute @workgroup_size(8, 8, 1) fn cs_main() {} // one" });
         value["nodes"]
             .as_array_mut()
             .unwrap()
@@ -1037,7 +1038,8 @@ mod fingerprint_tests {
             .push(json!({ "from_node": 2, "to_node": 9, "to_port": "source" }));
         let expected = parse(&value).fingerprint();
         // The node's `shader` is unchanged; only the entry it names differs.
-        value["shaders"]["fill"] = json!("// two");
+        value["shaders"]["fill"] =
+            json!("@compute @workgroup_size(8, 8, 1) fn cs_main() {} // two");
         assert_ne!(expected, parse(&value).fingerprint());
     }
 

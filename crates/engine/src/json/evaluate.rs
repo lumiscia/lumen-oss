@@ -426,8 +426,8 @@ mod tests {
 
     #[test]
     fn expressions_nested_in_wgsl_shader_uniforms_are_evaluated() {
-        let shader =
-            "struct P { amount: f32, center: vec2<f32> } @group(0) @binding(1) var<uniform> p: P;";
+        let shader = "struct P { amount: f32, center: vec2<f32> } @group(0) @binding(1) var<uniform> p: P; \
+             @compute @workgroup_size(8, 8, 1) fn cs_main() {}";
         let json = |uniforms| {
             composition(
                 json!([

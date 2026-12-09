@@ -1013,7 +1013,7 @@ Inputs:
 
 Params:
 
-- **`shader`** (string; default `""`) WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name; the prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and `camera_position`.
+- **`shader`** (string; default `""`) WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name. Its entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and `camera_position`.
 - **`uniforms`** ([shaderUniforms](#type-shaderuniforms); default `{}`; literal as a whole) Uniform struct field values by name; unset fields are zero. A field of type `array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element stride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the element type takes; elements left out are zero.
 
 ## `zoom_blur`
