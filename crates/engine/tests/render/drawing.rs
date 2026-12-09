@@ -299,6 +299,39 @@ fn feathered_shapes_over_opaque_ones_show_them() -> Case {
     )
 }
 
+/// Long ellipses over an opaque square, one feathered and one shrunk by an offset, hide only the
+/// tiles they cover fully: none of the square shows differently than when each is drawn alone.
+fn long_ellipses_over_opaque_ones_show_them() -> Case {
+    let size = (640, 192);
+    let ellipse = |y: u32| json!({ "geometry_kind": "ellipse", "width": 640, "height": 96, "position": [0, y] });
+    let nodes = |together: bool| {
+        let mut nodes = vec![
+            json!({ "id": 1, "type": "shape_2d", "params": { "width": 640, "height": 192 } }),
+            json!({ "id": 2, "type": "fill_2d", "params": { "paint": BLACK }, "in": { "geometry": 1 } }),
+            json!({ "id": 3, "type": "shape_2d", "params": ellipse(0) }),
+            json!({ "id": 4, "type": "fill_2d", "params": { "paint": WHITE, "feather": 48 }, "in": { "geometry": 3 } }),
+            json!({ "id": 5, "type": "shape_2d", "params": ellipse(96) }),
+            json!({ "id": 6, "type": "offset_2d", "params": { "offset": -24 }, "in": { "geometry": 5 } }),
+            json!({ "id": 7, "type": "fill_2d", "params": { "paint": WHITE }, "in": { "geometry": 6 } }),
+        ];
+        if together {
+            nodes.push(json!({ "id": 8, "type": "merge_2d", "in": { "drawings": [2, 4, 7] } }));
+            nodes.push(json!({ "id": 9, "type": "render_2d", "in": { "drawing": 8 } }));
+        } else {
+            for (id, drawing) in [(8, 2), (9, 4), (10, 7)] {
+                nodes.push(json!({ "id": id, "type": "render_2d", "in": { "drawing": drawing } }));
+            }
+            nodes.push(json!({ "id": 11, "type": "multimerge", "in": { "layers": [8, 9, 10] } }));
+        }
+        scene(size, json!(nodes))
+    };
+    Case::new(
+        "long ellipses over an opaque square",
+        nodes(true),
+        Expect::Matches(nodes(false).into()),
+    )
+}
+
 /// Transparent fills of a shape and a path cast no shadow, where an opaque one beside them does.
 fn transparent_fills_cast_no_shadow() -> Case {
     let fill = |id: u32, geometry: u32, paint: [u8; 4]| json!({ "id": id, "type": "fill_2d", "params": { "paint": paint }, "in": { "geometry": geometry } });
@@ -398,6 +431,7 @@ fn render_2d() {
     cases.push(sheared_merges_draw_as_turned_paths());
     cases.push(feathered_shapes_fade_as_paths_do());
     cases.push(feathered_shapes_over_opaque_ones_show_them());
+    cases.push(long_ellipses_over_opaque_ones_show_them());
     cases.push(transparent_fills_cast_no_shadow());
     check(cases);
 }
