@@ -652,7 +652,7 @@ fn whole_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error
 }
 
 /// Reads a `u64`, accepting whole floats such as `1.0` like JSON Schema does.
-fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     whole(deserializer, u64::MAX)
 }
 

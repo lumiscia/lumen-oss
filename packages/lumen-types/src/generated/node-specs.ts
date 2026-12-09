@@ -137,7 +137,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
     ],
     params: [
       { id: "composition", name: "Composition", kind: "string", description: "Template from `compositions` to play; empty plays the `source` input instead. A template\nwhose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or\n`render_3d` to take.", acceptsExpressions: false, defaultValue: "" },
-      { id: "duration", name: "Duration", kind: "float", description: "Frames the clip plays for; -1 plays the template to its end, or a source to the end of\nthis composition.", acceptsExpressions: true, defaultValue: -1, constraints: { min: -1, step: 1 } },
+      { id: "duration", name: "Duration", kind: "float", description: "Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source\nto the end of this composition.", acceptsExpressions: true, defaultValue: -1, constraints: { min: -1, step: 1 } },
       { id: "end", name: "End", kind: "enum", description: "What the clip shows after its window: nothing, its last frame, or the window again.", acceptsExpressions: false, defaultValue: "hide", enumOptions: [{ name: "hide", label: "Hide", value: 0 }, { name: "hold", label: "Hold", value: 1 }, { name: "loop", label: "Loop", value: 2 }] },
       { id: "offset", name: "Offset", kind: "float", description: "Frames of the content skipped at the start, in the content's frames.", acceptsExpressions: true, defaultValue: 0, constraints: { step: 1 } },
       { id: "props", name: "Props", kind: "clip_props", description: "Values for the template's props by name; expressions run in this composition's time.", acceptsExpressions: false, defaultValue: {} },

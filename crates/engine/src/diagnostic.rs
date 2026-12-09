@@ -531,7 +531,7 @@ fn node_index(scene: &Value, id: NodeId) -> Option<usize> {
         .get("nodes")?
         .as_array()?
         .iter()
-        .position(|node| node.get("id").and_then(Value::as_u64) == Some(id.0))
+        .position(|node| whole(node.get("id")) == Some(id.0))
 }
 
 /// The JSON of `template` in `root`, or `root` itself for the root.
@@ -672,10 +672,15 @@ fn connection_index(scene: &Value, from: NodeId, to: NodeId, port: &str) -> Opti
         .as_array()?
         .iter()
         .position(|connection| {
-            connection.get("from_node").and_then(Value::as_u64) == Some(from.0)
-                && connection.get("to_node").and_then(Value::as_u64) == Some(to.0)
+            whole(connection.get("from_node")) == Some(from.0)
+                && whole(connection.get("to_node")) == Some(to.0)
                 && connection.get("to_port").and_then(Value::as_str) == Some(port)
         })
+}
+
+/// `value` as a node id, read as the loader reads one.
+fn whole(value: Option<&Value>) -> Option<u64> {
+    crate::json::whole_u64(value?).ok()
 }
 
 #[cfg(test)]
@@ -743,6 +748,11 @@ mod tests {
             assert_eq!(at.to_string(), shown);
             assert_eq!(document_pointer(&document, &at, ""), pointer, "{shown}");
         }
+        let decimal_id = serde_json::json!({ "nodes": [{ "id": 3.0 }] });
+        assert_eq!(
+            document_pointer(&decimal_id, &At::param(node, "paint"), ""),
+            "/nodes/0/params/paint"
+        );
     }
 
     #[test]

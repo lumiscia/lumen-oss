@@ -53,8 +53,8 @@ pub struct ClipParams {
     /// Frame the clip starts at, in this composition's frames.
     #[meta(name = "Start", step = 1)]
     pub start: f64,
-    /// Frames the clip plays for; -1 plays the template to its end, or a source to the end of
-    /// this composition.
+    /// Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source
+    /// to the end of this composition.
     #[meta(name = "Duration", min = -1, enforced_min, gap_from = -1, gap_to = 0, step = 1)]
     pub duration: f64,
     /// Frames of the content skipped at the start, in the content's frames.
