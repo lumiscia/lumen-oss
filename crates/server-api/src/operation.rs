@@ -216,6 +216,7 @@ pub const OPERATIONS: &[Operation] = &[
         errors: &[
             (422, &["invalid_media_alias", "media_manifest_too_large"]),
             (500, &["check_failed"]),
+            (503, &["render_queue_full"]),
         ],
         token: true,
     },

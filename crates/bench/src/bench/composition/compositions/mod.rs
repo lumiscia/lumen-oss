@@ -56,11 +56,11 @@ pub(crate) fn insert_drawn(
     let filled = id();
     graph.nodes.insert(
         filled,
-        NodeKind::Fill2d(Fill2d {
+        NodeKind::Fill2d(Box::new(Fill2d {
             id: filled,
             params: fill,
             ..Fill2d::default()
-        }),
+        })),
     );
     connect(graph, outline, filled, "geometry");
     let mut drawing = filled;
@@ -68,30 +68,30 @@ pub(crate) fn insert_drawn(
         let stroked = id();
         graph.nodes.insert(
             stroked,
-            NodeKind::Stroke2d(Stroke2d {
+            NodeKind::Stroke2d(Box::new(Stroke2d {
                 id: stroked,
                 params: stroke,
                 ..Stroke2d::default()
-            }),
+            })),
         );
         connect(graph, outline, stroked, "geometry");
         drawing = id();
         graph.nodes.insert(
             drawing,
-            NodeKind::Merge2d(Merge2d {
+            NodeKind::Merge2d(Box::new(Merge2d {
                 id: drawing,
                 ..Merge2d::default()
-            }),
+            })),
         );
         connect(graph, filled, drawing, "drawings");
         connect(graph, stroked, drawing, "drawings");
     }
     graph.nodes.insert(
         render,
-        NodeKind::Render2d(Render2d {
+        NodeKind::Render2d(Box::new(Render2d {
             id: render,
             ..Render2d::default()
-        }),
+        })),
     );
     connect(graph, drawing, render, "drawing");
 }

@@ -1064,6 +1064,38 @@ fn a_zero_queue_limit_only_takes_renders_a_slot_can_start() {
 }
 
 #[test]
+fn checks_past_the_queue_limit_are_refused_before_their_body_is_read() {
+    let server = Server::start(&["--max-queued-renders", "0"]);
+    let body = json!({ "composition": solid_composition() }).to_string();
+    // Its place is taken once the head arrives, and held while the body never does.
+    let waiting = send_raw(
+        &server,
+        &format!(
+            "POST /renders/check HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}",
+            body.len()
+        ),
+        &[],
+    );
+    let check = || {
+        server.post_to(
+            "/renders/check",
+            &json!({ "composition": solid_composition() }),
+        )
+    };
+    wait_until("a check past the limit was taken", TIMEOUT, || {
+        check().status() == StatusCode::SERVICE_UNAVAILABLE
+    });
+    let refused = check();
+    assert!(refused.headers().get("retry-after").is_none());
+    assert_eq!(error_code(refused), "render_queue_full");
+
+    drop(waiting);
+    wait_until("a dropped check kept its place", TIMEOUT, || {
+        check().status() == StatusCode::OK
+    });
+}
+
+#[test]
 fn oldest_finished_render_is_evicted() {
     let server = Server::start(&["--retained-renders", "1"]);
     let body = json!({

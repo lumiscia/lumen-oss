@@ -55,7 +55,7 @@ impl CompositionFixture for ManyElements {
         let background = id();
         graph.nodes.insert(
             background,
-            NodeKind::Background(Background {
+            NodeKind::Background(Box::new(Background {
                 id: background,
                 params: BackgroundParamsDelegate {
                     paint: Paint::solid([12, 14, 20, 255]).into(),
@@ -63,7 +63,7 @@ impl CompositionFixture for ManyElements {
                     height: Deferred::value(1080),
                     paint_supersample: Deferred::value(false),
                 },
-            }),
+            })),
         );
         let mut layers = vec![background];
 
@@ -72,9 +72,9 @@ impl CompositionFixture for ManyElements {
             let (x, y) = (24.0 + column as f64 * 75.0, 40.0 + row as f64 * 84.0);
             let card = id();
             let position = if index % 5 == 0 {
-                Deferred::Expr(
+                Deferred::Expr(Box::new(
                     Expression::parse(&format!("vec2({x} + 8 * sin(frame / 9), {y})")).unwrap(),
-                )
+                ))
             } else {
                 Deferred::value((x, y))
             };
@@ -83,7 +83,7 @@ impl CompositionFixture for ManyElements {
                 card,
                 &mut id,
                 |id| {
-                    NodeKind::Shape2d(Shape2d {
+                    NodeKind::Shape2d(Box::new(Shape2d {
                         id,
                         params: Shape2dParamsDelegate {
                             geometry_kind: ShapeGeometryKind::Rectangle.into(),
@@ -95,7 +95,7 @@ impl CompositionFixture for ManyElements {
                                 ..Default::default()
                             },
                         },
-                    })
+                    }))
                 },
                 Fill2dParamsDelegate {
                     paint: Paint::solid([40 + (index % 7) as u8 * 20, 60, 110, 255]).into(),
@@ -110,7 +110,7 @@ impl CompositionFixture for ManyElements {
             let label = id();
             graph.nodes.insert(
                 label,
-                NodeKind::Text(Text {
+                NodeKind::Text(Box::new(Text {
                     id: label,
                     params: TextParamsDelegate {
                         placement: DrawablePlacementDelegate {
@@ -130,16 +130,16 @@ impl CompositionFixture for ManyElements {
                         },
                         ..Default::default()
                     },
-                }),
+                })),
             );
             let group = id();
             graph.nodes.insert(
                 group,
-                NodeKind::Multimerge(Multimerge {
+                NodeKind::Multimerge(Box::new(Multimerge {
                     id: group,
                     params: MultimergeParamsDelegate::default(),
                     ..Multimerge::default()
-                }),
+                })),
             );
             connect(&mut graph, card, group, "layers");
             connect(&mut graph, label, group, "layers");
@@ -147,16 +147,16 @@ impl CompositionFixture for ManyElements {
                 let fade = id();
                 graph.nodes.insert(
                     fade,
-                    NodeKind::Opacity(Opacity {
+                    NodeKind::Opacity(Box::new(Opacity {
                         id: fade,
                         params: OpacityParamsDelegate {
-                            opacity: Deferred::Expr(
+                            opacity: Deferred::Expr(Box::new(
                                 Expression::parse(&format!("smoothstep({row}, {row} + 30, frame)"))
                                     .unwrap(),
-                            ),
+                            )),
                         },
                         ..Opacity::default()
-                    }),
+                    })),
                 );
                 connect(&mut graph, group, fade, "source");
                 fade
@@ -177,7 +177,7 @@ impl CompositionFixture for ManyElements {
                 dot,
                 &mut id,
                 |id| {
-                    NodeKind::Shape2d(Shape2d {
+                    NodeKind::Shape2d(Box::new(Shape2d {
                         id,
                         params: Shape2dParamsDelegate {
                             geometry_kind: ShapeGeometryKind::Ellipse.into(),
@@ -189,7 +189,7 @@ impl CompositionFixture for ManyElements {
                             },
                             ..Default::default()
                         },
-                    })
+                    }))
                 },
                 Fill2dParamsDelegate {
                     paint: Paint::solid([94, 234, 212, 200]).into(),
@@ -203,11 +203,11 @@ impl CompositionFixture for ManyElements {
         let scene = id();
         graph.nodes.insert(
             scene,
-            NodeKind::Multimerge(Multimerge {
+            NodeKind::Multimerge(Box::new(Multimerge {
                 id: scene,
                 params: MultimergeParamsDelegate::default(),
                 ..Multimerge::default()
-            }),
+            })),
         );
         for layer in layers {
             connect(&mut graph, layer, scene, "layers");
@@ -215,10 +215,10 @@ impl CompositionFixture for ManyElements {
         let output = id();
         graph.nodes.insert(
             output,
-            NodeKind::MediaOutput(MediaOutput {
+            NodeKind::MediaOutput(Box::new(MediaOutput {
                 id: output,
                 ..MediaOutput::default()
-            }),
+            })),
         );
         connect(&mut graph, scene, output, "source");
 

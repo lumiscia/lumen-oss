@@ -1201,27 +1201,29 @@ fn text_measure_builtins_follow_the_nodes_text_properties() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         text_id,
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: text_id,
             params: crate::node::source::text::TextParamsDelegate {
                 layout: crate::node::source::text::TextLayoutParamsDelegate {
                     content: crate::node::source::text_content::TextContentDelegate::Text(
-                        crate::node::Deferred::Expr(
+                        crate::node::Deferred::Expr(Box::new(
                             Expression::parse("\"Morning update\"").unwrap(),
-                        ),
+                        )),
                     ),
-                    font_family: crate::node::Deferred::Expr(
+                    font_family: crate::node::Deferred::Expr(Box::new(
                         Expression::parse("\"Roboto\"").unwrap(),
-                    ),
-                    font_size: crate::node::Deferred::Expr(
+                    )),
+                    font_size: crate::node::Deferred::Expr(Box::new(
                         Expression::parse("24 + frame").unwrap(),
-                    ),
-                    max_width: crate::node::Deferred::Expr(Expression::parse("120").unwrap()),
+                    )),
+                    max_width: crate::node::Deferred::Expr(Box::new(
+                        Expression::parse("120").unwrap(),
+                    )),
                     ..Default::default()
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     let measure = |function: &str, frame: f64, with_graph: bool| {
         let ctx = ExpressionContext {
@@ -1271,7 +1273,7 @@ fn text_measure_builtins_apply_font_features() {
         let mut graph = Graph::new();
         graph.nodes.insert(
             text_id,
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: text_id,
                 params: crate::node::source::text::TextParamsDelegate {
                     layout: crate::node::source::text::TextLayoutParamsDelegate {
@@ -1284,7 +1286,7 @@ fn text_measure_builtins_apply_font_features() {
                     },
                     ..Default::default()
                 },
-            }),
+            })),
         );
         let ctx = ExpressionContext {
             graph: Some(&graph),
@@ -1306,7 +1308,7 @@ fn a_measured_string_takes_the_defaults_of_a_text_node() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         NodeId::new(8),
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: NodeId::new(8),
             params: crate::node::source::text::TextParamsDelegate {
                 layout: crate::node::source::text::TextLayoutParamsDelegate {
@@ -1317,7 +1319,7 @@ fn a_measured_string_takes_the_defaults_of_a_text_node() {
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1346,7 +1348,7 @@ fn text_height_measures_a_text_2d_and_takes_a_line_height() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         NodeId::new(8),
-        NodeKind::Text2d(Text2d {
+        NodeKind::Text2d(Box::new(Text2d {
             id: NodeId::new(8),
             params: Text2dParamsDelegate {
                 content: crate::node::Deferred::value("A\nB".to_string()),
@@ -1354,7 +1356,7 @@ fn text_height_measures_a_text_2d_and_takes_a_line_height() {
                 line_height: crate::node::Deferred::value(60.0),
                 ..Default::default()
             },
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1381,10 +1383,10 @@ fn text_height_measures_a_text_2d_and_takes_a_line_height() {
     .unwrap();
     graph.nodes.insert(
         NodeId::new(9),
-        NodeKind::Text2d(Text2d {
+        NodeKind::Text2d(Box::new(Text2d {
             id: NodeId::new(9),
             params: centred,
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1414,7 +1416,7 @@ fn span_colors_may_read_the_measurement_of_their_text() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         text_id,
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: text_id,
             params: crate::node::source::text::TextParamsDelegate {
                 layout: crate::node::source::text::TextLayoutParamsDelegate {
@@ -1423,7 +1425,7 @@ fn span_colors_may_read_the_measurement_of_their_text() {
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1451,7 +1453,7 @@ fn span_baseline_shifts_may_read_the_measurement_of_their_text() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         text_id,
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: text_id,
             params: crate::node::source::text::TextParamsDelegate {
                 layout: crate::node::source::text::TextLayoutParamsDelegate {
@@ -1460,7 +1462,7 @@ fn span_baseline_shifts_may_read_the_measurement_of_their_text() {
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1480,20 +1482,20 @@ fn recursive_text_measurement_returns_error_instead_of_panicking() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         text_id,
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: text_id,
             params: crate::node::source::text::TextParamsDelegate {
                 layout: crate::node::source::text::TextLayoutParamsDelegate {
                     content: crate::node::source::text_content::TextContentDelegate::Text(
-                        crate::node::Deferred::Expr(
+                        crate::node::Deferred::Expr(Box::new(
                             Expression::parse("text_width(node(8))").unwrap(),
-                        ),
+                        )),
                     ),
                     ..Default::default()
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     let ctx = ExpressionContext {
         graph: Some(&graph),
@@ -1516,21 +1518,21 @@ fn chained_text_nodes(count: u64, font_size: &str, content: &str) -> Graph {
         let mut params = crate::node::source::text::TextParamsDelegate::default();
         if id < count {
             let next = (id + 1).to_string();
-            params.layout.font_size = crate::node::Deferred::Expr(
+            params.layout.font_size = crate::node::Deferred::Expr(Box::new(
                 Expression::parse(&font_size.replace("{next}", &next)).unwrap(),
-            );
+            ));
             params.layout.content = crate::node::source::text_content::TextContentDelegate::Text(
-                crate::node::Deferred::Expr(
+                crate::node::Deferred::Expr(Box::new(
                     Expression::parse(&content.replace("{next}", &next)).unwrap(),
-                ),
+                )),
             );
         }
         graph.nodes.insert(
             NodeId::new(id),
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: NodeId::new(id),
                 params,
-            }),
+            })),
         );
     }
     graph
@@ -1559,9 +1561,9 @@ fn nodes_reading_each_other_fail_and_leave_later_reads_working() {
         let NodeKind::Text(text) = graph.nodes.get_mut(&NodeId::new(id)).unwrap() else {
             unreachable!()
         };
-        text.params.layout.font_size = crate::node::Deferred::Expr(
+        text.params.layout.font_size = crate::node::Deferred::Expr(Box::new(
             Expression::parse(&format!("node({other}, 'font_size')")).unwrap(),
-        );
+        ));
     }
 
     let error = evaluate_in(&graph, "node(1, 'font_size')").expect_err("loop");
