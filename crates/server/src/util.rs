@@ -46,6 +46,7 @@ pub(crate) fn input_hash(
     media: &std::collections::HashMap<String, String>,
     encoder: Option<&lumen_ffmpeg::VideoEncoderChoice>,
     output: &lumen_engine::render::RenderOutput,
+    render_scale: f32,
 ) -> String {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     composition.to_string().hash(&mut hash);
@@ -54,6 +55,9 @@ pub(crate) fn input_hash(
         serde_json::to_string(output)
             .unwrap_or_default()
             .hash(&mut hash);
+    }
+    if render_scale != 1.0 {
+        render_scale.to_bits().hash(&mut hash);
     }
     let mut media_entries = media.iter().collect::<Vec<_>>();
     media_entries.sort_by(|a, b| a.0.cmp(b.0));

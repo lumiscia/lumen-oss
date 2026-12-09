@@ -186,7 +186,8 @@ the readers of every `media_in` that picks one, and is never reduced to the size
 A reduced copy is averaged over each pixel's footprint in linear light on the
 CPU, before upload. `ImageFileResolver` decodes a file at its full size first, so a file whose
 decode needs more than the 512 MiB the decoder allows one image still fails as
-`media.too_large` before any reduction.
+`media.too_large` before any reduction, as does a JPEG declaring more than 1024 pixels for each
+byte of its file, which no real JPEG does.
 
 The engine asks again on each frame that uses a source, to see whether its identity changed, so a
 store should resolve an opened source cheaply and let font, model and environment resolvers read

@@ -19,7 +19,7 @@ use tokio::{io::AsyncReadExt, sync::OwnedSemaphorePermit};
 use crate::{
     Artifact, RenderJob, RenderJobError, RenderRecord, RenderStatus, current_timestamp,
     execute_render_job, input_hash, new_render_id, validate_media_manifest,
-    wire::{check_report, render_output},
+    wire::{check_report, render_output, render_scale},
 };
 
 use super::{
@@ -71,6 +71,8 @@ pub(super) async fn create_render(
     }
     validate_media_manifest(&input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    let render_scale = render_scale(input.scale)
+        .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
     // Resolving leases each asset, so the sweep keeps it until the render ends.
     let assets = Arc::new(state.assets.job_assets());
     let (input, composition) = tokio::task::spawn_blocking({
@@ -121,7 +123,13 @@ pub(super) async fn create_render(
     let record = RenderRecord::new(
         id.clone(),
         current_timestamp(),
-        input_hash(&input.composition, &input.media, encoder.as_ref(), &output),
+        input_hash(
+            &input.composition,
+            &input.media,
+            encoder.as_ref(),
+            &output,
+            render_scale,
+        ),
     );
     let render = record.render(&RenderStatus::Queued);
 
@@ -141,6 +149,7 @@ pub(super) async fn create_render(
         media: input.media,
         encoder,
         output,
+        render_scale,
         sequence_limits,
         max_text_glyphs,
         assets,
