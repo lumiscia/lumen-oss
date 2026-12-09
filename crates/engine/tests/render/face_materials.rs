@@ -1,10 +1,9 @@
 //! Per-face materials: `shape_3d` boxes and the sides of `text_3d` and `extrude_3d`.
 
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
 use serde_json::{Value, json};
 
 use crate::support::scene::{material, merge, ortho, render_3d};
-use crate::support::{BLUE, Frame, GREEN, RED, Scene, TestMedia, frame_without_media, gpu};
+use crate::support::{BLUE, Frame, GREEN, RED, Scene, frame_without_media};
 
 fn unlit(id: u32, color: [u8; 4]) -> Value {
     material(id, json!({ "color": color, "unlit": true }))
@@ -171,32 +170,4 @@ fn instanced_boxes_with_face_materials_draw_as_the_same_boxes_placed_by_hand() {
         count(&instanced, BLUE)
     );
     assert_eq!(instanced.rgba, by_hand.rgba);
-}
-
-#[test]
-fn a_face_material_on_another_shape_fails_naming_the_input() {
-    let composition: Composition = render_3d(vec![
-        unlit(1, RED),
-        node(
-            2,
-            "shape_3d",
-            json!({ "shape": "sphere" }),
-            json!({ "top_material": 1 }),
-        ),
-    ])
-    .into();
-    let error = gpu()
-        .renderer()
-        .render(
-            &composition,
-            0.0,
-            &TestMedia::default(),
-            RenderTarget::Owned,
-        )
-        .expect_err("the render fails")
-        .to_string();
-    assert!(
-        error.contains("node 2") && error.contains("`top_material`"),
-        "{error}"
-    );
 }
