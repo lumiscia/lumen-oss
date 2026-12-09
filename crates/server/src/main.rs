@@ -49,6 +49,8 @@ pub struct RenderJob {
     /// The encoders an MP4 render tries. Image outputs have none.
     pub encoder: Option<VideoEncoderChoice>,
     pub output: RenderOutput,
+    /// Device pixels per canvas pixel: the output is the composition's size times this.
+    pub render_scale: f32,
     pub sequence_limits: SequenceLimits,
     /// The most glyph, stroke and decoration instances one text node may draw.
     pub max_text_glyphs: usize,
@@ -81,6 +83,7 @@ where
         media,
         encoder,
         output,
+        render_scale,
         sequence_limits,
         max_text_glyphs,
         assets,
@@ -97,7 +100,10 @@ where
 
     let staged_path = staged_media.path().to_path_buf();
     let options = RenderOptions {
-        config: config.clone(),
+        config: RenderConfig {
+            render_scale,
+            ..config.clone()
+        },
         media_root: Some(staged_path.clone()),
         encoder,
         assets: Some(assets),
@@ -107,8 +113,11 @@ where
         cancel: cancellation.token(),
     };
 
-    let output_width = composition.render_settings().width;
-    let output_height = composition.render_settings().height;
+    let output_size =
+        lumen_engine::gpu::output_size(&composition, render_scale).map_err(|error| {
+            RenderJobError::new(ApiErrorCode::InvalidOutput, &error.to_string(), false)
+        })?;
+    let (output_width, output_height) = (output_size.width, output_size.height);
     let total_frames = composition.timeline().duration_frames;
     let format = output.format;
     let render_started = Instant::now();
