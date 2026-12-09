@@ -191,8 +191,14 @@ pub(super) async fn check_render(
     let Json(input) = input?;
     validate_media_manifest(&input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    // Held until the check ends, even when the client leaves first.
+    let slot = Arc::clone(&state.check_slots)
+        .acquire_owned()
+        .await
+        .expect("check slots are never closed");
     let (assets, config) = (state.assets, state.render_config);
     let report = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
         check_composition(
             &input.composition,
             &|name| input.media.contains_key(name),

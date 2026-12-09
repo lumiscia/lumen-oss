@@ -124,17 +124,17 @@ fn graph() -> anyhow::Result<Graph> {
     let mut graph = Graph::new();
     graph.nodes.insert(
         id,
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id,
             params: TextParamsDelegate {
                 layout: TextLayoutParamsDelegate {
-                    font_size: Deferred::Expr(Expression::parse("24 + frame")?),
+                    font_size: Deferred::Expr(Box::new(Expression::parse("24 + frame")?)),
                     max_width: Deferred::value(1400.0),
                     ..Default::default()
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     Ok(graph)
 }

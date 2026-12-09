@@ -50,7 +50,8 @@ pub struct Args {
     #[arg(long, env = "LUMEN_SERVER_TOKEN")]
     pub token: Option<String>,
 
-    /// Renders that may run at once. Later renders stay queued until a slot frees.
+    /// Renders that may run at once. Later renders stay queued until a slot frees. Also the checks
+    /// that may run at once; later checks wait.
     #[arg(long, env = "LUMEN_SERVER_MAX_CONCURRENT_RENDERS", default_value = "1")]
     pub max_concurrent_renders: NonZeroUsize,
 

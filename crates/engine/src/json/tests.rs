@@ -317,20 +317,20 @@ fn a_connection_names_an_output_its_source_has_or_none() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         background,
-        NodeKind::Background(crate::node::source::background::Background {
+        NodeKind::Background(Box::new(crate::node::source::background::Background {
             id: background,
             ..Default::default()
-        }),
+        })),
     );
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(crate::node::media_output::MediaOutput {
+        NodeKind::MediaOutput(Box::new(crate::node::media_output::MediaOutput {
             id: output,
             source: Some(crate::node::OutputRef::new(
                 background,
                 OutputPort::named(0),
             )),
-        }),
+        })),
     );
     let errors = graph
         .validate(&crate::graph::TemplateOutputs::new(), false)

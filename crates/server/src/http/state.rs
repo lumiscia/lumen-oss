@@ -29,6 +29,8 @@ pub(super) struct AppState {
     pub sequence_limits: SequenceLimits,
     pub render_config: RenderConfig,
     pub render_slots: Arc<Semaphore>,
+    /// Checks that may run at once, as many as renders. Later checks wait for one to end.
+    pub check_slots: Arc<Semaphore>,
     queued_renders: Arc<AtomicUsize>,
     max_queued_renders: usize,
     renders: Arc<Mutex<RenderRegistry>>,
@@ -85,6 +87,7 @@ impl AppState {
             },
             render_config,
             render_slots: Arc::new(Semaphore::new(args.max_concurrent_renders.get())),
+            check_slots: Arc::new(Semaphore::new(args.max_concurrent_renders.get())),
             queued_renders: Arc::new(AtomicUsize::new(0)),
             max_queued_renders: args.max_queued_renders,
             renders: Arc::new(Mutex::new(RenderRegistry::default())),
