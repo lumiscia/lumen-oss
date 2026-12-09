@@ -1805,6 +1805,12 @@ export interface BackgroundNode extends CompositionNodeBase<"background"> {
  * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
  * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
  * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+ * 
+ * A blur spreads past the source's pixels but not past its size, so a source smaller than the
+ * canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own
+ * edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads
+ * over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
+ * the source's size the same way.
  */
 export interface BlurNode extends CompositionNodeBase<"blur"> {
   readonly params?: {
@@ -2154,11 +2160,13 @@ export interface DisplacementMapNode extends CompositionNodeBase<"displacement_m
  * 
  * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
  * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
- * shape, so the result composites without a dark fringe. A negative `radius` makes every pixel
- * within that distance of transparency, or of an edge of the raster's area that is not an edge of
- * the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never
- * lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many
- * pixels. Growing widens the output past the source's area by the radius; shrinking keeps the
+ * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
+ * own pixels are raised only part of the way, so a `radius` of 0 leaves the edge where it is at
+ * any `softness`. A negative `radius` makes every pixel within that distance of transparency, or
+ * of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the
+ * colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking,
+ * and `softness` fades the new edge over that many pixels. Growing widens the output past the
+ * source's area by the radius, up to the source's size as `blur` does; shrinking keeps the
  * source's area. With `radius` and `softness` 0, the raster is unchanged.
  * 
  * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
@@ -2743,7 +2751,8 @@ export interface Lathe3dNode extends CompositionNodeBase<"lathe_3d"> {
  * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
  * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
  * texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
- * widens the output past the source's area by the radius.
+ * widens the output past the source's area by the radius, up to the source's size, as `blur`
+ * does.
  * 
  * Defocusing a whole frame into hexagonal bokeh:
  * 
@@ -5045,6 +5054,12 @@ export const nodeInputPorts = {
    * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
    * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
    * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+   * 
+   * A blur spreads past the source's pixels but not past its size, so a source smaller than the
+   * canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own
+   * edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads
+   * over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
+   * the source's size the same way.
    */
   "blur": { "source": { kind: "raster", variadic: false } },
   /**
@@ -5157,11 +5172,13 @@ export const nodeInputPorts = {
    * 
    * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
    * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
-   * shape, so the result composites without a dark fringe. A negative `radius` makes every pixel
-   * within that distance of transparency, or of an edge of the raster's area that is not an edge of
-   * the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never
-   * lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many
-   * pixels. Growing widens the output past the source's area by the radius; shrinking keeps the
+   * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
+   * own pixels are raised only part of the way, so a `radius` of 0 leaves the edge where it is at
+   * any `softness`. A negative `radius` makes every pixel within that distance of transparency, or
+   * of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the
+   * colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking,
+   * and `softness` fades the new edge over that many pixels. Growing widens the output past the
+   * source's area by the radius, up to the source's size as `blur` does; shrinking keeps the
    * source's area. With `radius` and `softness` 0, the raster is unchanged.
    * 
    * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
@@ -5377,7 +5394,8 @@ export const nodeInputPorts = {
    * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
    * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
    * texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
-   * widens the output past the source's area by the radius.
+   * widens the output past the source's area by the radius, up to the source's size, as `blur`
+   * does.
    * 
    * Defocusing a whole frame into hexagonal bokeh:
    * 

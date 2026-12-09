@@ -142,6 +142,11 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        let defaults = ChannelsParams::default();
+        let picks = [params.red, params.green, params.blue, params.alpha];
+        if picks == [defaults.red, defaults.green, defaults.blue, defaults.alpha] {
+            return Ok(source);
+        }
         // Without `other`, no pick reads it, so the source stands in for the binding.
         let other = other.unwrap_or(source);
         let uniforms = ChannelsUniforms {

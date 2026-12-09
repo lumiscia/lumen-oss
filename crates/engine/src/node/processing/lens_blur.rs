@@ -113,7 +113,8 @@ impl Default for LensBlurParams {
 /// The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
 /// of the source at half, a quarter or less of its resolution, so each pixel reads about 210
 /// texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
-/// widens the output past the source's area by the radius.
+/// widens the output past the source's area by the radius, up to the source's size, as `blur`
+/// does.
 ///
 /// Defocusing a whole frame into hexagonal bokeh:
 ///

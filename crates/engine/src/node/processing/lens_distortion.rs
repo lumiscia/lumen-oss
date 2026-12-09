@@ -320,6 +320,9 @@ impl crate::gpu::frame_graph::RecordNode for LensDistortion {
             finite(params.k2),
             finite(params.chromatic_aberration),
         );
+        if k1 == 0.0 && k2 == 0.0 && aberration == 0.0 {
+            return Ok(source);
+        }
         let fit = match params.fit {
             LensFit::None => 1.0,
             LensFit::Fill => fill_scale(

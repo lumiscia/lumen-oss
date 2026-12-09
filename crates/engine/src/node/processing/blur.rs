@@ -19,6 +19,12 @@ impl Default for BlurParams {
 /// Applies a separable Gaussian blur to a raster. It averages colour in the composition's
 /// `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
 /// than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+///
+/// A blur spreads past the source's pixels but not past its size, so a source smaller than the
+/// canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own
+/// edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads
+/// over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
+/// the source's size the same way.
 #[derive(Debug, Clone, Default, lumen_macros::Node)]
 #[node(kind = "blur", name = "Blur", category = "processing")]
 pub struct Blur {

@@ -54,11 +54,13 @@ impl Default for ErodeDilateParams {
 ///
 /// A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
 /// every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
-/// shape, so the result composites without a dark fringe. A negative `radius` makes every pixel
-/// within that distance of transparency, or of an edge of the raster's area that is not an edge of
-/// the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never
-/// lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many
-/// pixels. Growing widens the output past the source's area by the radius; shrinking keeps the
+/// shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
+/// own pixels are raised only part of the way, so a `radius` of 0 leaves the edge where it is at
+/// any `softness`. A negative `radius` makes every pixel within that distance of transparency, or
+/// of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the
+/// colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking,
+/// and `softness` fades the new edge over that many pixels. Growing widens the output past the
+/// source's area by the radius, up to the source's size as `blur` does; shrinking keeps the
 /// source's area. With `radius` and `softness` 0, the raster is unchanged.
 ///
 /// For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
