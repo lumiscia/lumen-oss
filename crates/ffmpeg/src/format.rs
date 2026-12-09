@@ -115,9 +115,11 @@ pub struct VideoStreamInfo {
     pub has_alpha: bool,
     pub time_base: Rational,
     pub avg_frame_rate: Rational,
-    /// FFmpeg's guess at the stream's base rate, or `avg_frame_rate` without one or when the guess is
-    /// below it.
+    /// `avg_frame_rate`, or FFmpeg's guess when the stream has no average.
     pub frame_rate: Option<Rational>,
+    /// FFmpeg's guess at the rate on whose grid the samples start. A variable frame rate stream has
+    /// one above its average, but so can a constant one whose timestamps are rounded.
+    pub base_frame_rate: Option<Rational>,
     pub frame_count: Option<u64>,
     pub duration_ts: Option<i64>,
     /// First presentation timestamp in `time_base` units, or 0 when the stream doesn't report one.
@@ -427,6 +429,7 @@ impl InputContext {
                 time_base: (*stream).time_base.into(),
                 avg_frame_rate: (*stream).avg_frame_rate.into(),
                 frame_rate: stream_frame_rate(self.ptr, stream),
+                base_frame_rate: guessed_frame_rate(self.ptr, stream),
                 frame_count: ((*stream).nb_frames > 0).then_some((*stream).nb_frames as u64),
                 duration_ts: video_stream_duration(&self.demuxer(), stream),
                 start_time: if (*stream).start_time == sys::AV_NOPTS_VALUE {
@@ -605,25 +608,28 @@ fn clock_seconds(clock: &str) -> Option<f64> {
         .then(|| f64::from(hours) * 3600.0 + f64::from(minutes) * 60.0 + seconds)
 }
 
-/// FFmpeg's guess at the stream's base rate, on whose grid a variable frame rate file's samples
-/// start. A base rate is never below the average, so a guess that is, or none, gives the average.
+/// Prefers the measured average: on variable frame rate files FFmpeg's guess can be a peak rate that
+/// disagrees with the stream's frame count.
 unsafe fn stream_frame_rate(
     context: *mut sys::AVFormatContext,
     stream: *mut sys::AVStream,
 ) -> Option<Rational> {
     let average = unsafe { (*stream).avg_frame_rate };
-    let has_average = average.num > 0 && average.den > 0;
+    if average.num > 0 && average.den > 0 {
+        return Some(average.into());
+    }
+    unsafe { guessed_frame_rate(context, stream) }
+}
+
+unsafe fn guessed_frame_rate(
+    context: *mut sys::AVFormatContext,
+    stream: *mut sys::AVStream,
+) -> Option<Rational> {
     let guess = unsafe { sys::av_guess_frame_rate(context, stream, ptr::null_mut()) };
     let time_base = unsafe { (*stream).time_base };
     // With nothing better to go on, FFmpeg reports the inverted time base, which is not a frame rate.
     let inverted_time_base = guess.num == time_base.den && guess.den == time_base.num;
-    let below_average = has_average
-        && i64::from(guess.num) * i64::from(average.den)
-            < i64::from(average.num) * i64::from(guess.den);
-    if guess.num > 0 && guess.den > 0 && !inverted_time_base && !below_average {
-        return Some(guess.into());
-    }
-    has_average.then(|| average.into())
+    (guess.num > 0 && guess.den > 0 && !inverted_time_base).then(|| guess.into())
 }
 
 /// Reads the clockwise quarter turn a stream's display matrix asks for. Any other matrix reads as 0.

@@ -202,7 +202,8 @@ fn frame_counts_come_from_the_video_track() {
 }
 
 /// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
-/// latest sample by its time, alone, in order and stepping back.
+/// latest sample by its time, alone, in order and stepping back. A constant rate clip keeps the
+/// average rate whatever FFmpeg guesses.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let Some(path) = encode_clip(
@@ -260,6 +261,42 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     }
     let _ = fs::remove_file(avi);
     let _ = fs::remove_file(path);
+
+    // Constant 30 fps HEVC whose decode times alternate, so FFmpeg guesses 60 fps. Its stream holds no
+    // rate for FFmpeg to prefer, and its shorter last sample leaves an average above 30.
+    let hevc = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_alternating.mp4",
+        std::process::id()
+    ));
+    let encoded = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "nullsrc=s=32x32:r=30:d=2,format=yuv420p"])
+        .args([
+            "-enc_time_base:v",
+            "1/15360",
+            "-video_track_timescale",
+            "15360",
+        ])
+        .args(["-c:v", "libx265", "-x265-params"])
+        .args(["log-level=error:bframes=3:vui-timing-info=0"])
+        .args(["-bsf:v", "setts=dts='DTS-mod(N,2)/(60*TB)'"])
+        .arg(&hevc)
+        .output()
+        .expect("run ffmpeg");
+    if !encoded.status.success() {
+        eprintln!("libx265 unavailable; skipping the HEVC clip");
+        return;
+    }
+    let alternating =
+        LibavStreamDecoder::open(hevc.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!(alternating.frame_count, 58);
+    assert!(
+        (alternating.fps - 3600.0 / 119.0).abs() < 1e-9,
+        "{}",
+        alternating.fps
+    );
+    let _ = fs::remove_file(hevc);
 }
 
 /// Two samples count as on frame 1's grid line, which shows the first of them. The second shows at

@@ -225,7 +225,14 @@ impl LibavStreamDecoder {
             .ok_or_else(|| {
                 MediaError::decode(&source, "stream has no valid time base".to_string())
             })?;
-        let fps = resolve_stream_fps(&stream, &source)?;
+        let mut fps = resolve_stream_fps(&stream, &source)?;
+        if let Some(base) = above_average_rate(&stream, fps) {
+            if !samples_evenly_spaced(&mut input, &stream, time_base_seconds) {
+                fps = base;
+            }
+            drop(input);
+            input = open_input(&source)?;
+        }
         let frame_count = match resolve_frame_count(&stream, input.presented_duration_us(), fps) {
             Some(frame_count) => Some(frame_count),
             None if input.is_image() => {
@@ -1076,6 +1083,38 @@ fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, Med
         .ok_or_else(|| {
             MediaError::decode(source, "unable to determine stream frame rate".to_string())
         })
+}
+
+/// FFmpeg's guess at the stream's base rate, where it is above the average `fps`.
+fn above_average_rate(stream: &VideoStreamInfo, fps: f64) -> Option<f64> {
+    stream
+        .base_frame_rate
+        .and_then(|rate| rate.as_f64())
+        .filter(|base| *base > fps)
+}
+
+/// Whether the stream's samples are evenly spaced, to within the time base or 2 ms, as a constant
+/// frame rate stream's are whatever its average says. A variable frame rate stream's samples start
+/// on the grid of its base rate instead. Reads `input` to its end.
+fn samples_evenly_spaced(
+    input: &mut InputContext,
+    stream: &VideoStreamInfo,
+    time_base_seconds: f64,
+) -> bool {
+    let mut times = Vec::new();
+    while let Ok(Some(packet)) = input.read_packet() {
+        if packet.stream_index() == stream.stream_index {
+            times.extend(packet.pts());
+        }
+    }
+    times.sort_unstable();
+    times.dedup();
+    let gaps = times.windows(2).map(|pair| pair[1] - pair[0]);
+    let (shortest, longest) = gaps.fold((i64::MAX, i64::MIN), |(shortest, longest), gap| {
+        (shortest.min(gap), longest.max(gap))
+    });
+    let tolerance = time_base_seconds.max(GRID_TOLERANCE_SECONDS);
+    longest.saturating_sub(shortest) as f64 * time_base_seconds <= 2.0 * tolerance
 }
 
 /// The stream's frame count, capped by what its duration holds. A stream-copied cut keeps preroll
