@@ -569,6 +569,8 @@ impl GainJson {
             Self::Expr(source) => crate::expr::Expression::parse(source)
                 .map(AudioGain::Expr)
                 .map_err(|error| {
+                    let error = error.to_string();
+                    let source = crate::expr::quoted_source(source, &error);
                     DocumentError::Invalid {
                         at: At::default(),
                         details: format!("`{}`: `={source}`: {error}", dotted(&pointer)),

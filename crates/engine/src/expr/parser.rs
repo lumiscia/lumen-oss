@@ -302,6 +302,52 @@ pub fn parse_expression(source: &str) -> Result<Expression, ExpressionError> {
     Ok(Expression::new(ast, source.to_string()))
 }
 
+/// Most characters of an expression's source that a parse error quotes.
+const QUOTED_CHARS: usize = 80;
+
+/// `source` as a parse error quotes it: whole when it is short, or else the part around the byte
+/// that `details` names `at byte N`, with `…` where it is cut.
+pub(crate) fn quoted_source(source: &str, details: &str) -> String {
+    if source.chars().count() <= QUOTED_CHARS {
+        return source.to_string();
+    }
+    let mut at = details
+        .rfind("at byte ")
+        .and_then(|start| {
+            let digits = &details[start + "at byte ".len()..];
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits[..end].parse().ok()
+        })
+        .unwrap_or(0)
+        .min(source.len());
+    while !source.is_char_boundary(at) {
+        at -= 1;
+    }
+    // Half the characters before the byte, the rest after, and all of them before the end.
+    let before = source[..at].char_indices().rev().nth(QUOTED_CHARS / 2 - 1);
+    let mut start = before.map_or(0, |(index, _)| index);
+    let end = source[start..]
+        .char_indices()
+        .nth(QUOTED_CHARS)
+        .map_or(source.len(), |(index, _)| start + index);
+    if end == source.len() {
+        start = source
+            .char_indices()
+            .rev()
+            .nth(QUOTED_CHARS - 1)
+            .map_or(0, |(index, _)| index);
+    }
+    let cut = |cut: bool| if cut { "…" } else { "" };
+    format!(
+        "{}{}{}",
+        cut(start > 0),
+        &source[start..end],
+        cut(end < source.len())
+    )
+}
+
 /// Parses the body of a composition function, where `params` are in scope.
 pub(crate) fn parse_function_body(
     source: &str,
@@ -438,14 +484,38 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses operators binding at least as tightly as `min`, grouping equal ones to the left.
+    /// One operator applied to the result of the same operator, as in `a + b + c` or
+    /// `(a + b) + c`, extends a chain, which is one level deep however long it is.
     fn parse_binary(&mut self, min: u8) -> Result<ExprNode, ExpressionError> {
         let mut node = self.parse_unary()?;
+        // The depth of `node`, once a chain needs it.
+        let mut depth = None;
         while let Some((op, binding)) = binary_op(&self.peek().kind)
             && binding >= min
         {
             self.position += 1;
             let rhs = self.parse_binary(binding + 1)?;
-            node = self.binary(node, op, rhs)?;
+            node = match node {
+                ExprNode::Binary(_, last, _) | ExprNode::Chain(last, _) if last == op => {
+                    let extended = depth.unwrap_or_else(|| node.depth()).max(1 + rhs.depth());
+                    self.budget.spend(1, extended)?;
+                    depth = Some(extended);
+                    match node {
+                        ExprNode::Binary(lhs, _, middle) => {
+                            ExprNode::Chain(op, vec![*lhs, *middle, rhs])
+                        }
+                        ExprNode::Chain(_, mut operands) => {
+                            operands.push(rhs);
+                            ExprNode::Chain(op, operands)
+                        }
+                        _ => unreachable!("matched as a binary or a chain"),
+                    }
+                }
+                node => {
+                    depth = None;
+                    self.binary(node, op, rhs)?
+                }
+            };
         }
         Ok(node)
     }

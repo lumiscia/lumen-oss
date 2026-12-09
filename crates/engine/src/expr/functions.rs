@@ -32,7 +32,7 @@ pub(crate) struct Budget {
 
 impl Budget {
     /// Accounts for `nodes` new nodes in a tree that is now `depth` levels deep.
-    fn spend(&mut self, nodes: usize, depth: usize) -> Result<(), ExpressionError> {
+    pub(crate) fn spend(&mut self, nodes: usize, depth: usize) -> Result<(), ExpressionError> {
         self.nodes = self.nodes.saturating_add(nodes);
         if self.nodes > MAX_EXPANDED_NODES {
             Err(parse_error(format!(
@@ -237,6 +237,7 @@ fn parse_error(details: String) -> ExpressionError {
 }
 
 fn function_error(name: &str, body: &str, details: String) -> ExpressionError {
+    let body = super::quoted_source(body, &details);
     parse_error(format!("functions.{name} (`{body}`): {details}"))
 }
 
@@ -416,7 +417,7 @@ mod tests {
 
     #[test]
     fn rejects_call_sites_that_nest_too_deep() {
-        let _scope = FunctionScope::enter(&definitions(&[("next(x)", "x + 1 + 1 + 1")])).unwrap();
+        let _scope = FunctionScope::enter(&definitions(&[("next(x)", "x * 1 + 1 - 1")])).unwrap();
         let nested = |depth: usize| (0..depth).fold("0".to_string(), |s, _| format!("next({s})"));
         assert!(Expression::parse(&nested(20)).is_ok());
         let error = Expression::parse(&nested(30)).unwrap_err().to_string();
@@ -428,7 +429,7 @@ mod tests {
 
     fn big_calls() -> FunctionScope {
         FunctionScope::enter(&definitions(&[
-            ("f(x)", "x + x + x + x + x + x + x + x"),
+            ("f(x)", "((((((x + x) * x + x) * x) + x) * x) + x)"),
             ("h(x)", "f(f(f(f(x))))"),
         ]))
         .unwrap()

@@ -216,6 +216,18 @@ fn unknown_variables_name_the_node_param_and_variable_at_load() {
 }
 
 #[test]
+fn a_long_expression_that_does_not_parse_is_quoted_around_the_failure() {
+    let source = format!("={} + )", vec!["frame"; 200].join(" + "));
+    let error = graph_error(
+        serde_json::json!([{ "id": 3, "type": "opacity", "params": { "opacity": source } }]),
+        serde_json::json!([]),
+    );
+    let quoted = format!("`=…{}`", &source[source.len() - 80..]);
+    assert!(error.contains(&quoted), "{error}");
+    assert!(error.len() < 400, "{error}");
+}
+
+#[test]
 fn duplicate_node_ids_are_rejected_within_a_graph() {
     let error = graph_error(
         serde_json::json!([
