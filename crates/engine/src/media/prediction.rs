@@ -207,7 +207,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                 let metadata = resolver.metadata();
                 let source_frame = media_in::map_to_source_frame(
                     self.frame,
-                    self.scope.scene.timeline.fps,
+                    self.scope.scene.timeline.fps as f32,
                     metadata.fps,
                     metadata.frame_count,
                     &range,

@@ -356,7 +356,7 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
                 let metadata = resolver.metadata();
                 let source_frame = map_to_source_frame(
                     cx.frame_time(),
-                    fps,
+                    fps as f32,
                     metadata.fps,
                     metadata.frame_count,
                     &range,

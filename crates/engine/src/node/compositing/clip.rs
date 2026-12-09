@@ -301,8 +301,8 @@ impl Clip {
                 .map(|template| f64::from(template.scene.timeline.duration_frames)),
             offset,
             speed,
-            content_fps: f64::from(content_fps),
-            fps: f64::from(scope.scene.timeline.fps),
+            content_fps,
+            fps: scope.scene.timeline.fps,
             end: DelegateEvalContext::new(self.id, ctx).eval_field("end", &self.params.end)?,
         };
         let duration = if !plays_to_end {

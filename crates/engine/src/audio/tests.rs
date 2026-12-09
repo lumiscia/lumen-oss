@@ -1320,7 +1320,7 @@ struct FixturePlan {
     #[serde(flatten)]
     plan: AudioPlan,
     duration_frames: u32,
-    fps: f32,
+    fps: f64,
 }
 
 #[derive(Serialize)]

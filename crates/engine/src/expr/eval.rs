@@ -1020,7 +1020,7 @@ pub(super) fn global_value(
         GlobalVar::InstanceCount => in_instance(|scope| scope.count)?,
         GlobalVar::Frame => ctx.frame,
         GlobalVar::Time => ctx.time_seconds(),
-        GlobalVar::Fps => f64::from(ctx.fps),
+        GlobalVar::Fps => ctx.fps,
         GlobalVar::Width => f64::from(ctx.width),
         GlobalVar::Height => f64::from(ctx.height),
         GlobalVar::Glyph => in_glyph(|scope| scope.item.glyph)?,

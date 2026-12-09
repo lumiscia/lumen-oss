@@ -172,7 +172,7 @@ pub(super) fn preview_plan_within(
         return Ok(AudioPlan::default());
     }
     let timeline = composition.timeline();
-    let seconds = f64::from(timeline.duration_frames) / f64::from(timeline.fps);
+    let seconds = f64::from(timeline.duration_frames) / timeline.fps;
     let intervals = ((seconds * SAMPLE_RATE).ceil() as u64).div_ceil(CONTROL_FRAMES);
     if intervals > MAX_PREVIEW_INTERVALS {
         return Err(limit(format!(
@@ -507,7 +507,7 @@ impl<'a> Planner<'a> {
         Self {
             composition,
             media,
-            root_fps: f64::from(composition.timeline().fps),
+            root_fps: composition.timeline().fps,
             audible: audible_templates(composition),
             root_index: composition
                 .audio()
@@ -844,7 +844,7 @@ impl<'a> Planner<'a> {
             to = piece.map(to).min(piece.to);
             rate *= piece.rate;
         }
-        let content_fps = f64::from(instance.scope.scene.timeline.fps);
+        let content_fps = instance.scope.scene.timeline.fps;
         let samples = SAMPLE_RATE / content_fps;
         Some(Trace {
             position: frame * samples,
@@ -1014,7 +1014,7 @@ impl<'a> Planner<'a> {
         clip: &AudioClip,
         sample: f64,
     ) -> crate::Result<f64> {
-        let frame = sample * f64::from(scope.scene.timeline.fps) / SAMPLE_RATE;
+        let frame = sample * scope.scene.timeline.fps / SAMPLE_RATE;
         let ctx = scope.expr_context(FrameTime::from(frame), self.media);
         let located = |what: String| {
             move |error: LumenError| {

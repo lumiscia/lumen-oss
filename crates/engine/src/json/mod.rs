@@ -51,7 +51,7 @@ pub(crate) use property::{
 };
 pub use property::{parse_color, try_parse_color};
 
-const DEFAULT_FPS: f32 = 30.0;
+const DEFAULT_FPS: f64 = 30.0;
 
 /// The `major.minor` of the Lumen release line this engine reads. A composition's
 /// `lumenSchemaVersion` must name it, as `major.minor` or `major.minor.patch`.
@@ -194,13 +194,13 @@ impl MetadataJson {
 #[serde(deny_unknown_fields)]
 struct TimelineJson {
     #[serde(default, deserialize_with = "present")]
-    fps: Option<f32>,
+    fps: Option<f64>,
     #[serde(deserialize_with = "whole_u32")]
     duration_frames: u32,
 }
 
 impl TimelineJson {
-    fn settings(&self, default_fps: f32) -> TimelineSettings {
+    fn settings(&self, default_fps: f64) -> TimelineSettings {
         TimelineSettings {
             fps: self.fps.unwrap_or(default_fps),
             duration_frames: self.duration_frames,

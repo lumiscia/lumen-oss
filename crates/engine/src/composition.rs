@@ -14,7 +14,7 @@ use crate::{
 
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
 pub struct TimelineSettings {
-    pub fps: f32,
+    pub fps: f64,
     pub duration_frames: u32,
 }
 
@@ -657,7 +657,7 @@ impl CompositionBuilder {
 /// The setting at `field`, one of the pointers [`settings_problems`] reports.
 fn setting(scene: &Scene, field: &str) -> Option<f64> {
     match field {
-        "/timeline/fps" => Some(f64::from(scene.timeline.fps)),
+        "/timeline/fps" => Some(scene.timeline.fps),
         "/timeline/duration_frames" => Some(f64::from(scene.timeline.duration_frames)),
         "/render_settings/width" => Some(f64::from(scene.render_settings.width)),
         "/render_settings/height" => Some(f64::from(scene.render_settings.height)),
@@ -808,7 +808,7 @@ mod validation_tests {
         let rows: [(Edit, &str); 6] = [
             (|scene| scene.timeline.fps = 0.0, "`timeline.fps`"),
             (|scene| scene.timeline.fps = -30.0, "`timeline.fps`"),
-            (|scene| scene.timeline.fps = f32::NAN, "`timeline.fps`"),
+            (|scene| scene.timeline.fps = f64::NAN, "`timeline.fps`"),
             (
                 |scene| scene.timeline.duration_frames = 0,
                 "`timeline.duration_frames`",
