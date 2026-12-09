@@ -191,7 +191,7 @@
     },
     "moves_number": { "expression": "=(100 + (50 * tween(0, 1, 30, 30)))", "expected": 125 },
     "number_formatting": {
-      "expression": "=(vec2(1e-7, 1e+21) + vec2(0, 0.30000000000000004))",
+      "expression": "=(vec2(1e-7, 1e+21) + vec2(-0, 0.30000000000000004))",
       "expected": [1e-7, 1e21]
     },
     "when_number": { "expression": "=if(((frame >= 30) && (frame < 60)), 1, 0.35)", "expected": 1 },

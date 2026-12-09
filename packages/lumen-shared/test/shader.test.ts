@@ -84,10 +84,16 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     expect(fill.node()).toEqual({ type: "wgsl_shader", params: { shader, uniforms: {} } });
   });
 
-  test("rejects alpha on vec3 colours", () => {
-    const tint = wgslShader({ uniforms: { tint: "vec3<f32>" }, shader: body });
+  test("rejects alpha on vec3 colours and arrays longer than declared", () => {
+    const tint = wgslShader({
+      uniforms: { tint: "vec3<f32>", stops: "array<vec4<f32>, 2>" },
+      shader: body,
+    });
     expect(() => tint.node({ tint: "#ff000080" })).toThrow(
       "Uniform `tint` is a vec3, so its colour cannot have alpha.",
+    );
+    expect(() => tint.node({ stops: ["#ff0000ff", "#00ff00ff", "#0000ffff"] })).toThrow(
+      "Uniform `stops` is a `array<vec4<f32>, 2>`, so it takes at most 2 elements, got 3.",
     );
   });
 

@@ -12,6 +12,8 @@ import {
   formatNumber,
   grouped,
   lower,
+  maxExpressionNodes,
+  numberNodes,
   operand,
   type AnyArg,
   type Arg,
@@ -128,15 +130,32 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   if (end > start) {
     frames.push(end);
   }
-  const [first, ...rest] = frames.map((at) => sampledKey(at, sample(at)));
+  // `keyframes`, `frame` and `'smooth'`, then each key.
+  let nodes = 3;
+  const [first, ...rest] = frames.map((at) => {
+    const value = sample(at);
+    const rounded = typeof value === "number" ? round5(value) : value.map(round5);
+    nodes +=
+      1 +
+      numberNodes(at) +
+      (typeof rounded === "number"
+        ? numberNodes(rounded)
+        : rounded.reduce((sum, component) => sum + numberNodes(component), 1));
+    return sampledKey(at, rounded);
+  });
+  if (nodes > maxExpressionNodes) {
+    throw new RangeError(
+      `\`sampledKeys\` would build an expression of ${nodes} nodes from ${frames.length} keys, more than the engine's limit of ${maxExpressionNodes}. Use a larger \`step\`.`,
+    );
+  }
   return keyframes(frame, "smooth", first!, ...rest) as Expr<never>;
 }
 
-function sampledKey(at: number, value: number | Vec2 | Vec3): Expr<Key> {
+function sampledKey(at: number, value: number | readonly number[]): Expr<Key> {
   if (typeof value === "number") {
-    return key(at, round5(value));
+    return key(at, value);
   }
-  const [x, y, z] = value.map(round5);
+  const [x, y, z] = value;
   return value.length === 2 ? key(at, [x!, y!]) : key(at, vec3(x!, y!, z!));
 }
 

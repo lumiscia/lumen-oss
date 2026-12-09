@@ -1,6 +1,6 @@
 import { nodeInputPorts } from "@lumiscia/lumen-types";
 
-import { withOutputs } from "./output.js";
+import { spreadFrom, withOutputs } from "./output.js";
 import type { NodeFunctions } from "./types.js";
 
 /**
@@ -20,11 +20,12 @@ export const nodes = Object.fromEntries(
           (Object.hasOwn(ports, name) ? inputs : params)[name] = value;
         }
       }
-      return withOutputs({
+      const value = withOutputs({
         type,
         ...(Object.keys(params).length === 0 ? {} : { params }),
         ...(Object.keys(inputs).length === 0 ? {} : { inputs }),
       });
+      return "out" in value ? Object.assign(value, { [spreadFrom]: value }) : value;
     },
   ]),
 ) as unknown as NodeFunctions;

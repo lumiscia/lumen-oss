@@ -4,9 +4,11 @@ import {
   type Color,
   type Vec2,
 } from "@lumiscia/lumen-types";
+import { readFileSync } from "node:fs";
 import { format } from "oxfmt";
 import { describe, expect, test } from "vitest";
 
+import { maxExpressionNodes } from "../src/expression-core.js";
 import * as shared from "../src/index.js";
 import {
   Composition,
@@ -412,7 +414,7 @@ describe("expression helpers", () => {
   });
 
   test("format numbers deterministically", () => {
-    expect(String(vec2(-0, 1e-7))).toBe("=vec2(0, 1e-7)");
+    expect(String(vec2(-0, 1e-7))).toBe("=vec2(-0, 1e-7)");
     expect(String(vec2(-1.5e21, 0.1 + 0.2))).toBe("=vec2(-1.5e+21, 0.30000000000000004)");
     expect(() => vec2(Number.NaN, 0)).toThrow("Expressions cannot contain `NaN`.");
   });
@@ -464,6 +466,20 @@ describe("expression helpers", () => {
       "=keyframes(frame, 'smooth', key(0, vec3(0, 1, 2)), key(2, vec3(2, 1, 2)), key(4, vec3(4, 1, 2)))",
     );
     expect(() => sampledKeys((at) => at, { start: 0, end: 10, step: 0 })).toThrow("positive step");
+    // 3 nodes for `keyframes(frame, 'smooth', ..)` and 3 for each `key(at, value)`.
+    expect(() => sampledKeys(() => 1, { start: 0, end: 3331, step: 1 })).not.toThrow();
+    expect(() => sampledKeys(() => 1, { start: 0, end: 3332, step: 1 })).toThrow(
+      "`sampledKeys` would build an expression of 10002 nodes from 3333 keys, more than the engine's limit of 10000.",
+    );
+  });
+
+  test("sampledKeys keeps to the engine's expression size limit", () => {
+    const source = readFileSync(
+      new URL("../../../crates/engine/src/expr/functions.rs", import.meta.url),
+      "utf8",
+    );
+    const limit = /const MAX_EXPANDED_NODES: usize = ([\d_]+);/.exec(source)?.[1];
+    expect(Number(limit?.replaceAll("_", ""))).toBe(maxExpressionNodes);
   });
 
   test("drop trailing undefined arguments", () => {

@@ -1,4 +1,4 @@
-import { lumenSchemaVersion } from "@lumiscia/lumen-types";
+import { lumenSchemaVersion, type LumenComposition } from "@lumiscia/lumen-types";
 import { describe, expect, test } from "vitest";
 
 import { Composition } from "../src/composition.js";
@@ -69,6 +69,20 @@ describe("Composition connections", () => {
       { from_node: 0, to_node: 2, to_port: "base" },
       { from_node: 1, to_node: 2, to_port: "overlay" },
     ]);
+  });
+
+  test("says what a hand-made reference is and what to pass instead", () => {
+    const composition = new Composition();
+    composition.addNode({ type: "background" });
+
+    expect(() => composition.addNode({ type: "blur", inputs: { source: { id: 0 } } })).toThrow(
+      "`{ id: 0 }` is not a node of this composition. Pass the node its `addNode` returned, or the bare id `0`.",
+    );
+    expect(() =>
+      composition.addNode({ type: "blur", inputs: { source: { id: 0, type: "background" } } }),
+    ).toThrow(
+      'Node `0` already exists. The input `{ id: 0, type: "background" }` would add another, as an object this composition\'s `addNode` did not return is a node value, which adds a node. To read node `0`, pass the node `addNode` returned or the bare id `0`.',
+    );
   });
 
   test("rejects handles of another composition but leaves ids to the engine", () => {
@@ -185,6 +199,22 @@ describe("Composition inputs", () => {
     expect(() =>
       composition.connect(nodes.render_3d({}).out.depth, fogged, { toPort: "overlay" }),
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
+  });
+
+  test("reading a node value after adding a spread copy of it throws", () => {
+    const composition = new Composition();
+    const render = nodes.render_3d({ scene: nodes.merge_3d({}) });
+    const copy = composition.addNode({ ...render, id: 5 });
+
+    expect(() => composition.addOutput(render.out.depth)).toThrow(
+      "A copy of this `render_3d` node value was added as node `5`",
+    );
+    composition.addOutput(copy.out.depth);
+    expect(composition.toJSON().nodes.map((node) => node.type)).toEqual([
+      "merge_3d",
+      "render_3d",
+      "media_output",
+    ]);
   });
 
   test("a failed addNode leaves the composition and the next automatic ID as they were", () => {
@@ -405,6 +435,14 @@ describe("Composition timeline defaults", () => {
     expect(composition.toJSON().timeline).toEqual({ duration_frames: 45, fps: 24 });
   });
 
+  test("throws on the snake_case `duration_frames` rather than defaulting to one frame", () => {
+    const old = { duration_frames: 90 } as never;
+
+    expect(() => new Composition({ timeline: old })).toThrow(
+      new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`."),
+    );
+  });
+
   test("throws when given both durationFrames and durationSeconds", () => {
     const both = { durationFrames: 60, durationSeconds: 2 } as never;
 
@@ -471,6 +509,22 @@ describe("Composition render settings", () => {
     const composition = new Composition({ renderSettings: { width: 1280 } });
 
     expect(composition.toJSON().render_settings).toEqual({ height: 1080, width: 1280 });
+  });
+
+  test("toJSON returns a copy, so changing it leaves the composition as it was", () => {
+    const composition = new Composition();
+    composition.addNode({ type: "background", params: { paint: "#ff0000" } });
+    const json = composition.toJSON() as { -readonly [K in keyof LumenComposition]: any };
+
+    json.nodes[0].params.paint = "#00ff00";
+    json.timeline.fps = 60;
+    json.render_settings.width = 10;
+
+    expect(composition.toJSON()).toMatchObject({
+      nodes: [{ params: { paint: "#ff0000" } }],
+      render_settings: { width: 1920 },
+      timeline: { fps: 30 },
+    });
   });
 
   test("writes a blend space only when one is chosen", () => {

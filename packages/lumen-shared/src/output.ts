@@ -16,6 +16,12 @@ export function withOutputs<TNode extends { readonly type: string }>(node: TNode
   return Object.defineProperty(node, "out", { value: out });
 }
 
+/**
+ * The node value a node value with `out` was spread from: each such value holds itself here, and
+ * spreading it into a copy keeps it.
+ */
+export const spreadFrom = Symbol("spreadFrom");
+
 /** Whether `source` is one of a node's `out` outputs rather than a node. */
 export function isNodeOutput(
   source: number | object,

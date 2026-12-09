@@ -232,7 +232,15 @@ export function formatNumber(value: number): string {
   if (!Number.isFinite(value)) {
     throw new RangeError(`Expressions cannot contain \`${value}\`.`);
   }
-  return String(value);
+  return Object.is(value, -0) ? "-0" : String(value);
+}
+
+/** The engine's limit on the nodes one expression parses into (`MAX_EXPANDED_NODES`). */
+export const maxExpressionNodes = 10_000;
+
+/** The nodes the engine parses a formatted number into: a negative one negates its magnitude. */
+export function numberNodes(value: number): number {
+  return value < 0 || Object.is(value, -0) ? 2 : 1;
 }
 
 /** The expression `name(args)`, with trailing `undefined` arguments dropped. */

@@ -12,7 +12,7 @@ import {
 
 import { Expr, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
-import { isNodeOutput, withOutputs } from "./output.js";
+import { isNodeOutput, spreadFrom, withOutputs } from "./output.js";
 import type {
   AudioClipOptions,
   AudioTrackOptions,
@@ -121,6 +121,8 @@ export class Composition {
   readonly #shaders = new Map<string, string>();
   /** The node each node value became. */
   readonly #values = new WeakMap<object, CompositionNode>();
+  /** The node a spread copy of each node value with `out` became, while the value itself isn't added. */
+  readonly #copies = new WeakMap<object, CompositionNode>();
   #nextNodeId = 0;
   #audio: LumenComposition["audio"];
   #blendSpace: LumenComposition["blend_space"];
@@ -213,12 +215,18 @@ export class Composition {
       if (top.expanded) {
         stack.pop();
         reading.delete(node);
-        added = this.#addResolved(node);
+        added = this.#addResolved(node, node !== root);
         continue;
       }
       if (node !== root && this.#valueNode(node) !== undefined) {
         stack.pop();
         continue;
+      }
+      const copy = node === root ? undefined : this.#copies.get(node);
+      if (copy !== undefined && owners.get(copy) === this) {
+        throw new Error(
+          `A copy of this \`${node.type}\` node value was added as node \`${copy.id}\`, and reading the value itself would add it again as another node. Read the node \`addNode\` returned for the copy, and its \`out\`, or add the value itself first.`,
+        );
       }
       if (reading.has(node)) {
         throw new Error(`A \`${node.type}\` node value reads itself through its inputs.`);
@@ -233,16 +241,18 @@ export class Composition {
     return added as CompositionNode;
   }
 
-  /** Adds `node`, whose node values have all been added. */
-  #addResolved(node: NodeInput): CompositionNode {
+  /** Adds `node`, whose node values have all been added; `asInput` when another node reads it. */
+  #addResolved(node: NodeInput, asInput: boolean): CompositionNode {
     const {
       [clipTemplate]: template,
       [shaderDefinition]: shader,
+      [spreadFrom]: original,
       inputs,
       ...input
     } = node as NodeInput & {
       readonly [clipTemplate]?: ClipTemplate;
       readonly [shaderDefinition]?: ShaderDefinition;
+      readonly [spreadFrom]?: NodeInput;
     };
     const sources = Object.entries(
       (inputs ?? {}) as Readonly<Record<string, NodeSource | readonly NodeSource[]>>,
@@ -256,7 +266,11 @@ export class Composition {
 
     const id = input.id ?? this.#nextFreeNodeId();
     if (this.#nodeIds.has(id)) {
-      throw new Error(`Node \`${id}\` already exists.`);
+      throw new Error(
+        asInput
+          ? `Node \`${id}\` already exists. The input ${written(node)} would add another, as an object this composition's \`addNode\` did not return is a node value, which adds a node. To read node \`${id}\`, pass the node \`addNode\` returned or the bare id \`${id}\`.`
+          : `Node \`${id}\` already exists.`,
+      );
     }
     const addTemplate = template === undefined ? undefined : this.#planTemplate(template);
     if (shader !== undefined) {
@@ -278,6 +292,9 @@ export class Composition {
     owners.set(nextNode, this);
     if (this.#valueNode(node) === undefined) {
       this.#values.set(node, nextNode);
+    }
+    if (original !== undefined && original !== node && this.#valueNode(original) === undefined) {
+      this.#copies.set(original, nextNode);
     }
     for (const { toPort, fromNodes } of sources) {
       for (const fromNode of fromNodes) {
@@ -368,7 +385,9 @@ export class Composition {
   /** A node handle must come from this composition. Ids are the engine's to check. */
   #ownedNodeId(node: number | { readonly id: number }): number {
     if (typeof node !== "number" && owners.get(node) !== this) {
-      throw new Error(`Node \`${node.id}\` is not a node of this composition.`);
+      throw new Error(
+        `${written(node)} is not a node of this composition. Pass the node its \`addNode\` returned, or the bare id \`${node.id}\`.`,
+      );
     }
     return nodeId(node);
   }
@@ -499,7 +518,7 @@ export class Composition {
         );
       }
     }
-    return this.#serialize();
+    return structuredClone(this.#serialize());
   }
 
   #serialize(): LumenComposition {
@@ -556,6 +575,12 @@ function isPlainObject(value: unknown): value is object {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** A node reference as an error shows it, as `{ id: 0, type: "background" }`. */
+function written(node: { readonly id?: number; readonly type?: string }): string {
+  const type = node.type === undefined ? "" : `, type: "${node.type}"`;
+  return `\`{ id: ${node.id}${type} }\``;
+}
+
 function nodeId(node: number | { readonly id: number }): number {
   return typeof node === "number" ? node : node.id;
 }
@@ -577,6 +602,9 @@ function renderSettings(
 const frameSnap = 1e-9;
 
 function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
+  if ("duration_frames" in input) {
+    throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
+  }
   const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
   if (durationFrames !== undefined && durationSeconds !== undefined) {
     throw new TypeError(
