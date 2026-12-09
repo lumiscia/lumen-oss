@@ -108,28 +108,44 @@ impl AudioTimeline {
     /// What stops the timeline from playing as written: repeated ids, clips on tracks it doesn't
     /// declare, fixed gains that aren't finite and at least 0, gain expressions that read what
     /// audio has no value for, and clips without a duration. `props` are the props of the
-    /// template the timeline is in, or `None` at the root.
-    pub(crate) fn problems(&self, props: Option<&BTreeMap<String, PropDef>>) -> Vec<String> {
+    /// template the timeline is in, or `None` at the root. Each problem comes with a JSON pointer,
+    /// from the timeline, to the entry at fault.
+    pub(crate) fn problems(
+        &self,
+        props: Option<&BTreeMap<String, PropDef>>,
+    ) -> Vec<(String, String)> {
         let mut problems = Vec::new();
         if self.tracks.len() > MAX_AUDIO_TRACKS {
-            problems.push(format!(
-                "{} tracks, and at most {MAX_AUDIO_TRACKS} are supported in one composition",
-                self.tracks.len()
+            problems.push((
+                "/tracks".to_string(),
+                format!(
+                    "{} tracks, and at most {MAX_AUDIO_TRACKS} are supported in one composition",
+                    self.tracks.len()
+                ),
             ));
         }
         if self.clips.len() > MAX_AUDIO_CLIPS {
-            problems.push(format!(
-                "{} clips, and at most {MAX_AUDIO_CLIPS} are supported in one composition",
-                self.clips.len()
+            problems.push((
+                "/clips".to_string(),
+                format!(
+                    "{} clips, and at most {MAX_AUDIO_CLIPS} are supported in one composition",
+                    self.clips.len()
+                ),
             ));
         }
         let mut tracks = HashSet::new();
-        for track in &self.tracks {
+        for (index, track) in self.tracks.iter().enumerate() {
             if !tracks.insert(track.id.as_str()) {
-                problems.push(format!("duplicate track id `{}`", track.id));
+                problems.push((
+                    format!("/tracks/{index}/id"),
+                    format!("duplicate track id `{}`", track.id),
+                ));
             }
             if let Some(problem) = track.gain.problem(props) {
-                problems.push(format!("track `{}` gain {problem}", track.id));
+                problems.push((
+                    format!("/tracks/{index}/gain"),
+                    format!("track `{}` gain {problem}", track.id),
+                ));
             }
         }
         let declared = match self.tracks.as_slice() {
@@ -141,23 +157,32 @@ impl AudioTimeline {
                 .join(", "),
         };
         let mut clips = HashSet::new();
-        for clip in &self.clips {
+        for (index, clip) in self.clips.iter().enumerate() {
             if !clips.insert(clip.id.as_str()) {
-                problems.push(format!("duplicate clip id `{}`", clip.id));
+                problems.push((
+                    format!("/clips/{index}/id"),
+                    format!("duplicate clip id `{}`", clip.id),
+                ));
             }
             if !tracks.contains(clip.track_id.as_str()) {
-                problems.push(format!(
-                    "clip `{}` names unknown track `{}`; declared tracks: {declared}",
-                    clip.id, clip.track_id
+                problems.push((
+                    format!("/clips/{index}/track_id"),
+                    format!(
+                        "clip `{}` names unknown track `{}`; declared tracks: {declared}",
+                        clip.id, clip.track_id
+                    ),
                 ));
             }
             if let Some(problem) = clip.gain.problem(props) {
-                problems.push(format!("clip `{}` gain {problem}", clip.id));
+                problems.push((
+                    format!("/clips/{index}/gain"),
+                    format!("clip `{}` gain {problem}", clip.id),
+                ));
             }
             if clip.duration_ms == 0 {
-                problems.push(format!(
-                    "clip `{}` duration must be greater than zero",
-                    clip.id
+                problems.push((
+                    format!("/clips/{index}/duration_ms"),
+                    format!("clip `{}` duration must be greater than zero", clip.id),
                 ));
             }
         }

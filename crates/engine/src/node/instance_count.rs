@@ -60,6 +60,9 @@ impl<const MAX: u32> NodeParamType for InstanceCount<MAX> {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
     }
+    fn integer_range() -> Option<(i64, i64)> {
+        Some((0, i64::from(MAX)))
+    }
 }
 
 /// What is wrong with an instance node whose JSON `params` set a non-empty `copies` list beside

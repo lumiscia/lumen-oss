@@ -618,7 +618,9 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             GraphValidationError::InvalidSettings {
                 at: place, field, ..
             } => at(place, field),
-            GraphValidationError::InvalidAudio { at: place, .. } => at(place, "/audio"),
+            GraphValidationError::InvalidAudio {
+                at: place, field, ..
+            } => at(place, field),
             GraphValidationError::TemplateCycle { templates } => {
                 let first = At::default().in_template(templates.first().map(String::as_str));
                 at(&first, "")

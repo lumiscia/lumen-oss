@@ -66,11 +66,11 @@ pub(crate) struct AccumulateParams {
 pub struct MotionBlurParams {
     /// Sub-frames rendered across the shutter, from 1 to 64. Each renders the whole source
     /// again, so the cost grows with it. 1 renders the source once, at the frame.
-    #[meta(min = 1, max = 64, step = 1)]
+    #[meta(min = 1, enforced_min, max = 64, enforced_max, step = 1)]
     pub samples: i64,
     /// Shutter angle in degrees, centred on the frame, from 0 to 360. 0 is off, 180 is the
     /// usual film look and 360 smears over the whole frame.
-    #[meta(min = 0, max = 360, step = 1)]
+    #[meta(min = 0, enforced_min, max = 360, enforced_max, step = 1)]
     pub shutter: f64,
 }
 

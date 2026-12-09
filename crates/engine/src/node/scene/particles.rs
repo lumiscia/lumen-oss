@@ -66,13 +66,16 @@ impl NodeParamType for ParticleCount {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
     }
+    fn integer_range() -> Option<(i64, i64)> {
+        Some((0, i64::from(MAX_PARTICLES)))
+    }
 }
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Particles3dParams {
     /// Particles, from 0 to 100000. Each is one copy of `object`. With `rate` above 0, they are
     /// slots that are born one after another and born again once all have been.
-    #[meta(min = 0, enforced_min, max = 100000, step = 1)]
+    #[meta(min = 0, enforced_min, max = 100000, enforced_max, step = 1)]
     pub count: ParticleCount,
     /// Picks an unrelated scatter: where each particle is emitted, and its direction, size and
     /// turn. The same seed gives the same particles at the same time.
