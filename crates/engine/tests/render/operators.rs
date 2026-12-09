@@ -747,7 +747,8 @@ fn color_grade_and_crop_read_a_small_offset_layer() {
 /// set mixes shapes covering most of the canvas with small ones apart from them. The second is
 /// a base, eight small shapes on one spot, one elsewhere and eight on a third spot, so the
 /// stack takes passes of eight, one and eight layers, the last rewriting part of a texture
-/// that holds the stack from before the lone shape.
+/// that holds the stack from before the lone shape. The third starts from a small base, and
+/// shapes further and further out grow the stack's domain from pass to pass.
 #[test]
 fn multimerge_of_many_layers_matches_a_chain_of_merges() {
     let shape = |index: u32, position: [u32; 2], size: [u32; 2]| {
@@ -784,9 +785,20 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
             _ => shape(index, [220, 30], [16, 16]),
         })
         .collect();
+    let growing: Vec<Value> = (0..12)
+        .map(|index: u32| match index {
+            0 => shape(index, [4, 4], [12, 12]),
+            _ => shape(index, [20 * index, 9 * index], [10, 10]),
+        })
+        .collect();
     let gpu = gpu();
     let media = TestMedia::default();
-    for (shapes, blend_mode) in [(&mixed, "normal"), (&mixed, "screen"), (&spots, "normal")] {
+    for (shapes, blend_mode) in [
+        (&mixed, "normal"),
+        (&mixed, "screen"),
+        (&spots, "normal"),
+        (&growing, "normal"),
+    ] {
         let count = shapes.len() as u32;
         let params = json!({ "opacity": 0.7, "blend_mode": blend_mode });
         let mut stacked = shapes.clone();
@@ -814,6 +826,66 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
             .max();
         assert!(worst <= Some(1), "{blend_mode}: differs by {worst:?}");
     }
+}
+
+/// A `multimerge` holds the layers of one pass at a time, however many it stacks.
+#[test]
+fn multimerge_memory_does_not_grow_with_its_layers() {
+    let gpu = gpu();
+    let peak = |count: u32| {
+        let mut nodes: Vec<Value> = (1..=count)
+            .map(|id| {
+                json!({ "id": id, "type": "background",
+                    "params": { "paint": [id, 0, 0, 255] } })
+            })
+            .collect();
+        nodes.push(json!({ "id": 1000, "type": "multimerge",
+            "in": { "layers": (1..=count).collect::<Vec<u32>>() } }));
+        let mut renderer = gpu.renderer();
+        let scene = scene((256, 128), json!(nodes));
+        render(&mut renderer, &scene.into(), 0.0, &TestMedia::default());
+        renderer.frame_graph_stats().recorder.peak_frame_bytes
+    };
+    let (twenty, forty) = (peak(20), peak(40));
+    assert_eq!(
+        twenty, forty,
+        "{twenty} bytes for 20 layers, {forty} for 40"
+    );
+}
+
+/// Narrow strips spread over a wide canvas, each taking its own pass and widening the stack,
+/// need no more than a few times the textures of the same strips over a base that covers the
+/// canvas.
+#[test]
+fn multimerge_of_scattered_layers_makes_few_textures() {
+    let gpu = gpu();
+    let made = |covered: bool| {
+        let mut nodes: Vec<Value> = (0..32u32)
+            .map(|index| {
+                json!(filled_shape(
+                    index + 1,
+                    json!({ "position": [128 * index, 0], "width": 16, "height": 128 }),
+                    json!({ "paint": [200, 10, 10, 150] })
+                ))
+            })
+            .collect();
+        let mut layers: Vec<u32> = (1..=32).collect();
+        if covered {
+            nodes.push(json!({ "id": 100, "type": "background",
+                "params": { "paint": [0, 0, 200, 255] } }));
+            layers.insert(0, 100);
+        }
+        nodes.push(json!({ "id": 1000, "type": "multimerge", "in": { "layers": layers } }));
+        let mut renderer = gpu.renderer();
+        let scene = scene((4096, 128), json!(nodes));
+        render(&mut renderer, &scene.into(), 0.0, &TestMedia::default());
+        renderer.frame_graph_stats().held_bytes
+    };
+    let (scattered, covered) = (made(false), made(true));
+    assert!(
+        scattered <= 3 * covered,
+        "{scattered} bytes for scattered strips, {covered} over a base"
+    );
 }
 
 #[test]
