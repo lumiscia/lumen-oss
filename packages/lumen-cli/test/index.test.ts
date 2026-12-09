@@ -135,11 +135,35 @@ describe("running the binary", () => {
   test("render pipes the composition to stdin and closes it", async () => {
     vi.stubEnv("STUB_MODE", "ok");
     const result = await render({ toJSON: () => composition }, { output: "out.png", quiet: true });
-    expect(result).toEqual({ output: "out.png" });
+    expect(result).toEqual({ output: "out.png", files: [] });
     expect(recorded()).toEqual({
       args: ["render", "-", "--output=out.png"],
       stdin: JSON.stringify(composition),
     });
+  });
+
+  test("render resolves with each file the binary wrote, and passes stdout through unless quiet", async () => {
+    const stdout = [
+      "progress frame=1/2",
+      "output written to f/a_0028.png",
+      "output written to f/a_0029.png",
+      "render complete output=f/a_%d.png frames=2",
+      "",
+    ].join("\n");
+    vi.stubEnv("STUB_MODE", "report");
+    vi.stubEnv("STUB_STDOUT", stdout);
+    vi.stubEnv("STUB_EXIT", "0");
+    const written = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+    expect(await render(composition, { output: "f/a_%d.png" })).toEqual({
+      output: "f/a_%d.png",
+      files: ["f/a_0028.png", "f/a_0029.png"],
+    });
+    expect(written.mock.calls.join("")).toBe(stdout);
+
+    written.mockClear();
+    await render(composition, { output: "f/a_%d.png", quiet: true });
+    expect(written).not.toHaveBeenCalled();
   });
 
   test("preview pipes the composition to stdin", async () => {

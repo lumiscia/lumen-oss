@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
+import type { Readable } from "node:stream";
 
 const STDERR_TAIL_CHARS = 16_384;
 
@@ -23,7 +24,7 @@ export class LumenCliError extends Error {
 }
 
 export interface RunOptions {
-  /** Keeps stdout for the caller instead of passing it through. */
+  /** Keeps stdout for the caller only, instead of also passing it through. */
   readonly captureStdout?: boolean | undefined;
   readonly quiet?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -53,38 +54,28 @@ export function run(
       return;
     }
 
-    const child = spawn(binary, args, {
-      stdio: ["pipe", captureStdout ? "pipe" : quiet ? "ignore" : "inherit", "pipe"],
-    });
+    const child = spawn(binary, args, { stdio: "pipe" });
     let stdout = "";
     let stderr = "";
 
-    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
     });
-    const childStderr = child.stderr?.setEncoding("utf8");
-    let waitingForDrain = false;
-    const resumeStderr = () => {
-      waitingForDrain = false;
-      childStderr?.resume();
-    };
-    childStderr?.on("data", (chunk: string) => {
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-STDERR_TAIL_CHARS);
       // The cut can fall inside a surrogate pair.
       if (/^[\uDC00-\uDFFF]/.test(stderr)) {
         stderr = stderr.slice(1);
       }
-      // Waits for a slow reader of this process's stderr instead of queueing the output for it.
-      if (!quiet && !process.stderr.write(chunk) && !waitingForDrain) {
-        waitingForDrain = true;
-        childStderr.pause();
-        process.stderr.once("drain", resumeStderr);
-      }
     });
+    const stopForwarding = [
+      ...(quiet || captureStdout ? [] : [forward(child.stdout, process.stdout)]),
+      ...(quiet ? [] : [forward(child.stderr, process.stderr)]),
+    ];
 
     // The binary can exit before reading all of its input; its exit status says what happened.
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(input);
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
 
     const abort = () => {
       child.kill();
@@ -93,7 +84,9 @@ export function run(
 
     const finished = () => {
       signal?.removeEventListener("abort", abort);
-      process.stderr.off("drain", resumeStderr);
+      for (const stop of stopForwarding) {
+        stop();
+      }
     };
 
     child.on("error", (error) => {
@@ -109,4 +102,26 @@ export function run(
       }
     });
   });
+}
+
+/**
+ * Writes what `from` reads to `to`, pausing `from` while `to` is full instead of queueing the
+ * output for a slow reader. Returns a function that stops waiting for `to` to drain.
+ */
+function forward(from: Readable, to: NodeJS.WriteStream): () => void {
+  let waitingForDrain = false;
+  const resume = () => {
+    waitingForDrain = false;
+    from.resume();
+  };
+  from.on("data", (chunk: string) => {
+    if (!to.write(chunk) && !waitingForDrain) {
+      waitingForDrain = true;
+      from.pause();
+      to.once("drain", resume);
+    }
+  });
+  return () => {
+    to.off("drain", resume);
+  };
 }
