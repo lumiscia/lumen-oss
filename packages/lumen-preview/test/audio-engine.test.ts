@@ -247,20 +247,54 @@ describe("LumenAudioEngine", () => {
     expect(fakes.decoded).toEqual([]);
   });
 
-  it("retries the worklet after it fails to load", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("reports a worklet that fails to load, and tries it again on the next play", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     fakes.addModule = () => Promise.reject(new Error("blocked"));
-    const engine = createEngine();
+    const onError = vi.fn();
+    const engine = new LumenAudioEngine({
+      onError,
+      workerUrl: "worker.js",
+      workletUrl: "worklet.js",
+    });
     engine.loadAudioTimeline(timelineJson("a"), LENGTH);
 
     engine.play(0);
-    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("blocked")),
+    );
     expect(engine.isPlaying()).toBe(false);
 
     fakes.addModule = () => Promise.resolve();
     engine.play(0);
     await settled(fakes);
     expect(engine.isPlaying()).toBe(true);
+  });
+
+  it("reports an audio worker that fails, and sends its sources to the next one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onError = vi.fn();
+    const engine = new LumenAudioEngine({
+      onError,
+      workerUrl: "worker.js",
+      workletUrl: "worklet.js",
+    });
+    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    await engine.loadSource("a", new Uint8Array([1]));
+    engine.play(0);
+    await settled(fakes);
+
+    const failed = fakes.workers[0] as unknown as { onerror: (event: { message: string }) => void };
+    failed.onerror({ message: "out of memory" });
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("out of memory"));
+    expect(engine.isPlaying()).toBe(false);
+
+    engine.play(0);
+    await vi.waitFor(() =>
+      expect(postedOfType(fakes.workers[1]?.posted, "set-source").map(({ id }) => id)).toEqual([
+        "a",
+      ]),
+    );
+    expect(fakes.decoded).toEqual([1, 1]);
   });
 
   it("replaces a source's samples with each load, and drops them when it is removed", async () => {

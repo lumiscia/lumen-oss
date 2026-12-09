@@ -70,6 +70,34 @@ describe("LumenPreviewSession: lifecycle", () => {
     });
   });
 
+  it("settles when a callback throws, and throws its error again on its own task", async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn(() => {
+      throw new Error("handler failed");
+    });
+    const { attached, session, worker } = createSession({ onError });
+    worker.emit({ code: "webgpu_unavailable", message: "no adapter", type: "startup-failed" });
+
+    await expect(attached).resolves.toBeUndefined();
+    await expect(session.whenReady()).resolves.toMatchObject({ code: "webgpu_unavailable" });
+    expect(() => vi.runAllTimers()).toThrow("handler failed");
+    vi.useRealTimers();
+  });
+
+  it("settles readiness when onError disposes the session while it attaches", async () => {
+    const { attached, session, worker } = createSession({
+      onError: () => session.dispose(),
+      rate: 9,
+    });
+    worker.emit({ type: "ready" });
+    await attached;
+
+    expect(worker.ofType("load")).toEqual([]);
+    await expect(session.whenReady()).resolves.toMatchObject({
+      message: "the preview stopped before its composition loaded",
+    });
+  });
+
   it("stops a worker still starting as soon as it's disposed", async () => {
     vi.useFakeTimers();
     const { attached, preview, session, worker } = createSession();
@@ -243,20 +271,32 @@ describe("LumenPreviewSession: lifecycle", () => {
     expect(preview.getSnapshot()).toBe(second);
   });
 
-  it("removes the canvas and stops playing when the worker crashes", async () => {
-    const { canvases, preview, worker } = await playable();
-    preview.play();
-    worker.onerror?.({ message: "out of memory" });
+  it.each([
+    ["the worker", (worker: FakeWorker) => worker.onerror?.({ message: "out of memory" })],
+    [
+      "its engine",
+      (worker: FakeWorker) =>
+        worker.emit({ message: "the engine crashed: out of memory", type: "crashed" }),
+    ],
+  ])(
+    "removes the canvas, stops playing and rejects engine calls when %s crashes",
+    async (_, crash) => {
+      const { canvases, preview, session, worker } = await playable();
+      preview.play();
+      const checked = session.check(composition("other"));
+      crash(worker);
 
-    expect((canvases[0] as FakeCanvas).removed).toBe(true);
-    expect(worker.terminated).toBe(true);
-    expect(preview.getSnapshot()).toMatchObject({
-      errorCode: "worker_failed",
-      isLoaded: false,
-      isPlaying: false,
-    });
-    expect(preview.getSnapshot().error).toContain("out of memory");
-  });
+      expect((canvases[0] as FakeCanvas).removed).toBe(true);
+      expect(worker.terminated).toBe(true);
+      expect(preview.getSnapshot()).toMatchObject({
+        errorCode: "worker_failed",
+        isLoaded: false,
+        isPlaying: false,
+      });
+      expect(preview.getSnapshot().error).toContain("out of memory");
+      await expect(checked).rejects.toThrow("out of memory");
+    },
+  );
 
   it("holds the worker's clock until the audio moves, then follows it", async () => {
     const { preview, worker } = await playable();

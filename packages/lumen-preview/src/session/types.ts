@@ -70,7 +70,10 @@ export interface LumenPreviewSessionInputs {
    * pauses or seeks there, nor on each pass of a loop.
    */
   onEnded?: (() => void) | null | undefined;
-  /** Called with each failure the preview state's `error` also shows. */
+  /**
+   * Called with each failure the preview state's `error` also shows, once the preview has updated
+   * for it. Like every callback, what it throws is thrown again on a task of its own.
+   */
   onError?: ((error: LumenPreviewError) => void) | null | undefined;
   onStats?: LumenPreviewStatsCallback | null | undefined;
   /**
@@ -79,9 +82,9 @@ export interface LumenPreviewSessionInputs {
    */
   onTimeUpdate?: LumenPreviewTimeUpdateCallback | null | undefined;
   /**
-   * Plays only these frames, `out` exclusive; null plays the whole composition. Seeks land inside
-   * it. An `out` past the end is cut to it, with a console warning; an `in` past the end is
-   * ignored, which plays the whole composition.
+   * Plays only the frames from `start` up to `end`, which is exclusive; null plays the whole
+   * composition. Seeks land inside it. An `end` past the end of the composition is cut to it, with
+   * a console warning; a `start` past it is ignored, which plays the whole composition.
    */
   range?: LumenPreviewRange | null | undefined;
   /**

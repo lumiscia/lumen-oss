@@ -168,11 +168,15 @@ Colour in the preview is converted as a render converts it, but it is not pixel-
 - Images, and video frames the browser converts, pass through an 8-bit 2D canvas, which stores colour premultiplied: where alpha is low, straight colour comes back coarsely rounded, as it always has.
 - Video frames in a YUV layout the engine converts carry the source's tagged primaries and transfer, so BT.2020 and Display P3 video converts to BT.709 and PQ and HLG video is tone-mapped to SDR as in a render, and a tag the engine doesn't convert, such as a `linear` transfer, gets the same `media.color_unsupported` warning. Frames the browser hands over as RGB in other primaries or another transfer are converted to sRGB by the browser, which decides how to show HDR.
 
+A `worker_failed` error means the worker failed to start, or that it or the engine in it crashed. Nothing more happens in that worker, so call `attach` again to start a new one, from `onError` if you like. An `audio_failed` error without `media` means the audio couldn't be played at all, such as when its worklet or worker didn't load; the video plays on, and the next play tries the audio again.
+
+An error a callback (`onError`, `onStats`, `onTimeUpdate`, `onEnded` or a `preview.subscribe` listener) throws is thrown again on a task of its own, so it reaches the page's error handling without stopping the preview.
+
 Diagnostic codes are public API, and new ones can appear in a patch release, so handle codes you don't know by their `severity`. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#diagnostics) lists them.
 
 ## Checking compositions
 
-`check`, `evaluate`, `mediaDependencies` and `modelInfo` read compositions and models without rendering. A page that shows a preview calls the first three on its session, which runs them in the preview's worker, so the page doesn't load a second copy of the wasm. Each takes a composition as the `composition` input does, and resolves with what the function below returns. They don't need a composition loaded and don't change what the preview shows. A call made while the worker is starting waits for it. One still pending when the session is disposed rejects with an `AbortError`, and so does any call made after that. If the worker fails to start or crashes, pending and later calls reject with that error until the session is attached again.
+`check`, `evaluate`, `mediaDependencies` and `modelInfo` read compositions and models without rendering. A page that shows a preview calls the first three on its session, which runs them in the preview's worker, so the page doesn't load a second copy of the wasm. Each takes a composition as the `composition` input does, and resolves with what the function below returns. They don't need a composition loaded and don't change what the preview shows. A call made while the worker is starting waits for it. One still pending when the session is disposed rejects with an `AbortError`, and so does any call made after that. If the worker fails to start or crashes, pending and later calls reject with that error until the session is attached again. A call whose arguments can't be copied to the worker rejects at once with the browser's `DataCloneError`.
 
 ```ts
 const session = mountPreview(document.body, { preview, composition, runtime });

@@ -197,6 +197,14 @@ export type LumenPreviewWorkerEvent =
       waiting: boolean;
     }
   | {
+      /**
+       * The wasm engine trapped, as a Rust panic does, and can't be used again. The worker answers
+       * nothing more, so the page stops it.
+       */
+      message: string;
+      type: "crashed";
+    }
+  | {
       loadId: number;
       /** The playback revision the playback ended under. */
       playbackRevision: number;
@@ -225,6 +233,7 @@ export function createLumenPreviewWorkerHost({
   const fonts = new Map<string, MediaSourceInput>();
   const media = new Map<string, PreviewMediaEntry>();
   const playbackFps = new PlaybackFpsMeter();
+  let crashed = false;
   // What the worker keeps for as long as it lives, as the page sets it.
   const host: {
     audioRequestId: number;
@@ -291,6 +300,10 @@ export function createLumenPreviewWorkerHost({
         });
       },
       onFailure: (error) => {
+        if (isEngineTrap(error)) {
+          crash(error);
+          return;
+        }
         scope.postMessage({
           diagnostics: errorRenderDiagnostics(error),
           loadId: composition.loadId,
@@ -318,8 +331,26 @@ export function createLumenPreviewWorkerHost({
   );
 
   scope.addEventListener("message", (event) => {
-    void handleMessage(event.data);
+    if (crashed) {
+      return;
+    }
+    handleMessage(event.data).catch((error: unknown) => {
+      if (!isEngineTrap(error)) {
+        throw error;
+      }
+      crash(error);
+    });
   });
+
+  /** Stops answering for good: a trap can leave the engine's state borrowed, so every call fails. */
+  function crash(error: unknown): void {
+    if (crashed) {
+      return;
+    }
+    crashed = true;
+    runner.unload();
+    scope.postMessage({ message: `the engine crashed: ${describeError(error)}`, type: "crashed" });
+  }
 
   async function handleMessage(message: LumenPreviewWorkerCommand): Promise<void> {
     switch (message.type) {
@@ -520,6 +551,9 @@ export function createLumenPreviewWorkerHost({
     try {
       return { error: null, result: engineResult(call) };
     } catch (error) {
+      if (isEngineTrap(error)) {
+        throw error;
+      }
       const { code, diagnostics } = readWasmError(error);
       return {
         error: { ...(code && { code }), diagnostics, message: describeError(error) },
@@ -586,6 +620,9 @@ export function createLumenPreviewWorkerHost({
         applyPlaybackRange(activeController),
       );
     } catch (error) {
+      if (isEngineTrap(error)) {
+        throw error;
+      }
       if (isCurrent()) {
         scope.postMessage({
           diagnostics: errorDiagnostics(error),
@@ -641,6 +678,10 @@ async function readFont(
       wanted: ["font"],
     });
   }
+}
+
+function isEngineTrap(error: unknown): boolean {
+  return error instanceof WebAssembly.RuntimeError;
 }
 
 /** An error carrying `failure`, as the wasm bindings throw for a source the engine can't use. */
