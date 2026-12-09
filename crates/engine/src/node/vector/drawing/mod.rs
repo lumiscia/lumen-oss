@@ -300,7 +300,7 @@ pub struct Text2dParams {
     /// anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and
     /// `line_height`. A literal outside these ranges fails the check, and a value from an
     /// expression is clamped into them.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub font_size: f64,
     /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
     /// to 1000 fails the check, and a value from an expression is clamped into that range.
@@ -310,10 +310,10 @@ pub struct Text2dParams {
     #[meta()]
     pub font_style: TextFontStyle,
     /// Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub max_width: f64,
     /// Extra space after every glyph in pixels. Negative values tighten the text.
-    #[meta(step = 0.1)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub letter_spacing: f64,
     /// OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
     /// feature off, 1 turns it on and larger values select an alternate. Values take literals
@@ -321,7 +321,7 @@ pub struct Text2dParams {
     #[meta()]
     pub font_features: FontFeatures,
     /// Distance between lines in pixels. Use 0 for 1.2 × the font size.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub line_height: f64,
     /// How lines align with each other, and which point of the text's box sits at `position`:
     /// its left edge, centre or right edge. Justified lines anchor at the left edge.

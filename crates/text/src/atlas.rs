@@ -137,9 +137,9 @@ impl TextSystem {
     ///
     /// The outline glyphs of each span `strokes` gives a positive half width are stroked by that
     /// many pixels to each side. A stroke follows the path its glyph takes: a true distance field
-    /// where the glyph draws one, else the stroked raster outline, or a true distance field where
-    /// that is too large for the atlas. A field's range doubles as often as the stroke needs, and
-    /// a stroke whose field is too large for the atlas is dropped.
+    /// where the glyph draws one at 1 px or more, else the stroked raster outline, or a true
+    /// distance field where that is too large for the atlas. A field's range doubles as often as
+    /// the stroke needs, and a stroke whose field is too large for the atlas is dropped.
     pub fn prepare_glyphs(
         &mut self,
         atlas: &mut GlyphAtlas,
@@ -396,6 +396,11 @@ impl TextSystem {
 /// instead, as they may be magnified.
 const MIN_STROKE_HALF_WIDTH: f32 = 1.0 / 512.0;
 
+/// Font size below which a stroke is drawn from its raster outline rather than a distance
+/// field. The field keeps the fill's texels per em, so below a pixel a stroke would reach
+/// thousands of texels, a field too large for the atlas, for detail far finer than a pixel.
+const MIN_STROKE_FIELD_SIZE: f32 = 1.0;
+
 /// The half width of the stroke `strokes` gives `glyph`'s span, if it has one.
 fn glyph_stroke(strokes: &[f32], glyph: &TextGlyph) -> Option<f32> {
     strokes
@@ -610,14 +615,16 @@ impl GlyphAtlas {
     }
 
     /// The key of the stroke `half_width` pixels to each side of `key`'s outline: a field
-    /// where the glyph draws one, or where its stroked raster outline is too large for the
-    /// atlas, unless the outline can only be rasterized.
+    /// where the glyph draws one at [`MIN_STROKE_FIELD_SIZE`] or more, or where its stroked
+    /// raster outline is too large for the atlas, unless the outline can only be rasterized.
     fn stroke_key_for(&mut self, key: GlyphKey, mode: TextRenderMode, half_width: f32) -> AtlasKey {
         let raster = AtlasKey::RasterStroke(key.0, stroke_width_key(half_width));
         let oversized = self.mark_used(&raster, true);
         let (field, tier) = msdf::stroke_key(key.0, half_width);
         let field = AtlasKey::Sdf(field, tier);
-        let wanted = matches!(self.key_for(key, mode), AtlasKey::Msdf(_)) || oversized;
+        let wanted = (matches!(self.key_for(key, mode), AtlasKey::Msdf(_))
+            && f32::from_bits(key.0.font_size_bits) >= MIN_STROKE_FIELD_SIZE)
+            || oversized;
         if wanted && !self.mark_used(&field, false) {
             return field;
         }

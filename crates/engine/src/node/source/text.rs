@@ -189,7 +189,7 @@ pub struct TextLayoutParams {
     /// Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,
     /// `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges
     /// fails the check, and a value from an expression is clamped into them.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub font_size: f64,
     /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
     /// to 1000 fails the check, and a value from an expression is clamped into that range.
@@ -199,10 +199,10 @@ pub struct TextLayoutParams {
     #[meta()]
     pub font_style: TextFontStyle,
     /// Maximum line width in pixels. Use 0 for automatic width.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub max_width: f64,
     /// Extra space after every glyph in pixels. Negative values tighten the text.
-    #[meta(step = 0.1)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub letter_spacing: f64,
     /// OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
     /// feature off, 1 turns it on and larger values select an alternate. Values take literals
@@ -210,7 +210,7 @@ pub struct TextLayoutParams {
     #[meta()]
     pub font_features: FontFeatures,
     /// Distance between lines in pixels. Use 0 for 1.2 × the font size.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub line_height: f64,
     /// How lines align with each other, and which point of the text's box sits at `position`:
     /// its left edge, centre or right edge. The box is `max_width` wide, or as wide as the
@@ -710,6 +710,11 @@ impl TextInstance {
         drop(text_system);
         let atlas_ms = atlas_started.map_or(0.0, |started| trace_now_ms() - started);
 
+        // Dropped glyphs fail the frame, so the next frame places them again rather than waiting
+        // for the atlas to change.
+        if prepared.dropped_glyphs > 0 {
+            state.overfull = None;
+        }
         // Glyphs the atlas dropped are still drawn text, so they count toward the limit.
         self.check_capacity(
             state.decorations.len()

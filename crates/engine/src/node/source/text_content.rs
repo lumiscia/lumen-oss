@@ -49,7 +49,7 @@ pub struct SpanLayout {
     pub font_family: Option<String>,
     /// Font size in pixels. Where spans of one family, weight and style meet, a ligature or
     /// other cluster across the boundary takes the size of the span it starts in.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub font_size: Option<f64>,
     /// Font weight. Variable fonts render any value in their weight range.
     #[meta(min = 1, enforced_min, max = 1000, enforced_max)]
@@ -58,7 +58,7 @@ pub struct SpanLayout {
     #[meta()]
     pub font_style: Option<TextFontStyle>,
     /// Extra space after every glyph in pixels. Negative values tighten the text.
-    #[meta(step = 0.1)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub letter_spacing: Option<f64>,
     /// OpenType features, merged over the node's: a feature set here wins and the others are
     /// kept. Within a word, the first span's features apply to all of it.

@@ -44,7 +44,7 @@ pub struct Text3dParams {
     /// `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times
     /// it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a
     /// value from an expression is clamped into them.
-    #[meta(min = 0, enforced_min, step = 0.05)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.05)]
     pub font_size: f64,
     /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
     /// to 1000 fails the check, and a value from an expression is clamped into that range.
@@ -54,10 +54,10 @@ pub struct Text3dParams {
     #[meta()]
     pub font_style: TextFontStyle,
     /// Maximum line width in world units, at which lines wrap. Use 0 for automatic width.
-    #[meta(min = 0, enforced_min, step = 0.1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub max_width: f64,
     /// Extra space after every glyph in world units. Negative values tighten the text.
-    #[meta(step = 0.01)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.01)]
     pub letter_spacing: f64,
     /// OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
     /// feature off, 1 turns it on and larger values select an alternate. Values take literals
@@ -65,7 +65,7 @@ pub struct Text3dParams {
     #[meta()]
     pub font_features: FontFeatures,
     /// Distance between lines in world units. Use 0 for 1.2 × the font size.
-    #[meta(min = 0, enforced_min, step = 0.05)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.05)]
     pub line_height: f64,
     /// How lines align with each other, and which point of the text's box sits at `position`:
     /// its left edge, centre or right edge. Justified lines anchor at the left edge.
@@ -81,14 +81,14 @@ pub struct Text3dParams {
     pub text_transform: TextTransform,
     /// Thickness along Z in world units, centred on `position`, so the front faces +Z at half of
     /// it. 0 is flat.
-    #[meta(min = 0, enforced_min, step = 0.05)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.05)]
     pub depth: f64,
     /// How far the bevel rounds off each glyph's edges in world units, in from the outline and in
     /// from the front and back, up to half of `depth`; 0 is none. The outline keeps its size
     /// where the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the
     /// widest one that fits it, so at regular weights bevels past about 0.04 of the font size
     /// stop growing on most glyphs.
-    #[meta(min = 0, enforced_min, step = 0.005)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.005)]
     pub bevel_size: f64,
     /// Steps of the bevel's quarter-round profile, up to 16: 1 is a flat 45° chamfer, and 0 is no
     /// bevel.

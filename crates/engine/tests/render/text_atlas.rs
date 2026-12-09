@@ -228,6 +228,34 @@ impl StaleUpload {
 }
 
 #[test]
+fn text_a_full_atlas_failed_is_placed_again_once_it_fits() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let mut renderer = gpu.renderer();
+    // At frame 0 the first text fills most of the atlas, leaving no room for the second.
+    let composition: Composition = scene(
+        (1024, 256),
+        json!([
+            text_node(1, json!({ "content": "ABCDEFO", "font_size": "=if(frame == 0, 1800, 16)" })),
+            text_node(2, json!({ "content": "GHKMN", "font_size": 1800 })),
+            { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 } },
+        ]),
+    )
+    .into();
+    let Err(error) = renderer.bind_frame(&composition, 0, &media, RenderTarget::Owned) else {
+        panic!("the second text does not fit");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("text node 2") && error.contains("glyph atlas"),
+        "{error}"
+    );
+    renderer
+        .bind_frame(&composition, 1, &media, RenderTarget::Owned)
+        .expect("the second text fits once the first shrinks");
+}
+
+#[test]
 fn a_bound_frame_is_not_uploaded_once_a_later_one_is_bound() {
     let flip = "=if(frame == 0, \"W\", \"M\")";
     let blank = json!({ "paint": [0, 0, 0, 0], "width": 8, "height": 4 });

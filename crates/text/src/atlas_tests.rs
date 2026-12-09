@@ -832,6 +832,21 @@ mod msdf_tests {
     }
 
     #[test]
+    fn strokes_of_text_below_a_pixel_are_not_dropped() {
+        let mut system = TextSystem::new();
+        let mut request = TextLayoutRequest::new("Grow");
+        request.spans[0].font_size = 0.02;
+        let layout = system.shape(&request).place([20.0; 2]);
+        let mut atlas = GlyphAtlas::new(1024);
+        atlas.begin_frame();
+        // A field of this stroke would reach 1200 texels from the outline.
+        let prepared =
+            system.prepare_glyphs(&mut atlas, &layout, TextRenderMode::Msdf, &[0.5], &mut None);
+        assert_eq!(prepared.dropped_glyphs, 0);
+        assert_eq!(msdf_instances(&prepared), 4);
+    }
+
+    #[test]
     fn unused_field_markers_are_forgotten() {
         let mut system = TextSystem::new();
         let mut atlas = GlyphAtlas::new(256);

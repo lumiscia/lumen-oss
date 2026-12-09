@@ -963,7 +963,8 @@ fn editor_hint_ranges_are_not_enforced() {
     }
 }
 
-/// Each row is a node type, a param, its lowest literal and a literal below it the engine refuses.
+/// Each row is a node type, a param, its lowest or highest literal and a literal past it the
+/// engine refuses.
 #[test]
 fn enforced_ranges_match_engine_parsing() {
     let validator = schema_validator();
@@ -976,21 +977,25 @@ fn enforced_ranges_match_engine_parsing() {
         ("text", "max_width", json!(0), json!(-1)),
         ("text", "line_height", json!(0), json!(-1)),
         ("text_2d", "font_weight", json!(1), json!(0)),
+        ("text", "font_size", json!(1000000), json!(1000001)),
+        ("text", "letter_spacing", json!(-1000000), json!(-1000001)),
+        ("text_2d", "max_width", json!(1000000), json!(1000001)),
+        ("text_3d", "depth", json!(1000000), json!(1000001)),
     ];
-    for (kind, param, lowest, below) in rows {
+    for (kind, param, limit, past) in rows {
         let composition =
             |value: &Value| composition_with_node(&node_schema(kind), json!({ param: value }));
         assert!(
-            validator.is_valid(&composition(&lowest)),
-            "{kind}.{param} {lowest} schema"
+            validator.is_valid(&composition(&limit)),
+            "{kind}.{param} {limit} schema"
         );
         assert!(
-            !validator.is_valid(&composition(&below)),
-            "{kind}.{param} {below} schema"
+            !validator.is_valid(&composition(&past)),
+            "{kind}.{param} {past} schema"
         );
         assert!(
-            lumen_engine::json::parse_value(&composition(&below)).is_err(),
-            "{kind}.{param} {below} engine"
+            lumen_engine::json::parse_value(&composition(&past)).is_err(),
+            "{kind}.{param} {past} engine"
         );
     }
 }
