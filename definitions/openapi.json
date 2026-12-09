@@ -158,7 +158,7 @@
           },
           {
             "code": "render_queue_full",
-            "description": "Every render slot is busy and the queue is full."
+            "description": "Every render slot is busy and the queue is full, or the same for checks."
           },
           {
             "code": "artifact_not_ready",
@@ -2113,7 +2113,7 @@
                 }
               }
             },
-            "description": "`render_queue_full`: Every render slot is busy and the queue is full.",
+            "description": "`render_queue_full`: Every render slot is busy and the queue is full, or the same for checks.",
             "x-lumen-codes": ["render_queue_full"]
           }
         },
@@ -2219,6 +2219,17 @@
             },
             "description": "`check_failed`: Checking the composition failed inside the server.",
             "x-lumen-codes": ["check_failed"]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`render_queue_full`: Every render slot is busy and the queue is full, or the same for checks.",
+            "x-lumen-codes": ["render_queue_full"]
           }
         },
         "security": [

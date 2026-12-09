@@ -191,15 +191,15 @@ fn reading_graph() -> Graph {
     ] {
         let mut params = crate::node::source::text::TextParamsDelegate::default();
         params.layout.font_size = match font_size {
-            Some(source) => Deferred::Expr(Expression::parse(source).unwrap()),
+            Some(source) => Deferred::Expr(Box::new(Expression::parse(source).unwrap())),
             None => Deferred::Value(12.0),
         };
         graph.nodes.insert(
             NodeId::new(id),
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: NodeId::new(id),
                 params,
-            }),
+            })),
         );
     }
     graph
@@ -278,15 +278,15 @@ fn font_size_graph(font_sizes: &[Option<String>]) -> Graph {
     for (id, font_size) in (1..).zip(font_sizes) {
         let mut params = crate::node::source::text::TextParamsDelegate::default();
         params.layout.font_size = match font_size {
-            Some(source) => Deferred::Expr(Expression::parse(source).unwrap()),
+            Some(source) => Deferred::Expr(Box::new(Expression::parse(source).unwrap())),
             None => Deferred::Value(12.0),
         };
         graph.nodes.insert(
             NodeId::new(id),
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: NodeId::new(id),
                 params,
-            }),
+            })),
         );
     }
     graph

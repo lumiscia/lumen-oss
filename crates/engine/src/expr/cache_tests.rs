@@ -18,13 +18,13 @@ fn base() -> ExpressionContext<'static> {
 fn graph_with_font_size(source: &str) -> Graph {
     let mut graph = Graph::new();
     let mut params = crate::node::source::text::TextParamsDelegate::default();
-    params.layout.font_size = Deferred::Expr(Expression::parse(source).unwrap());
+    params.layout.font_size = Deferred::Expr(Box::new(Expression::parse(source).unwrap()));
     graph.nodes.insert(
         NodeId::new(1),
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: NodeId::new(1),
             params,
-        }),
+        })),
     );
     graph
 }
