@@ -674,11 +674,11 @@ fn settings_problems(scene: &Scene) -> Vec<(String, String)> {
         ..
     } = scene;
     let mut problems = Vec::new();
-    if !(timeline.fps.is_finite() && timeline.fps > 0.0) {
+    if !(timeline.fps > 0.0 && timeline.fps <= f64::from(f32::MAX)) {
         problems.push((
             "/timeline/fps".to_string(),
             format!(
-                "`timeline.fps` must be a positive, finite number, got {}",
+                "`timeline.fps` must be a positive number below 3.4e38, got {}",
                 timeline.fps
             ),
         ));
