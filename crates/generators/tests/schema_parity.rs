@@ -777,6 +777,24 @@ fn document_envelope_matches_engine_parsing() {
             json!(1.5),
             false,
         ),
+        (
+            "whole-number float time",
+            "/audio/clips/0/start_ms",
+            json!(0.0),
+            true,
+        ),
+        (
+            "whole-number float node id",
+            "/nodes/0/id",
+            json!(100.0),
+            true,
+        ),
+        (
+            "whole-number float connection source",
+            "/connections/0/from_node",
+            json!(100.0),
+            true,
+        ),
     ];
     assert_rows_match(&validator, &base, &rows);
 
@@ -992,6 +1010,95 @@ fn enforced_ranges_match_engine_parsing() {
         assert!(
             lumen_engine::json::parse_value(&composition(&below)).is_err(),
             "{kind}.{param} {below} engine"
+        );
+    }
+}
+
+/// Each row is a node param literal, and whether the schema and the engine both accept it.
+#[test]
+fn literal_params_match_engine_parsing() {
+    let validator = schema_validator();
+    let rows = [
+        (
+            "integer for a boolean",
+            "background",
+            json!({ "paint_supersample": 1 }),
+            false,
+        ),
+        (
+            "u32 above its range",
+            "fractal_noise",
+            json!({ "octaves": 4294967296_u64 }),
+            false,
+        ),
+        (
+            "u32 at its maximum",
+            "fractal_noise",
+            json!({ "octaves": 4294967295_u32 }),
+            true,
+        ),
+        (
+            "i64 below its range",
+            "fractal_noise",
+            json!({ "seed": -1e19 }),
+            false,
+        ),
+        (
+            "whole-number float colour",
+            "background",
+            json!({ "paint": [255.0, 0, 0] }),
+            true,
+        ),
+        (
+            "particles above 100000",
+            "particles_3d",
+            json!({ "count": 100001 }),
+            false,
+        ),
+        (
+            "motion blur samples above 64",
+            "motion_blur",
+            json!({ "samples": 65 }),
+            false,
+        ),
+        (
+            "motion blur shutter above 360",
+            "motion_blur",
+            json!({ "shutter": 361 }),
+            false,
+        ),
+        (
+            "aperture blades of 2",
+            "lens_blur",
+            json!({ "aperture_blades": 2 }),
+            false,
+        ),
+        (
+            "aperture blades of 0",
+            "camera_3d",
+            json!({ "aperture_blades": 0 }),
+            true,
+        ),
+        (
+            "aperture blades above 16",
+            "camera_3d",
+            json!({ "aperture_blades": 17 }),
+            false,
+        ),
+        (
+            "clip duration between -1 and 0",
+            "clip",
+            json!({ "duration": -0.5 }),
+            false,
+        ),
+    ];
+    for (label, kind, params, valid) in rows {
+        let composition = composition_with_node(&node_schema(kind), params);
+        assert_eq!(validator.is_valid(&composition), valid, "{label} schema");
+        assert_eq!(
+            lumen_engine::json::parse_value(&composition).is_ok(),
+            valid,
+            "{label} engine"
         );
     }
 }
