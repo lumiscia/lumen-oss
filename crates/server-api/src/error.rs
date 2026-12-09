@@ -78,7 +78,7 @@ error_codes! {
     InvalidRequest = "invalid_request",
     /// No render has this id, or it was evicted.
     RenderNotFound = "render_not_found",
-    /// Every render slot is busy and the queue is full.
+    /// Every render slot is busy and the queue is full, or the same for checks.
     RenderQueueFull = "render_queue_full",
     /// The render has not succeeded yet, so it has no artifact.
     ArtifactNotReady = "artifact_not_ready",

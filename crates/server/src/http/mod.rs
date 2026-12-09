@@ -51,12 +51,13 @@ pub struct Args {
     pub token: Option<String>,
 
     /// Renders that may run at once. Later renders stay queued until a slot frees. Also the checks
-    /// that may run at once; later checks wait.
+    /// that may run at once; later checks wait, as many as `--max-queued-renders`.
     #[arg(long, env = "LUMEN_SERVER_MAX_CONCURRENT_RENDERS", default_value = "1")]
     pub max_concurrent_renders: NonZeroUsize,
 
     /// Renders that may wait for a slot at once. Past it, `POST /renders` answers `503` until one
-    /// starts or is cancelled. `0` queues nothing: a render is refused unless a slot is free.
+    /// starts or is cancelled. `0` queues nothing: a render is refused unless a slot is free. Also
+    /// the checks that may wait; past it, `POST /renders/check` answers `503` before reading its body.
     #[arg(long, env = "LUMEN_SERVER_MAX_QUEUED_RENDERS", default_value = "32")]
     pub max_queued_renders: usize,
 
