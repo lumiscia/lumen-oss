@@ -853,6 +853,41 @@ fn multimerge_memory_does_not_grow_with_its_layers() {
     );
 }
 
+/// Narrow strips spread over a wide canvas, each taking its own pass and widening the stack,
+/// need no more than a few times the textures of the same strips over a base that covers the
+/// canvas.
+#[test]
+fn multimerge_of_scattered_layers_makes_few_textures() {
+    let gpu = gpu();
+    let made = |covered: bool| {
+        let mut nodes: Vec<Value> = (0..32u32)
+            .map(|index| {
+                json!(filled_shape(
+                    index + 1,
+                    json!({ "position": [128 * index, 0], "width": 16, "height": 128 }),
+                    json!({ "paint": [200, 10, 10, 150] })
+                ))
+            })
+            .collect();
+        let mut layers: Vec<u32> = (1..=32).collect();
+        if covered {
+            nodes.push(json!({ "id": 100, "type": "background",
+                "params": { "paint": [0, 0, 200, 255] } }));
+            layers.insert(0, 100);
+        }
+        nodes.push(json!({ "id": 1000, "type": "multimerge", "in": { "layers": layers } }));
+        let mut renderer = gpu.renderer();
+        let scene = scene((4096, 128), json!(nodes));
+        render(&mut renderer, &scene.into(), 0.0, &TestMedia::default());
+        renderer.frame_graph_stats().held_bytes
+    };
+    let (scattered, covered) = (made(false), made(true));
+    assert!(
+        scattered <= 3 * covered,
+        "{scattered} bytes for scattered strips, {covered} over a base"
+    );
+}
+
 #[test]
 fn boolean_union_and_xor_cover_both_inputs() {
     // `a` is one pixel wide and transparent; `b` fills the two-pixel canvas.

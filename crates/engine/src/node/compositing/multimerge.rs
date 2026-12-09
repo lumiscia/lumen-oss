@@ -110,6 +110,29 @@ fn pass_len(overlays: &[crate::gpu::frame_graph::Raster]) -> usize {
     len
 }
 
+/// `work` grown to hold `needed` within `display`. Each axis that `needed` leaves at least
+/// doubles, so however a stack's layers spread out, the sizes it grows through sum to a few times
+/// its last.
+fn grown(
+    work: lumen_gpu::RectI,
+    needed: lumen_gpu::RectI,
+    display: lumen_gpu::Size,
+) -> lumen_gpu::RectI {
+    let axis = |start: i32, len: u32, need_start: i32, need_len: u32, limit: u32| {
+        if start <= need_start
+            && i64::from(need_start) + i64::from(need_len) <= i64::from(start) + i64::from(len)
+        {
+            return (start, len);
+        }
+        let len = need_len.max(len.saturating_mul(2)).min(limit);
+        let start = need_start - (len.saturating_sub(need_len) / 2) as i32;
+        (start.clamp(0, limit.saturating_sub(len) as i32), len)
+    };
+    let (x, width) = axis(work.x, work.width, needed.x, needed.width, display.width);
+    let (y, height) = axis(work.y, work.height, needed.y, needed.height, display.height);
+    lumen_gpu::RectI::new(x, y, width, height)
+}
+
 impl crate::gpu::frame_graph::RecordNode for Multimerge {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&MULTIMERGE)
@@ -137,11 +160,14 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         // changes its base only within its overlays' texels.
         let mut ready = Vec::with_capacity(MAX_PASS_OVERLAYS);
         let mut bounds = first.domain.data_rect;
-        let mut domain = cx.domain_within(display, Some(bounds));
-        // Passes alternate between two textures, made again whenever the stack's domain grows.
-        // Each of the first two passes into them writes its whole texture; after that a texture
-        // still holds the stack from two passes before, which differs from the stack now only
-        // within this pass's overlays' texels and the last's.
+        // The passes before the last write a domain that grows ahead of the layers so far; the
+        // last writes the domain of all the layers.
+        let mut work = cx.domain_within(display, Some(bounds));
+        let mut domain = work;
+        // Passes alternate between two textures, made again whenever the domain they write
+        // changes. Each of the first two passes into them writes its whole texture; after that a
+        // texture still holds the stack from two passes before, which differs from the stack now
+        // only within this pass's overlays' texels and the last's.
         let mut targets: [Option<lumen_gpu::TexRef>; 2] = [None; 2];
         let mut pass = 0;
         let mut current = first;
@@ -162,9 +188,18 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
                     union.union(overlay.domain.data_rect)
                 });
             bounds = bounds.union(rect);
-            let grown = cx.domain_within(display, Some(bounds));
-            if grown != domain {
-                domain = grown;
+            let exact = cx.domain_within(display, Some(bounds));
+            let next = if ready.is_empty() && layers.as_slice().is_empty() {
+                exact
+            } else {
+                if !work.data_rect.contains(exact.data_rect) {
+                    let rect = grown(work.data_rect, exact.data_rect, display);
+                    work = cx.domain_within(display, Some(rect));
+                }
+                work
+            };
+            if next != domain {
+                domain = next;
                 targets = [None; 2];
                 pass = 0;
             }
