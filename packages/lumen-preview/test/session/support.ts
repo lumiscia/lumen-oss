@@ -92,6 +92,7 @@ export async function playable(
 export function useSessionEnvironment() {
   beforeEach(() => {
     FakeWorker.instances = [];
+    FakeWorker.clonesMessages = false;
     audio.clockRunning = false;
     audio.instances = [];
     audio.playing = false;
