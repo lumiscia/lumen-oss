@@ -73,6 +73,10 @@ pub struct PropertyDef {
     pub description: &'static str,
     #[cfg(feature = "metadata")]
     pub constraints: PropertyConstraints,
+    /// The whole numbers an integer param's type holds. The engine refuses literals outside them,
+    /// and the schema then does too.
+    #[cfg(feature = "metadata")]
+    pub integer_range: Option<(i64, i64)>,
     /// Whether the param accepts an `"=..."` expression in place of a literal.
     #[cfg(feature = "metadata")]
     pub accepts_expressions: bool,
@@ -95,6 +99,9 @@ pub struct PropertyConstraints {
     pub max: Option<f64>,
     /// Whether the engine refuses literals above `max`, which the schema then does too.
     pub enforced_max: bool,
+    /// Literals strictly between these two, which the engine refuses and the schema then does
+    /// too.
+    pub gap: Option<(f64, f64)>,
     pub step: Option<f64>,
     pub format: Option<&'static str>,
     pub multiline: bool,

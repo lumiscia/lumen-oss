@@ -648,14 +648,25 @@ fn value_schema_json(property: &PropertyDef) -> Value {
     }
 }
 
+/// A number param's schema with the bounds the engine enforces: its own, else its type's range.
 fn number_schema_json(property: &PropertyDef, kind: &str) -> Value {
     let constraints = &property.constraints;
+    let (low, high) = property
+        .integer_range
+        .map_or((None, None), |(low, high)| (Some(low), Some(high)));
     let mut schema = json!({ "type": kind });
     if let Some(minimum) = constraints.min.filter(|_| constraints.enforced_min) {
         schema["minimum"] = json!(minimum);
+    } else if let Some(low) = low {
+        schema["minimum"] = json!(low);
     }
     if let Some(maximum) = constraints.max.filter(|_| constraints.enforced_max) {
         schema["maximum"] = json!(maximum);
+    } else if let Some(high) = high {
+        schema["maximum"] = json!(high);
+    }
+    if let Some((from, to)) = constraints.gap {
+        schema["not"] = json!({ "exclusiveMinimum": from, "exclusiveMaximum": to });
     }
     schema
 }
