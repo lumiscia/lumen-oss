@@ -1,4 +1,4 @@
-import { lumenSchemaVersion } from "@lumiscia/lumen-types";
+import { lumenSchemaVersion, type LumenComposition } from "@lumiscia/lumen-types";
 import { describe, expect, test } from "vitest";
 
 import { Composition } from "../src/composition.js";
@@ -69,6 +69,20 @@ describe("Composition connections", () => {
       { from_node: 0, to_node: 2, to_port: "base" },
       { from_node: 1, to_node: 2, to_port: "overlay" },
     ]);
+  });
+
+  test("says what a hand-made reference is and what to pass instead", () => {
+    const composition = new Composition();
+    composition.addNode({ type: "background" });
+
+    expect(() => composition.addNode({ type: "blur", inputs: { source: { id: 0 } } })).toThrow(
+      "`{ id: 0 }` is not a node of this composition. Pass the node its `addNode` returned, or the bare id `0`.",
+    );
+    expect(() =>
+      composition.addNode({ type: "blur", inputs: { source: { id: 0, type: "background" } } }),
+    ).toThrow(
+      'Node `0` already exists. The input `{ id: 0, type: "background" }` would add another, as an object this composition\'s `addNode` did not return is a node value, which adds a node. To read node `0`, pass the node `addNode` returned or the bare id `0`.',
+    );
   });
 
   test("rejects handles of another composition but leaves ids to the engine", () => {
@@ -185,6 +199,21 @@ describe("Composition inputs", () => {
     expect(() =>
       composition.connect(nodes.render_3d({}).out.depth, fogged, { toPort: "overlay" }),
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
+  });
+
+  test("a spread variant of a node value is a second node, read through its own handle", () => {
+    const composition = new Composition();
+    const base = nodes.render_3d({ scene: nodes.merge_3d({}) });
+    const variant = composition.addNode({ ...base, id: 5, params: { supersample: 2 } });
+    composition.addNode({
+      type: "merge",
+      inputs: { base: variant.out.depth, mask: base.out.depth },
+    });
+
+    expect(composition.toJSON().connections.filter((c) => c.to_port !== "scene")).toEqual([
+      { from_node: 5, from_port: "depth", to_node: 2, to_port: "base" },
+      { from_node: 1, from_port: "depth", to_node: 2, to_port: "mask" },
+    ]);
   });
 
   test("a failed addNode leaves the composition and the next automatic ID as they were", () => {
@@ -405,6 +434,14 @@ describe("Composition timeline defaults", () => {
     expect(composition.toJSON().timeline).toEqual({ duration_frames: 45, fps: 24 });
   });
 
+  test("throws on the snake_case `duration_frames` rather than defaulting to one frame", () => {
+    const old = { duration_frames: 90 } as never;
+
+    expect(() => new Composition({ timeline: old })).toThrow(
+      new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`."),
+    );
+  });
+
   test("throws when given both durationFrames and durationSeconds", () => {
     const both = { durationFrames: 60, durationSeconds: 2 } as never;
 
@@ -471,6 +508,24 @@ describe("Composition render settings", () => {
     const composition = new Composition({ renderSettings: { width: 1280 } });
 
     expect(composition.toJSON().render_settings).toEqual({ height: 1080, width: 1280 });
+  });
+
+  test("toJSON returns what JSON.stringify writes, so changing it leaves the composition as it was", () => {
+    const at = new Date(0);
+    const composition = new Composition({ metadata: { at, render: () => 1 } });
+    composition.addNode({ type: "background", params: { paint: "#ff0000" } });
+    const json = composition.toJSON() as { -readonly [K in keyof LumenComposition]: any };
+
+    expect(json.metadata).toEqual({ at: at.toJSON() });
+    json.nodes[0].params.paint = "#00ff00";
+    json.timeline.fps = 60;
+    json.render_settings.width = 10;
+
+    expect(composition.toJSON()).toMatchObject({
+      nodes: [{ params: { paint: "#ff0000" } }],
+      render_settings: { width: 1920 },
+      timeline: { fps: 30 },
+    });
   });
 
   test("writes a blend space only when one is chosen", () => {

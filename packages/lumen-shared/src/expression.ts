@@ -12,6 +12,8 @@ import {
   formatNumber,
   grouped,
   lower,
+  maxExpressionNodes,
+  numberNodes,
   operand,
   type AnyArg,
   type Arg,
@@ -121,6 +123,13 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   if (!Number.isFinite(step) || step <= 0) {
     throw new RangeError(`\`sampledKeys\` expects a positive step, got ${step}.`);
   }
+  const tooLarge = new RangeError(
+    `\`sampledKeys\` from frame ${start} to ${end} every ${step} frames would build an expression of more than the engine's limit of ${maxExpressionNodes} nodes. Use a larger \`step\`.`,
+  );
+  // Each key is at least `key`, its frame and its value.
+  if (3 + 3 * Math.floor((end - start) / step) > maxExpressionNodes) {
+    throw tooLarge;
+  }
   const frames = [start];
   for (let at = start + step; at < end; at = start + frames.length * step) {
     frames.push(at);
@@ -128,15 +137,30 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   if (end > start) {
     frames.push(end);
   }
-  const [first, ...rest] = frames.map((at) => sampledKey(at, sample(at)));
+  // `keyframes`, `frame` and `'smooth'`, then each key.
+  let nodes = 3;
+  const [first, ...rest] = frames.map((at) => {
+    const value = sample(at);
+    const rounded = typeof value === "number" ? round5(value) : value.map(round5);
+    nodes +=
+      1 +
+      numberNodes(at) +
+      (typeof rounded === "number"
+        ? numberNodes(rounded)
+        : rounded.reduce((sum, component) => sum + numberNodes(component), 1));
+    return sampledKey(at, rounded);
+  });
+  if (nodes > maxExpressionNodes) {
+    throw tooLarge;
+  }
   return keyframes(frame, "smooth", first!, ...rest) as Expr<never>;
 }
 
-function sampledKey(at: number, value: number | Vec2 | Vec3): Expr<Key> {
+function sampledKey(at: number, value: number | readonly number[]): Expr<Key> {
   if (typeof value === "number") {
-    return key(at, round5(value));
+    return key(at, value);
   }
-  const [x, y, z] = value.map(round5);
+  const [x, y, z] = value;
   return value.length === 2 ? key(at, [x!, y!]) : key(at, vec3(x!, y!, z!));
 }
 

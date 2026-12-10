@@ -54,6 +54,8 @@ let gpuReady = deferred();
 const corruptFiles = new Set<string>();
 /** What the next draw fails with. */
 let renderFailure: Error | null = null;
+/** Makes loading a composition trap, as a Rust panic does in the wasm engine. */
+let loadTraps = false;
 /** Sources each composition's frames need video frames of. */
 const framesOf = new Map<string, string[]>();
 let testCanvas = { height: 0, width: 0 };
@@ -153,6 +155,9 @@ class FakeController {
     return this.#composition === "B" ? 2 : 1;
   }
   loadComposition(json: string) {
+    if (loadTraps) {
+      throw new WebAssembly.RuntimeError("unreachable");
+    }
     calls.push(`load ${json}`);
     this.#composition = json;
   }
@@ -232,6 +237,7 @@ beforeEach(() => {
   inventories.clear();
   corruptFiles.clear();
   renderFailure = null;
+  loadTraps = false;
   framesOf.clear();
   testCanvas = { height: 0, width: 0 };
   video.frames = null;
@@ -424,6 +430,25 @@ describe("createLumenPreviewWorkerHost", () => {
     });
     expect(lastMedia()?.media[0]).toMatchObject({ source: "warm.cube", status: "failed" });
     expect(drawn).toEqual([]);
+  });
+
+  it("tells the page its engine crashed when the wasm traps, and answers nothing after", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    sent.length = 0;
+    loadTraps = true;
+    load(1, "A");
+    await settle();
+    receive({
+      call: { compositionJson: "A", fonts: null, kind: "check" },
+      requestId: 1,
+      type: "engine-call",
+    });
+    await settle();
+
+    expect(sent.filter((event) => event.type !== "media")).toEqual([
+      { message: "the engine crashed: unreachable", type: "crashed" },
+    ]);
   });
 
   it("sends the engine's code for a failed render as its diagnostic", async () => {
