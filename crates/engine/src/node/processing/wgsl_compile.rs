@@ -2,7 +2,7 @@
 //! doesn't compile. The browser build leaves this to the browser's WebGPU.
 
 use naga::{
-    AddressSpace, ImageClass, ImageDimension, Module, ScalarKind, Span, StorageAccess,
+    AddressSpace, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, Span, StorageAccess,
     StorageFormat, TypeInner,
     front::wgsl::Frontend,
     valid::{Capabilities, ModuleInfo, ValidationFlags, Validator},
@@ -20,7 +20,8 @@ pub(super) fn problem(assembled: &str, source: &str) -> Option<String> {
         }
     };
     match Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module) {
-        Ok(info) => binding_problem(&module, &info, assembled, source),
+        Ok(info) => entry_problem(&module, assembled, source)
+            .or_else(|| binding_problem(&module, &info, assembled, source)),
         Err(error) => {
             let spans = error.spans().map(|(span, _)| *span);
             Some(located(assembled, source, spans, &chain(error.as_inner())))
@@ -64,6 +65,24 @@ fn chain(error: &dyn std::error::Error) -> String {
         cause = error.source();
     }
     message
+}
+
+/// Why `cs_main` isn't a compute entry point, located at the function if it's one.
+fn entry_problem(module: &Module, assembled: &str, source: &str) -> Option<String> {
+    let is_entry =
+        |entry: &naga::EntryPoint| entry.name == "cs_main" && entry.stage == ShaderStage::Compute;
+    if module.entry_points.iter().any(is_entry) {
+        return None;
+    }
+    let message = "`cs_main` must be a compute entry point: \
+                   `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`";
+    let span = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name.as_deref() == Some("cs_main"))
+        .map(|(handle, _)| module.functions.get_span(handle))
+        .into_iter();
+    Some(located(assembled, source, span, message))
 }
 
 /// The first binding `cs_main` uses that doesn't fit the node's layout, which binds `input0` as a

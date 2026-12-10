@@ -12,7 +12,6 @@
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use foldhash::HashSet;
 use lumen_gpu::{
     LayoutEntry, LayoutKind, ProgramRef, Recorder, Size, TexRef, TextureDesc, TextureDomain, wgpu,
 };
@@ -24,7 +23,7 @@ use crate::{
     media::{MediaIdentity, MediaStore},
     node::{
         Deferred, MediaValue, Node, NodeId, NodeKind, OutputPort, OutputRef, OutputSet,
-        compositing::{clip::Clip, switch::selectable_layers},
+        compositing::clip::Clip,
         source::text::{TextDraw, TextInstance},
     },
     scope::{FrameTime, Routed, Scope},
@@ -627,8 +626,7 @@ impl FrameGraph {
         }
     }
 
-    /// Builds every program a frame of `composition` may record with, following the output through
-    /// its inputs and the templates of its clips.
+    /// Builds every program a frame of `composition` may record with.
     pub(crate) fn prepare(
         &mut self,
         composition: &Composition,
@@ -649,53 +647,11 @@ impl FrameGraph {
             output_format,
             reads: OutputSet::default(),
         };
-        let mut pending = vec![(
-            SceneId::Root,
-            None,
-            composition.graph(),
-            composition.output(),
-        )];
-        let mut seen = HashSet::default();
-        while let Some((scene, template, graph, id)) = pending.pop() {
-            if !seen.insert((scene, id)) {
-                continue;
-            }
-            let Some(node) = graph.nodes.get(&id) else {
-                continue;
-            };
+        composition.try_for_each_recorded_node(|template, graph, node| {
             programs.reads = reads_of(graph, node);
             node.programs(&mut programs)
-                .map_err(|error| in_scene(error, template))?;
-            match node {
-                NodeKind::Clip(clip) if clip.template_name().is_some() => {
-                    let name = clip.template_name();
-                    if let Some(template) = name.and_then(|name| composition.template(name)) {
-                        pending.push((
-                            template.id,
-                            name,
-                            &template.template.scene.graph,
-                            template.output,
-                        ));
-                    }
-                }
-                NodeKind::Switch(switch) => pending.extend(
-                    selectable_layers(&switch.params, &switch.layers)
-                        .iter()
-                        .map(|layer| (scene, template, graph, layer.node)),
-                ),
-                NodeKind::Switch2d(switch) => pending.extend(
-                    selectable_layers(&switch.params, &switch.drawings)
-                        .iter()
-                        .map(|drawing| (scene, template, graph, drawing.node)),
-                ),
-                _ => pending.extend(
-                    node.input_ports()
-                        .into_iter()
-                        .flatten()
-                        .map(|input| (scene, template, graph, input.node)),
-                ),
-            }
-        }
+                .map_err(|error| in_scene(error, template))
+        })?;
         Ok(())
     }
 

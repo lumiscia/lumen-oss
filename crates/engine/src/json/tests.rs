@@ -2484,6 +2484,10 @@ fn shader_code_that_does_not_compile_is_reported_at_its_line() {
             ),
             "line 1, column 2: workgroup size is missing",
         ),
+        (
+            "fn cs_main() {}".to_string(),
+            "line 1, column 1: `cs_main` must be a compute entry point",
+        ),
     ] {
         let diagnostics = check_value(
             &shader_document(serde_json::json!({}), &[&shader], valid),
@@ -2497,6 +2501,27 @@ fn shader_code_that_does_not_compile_is_reported_at_its_line() {
         );
         assert!(diagnostics[0].message.contains(expected), "{diagnostics:?}");
     }
+
+    // A shader in a template a clip plays.
+    let unknown = format!("{entry}\n    let x = nope;\n}}");
+    let mut document = shader_document(serde_json::json!({}), &[valid], &unknown);
+    document["nodes"].as_array_mut().unwrap().push(
+        serde_json::json!({ "id": 50, "type": "clip", "params": { "composition": "intro" } }),
+    );
+    document["connections"][0]["from_node"] = serde_json::json!(50);
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [(
+            "node.invalid_param",
+            "/compositions/intro/nodes/0/params/shader",
+            Some(1)
+        )]
+    );
+    assert!(
+        diagnostics[0].message.contains("line 3, column 13"),
+        "{diagnostics:?}"
+    );
 
     let helper = format!(
         "fn half(color: vec4<f32>) -> vec4<f32> {{ return color * 0.5; }}\n{entry}\n    \

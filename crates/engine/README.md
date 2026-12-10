@@ -420,9 +420,10 @@ rendering:
 - a `media_in` range that starts past its video's last frame (`media.empty_range`);
 - expressions that fail on some frames only, such as a division that is only invalid at frame 0;
 - `wgsl_shader` code that doesn't compile, in the browser or when an expression picks the shader. A
-  native `check` compiles every other shader as the renderer does and reports the line and column;
-  the browser `check` reads only the bindings, uniform struct, workgroup size and `cs_main` entry
-  point;
+  native `check` compiles every other shader a frame can reach as the renderer does, and reports the
+  line and column; a shader no frame reaches, behind a literal `switch` or in a template no clip
+  plays, isn't compiled. The browser `check` reads only the bindings, uniform struct, workgroup
+  size and `cs_main` entry point;
 - encoders that won't open;
 - fonts that fall back at shaping time, including families set by expressions.
 
@@ -538,7 +539,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `audio.unknown_track`                | error    | render        | An audio clip names a track that doesn't exist.                                                                                                                                                                                                                                                                                              |
 | `audio.limit`                        | error    | render        | Audio is more than the plan can hold: too many clips playing sound at once, a loop restarting too often, too many segments in one plan, or a preview timeline too long.                                                                                                                                                                      |
 | `render.frame_out_of_range`          | error    | render        | A frame past the composition's end was asked for.                                                                                                                                                                                                                                                                                            |
-| `render.node_evaluation`             | error    | render        | A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader not picked by an expression; the browser check doesn't compile shaders.                                                                                                                              |
+| `render.node_evaluation`             | error    | render        | A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader a frame can reach, unless an expression picks it; the browser check doesn't compile shaders.                                                                                                         |
 | `render.missing_node`                | error    | render        | A node read while rendering, or one whose param is evaluated by itself, doesn't exist.                                                                                                                                                                                                                                                       |
 | `render.template_node`               | error    | render        | A node of a template was asked for by itself, such as to evaluate one of its params. Only nodes of the root can be.                                                                                                                                                                                                                          |
 | `render.node_not_evaluated`          | error    | render        | A node's param was asked for at a frame at which no clip or switch leading to the node shows it.                                                                                                                                                                                                                                             |

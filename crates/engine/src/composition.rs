@@ -10,8 +10,10 @@ use crate::{
     graph::{Graph, TemplateOutputs},
     node::{
         ClipPropValue, Node, NodeId, NodeKind, OutputPort, PortKind,
-        compositing::clip::Clip,
-        processing::wgsl_shader::{ShaderSources, ShaderTable, SharedShader, resolve_shaders},
+        compositing::{clip::Clip, switch::selectable_layers},
+        processing::wgsl_shader::{
+            ShaderSources, ShaderTable, SharedShader, compile_recorded_shaders, resolve_shaders,
+        },
     },
 };
 
@@ -298,6 +300,56 @@ impl Composition {
     pub(crate) fn shader_with_source(&self, source: &str) -> Option<&Arc<SharedShader>> {
         self.shader_sources.get(source)
     }
+
+    /// Visits each node a frame may record, with the name of the template it's in, once per scene:
+    /// from the output through each node's inputs, into the template each clip plays, and into
+    /// only the layers a `switch` can select.
+    pub(crate) fn try_for_each_recorded_node<'a, E>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a str>, &'a Graph, &'a NodeKind) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut pending = vec![(SceneId::Root, None, self.graph(), self.output())];
+        let mut seen = foldhash::HashSet::default();
+        while let Some((scene, template, graph, id)) = pending.pop() {
+            if !seen.insert((scene, id)) {
+                continue;
+            }
+            let Some(node) = graph.nodes.get(&id) else {
+                continue;
+            };
+            visit(template, graph, node)?;
+            match node {
+                NodeKind::Clip(clip) if clip.template_name().is_some() => {
+                    let name = clip.template_name();
+                    if let Some(template) = name.and_then(|name| self.template(name)) {
+                        pending.push((
+                            template.id,
+                            name,
+                            &template.template.scene.graph,
+                            template.output,
+                        ));
+                    }
+                }
+                NodeKind::Switch(switch) => pending.extend(
+                    selectable_layers(&switch.params, &switch.layers)
+                        .iter()
+                        .map(|layer| (scene, template, graph, layer.node)),
+                ),
+                NodeKind::Switch2d(switch) => pending.extend(
+                    selectable_layers(&switch.params, &switch.drawings)
+                        .iter()
+                        .map(|drawing| (scene, template, graph, drawing.node)),
+                ),
+                _ => pending.extend(
+                    node.input_ports()
+                        .into_iter()
+                        .flatten()
+                        .map(|input| (scene, template, graph, input.node)),
+                ),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl CompositionBuilder {
@@ -337,7 +389,7 @@ impl CompositionBuilder {
         for template in self.compositions.values_mut() {
             template.scene.graph.index_reads();
         }
-        Ok(Composition {
+        let composition = Composition {
             shaders,
             shader_sources,
             fingerprint: fingerprint(&self),
@@ -348,7 +400,9 @@ impl CompositionBuilder {
                 .map(|(name, template)| (name.clone(), template.scene.graph.output()))
                 .collect(),
             parts: self,
-        })
+        };
+        compile_recorded_shaders(&composition)?;
+        Ok(composition)
     }
 
     fn validate(&self) -> Result<(), Vec<LumenError>> {

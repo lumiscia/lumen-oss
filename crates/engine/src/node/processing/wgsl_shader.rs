@@ -56,7 +56,7 @@ use std::{
 };
 
 use crate::{
-    composition::{BlendSpace, CompositionBuilder},
+    composition::{BlendSpace, Composition, CompositionBuilder},
     error::{At, DocumentError, LumenError, RenderError},
     expr::{Expression, ExpressionContext, ExpressionValue},
     node::{
@@ -274,7 +274,6 @@ pub(crate) fn resolve_shaders(
     // Each distinct inline source, or the index of its error in `broken_inline`.
     let mut inline: HashMap<Arc<str>, Result<Arc<SharedShader>, usize>> = HashMap::new();
     let mut broken_inline: Vec<(String, Vec<At>)> = Vec::new();
-    let mut compiles = Compiles::default();
     let graphs = std::iter::once((None, &mut scene.graph)).chain(
         compositions
             .iter_mut()
@@ -297,12 +296,10 @@ pub(crate) fn resolve_shaders(
                 continue;
             };
             let at = At::param(id, "shader").in_template(template);
-            let inputs = node.sources.len().max(1);
             if let Some(name) = literal.strip_prefix(SHADER_PREFIX) {
                 if let Some(shared) = table.get(name) {
                     node.shared = Some(shared.clone());
                     check_literal_uniforms(node, template, &mut errors);
-                    compiles.check(shared, Some(name.to_owned()), inputs, at);
                 } else if let Some((_, users)) = broken.get_mut(name) {
                     users.push(at);
                 } else {
@@ -321,14 +318,12 @@ pub(crate) fn resolve_shaders(
                 Some(Ok(shared)) => {
                     node.shared = Some(shared.clone());
                     check_literal_uniforms(node, template, &mut errors);
-                    compiles.check(shared, None, inputs, at);
                 }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
                 None => match ShaderInterface::load(source) {
                     Ok(interface) => {
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
-                        compiles.check(&shared, None, inputs, at);
                         node.shared = Some(shared);
                         check_literal_uniforms(node, template, &mut errors);
                     }
@@ -349,27 +344,8 @@ pub(crate) fn resolve_shaders(
         };
         errors.push(shader_entry_error(name, &format!("{details}{used_by}")));
     }
-    for (details, name, users) in compiles.broken {
-        match name {
-            Some(name) => errors.push(shader_entry_error(
-                &name,
-                &format!("{details}; used by {}", node_list(&users)),
-            )),
-            None => broken_inline.push((details, users)),
-        }
-    }
     for (details, users) in broken_inline {
-        let also = match &users[1..] {
-            [] => String::new(),
-            others => format!("; the same source is in {}", node_list(others)),
-        };
-        errors.push(
-            DocumentError::InvalidParam {
-                at: users[0].clone(),
-                details: format!("shader: {details}{also}"),
-            }
-            .into(),
-        );
+        errors.push(inline_shader_error(&details, &users));
     }
     if errors.is_empty() {
         let mut sources = ShaderSources::new();
@@ -389,34 +365,103 @@ pub(crate) fn resolve_shaders(
     }
 }
 
-/// Compiles each shader once for each number of inputs a node gives it, since the engine declares
-/// an input binding per input.
-#[derive(Default)]
-struct Compiles {
-    /// Whether the shader compiled for that many inputs, or the index of its failure in `broken`.
-    done: HashMap<(u64, usize), Option<usize>>,
-    /// Each failure, the `shaders` entry it's from if any, and the nodes it fails for.
-    broken: Vec<(String, Option<String>, Vec<At>)>,
+/// Compiles each literal shader a frame of `composition` may record, as the renderer prepares
+/// it, so a shader that doesn't compile fails to load. A shader no frame reaches isn't compiled,
+/// as rendering doesn't compile it either.
+pub(crate) fn compile_recorded_shaders(composition: &Composition) -> Result<(), Vec<LumenError>> {
+    let mut compiles = Compiles::default();
+    let _ = composition.try_for_each_recorded_node(|template, _, node| {
+        if let NodeKind::WgslShader(node) = node
+            && let (Deferred::Value(literal), Some(shared)) = (&node.params.shader, &node.shared)
+        {
+            let at = At::param(node.id, "shader").in_template(template);
+            let name = literal.strip_prefix(SHADER_PREFIX);
+            compiles.check(shared, name, node.sources.len().max(1), at);
+        }
+        Ok::<_, std::convert::Infallible>(())
+    });
+    if compiles.broken.is_empty() {
+        return Ok(());
+    }
+    Err(compiles
+        .broken
+        .into_iter()
+        .map(|mut broken| {
+            broken
+                .users
+                .sort_by(|a, b| (&a.template, a.node).cmp(&(&b.template, b.node)));
+            broken
+        })
+        .map(|broken| match broken.name {
+            Some(name) => shader_entry_error(
+                name,
+                &format!("{}; used by {}", broken.details, node_list(&broken.users)),
+            ),
+            None => inline_shader_error(&broken.details, &broken.users),
+        })
+        .collect())
 }
 
-impl Compiles {
-    fn check(&mut self, shared: &SharedShader, name: Option<String>, inputs: usize, at: At) {
+/// Each shader compiled once for each number of inputs a node gives it, since the engine declares
+/// an input binding per input.
+#[derive(Default)]
+struct Compiles<'a> {
+    /// Whether the shader compiled for that many inputs, or the index of its failure in `broken`.
+    done: HashMap<(u64, usize), Option<usize>>,
+    broken: Vec<BrokenCompile<'a>>,
+}
+
+/// A shader that doesn't compile, the `shaders` entry it's from if any, and the nodes it fails
+/// for.
+struct BrokenCompile<'a> {
+    shader: u64,
+    name: Option<&'a str>,
+    details: String,
+    users: Vec<At>,
+}
+
+impl<'a> Compiles<'a> {
+    fn check(&mut self, shared: &SharedShader, name: Option<&'a str>, inputs: usize, at: At) {
         let key = (shared.id, inputs);
         let failure = match self.done.get(&key) {
             Some(failure) => *failure,
             None => {
+                // The same failure for another number of inputs is one error.
                 let failure = shared.compile_problem(inputs).map(|details| {
-                    self.broken.push((details, name, Vec::new()));
-                    self.broken.len() - 1
+                    self.broken
+                        .iter()
+                        .position(|broken| broken.shader == shared.id && broken.details == details)
+                        .unwrap_or_else(|| {
+                            self.broken.push(BrokenCompile {
+                                shader: shared.id,
+                                name,
+                                details,
+                                users: Vec::new(),
+                            });
+                            self.broken.len() - 1
+                        })
                 });
                 self.done.insert(key, failure);
                 failure
             }
         };
         if let Some(index) = failure {
-            self.broken[index].2.push(at);
+            self.broken[index].users.push(at);
         }
     }
+}
+
+/// The error of an inline shader source, at its first user's `shader`, naming the others.
+fn inline_shader_error(details: &str, users: &[At]) -> LumenError {
+    let also = match &users[1..] {
+        [] => String::new(),
+        others => format!("; the same source is in {}", node_list(others)),
+    };
+    DocumentError::InvalidParam {
+        at: users[0].clone(),
+        details: format!("shader: {details}{also}"),
+    }
+    .into()
 }
 
 /// Checks the uniform values of a node whose shader is known against the shader's struct, each
