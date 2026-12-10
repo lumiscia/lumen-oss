@@ -179,6 +179,29 @@ fn unit_suffixes_convert_seconds_to_frames() {
 }
 
 #[test]
+fn time_literals_within_rounding_of_a_frame_land_on_it() {
+    for (source, fps, expected) in [
+        ("0.28s", 25.0, 7.0),
+        ("280ms", 25.0, 7.0),
+        ("375.375ms", 24000.0 / 1001.0, 9.0),
+        ("2 * 0.28s", 25.0, 14.0),
+        ("-0.28s", 25.0, -7.0),
+        ("0.28s + 1", 25.0, 8.0),
+        ("0.05s", 30.0, 1.5),
+    ] {
+        let ctx = ExpressionContext {
+            fps,
+            ..test_context()
+        };
+        assert_eq!(
+            Expression::parse(source).unwrap().evaluate(&ctx).unwrap(),
+            ExpressionValue::Number(expected),
+            "{source} at {fps} fps"
+        );
+    }
+}
+
+#[test]
 fn progress_steps_when_the_range_is_empty() {
     assert_eq!(number_at("progress(10, 10)", 9), 0.0);
     assert_eq!(number_at("progress(10, 10)", 10), 1.0);

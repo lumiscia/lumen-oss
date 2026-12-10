@@ -417,7 +417,7 @@ impl Holding<'_, '_> {
                     (UnaryOp::Neg, Shape::Monotone(line)) => {
                         Hold::monotone(operand.hold.frames, line.negated())
                     }
-                    (UnaryOp::Not, Shape::Monotone(_)) => Hold::at(frame),
+                    (UnaryOp::Not | UnaryOp::Frames, Shape::Monotone(_)) => Hold::at(frame),
                 };
                 (unary(*op, operand.value)?, hold)
             }
