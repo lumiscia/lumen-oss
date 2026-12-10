@@ -1,6 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
 use cosmic_text::CacheKey;
 use etagere::{AllocId, size2};
 
@@ -131,22 +128,21 @@ impl TextSystem {
     /// When the atlas is full, the least recently used glyphs that no layout
     /// used this frame are evicted. If there is still no room and only this
     /// layout uses the atlas this frame, the atlas is cleared and repacked.
-    /// Glyphs that still do not fit are dropped.
-    /// `overfull` suppresses retries until the working set or reclaimable space
-    /// changes. Uploads become resident after [`GlyphAtlas::commit`].
+    /// Glyphs that still do not fit are dropped. Uploads become resident after
+    /// [`GlyphAtlas::commit`].
     ///
     /// The outline glyphs of each span `strokes` gives a positive half width are stroked by that
     /// many pixels to each side. A stroke follows the path its glyph takes: a true distance field
-    /// where the glyph draws one, else the stroked raster outline, or a true distance field where
-    /// that is too large for the atlas. A field's range doubles as often as the stroke needs, and
-    /// a stroke whose field is too large for the atlas is dropped.
+    /// where the glyph draws one and the stroke is no wider than about its font size to each
+    /// side or the field is the smaller, else the stroked raster outline, or a true distance
+    /// field where that is too large for the atlas. A field's range doubles as often as the stroke needs, and a stroke whose
+    /// field is too large for the atlas is dropped.
     pub fn prepare_glyphs(
         &mut self,
         atlas: &mut GlyphAtlas,
         layout: &TextLayout,
         mode: TextRenderMode,
         strokes: &[f32],
-        overfull: &mut Option<u64>,
     ) -> PreparedGlyphs {
         if atlas
             .font_generation
@@ -156,21 +152,13 @@ impl TextSystem {
             atlas.clear();
         }
         let glyphs = &layout.glyphs;
-        let overflow_key = |atlas: &mut GlyphAtlas| {
-            let mut keys = atlas.keys_for(glyphs, mode, strokes);
-            keys.sort_unstable();
-            let mut hasher = DefaultHasher::new();
-            (keys, atlas.availability).hash(&mut hasher);
-            hasher.finish()
-        };
-        let retry_new = overfull.is_none_or(|key| key != overflow_key(atlas));
         let mut uploads = Vec::new();
-        if !self.place_glyphs(atlas, glyphs, mode, strokes, retry_new, &mut uploads)
+        if !self.place_glyphs(atlas, glyphs, mode, strokes, &mut uploads)
             && atlas.layouts_this_frame == 0
         {
             atlas.clear();
             uploads.clear();
-            self.place_glyphs(atlas, glyphs, mode, strokes, true, &mut uploads);
+            self.place_glyphs(atlas, glyphs, mode, strokes, &mut uploads);
         }
 
         let mut instances = Vec::with_capacity(glyphs.len());
@@ -215,7 +203,6 @@ impl TextSystem {
                 }
             }
         }
-        *overfull = (capacity_dropped > 0).then(|| overflow_key(atlas));
 
         atlas.layouts_this_frame += 1;
         PreparedGlyphs {
@@ -235,7 +222,6 @@ impl TextSystem {
         glyphs: &[TextGlyph],
         mode: TextRenderMode,
         strokes: &[f32],
-        retry_new: bool,
         uploads: &mut Vec<GlyphUpload>,
     ) -> bool {
         // A second pass places raster glyphs for distance fields that turned
@@ -244,7 +230,7 @@ impl TextSystem {
             let keys = atlas.keys_for(glyphs, mode, strokes);
             atlas.touch(&keys);
             let markers = atlas.markers;
-            if !self.place_missing(atlas, &keys, retry_new, uploads) {
+            if !self.place_missing(atlas, &keys, uploads) {
                 return false;
             }
             if atlas.markers == markers || atlas.keys_for(glyphs, mode, strokes) == keys {
@@ -255,20 +241,16 @@ impl TextSystem {
 
     /// Renders and places the glyphs of `keys` that are not resident, writing
     /// each one before rendering the next. Returns `false` when the atlas has no
-    /// room for the next glyph. Glyphs not already cached are skipped unless
-    /// `retry_new`.
+    /// room for the next glyph.
     fn place_missing(
         &mut self,
         atlas: &mut GlyphAtlas,
         keys: &[AtlasKey],
-        retry_new: bool,
         uploads: &mut Vec<GlyphUpload>,
     ) -> bool {
         for &key in keys {
             let cached = atlas.glyphs.get(&key);
-            if cached.is_some_and(|glyph| glyph.resident || glyph.upload_frame == atlas.frame)
-                || (cached.is_none() && !retry_new)
-            {
+            if cached.is_some_and(|glyph| glyph.resident || glyph.upload_frame == atlas.frame) {
                 continue;
             }
             let cached = cached.and_then(|glyph| match glyph.image {
@@ -438,7 +420,6 @@ pub struct GlyphAtlas {
     allocator: etagere::AtlasAllocator,
     allocations: usize,
     size: u32,
-    availability: u64,
     glyphs: foldhash::HashMap<AtlasKey, AtlasGlyph>,
     /// Placed glyphs inserted this frame, which [`Self::commit`] makes resident.
     uploads: Vec<AtlasKey>,
@@ -522,7 +503,6 @@ impl GlyphAtlas {
             allocator: etagere::AtlasAllocator::new(size2(size as i32, size as i32)),
             allocations: 0,
             size,
-            availability: 0,
             glyphs: foldhash::HashMap::default(),
             uploads: Vec::new(),
             frame: 0,
@@ -542,12 +522,6 @@ impl GlyphAtlas {
     /// not evicted for each other.
     pub fn begin_frame(&mut self) -> u64 {
         let previous = self.frame;
-        // Retry suppressed layouts when another layout stops pinning glyphs.
-        if self.glyphs.values().any(|glyph| {
-            matches!(glyph.image, AtlasImage::Placed(_)) && glyph.last_used + 1 == previous
-        }) {
-            self.availability += 1;
-        }
         self.glyphs.retain(|_, glyph| {
             glyph.last_used == previous || matches!(glyph.image, AtlasImage::Placed(_))
         });
@@ -610,14 +584,22 @@ impl GlyphAtlas {
     }
 
     /// The key of the stroke `half_width` pixels to each side of `key`'s outline: a field
-    /// where the glyph draws one, or where its stroked raster outline is too large for the
-    /// atlas, unless the outline can only be rasterized.
+    /// where the glyph draws one and [`msdf::stroke_uses_field`], or
+    /// where its stroked raster outline is too large for the atlas, unless the outline can only
+    /// be rasterized.
     fn stroke_key_for(&mut self, key: GlyphKey, mode: TextRenderMode, half_width: f32) -> AtlasKey {
         let raster = AtlasKey::RasterStroke(key.0, stroke_width_key(half_width));
         let oversized = self.mark_used(&raster, true);
         let (field, tier) = msdf::stroke_key(key.0, half_width);
+        let wanted = (matches!(self.key_for(key, mode), AtlasKey::Msdf(_))
+            && msdf::stroke_uses_field(
+                field,
+                tier,
+                f32::from_bits(key.0.font_size_bits),
+                half_width,
+            ))
+            || oversized;
         let field = AtlasKey::Sdf(field, tier);
-        let wanted = matches!(self.key_for(key, mode), AtlasKey::Msdf(_)) || oversized;
         if wanted && !self.mark_used(&field, false) {
             return field;
         }
@@ -662,7 +644,6 @@ impl GlyphAtlas {
         self.uploads.clear();
         self.allocator.clear();
         self.allocations = 0;
-        self.availability += 1;
         self.stale = None;
     }
 
@@ -712,7 +693,6 @@ impl GlyphAtlas {
                 self.allocator.deallocate(placed.slot);
                 self.glyphs.remove(&key);
                 self.allocations -= 1;
-                self.availability += 1;
             }
         }
     }

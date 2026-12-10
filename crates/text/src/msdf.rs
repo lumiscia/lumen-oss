@@ -52,6 +52,21 @@ pub(crate) fn msdf_key(key: CacheKey) -> CacheKey {
 const MAX_STROKE_TIER: u32 = 10;
 const _: () = assert!(MAX_STROKE_TIER <= crate::GLYPH_RANGE_MASK);
 
+/// Widest range, in ems of its field, of a stroke always drawn from a distance field. A stroke
+/// up to about its font size to each side fits it.
+const MAX_STROKE_RANGE_EMS: f32 = 4.0;
+
+/// Whether the stroke `half_width` pixels to each side of a glyph drawn at `font_size` is drawn
+/// from its field of range `tier`, keyed by [`stroke_key`] as `key`: within
+/// [`MAX_STROKE_RANGE_EMS`], and past it where the field takes no more of the atlas than the
+/// stroked raster outline, as it does for large text but not for text drawn far smaller than its
+/// field. Each side is estimated as an em box plus the stroke's reach to both sides.
+pub(crate) fn stroke_uses_field(key: CacheKey, tier: u32, font_size: f32, half_width: f32) -> bool {
+    let em = f32::from_bits(key.font_size_bits);
+    let range = stroke_range(tier);
+    range <= MAX_STROKE_RANGE_EMS * em || em + range <= font_size + 2.0 * half_width
+}
+
 /// The distance range in texels of a stroke field of range `tier`.
 fn stroke_range(tier: u32) -> f32 {
     2.0 * MSDF_PX_RANGE * (1 << tier) as f32

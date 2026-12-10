@@ -12,7 +12,7 @@ use super::text_3d::check_length;
 use super::{
     Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, MASKED_CATCHER, Material3d,
     MaterialAlphaModeDelegate, Merge3d, Model3d, PROJECTOR_WITHOUT_TEXTURE, Particles3d, Shape3d,
-    TEXTURE_WITHOUT_MATERIAL, Text3d,
+    TEXTURE_WITHOUT_MATERIAL, Text3d, Text3dParams,
 };
 use crate::{
     error::{LumenError, RenderError},
@@ -132,7 +132,19 @@ impl RecordNode for Text3d {
             ("depth", &params.depth, false),
             ("bevel_size", &params.bevel_size, false),
         ];
-        literal_text_errors(&params.font_weight, &lengths, "world units")
+        let mut errors = literal_text_errors(Some(&params.font_weight), &lengths, "world units");
+        if errors.is_empty()
+            && let Deferred::Value(font_size) = params.font_size
+        {
+            for &(param, value, _) in &lengths[1..] {
+                if let Deferred::Value(value) = value
+                    && let Some(details) = Text3dParams::ems_error(param, *value, font_size)
+                {
+                    errors.push((param, details));
+                }
+            }
+        }
+        errors
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {

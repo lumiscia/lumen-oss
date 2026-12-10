@@ -123,8 +123,18 @@ fn a_large_radius_gives_a_disc_of_that_radius() {
 }
 
 #[test]
-fn no_radius_and_no_softness_pass_the_source_through() {
-    let untouched = shape_frame(32, None, square);
-    let passed = shape_frame(32, Some(json!({ "radius": 0, "softness": 0 })), square);
+fn no_radius_leaves_the_edge_where_it_is() {
+    let half = |x: u32, y: u32| square(x, y).map(|_| [128, 0, 0, 128]);
+    let untouched = shape_frame(32, None, half);
+    let passed = shape_frame(32, Some(json!({ "radius": 0, "softness": 0 })), half);
     assert_eq!(passed.rgba, untouched.rgba);
+    // The half-covered square keeps its alpha under a sliver of radius or a little softness.
+    for params in [
+        json!({ "radius": 0.001 }),
+        json!({ "radius": 0, "softness": 0.01 }),
+    ] {
+        let frame = shape_frame(32, Some(params.clone()), half);
+        let alpha = frame.pixel(15, 15)[3];
+        assert!(alpha.abs_diff(128) <= 1, "{params}: alpha {alpha}");
+    }
 }

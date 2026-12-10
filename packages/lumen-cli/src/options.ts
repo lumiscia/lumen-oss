@@ -73,4 +73,9 @@ export interface PreviewOptions extends CommandOptions {
 export interface OutputResult {
   /** The output path, as given. */
   readonly output: string;
+  /**
+   * Each file written, in the order written, named as `output` is: the output itself for a
+   * video, an image or a contact sheet, and one name per frame for a `%d` sequence.
+   */
+  readonly files: string[];
 }

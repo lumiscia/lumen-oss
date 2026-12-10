@@ -150,6 +150,18 @@ impl crate::gpu::frame_graph::RecordNode for ColorCorrect {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        let defaults = ColorCorrectParams::default();
+        let neutral = params.temperature == defaults.temperature
+            && params.tint == defaults.tint
+            && params.lift == defaults.lift
+            && params.gamma == defaults.gamma
+            && params.gain == defaults.gain
+            && params.offset == defaults.offset
+            && params.contrast == defaults.contrast
+            && params.curves == defaults.curves;
+        if neutral {
+            return Ok(source);
+        }
         let (curve_counts, curve_points) = params.curves.gpu();
         let gpu_params = ColorCorrectUniforms {
             white_balance: vec4(white_balance(params.temperature, params.tint)),

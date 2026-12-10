@@ -80,6 +80,9 @@ impl<'a> ImageRender<'a> {
             &cancel,
         )?;
         let mut renderer = create_gpu_renderer(&mut media_store).map_err(gpu_renderer_failed)?;
+        renderer
+            .check_output_size(composition)
+            .map_err(|err| Error::engine("failed to render", err))?;
         // A JPEG is the frame over black, composited in the blend space; a PNG keeps straight alpha.
         renderer.set_output_alpha(if output.format.is_jpeg() {
             OutputAlpha::Opaque

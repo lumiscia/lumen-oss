@@ -214,11 +214,6 @@ fn text_past_its_limits_is_a_render_error() {
             && glyphs.contains("text outlines 5 glyphs, more than the limit of 4"),
         "{glyphs}"
     );
-    let size = error(json!({ "content": "a", "font_size": "=1e300" }));
-    assert!(
-        size.contains("text_2d node 1") && size.contains("`font_size` must be at most"),
-        "{size}"
-    );
 }
 
 #[test]

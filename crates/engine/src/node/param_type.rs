@@ -7,6 +7,10 @@ pub trait NodeParamType {
     fn enum_def() -> Option<&'static EnumDef> {
         None
     }
+    /// The whole numbers the type holds, for an integer param.
+    fn integer_range() -> Option<(i64, i64)> {
+        None
+    }
 }
 
 impl NodeParamType for f64 {
@@ -25,17 +29,26 @@ impl NodeParamType for u8 {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
     }
+    fn integer_range() -> Option<(i64, i64)> {
+        Some((0, u8::MAX as i64))
+    }
 }
 
 impl NodeParamType for u32 {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
     }
+    fn integer_range() -> Option<(i64, i64)> {
+        Some((0, u32::MAX as i64))
+    }
 }
 
 impl NodeParamType for i64 {
     fn property_kind() -> PropertyKind {
         PropertyKind::Int
+    }
+    fn integer_range() -> Option<(i64, i64)> {
+        Some((i64::MIN, i64::MAX))
     }
 }
 
@@ -112,6 +125,9 @@ impl<T: NodeParamType> NodeParamType for Option<T> {
     fn enum_def() -> Option<&'static EnumDef> {
         T::enum_def()
     }
+    fn integer_range() -> Option<(i64, i64)> {
+        T::integer_range()
+    }
 }
 
 impl<T: NodeParamType> NodeParamType for super::Override<T> {
@@ -120,6 +136,9 @@ impl<T: NodeParamType> NodeParamType for super::Override<T> {
     }
     fn enum_def() -> Option<&'static EnumDef> {
         T::enum_def()
+    }
+    fn integer_range() -> Option<(i64, i64)> {
+        T::integer_range()
     }
 }
 

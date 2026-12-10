@@ -567,32 +567,46 @@ fn a_root_canvas_over_the_texture_limit_fails_a_render() {
 #[test]
 fn a_root_canvas_over_the_texture_limit_fails_the_output_size_check() {
     let gpu = gpu();
-    let renderer = gpu.renderer();
+    let mut renderer = gpu.renderer();
     let max = renderer
         .gpu_renderer()
         .device
         .limits()
         .max_texture_dimension_2d;
-    let width = max + 1;
-    let composition: Composition = scene(
-        (width, 64),
-        json!(filled_shape(
-            1,
-            json!({ "width": 8, "height": 8 }),
-            json!({})
-        )),
-    )
-    .into();
-    let error = renderer
-        .check_output_size(&composition)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("media_output"), "{error}");
-    assert!(
-        error.contains(&format!(
-            "a {width}x64 canvas is larger than this device's {max}-pixel texture limit"
-        )),
-        "{error}"
+    let composition = |width: u32| -> Composition {
+        scene(
+            (width, 64),
+            json!(filled_shape(
+                1,
+                json!({ "width": 8, "height": 8 }),
+                json!({})
+            )),
+        )
+        .into()
+    };
+    let error = |renderer: &lumen_engine::gpu::GpuCompositionRenderer, width: u32| {
+        renderer
+            .check_output_size(&composition(width))
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        error(&renderer, max + 1),
+        format!(
+            "the composition is {}x64 pixels, more than the {max} pixels a side this GPU can draw",
+            max + 1
+        )
+    );
+    renderer.set_render_scale(2.0).expect("a valid scale");
+    assert!(renderer.check_output_size(&composition(max / 2)).is_ok());
+    assert_eq!(
+        error(&renderer, max / 2 + 1),
+        format!(
+            "the composition is {}x128 pixels at scale 2 ({}x64 at scale 1), more than the {max} \
+             pixels a side this GPU can draw",
+            max + 2,
+            max / 2 + 1
+        )
     );
 }
 

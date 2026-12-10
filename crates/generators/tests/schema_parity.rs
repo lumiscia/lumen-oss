@@ -777,6 +777,24 @@ fn document_envelope_matches_engine_parsing() {
             json!(1.5),
             false,
         ),
+        (
+            "whole-number float time",
+            "/audio/clips/0/start_ms",
+            json!(0.0),
+            true,
+        ),
+        (
+            "whole-number float node id",
+            "/nodes/0/id",
+            json!(100.0),
+            true,
+        ),
+        (
+            "whole-number float connection source",
+            "/connections/0/from_node",
+            json!(100.0),
+            true,
+        ),
     ];
     assert_rows_match(&validator, &base, &rows);
 
@@ -940,12 +958,6 @@ fn editor_hint_ranges_are_not_enforced() {
             true,
         ),
         (
-            "text font weight above 1000",
-            "text",
-            json!({ "font_weight": 2000 }),
-            true,
-        ),
-        (
             "text motion blur above 360",
             "text",
             json!({ "motion_blur": 720 }),
@@ -969,7 +981,8 @@ fn editor_hint_ranges_are_not_enforced() {
     }
 }
 
-/// Each row is a node type, a param, its lowest literal and a literal below it the engine refuses.
+/// Each row is a node type, a param, its lowest or highest literal and a literal past it the
+/// engine refuses.
 #[test]
 fn enforced_ranges_match_engine_parsing() {
     let validator = schema_validator();
@@ -977,21 +990,119 @@ fn enforced_ranges_match_engine_parsing() {
         ("background", "width", json!(0), json!(-1)),
         ("background", "height", json!(0), json!(-1)),
         ("clip", "duration", json!(-1), json!(-2)),
+        ("text", "font_size", json!(0), json!(-1)),
+        ("text", "font_weight", json!(1), json!(0)),
+        ("text", "max_width", json!(0), json!(-1)),
+        ("text", "line_height", json!(0), json!(-1)),
+        ("text_2d", "font_weight", json!(1), json!(0)),
+        ("text", "font_size", json!(1000000), json!(1000001)),
+        ("text", "letter_spacing", json!(-1000000), json!(-1000001)),
+        ("text_2d", "max_width", json!(1000000), json!(1000001)),
+        ("text_3d", "depth", json!(1000000), json!(1000001)),
     ];
-    for (kind, param, lowest, below) in rows {
+    for (kind, param, limit, past) in rows {
         let composition =
             |value: &Value| composition_with_node(&node_schema(kind), json!({ param: value }));
         assert!(
-            validator.is_valid(&composition(&lowest)),
-            "{kind}.{param} {lowest} schema"
+            validator.is_valid(&composition(&limit)),
+            "{kind}.{param} {limit} schema"
         );
         assert!(
-            !validator.is_valid(&composition(&below)),
-            "{kind}.{param} {below} schema"
+            !validator.is_valid(&composition(&past)),
+            "{kind}.{param} {past} schema"
         );
         assert!(
-            lumen_engine::json::parse_value(&composition(&below)).is_err(),
-            "{kind}.{param} {below} engine"
+            lumen_engine::json::parse_value(&composition(&past)).is_err(),
+            "{kind}.{param} {past} engine"
+        );
+    }
+}
+
+/// Each row is a node param literal, and whether the schema and the engine both accept it.
+#[test]
+fn literal_params_match_engine_parsing() {
+    let validator = schema_validator();
+    let rows = [
+        (
+            "integer for a boolean",
+            "background",
+            json!({ "paint_supersample": 1 }),
+            false,
+        ),
+        (
+            "u32 above its range",
+            "fractal_noise",
+            json!({ "octaves": 4294967296_u64 }),
+            false,
+        ),
+        (
+            "u32 at its maximum",
+            "fractal_noise",
+            json!({ "octaves": 4294967295_u32 }),
+            true,
+        ),
+        (
+            "i64 below its range",
+            "fractal_noise",
+            json!({ "seed": -1e19 }),
+            false,
+        ),
+        (
+            "whole-number float colour",
+            "background",
+            json!({ "paint": [255.0, 0, 0] }),
+            true,
+        ),
+        (
+            "particles above 100000",
+            "particles_3d",
+            json!({ "count": 100001 }),
+            false,
+        ),
+        (
+            "motion blur samples above 64",
+            "motion_blur",
+            json!({ "samples": 65 }),
+            false,
+        ),
+        (
+            "motion blur shutter above 360",
+            "motion_blur",
+            json!({ "shutter": 361 }),
+            false,
+        ),
+        (
+            "aperture blades of 2",
+            "lens_blur",
+            json!({ "aperture_blades": 2 }),
+            false,
+        ),
+        (
+            "aperture blades of 0",
+            "camera_3d",
+            json!({ "aperture_blades": 0 }),
+            true,
+        ),
+        (
+            "aperture blades above 16",
+            "camera_3d",
+            json!({ "aperture_blades": 17 }),
+            false,
+        ),
+        (
+            "clip duration between -1 and 0",
+            "clip",
+            json!({ "duration": -0.5 }),
+            false,
+        ),
+    ];
+    for (label, kind, params, valid) in rows {
+        let composition = composition_with_node(&node_schema(kind), params);
+        assert_eq!(validator.is_valid(&composition), valid, "{label} schema");
+        assert_eq!(
+            lumen_engine::json::parse_value(&composition).is_ok(),
+            valid,
+            "{label} engine"
         );
     }
 }

@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     audio::AudioTimeline,
-    error::{At, GraphValidationError, LumenError},
+    error::{At, DocumentError, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
     graph::{Graph, TemplateOutputs},
     node::{
@@ -434,12 +434,22 @@ impl CompositionBuilder {
                         .into(),
                     );
                 }
+                if let Some(details) = measured_node_problem(node, graph) {
+                    errors.push(
+                        DocumentError::InvalidParam {
+                            at: At::param(node.id(), "").in_template(template.map(String::as_str)),
+                            details,
+                        }
+                        .into(),
+                    );
+                }
             }
         }
         if let Some(audio) = &self.audio {
-            errors.extend(audio.problems(None).into_iter().map(|details| {
+            errors.extend(audio.problems(None).into_iter().map(|(field, details)| {
                 GraphValidationError::InvalidAudio {
                     at: At::default(),
+                    field: format!("/audio{field}").into(),
                     details,
                 }
                 .into()
@@ -449,18 +459,16 @@ impl CompositionBuilder {
             let Some(audio) = &template.audio else {
                 continue;
             };
-            errors.extend(
-                audio
-                    .problems(Some(&template.props))
-                    .into_iter()
-                    .map(|details| {
-                        GraphValidationError::InvalidAudio {
-                            at: At::default().in_template(Some(name)),
-                            details,
-                        }
-                        .into()
-                    }),
-            );
+            errors.extend(audio.problems(Some(&template.props)).into_iter().map(
+                |(field, details)| {
+                    GraphValidationError::InvalidAudio {
+                        at: At::default().in_template(Some(name)),
+                        field: format!("/audio{field}").into(),
+                        details,
+                    }
+                    .into()
+                },
+            ));
         }
         if let Some(templates) = self.template_cycle() {
             errors.push(GraphValidationError::TemplateCycle { templates }.into());
@@ -476,6 +484,7 @@ impl CompositionBuilder {
                 errors.push(
                     GraphValidationError::InvalidAudio {
                         at: At::default(),
+                        field: "/audio".into(),
                         details: format!(
                             "clips play templates with sound {played}, counting the clips inside the templates they play, and at most {limit} are supported. Play a template with sound fewer times, or put its sound on the root's timeline"
                         ),
@@ -720,6 +729,39 @@ fn prop_read_problem(node: &NodeKind, props: Option<&BTreeMap<String, PropDef>>)
         if problem.is_none() {
             problem = prop_problem(expression, props);
         }
+    });
+    problem
+}
+
+/// What's wrong with the first `text_width(node(id))` or `text_height(node(id))` in `node` whose
+/// `id` is not that of a `text` or `text_2d` node in `graph`.
+fn measured_node_problem(node: &NodeKind, graph: &Graph) -> Option<String> {
+    let mut problem = None;
+    node.for_each_expression(&mut |expression| {
+        crate::expr::functions::visit(expression.ast(), &mut |part| {
+            let ExprNode::Builtin(builtin @ (BuiltinFn::TextWidth | BuiltinFn::TextHeight), args) =
+                part
+            else {
+                return;
+            };
+            let [ExprNode::Node(id)] = args.as_slice() else {
+                return;
+            };
+            let found = match graph.nodes.get(id) {
+                Some(NodeKind::Text(_) | NodeKind::Text2d(_)) => return,
+                Some(other) => format!("a {} node", other.kind_name()),
+                None => "no node".to_string(),
+            };
+            problem.get_or_insert_with(|| {
+                format!(
+                    "`{}(node({}))` measures {found}; it measures `text` and `text_2d` nodes, in \
+                     `={}`",
+                    builtin.name(),
+                    id.0,
+                    expression.source
+                )
+            });
+        });
     });
     problem
 }

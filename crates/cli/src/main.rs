@@ -15,6 +15,7 @@ use lumen_ffmpeg::VideoEncoderChoice;
 use tracing_subscriber::EnvFilter;
 
 mod args;
+mod interrupt;
 mod output_plan;
 mod partial;
 mod preview;
@@ -41,6 +42,7 @@ fn main() {
         Ok(true) => {}
         Ok(false) => std::process::exit(1),
         Err(error) => {
+            interrupt::end_like_the_signal();
             eprintln!("{}", failure_line(&error));
             std::process::exit(1);
         }
@@ -129,6 +131,7 @@ fn run(args: &RenderArgs) -> Result<()> {
         .source
         .scaled_media_store(args.scale)?
         .explaining_missing_sources();
+    let cancel = interrupt::cancel_on_signals();
 
     if let Some(choice) = render_plan.encoder {
         return render_to_partial(&args.output, |partial| {
@@ -138,6 +141,7 @@ fn run(args: &RenderArgs) -> Result<()> {
                 partial,
                 choice,
                 &plan.output,
+                cancel,
                 args.max_text_glyphs,
                 args.profile_nodes,
             )
@@ -148,6 +152,7 @@ fn run(args: &RenderArgs) -> Result<()> {
         media_store,
         &args.output,
         &plan,
+        cancel,
         args.max_text_glyphs,
         args.profile_nodes,
     )
@@ -161,16 +166,18 @@ fn load_composition(source: &SourceArgs) -> Result<Composition> {
 }
 
 /// Writes each frame of the render as a file: the output path for a still, and for a sequence the
-/// output's name with the frame's number in the pattern.
+/// output's name with the frame's number in the pattern. Each file is written beside its name and
+/// moved into place.
 fn render_images(
     composition: &Composition,
     media_store: LocalMediaStore,
     output: &Path,
     plan: &OutputPlan,
+    cancel: CancelToken,
     max_text_glyphs: u32,
     profile_nodes: bool,
 ) -> Result<()> {
-    let mut render = ImageRender::open(composition, media_store, &plan.output, CancelToken::new())?;
+    let mut render = ImageRender::open(composition, media_store, &plan.output, cancel)?;
     render.set_max_text_glyphs(max_text_glyphs as usize);
     render.set_profile_nodes(profile_nodes);
     let last_frame = render.frames().end - 1;
@@ -186,14 +193,11 @@ fn render_images(
     }
     let report = render.run(
         &mut |image| {
-            let path = match &plan.files {
-                Files::One => output.to_path_buf(),
-                Files::Sequence(pattern) => {
-                    output.with_file_name(pattern.file_name(image.frame, last_frame))
-                }
-            };
-            fs::write(&path, &image.bytes)
-                .with_context(|| format!("failed to write {}", path.display()))
+            let path = plan.file_path(output, image.frame, composition);
+            render_to_partial(&path, |partial| {
+                fs::write(partial, &image.bytes)
+                    .with_context(|| format!("failed to write {}", path.display()))
+            })
         },
         &mut print_progress,
     )?;
@@ -227,12 +231,14 @@ fn print_progress(progress: RenderProgress) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_video(
     composition: &Composition,
     media_store: LocalMediaStore,
     output: &Path,
     choice: VideoEncoderChoice,
     render_output: &RenderOutput,
+    cancel: CancelToken,
     max_text_glyphs: u32,
     profile_nodes: bool,
 ) -> Result<()> {
@@ -242,7 +248,7 @@ fn render_video(
         choice,
         output,
         render_output,
-        CancelToken::new(),
+        cancel,
     )?;
     render.set_max_text_glyphs(max_text_glyphs as usize);
     render.set_profile_nodes(profile_nodes);

@@ -12,10 +12,10 @@ Category: source. Output: raster.
 
 Params:
 
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`paint`** ([paint](#type-paint); default `[0,0,0,255]`) Background paint.
 - **`paint_supersample`** (boolean; default `true`) Enables 4×4 supersampling when evaluating paint at each pixel.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `fractal_noise`
 
@@ -28,14 +28,14 @@ Params:
 - **`brightness`** (number, -1 to 1; default `0`) Added to every pixel after contrast.
 - **`contrast`** (number, at least 0; default `1`) Contrast multiplier around mid grey.
 - **`evolution`** (number; default `0`) Morphs the pattern smoothly, in turns: it repeats every whole turn, so `=time` loops once a second.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mode`** (`"smooth"` | `"turbulent"`; default `"smooth"`) How the layers are summed.
 - **`octaves`** (integer, 1 to 8; default `4`) Layers of detail, from 1 to 8. Each adds features half the size, at half the strength.
 - **`offset_x`** (number; default `0`) Moves the pattern right by this many pixels.
 - **`offset_y`** (number; default `0`) Moves the pattern down by this many pixels.
 - **`scale`** (number, at least 1; default `64`) Size of the largest features in pixels.
 - **`seed`** (integer; default `0`) Picks an unrelated pattern.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `media_in`
 
@@ -65,23 +65,23 @@ Params:
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"top"`; literal only) Vertical text alignment: `top`, `middle` and `bottom` put that edge of the text at `position`. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`color`** ([paint](#type-paint); default `[255,255,255,255]`) Text color, and that of spans without their own.
-- **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error.
+- **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at hundreds of pixels can be; MSDF glyphs take less of it.
 - **`fit`** (`"none"` | `"shrink"`; default `"none"`; literal only) Whether the text shrinks to fit `max_width`, `max_lines` and `max_height` without breaking a word, before any lines are dropped. Every font size, letter spacing, `line_height`, baseline shift, paragraph spacing, decoration size and stroke width scales by the largest factor up to 1 that fits.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 1; default `16`) Font size in pixels.
+- **`font_size`** (number, 0 to 1000000; default `16`) Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. Weights above 1000 render as 1000.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
 - **`glyph_offset`** ([number, number]; default `[0,0]`) Offset of each glyph in pixels. The `glyph_*` params are evaluated for every glyph, and can read its `glyph`, `word`, `line` and `span` index and their counts.
 - **`glyph_opacity`** (number, 0 to 1; default `1`) Opacity multiplier of each glyph, applied before `opacity`.
 - **`glyph_rotation`** (number; default `0`) Clockwise rotation of each glyph in degrees, about the middle of its advance and line.
 - **`glyph_scale`** ([number, number]; default `[1,1]`) Scale multiplier of each glyph per axis, about the middle of its advance and line.
 - **`highlight`** ([textHighlight](#type-texthighlight); literal as a whole) Box behind each line of the text, and of spans that leave theirs unset. Off when absent.
-- **`letter_spacing`** (number; default `0`) Extra space after every glyph in pixels. Negative values tighten the text.
-- **`line_height`** (number, at least 0; default `0`) Distance between lines in pixels. Use 0 for 1.2 × the font size.
+- **`letter_spacing`** (number, -1000000 to 1000000; default `0`) Extra space after every glyph in pixels. Negative values tighten the text.
+- **`line_height`** (number, 0 to 1000000; default `0`) Distance between lines in pixels. Use 0 for 1.2 × the font size.
 - **`max_height`** (number, at least 0) Most height in pixels of the lines to show. Unlimited when absent.
 - **`max_lines`** (integer, at least 0) Most lines to show. Unlimited when absent.
-- **`max_width`** (number, at least 0; default `0`) Maximum line width in pixels. Use 0 for automatic width.
+- **`max_width`** (number, 0 to 1000000; default `0`) Maximum line width in pixels. Use 0 for automatic width.
 - **`min_font_size`** (number, at least 1; default `8`) Smallest `font_size` that `fit` shrinks the text to. Lines that still do not fit are dropped by `overflow`.
 - **`motion_blur`** (number, 0 to 360; default `0`) Motion blur shutter angle in degrees, centred on the frame. 0 is off, 180 is the usual film look and 360 smears over the whole frame. Blurs the text's own movement, not that of the `glyph_*` params.
 - **`opacity`** (number, 0 to 1; default `1`) Opacity multiplier.
@@ -368,12 +368,12 @@ Params:
 - **`content`** (string; default `"Text"`) Text to outline, in one style. Line breaks start new lines. Whitespace has no outline, and glyphs that their font draws from colour or bitmap tables, such as emoji, have none either and are left out with a `font.no_outlines` warning. A node outlines at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and one glyph's outline has at most 4096 commands; more is a render error.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 0; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`.
+- **`font_size`** (number, 0 to 1000000; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range.
-- **`letter_spacing`** (number; default `0`) Extra space after every glyph in pixels. Negative values tighten the text.
-- **`line_height`** (number, at least 0; default `0`) Distance between lines in pixels. Use 0 for 1.2 × the font size.
-- **`max_width`** (number, at least 0; default `0`) Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
+- **`letter_spacing`** (number, -1000000 to 1000000; default `0`) Extra space after every glyph in pixels. Negative values tighten the text.
+- **`line_height`** (number, 0 to 1000000; default `0`) Distance between lines in pixels. Use 0 for 1.2 × the font size.
+- **`max_width`** (number, 0 to 1000000; default `0`) Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.
 - **`position`** ([number, number]; default `[0,0]`) Where the point of the text's box that the alignments pick sits, in pixels.
 - **`rotation`** (number; default `0`) Clockwise rotation in degrees, about the anchor.
 - **`scale`** ([number, number]; default `[1,1]`) Scale multiplier per axis, about the anchor.
@@ -382,6 +382,8 @@ Params:
 ## `blur`
 
 Applies a separable Gaussian blur to a raster. It averages colour in the composition's `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+
+A blur spreads past the source's pixels but not past its size, so a source smaller than the canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at the source's size the same way.
 
 Category: processing. Output: raster.
 
@@ -571,7 +573,7 @@ Params:
 
 Grows or shrinks the opaque part of a raster by `radius` pixels, for pulling a key's edge in, widening a matte so a blur covers the whole object, or outlining a letter that is already pixels.
 
-A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the shape, so the result composites without a dark fringe. A negative `radius` makes every pixel within that distance of transparency, or of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing widens the output past the source's area by the radius; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is unchanged.
+A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only fades outward from the edge. A negative `radius` makes every pixel within that distance of transparency, or of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing widens the output past the source's area by the radius, up to the source's size as `blur` does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is unchanged.
 
 For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a `radius` 4 result outlines a rasterized letter.
 
@@ -583,7 +585,7 @@ Inputs:
 
 Params:
 
-- **`radius`** (number; default `2`) How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves the edge where it is.
+- **`radius`** (number; default `2`) How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves the edge where it is and the shape's own pixels as they are, though a `softness` above 0 still fades outward from the edge, giving the transparent pixels beside it some alpha.
 - **`shape`** (`"round"` | `"square"`; default `"round"`) Whether corners round off or stay square.
 - **`softness`** (number, at least 0; default `0`) Width in pixels of the fade that feathers the moved edge. 0 gives a hard edge, one pixel wide.
 
@@ -688,7 +690,7 @@ For a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of fie
 
 An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as above, and in between the blur and the foreground over it shrink by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
 
-The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
+The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius, up to the source's size, as `blur` does.
 
 Defocusing a whole frame into hexagonal bokeh:
 
@@ -1061,7 +1063,7 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for; -1 plays the template to its end, or a source to the end of this composition.
+- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
@@ -1404,12 +1406,12 @@ Params:
 - **`exposure`** (number; default `0`) Exposure adjustment in stops before tone mapping.
 - **`fog_color`** ([color](#type-color); default `[255,255,255,255]`) Colour surfaces fade to with distance.
 - **`fog_density`** (number, at least 0; default `0`) How quickly surfaces fade into the fog: the fraction of their colour left after `d` world units is e^(-density * d). 0 turns fog off.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
 - **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
 - **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges. Shading costs about its square, soft shadows far less: the samples of a pixel share its shadow filter.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `shape_3d`
 
@@ -1454,18 +1456,18 @@ Params:
 - **`alignment_horizontal`** (`"left"` | `"center"` | `"right"` | `"justify"`; default `"center"`; literal only) How lines align with each other, and which point of the text's box sits at `position`: its left edge, centre or right edge. Justified lines anchor at the left edge.
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"middle"`; literal only) Which point of the text sits at `position` vertically: the top of its first line, its middle, or the bottom of its last line. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`bevel_segments`** (integer, 0 to 16; default `4`) Steps of the bevel's quarter-round profile, up to 16: 1 is a flat 45° chamfer, and 0 is no bevel.
-- **`bevel_size`** (number, at least 0; default `0`) How far the bevel rounds off each glyph's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the widest one that fits it, so at regular weights bevels past about 0.04 of the font size stop growing on most glyphs.
+- **`bevel_size`** (number, 0 to 1000000; default `0`) How far the bevel rounds off each glyph's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the widest one that fits it, so at regular weights bevels past about 0.04 of the font size stop growing on most glyphs.
 - **`content`** (string; default `"Text"`) Text to extrude, in one style. Line breaks start new lines. Whitespace is not drawn, and glyphs that their font draws from colour or bitmap tables, such as emoji, have no outline and are left out with a `font.no_outlines` warning. A node extrudes at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and at most 4000000 vertices and 12000000 indices; more is a render error. One glyph builds from an outline of at most 4096 commands, 64 contours and 8192 flattened points, and takes at most 262144 vertices and 786432 indices, and 3072 points where it is bevelled; a font with a glyph past any of these fails the render rather than the glyph being left out.
-- **`depth`** (number, at least 0; default `0.25`) Thickness along Z in world units, centred on `position`, so the front faces +Z at half of it. 0 is flat.
+- **`depth`** (number, 0 to 1000000; default `0.25`) Thickness along Z in world units, centred on `position`, so the front faces +Z at half of it. 0 is flat.
 - **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
-- **`font_size`** (number, at least 0; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves.
+- **`font_size`** (number, 0 to 1000000; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
-- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range.
-- **`letter_spacing`** (number; default `0`) Extra space after every glyph in world units. Negative values tighten the text.
-- **`line_height`** (number, at least 0; default `0`) Distance between lines in world units. Use 0 for 1.2 × the font size.
+- **`font_weight`** (integer, 1 to 1000; default `400`) Font weight. Variable fonts render any value in their weight range. A literal outside 1 to 1000 fails the check, and a value from an expression is clamped into that range.
+- **`letter_spacing`** (number, -1000000 to 1000000; default `0`) Extra space after every glyph in world units. Negative values tighten the text.
+- **`line_height`** (number, 0 to 1000000; default `0`) Distance between lines in world units. Use 0 for 1.2 × the font size.
 - **`matte`** (string; default `""`) The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.
-- **`max_width`** (number, at least 0; default `0`) Maximum line width in world units, at which lines wrap. Use 0 for automatic width.
+- **`max_width`** (number, 0 to 1000000; default `0`) Maximum line width in world units, at which lines wrap. Use 0 for automatic width.
 - **`position`** ([number, number, number]; default `[0,0,0]`) Position in world units along X, Y and Z, in the parent's space.
 - **`rotation`** ([number, number, number]; default `[0,0,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
@@ -1701,11 +1703,11 @@ Fields:
 - **`color`** ([paint](#type-paint)) Text color.
 - **`font_family`** (string) Font family name.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); literal as a whole) OpenType features, merged over the node's: a feature set here wins and the others are kept. Within a word, the first span's features apply to all of it.
-- **`font_size`** (number, at least 1) Font size in pixels. Where spans of one family, weight and style meet, a ligature or other cluster across the boundary takes the size of the span it starts in.
+- **`font_size`** (number, 0 to 1000000) Font size in pixels. Where spans of one family, weight and style meet, a ligature or other cluster across the boundary takes the size of the span it starts in.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`) Font style.
 - **`font_weight`** (integer, 1 to 1000) Font weight. Variable fonts render any value in their weight range.
 - **`highlight`** ([textHighlight](#type-texthighlight) | `null`; literal as a whole) Box behind the text. `null` turns off the node's highlight. Its fields take literals or expressions, but the whole highlight cannot be an expression.
-- **`letter_spacing`** (number) Extra space after every glyph in pixels. Negative values tighten the text.
+- **`letter_spacing`** (number, -1000000 to 1000000) Extra space after every glyph in pixels. Negative values tighten the text.
 - **`strikethrough`** ([textLine](#type-textline) | `null`; literal as a whole) Line through the text. `null` turns off the node's strikethrough. Its fields take literals or expressions, but the whole line cannot be an expression.
 - **`stroke`** ([textStroke](#type-textstroke) | `null`; literal as a whole) Outline along the glyphs. `null` turns off the node's stroke. Its fields take literals or expressions, but the whole stroke cannot be an expression.
 - **`text`** (required; string) Text of the span. Required.

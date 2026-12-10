@@ -379,9 +379,7 @@ pub(super) fn text_mesh(
     node_id: NodeId,
     params: &Text3dParams,
 ) -> crate::Result<Option<TextMesh>> {
-    params
-        .check()
-        .map_err(|details| text_error(node_id, details))?;
+    let params = &params.clamped();
     if params.font_size < MIN_FONT_SIZE {
         return Ok(None);
     }

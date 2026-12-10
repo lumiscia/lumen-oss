@@ -72,10 +72,23 @@ pub(crate) fn check_weight(weight: i64) -> Result<(), String> {
     }
 }
 
+/// `value`, the value of a length param, in the range `check_length` accepts, or 0 for NaN.
+pub(crate) fn clamp_length(value: f64, signed: bool) -> f64 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(if signed { -MAX_LENGTH } else { 0.0 }, MAX_LENGTH)
+    }
+}
+
+pub(crate) fn clamp_weight(weight: i64) -> i64 {
+    weight.clamp(1, 1000)
+}
+
 /// What is wrong with the literal values of a text node's `font_weight` and its `lengths` in
 /// `unit`s, by param: each length's name, value and whether it may be negative.
 pub(crate) fn literal_text_errors(
-    font_weight: &Deferred<i64>,
+    font_weight: Option<&Deferred<i64>>,
     lengths: &[(&'static str, &Deferred<f64>, bool)],
     unit: &str,
 ) -> Vec<(&'static str, String)> {
@@ -87,7 +100,7 @@ pub(crate) fn literal_text_errors(
             errors.push((param, details));
         }
     }
-    if let Deferred::Value(weight) = font_weight
+    if let Some(Deferred::Value(weight)) = font_weight
         && let Err(details) = check_weight(*weight)
     {
         errors.push(("font_weight", details));
@@ -96,24 +109,6 @@ pub(crate) fn literal_text_errors(
 }
 
 impl Text2dParams {
-    /// The lengths among the params, by name, and whether each may be negative.
-    pub(super) fn lengths(&self) -> [(&'static str, f64, bool); 4] {
-        [
-            ("font_size", self.font_size, false),
-            ("max_width", self.max_width, false),
-            ("letter_spacing", self.letter_spacing, true),
-            ("line_height", self.line_height, false),
-        ]
-    }
-
-    fn check(&self) -> Result<(), String> {
-        check_weight(self.font_weight)?;
-        for (param, value, signed) in self.lengths() {
-            check_length(param, value, signed, "pixels")?;
-        }
-        Ok(())
-    }
-
     /// The layout a `text` node with these params shapes with.
     pub(crate) fn layout(&self) -> TextLayoutParams {
         TextLayoutParams {
@@ -267,10 +262,8 @@ pub(crate) fn shape_text(
     node: NodeId,
     params: &Text2dParams,
 ) -> crate::Result<Arc<TextGlyphs>> {
-    params
-        .check()
-        .map_err(|details| text_error(node, details))?;
-    if params.font_size < MIN_FONT_SIZE {
+    // The layout clamps the other params.
+    if clamp_length(params.font_size, false) < MIN_FONT_SIZE {
         return Ok(Arc::default());
     }
     let media = cx.media();

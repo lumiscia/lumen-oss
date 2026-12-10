@@ -400,6 +400,20 @@ describe("LumenPreviewSession: loading", () => {
     await expect(replaced).resolves.toBe(false);
   });
 
+  it("answers a seek with false when a load fails after it loaded", async () => {
+    const { preview, worker } = await playable();
+    const seeking = preview.seek(30);
+    worker.emit({
+      diagnostics: [],
+      loadId: worker.ofType("load").at(-1)?.loadId as number,
+      media: null,
+      message: "the first frame could not be set up",
+      type: "load-failed",
+    });
+
+    await expect(seeking).resolves.toBe(false);
+  });
+
   it("keeps following frames after a seek and a new attach", async () => {
     const { preview, session, worker } = await playable();
     void preview.seek(30);
@@ -602,6 +616,31 @@ describe("LumenPreviewSession: loading", () => {
           type: "audio-source-settled",
         },
       ]);
+    });
+
+    it("answers the audio a worker asked for only to that worker", async () => {
+      const { session, worker } = await started();
+      let decoded = () => {};
+      audio.instances
+        .at(-1)
+        ?.loadSource.mockImplementation(() => new Promise<void>((resolve) => (decoded = resolve)));
+      worker.emit({
+        input: "https://a.test/a.wav",
+        requestId: 1,
+        source: "a",
+        type: "audio-source",
+      });
+
+      const attached = session.attach({ append: () => {} } as unknown as HTMLElement);
+      const next = FakeWorker.instances.at(-1) as FakeWorker;
+      next.emit({ type: "ready" });
+      await attached;
+      audio.instances.at(-1)?.loadSource.mockImplementation(() => new Promise(() => {}));
+      next.emit({ input: "https://a.test/b.wav", requestId: 1, source: "b", type: "audio-source" });
+      decoded();
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(next.ofType("audio-source-settled")).toEqual([]);
     });
 
     it("holds playback at its position while media is pending, then plays on from there", async () => {

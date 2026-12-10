@@ -135,26 +135,19 @@ fn text_past_the_glyph_limit_is_a_render_error() {
 }
 
 #[test]
-fn numbers_no_text_can_have_are_render_errors_naming_the_param() {
+fn numbers_from_expressions_past_their_range_are_clamped_into_it() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
     let media = TestMedia::default();
-    for (param, value) in [
-        ("depth", "=1e40"),
-        ("bevel_size", "=-frame"),
-        ("font_size", "=1e300"),
-        ("letter_spacing", "=1e12"),
+    for (param, value, clamped) in [
+        ("bevel_size", json!("=-frame"), json!(0)),
+        ("font_weight", json!("=5000"), json!(1000)),
     ] {
-        let composition = text_3d(json!({ "content": "l", param: value }));
-        let error = renderer
-            .render(&composition, 1.0, &media, RenderTarget::Owned)
-            .expect_err("the value is not a size any text has")
-            .to_string();
-        assert!(
-            error.contains(&format!("`{param}` must be")),
-            "{param}: {error}"
-        );
-        assert!(error.contains("node 1"), "{param}: {error}");
+        let mut frame = |value: &Value| {
+            let composition = text_3d(json!({ "content": "l", "depth": 0.2, param: value }));
+            render(&mut renderer, &composition, 1.0, &media).rgba
+        };
+        assert!(frame(&value) == frame(&clamped), "{param}");
     }
 }
 

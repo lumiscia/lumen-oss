@@ -548,14 +548,13 @@ fn audio_clip_times_are_whole_milliseconds() {
     };
     for (key, value) in [
         ("start_ms", serde_json::json!(1.5)),
-        ("start_ms", serde_json::json!(1.0)),
         ("duration_ms", serde_json::json!(1.5)),
         ("source_start_ms", serde_json::json!(1.5)),
         ("source_start_ms", serde_json::json!(-1)),
     ] {
         let message = error(clip(serde_json::json!({ key: value })));
         assert!(
-            message.contains(&format!("audio.clips[0].{key}: invalid")),
+            message.contains(&format!("audio.clips[0].{key}: must be a whole number")),
             "{message}"
         );
     }
@@ -944,6 +943,16 @@ fn root_keys_it_does_not_name_are_ignored_but_timeline_and_render_settings_keys_
 }
 
 #[test]
+fn a_byte_order_mark_before_the_document_is_skipped() {
+    let json = composition_json(
+        r#"{ "fps": 30, "duration_frames": 10 }"#,
+        r#"{ "width": 100, "height": 100 }"#,
+    );
+    parse(&format!("\u{feff}{json}")).unwrap();
+    assert!(check(&format!("\u{feff}{json}"), None, None).is_empty());
+}
+
+#[test]
 fn parse_rejects_invalid_fps() {
     for fps in ["0", "-30", "\"30\"", "null", "1e300"] {
         let json = composition_json(
@@ -1115,6 +1124,38 @@ fn prop_reads_must_name_a_declared_prop_inside_a_template() {
         error.contains("`prop('index')` is only available inside a composition template"),
         "{error}"
     );
+}
+
+#[test]
+fn text_measured_by_node_must_be_a_text_or_text_2d_node() {
+    for (target, expected) in [
+        (9, "`text_width(node(9))` measures no node"),
+        (2, "`text_width(node(2))` measures a shape_2d node"),
+        (1, ""),
+    ] {
+        let document = serde_json::json!({
+            "timeline": { "fps": 30, "duration_frames": 1 },
+            "render_settings": { "width": 8, "height": 8 },
+            "nodes": [
+                { "id": 1, "type": "text", "params": { "content": "a" } },
+                { "id": 2, "type": "shape_2d", "params": {
+                    "width": format!("=text_width(node({target}))")
+                } },
+                { "id": 3, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }]
+        });
+        let diagnostics = check_value(&document, None, None);
+        if expected.is_empty() {
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        } else {
+            assert_eq!(
+                codes_and_paths(&diagnostics),
+                [("node.invalid_param", "/nodes/1/params", Some(2))]
+            );
+            assert!(diagnostics[0].message.contains(expected), "{diagnostics:?}");
+        }
+    }
 }
 
 #[test]
@@ -1998,6 +2039,43 @@ fn check_warns_of_a_text_3d_family_the_host_cannot_resolve() {
     );
 }
 
+#[test]
+fn check_rejects_text_literals_out_of_range() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 3, "type": "text", "params": {
+                "font_weight": 1200, "font_size": -1, "max_width": -5, "line_height": "=-1",
+                "content": [{ "text": "a", "font_size": -2 }, { "text": "b", "font_weight": 0 }]
+            } },
+            { "id": 4, "type": "text_2d", "params": { "font_weight": 0, "font_size": "=-1" } },
+            { "id": 5, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 3, "to_node": 5, "to_port": "source" }]
+    });
+    let diagnostics = check_value(&document, None, None);
+    let mut found = codes_and_paths(&diagnostics);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/font_size", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/font_weight", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/max_width", Some(3)),
+            ("node.invalid_param", "/nodes/1/params/font_weight", Some(4)),
+        ]
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("in `content[1]`, `font_weight`")),
+        "{diagnostics:?}"
+    );
+}
+
 #[cfg(feature = "3d")]
 #[test]
 fn check_rejects_text_3d_literals_that_no_text_has() {
@@ -2179,8 +2257,7 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
             serde_json::json!([
                 { "id": 4, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": true } },
                 { "id": 5, "type": "material_3d", "params": { "alpha_mode": "mask" } },
-                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } },
-                { "id": 7, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": 1 } }
+                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } }
             ]),
             serde_json::json!([]),
         ),
@@ -2195,16 +2272,10 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
     let masked = "node {}: a shadow catcher's alpha sets its coverage; it can't be masked";
     assert_eq!(
         invalid,
-        [
-            (
-                "/nodes/3/params/alpha_mode",
-                masked.replace("{}", "4").as_str()
-            ),
-            (
-                "/nodes/6/params/alpha_mode",
-                masked.replace("{}", "7").as_str()
-            ),
-        ]
+        [(
+            "/nodes/3/params/alpha_mode",
+            masked.replace("{}", "4").as_str()
+        ),]
     );
 }
 

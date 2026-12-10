@@ -205,6 +205,9 @@ impl EncodeTarget {
 
         let devices = reserve_devices(family, hardware_decode, cancel)?;
         let renderer = create_gpu_renderer(media_store).map_err(gpu_renderer_failed)?;
+        renderer
+            .check_output_size(composition)
+            .map_err(|err| Error::engine("failed to render", err))?;
         let size = renderer.output_size(composition);
         let sink = EncoderSink::create(
             output,

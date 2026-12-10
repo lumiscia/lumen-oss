@@ -290,7 +290,8 @@ pub fn frame_number_width(last_frame: u32) -> usize {
     last_frame.to_string().len().max(4)
 }
 
-/// The name of one frame of a sequence inside its archive.
+/// The name of one frame of a sequence inside its archive, in a timeline whose last frame is
+/// `last_frame`.
 pub(crate) fn archive_frame_name(frame: u32, last_frame: u32, extension: &str) -> String {
     format!(
         "frame_{frame:0width$}.{extension}",

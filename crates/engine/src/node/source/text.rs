@@ -8,6 +8,7 @@ use crate::expr::{ExpressionContext, GlyphScope};
 use crate::gpu::BoundFrame;
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::MediaStore;
+use crate::node::vector::drawing::{clamp_length, clamp_weight, literal_text_errors};
 use crate::node::vector::{
     drawable::{DrawableMotion, DrawablePlacement, DrawablePlacementDelegate, DrawableTransform},
     paint::Paint,
@@ -178,27 +179,30 @@ pub struct TextLayoutParams {
     /// Text to render: a string, or spans that each override the style these params give. A
     /// node draws at most 16384 glyphs unless the host sets another limit, counting a stroked
     /// glyph twice and each decoration rect once; whitespace is not drawn, and more is a render
-    /// error.
+    /// error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at
+    /// hundreds of pixels can be; MSDF glyphs take less of it.
     #[meta(multiline, recommended_rows = 4)]
     pub content: TextContent,
     /// Font family name, or `asset:<id>` for a font asset of the host's.
     #[meta(format = "font_family")]
     pub font_family: String,
-    /// Font size in pixels.
-    #[meta(min = 1, step = 1)]
+    /// Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,
+    /// `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges
+    /// fails the check, and a value from an expression is clamped into them.
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub font_size: f64,
-    /// Font weight. Variable fonts render any value in their weight range. Weights above 1000
-    /// render as 1000.
-    #[meta(min = 1, max = 1000)]
+    /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
+    /// to 1000 fails the check, and a value from an expression is clamped into that range.
+    #[meta(min = 1, enforced_min, max = 1000, enforced_max)]
     pub font_weight: i64,
     /// Font style.
     #[meta()]
     pub font_style: TextFontStyle,
     /// Maximum line width in pixels. Use 0 for automatic width.
-    #[meta(min = 0, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub max_width: f64,
     /// Extra space after every glyph in pixels. Negative values tighten the text.
-    #[meta(step = 0.1)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub letter_spacing: f64,
     /// OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
     /// feature off, 1 turns it on and larger values select an alternate. Values take literals
@@ -206,7 +210,7 @@ pub struct TextLayoutParams {
     #[meta()]
     pub font_features: FontFeatures,
     /// Distance between lines in pixels. Use 0 for 1.2 × the font size.
-    #[meta(min = 0, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub line_height: f64,
     /// How lines align with each other, and which point of the text's box sits at `position`:
     /// its left edge, centre or right edge. The box is `max_width` wide, or as wide as the
@@ -460,6 +464,37 @@ impl crate::gpu::frame_graph::RecordNode for Text {
         Some(&self.params.placement.motion_blur)
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        let layout = &self.params.layout;
+        let lengths = [
+            ("font_size", &layout.font_size, false),
+            ("max_width", &layout.max_width, false),
+            ("letter_spacing", &layout.letter_spacing, true),
+            ("line_height", &layout.line_height, false),
+        ];
+        let mut errors = literal_text_errors(Some(&layout.font_weight), &lengths, "pixels");
+        if let TextContentDelegate::Spans(spans) = &layout.content {
+            for (index, span) in spans.iter().enumerate() {
+                let span = &span.layout;
+                let lengths: Vec<_> = [
+                    ("font_size", &span.font_size, false),
+                    ("letter_spacing", &span.letter_spacing, true),
+                ]
+                .into_iter()
+                .filter_map(|(param, value, signed)| Some((param, value.as_ref()?, signed)))
+                .collect();
+                errors.extend(
+                    literal_text_errors(span.font_weight.as_ref(), &lengths, "pixels")
+                        .into_iter()
+                        .map(|(_, details)| {
+                            ("content", format!("in `content[{index}]`, {details}"))
+                        }),
+                );
+            }
+        }
+        errors
+    }
+
     /// The node's own family is left out when every span names its own.
     fn literal_font_families(&self) -> Vec<(String, &str)> {
         let layout = &self.params.layout;
@@ -531,7 +566,7 @@ impl TextInstance {
             .shutter(&placement, self.node_id, &expr, self.pixel_scale)?;
         let layout = self.layout.get(&fields)?;
         let anchor_x = layout.alignment_horizontal.anchor();
-        let max_width = layout.max_width;
+        let max_width = clamp_length(layout.max_width, false);
         let span_styles = self
             .span_styles
             .get(&fields)
@@ -663,13 +698,8 @@ impl TextInstance {
             .map_err(|_| RenderError::Internal {
                 details: "text atlas lock was poisoned".to_string(),
             })?;
-        let mut prepared = text_system.prepare_glyphs(
-            &mut atlas,
-            &layout,
-            mode,
-            &state.half_widths,
-            &mut state.overfull,
-        );
+        let mut prepared =
+            text_system.prepare_glyphs(&mut atlas, &layout, mode, &state.half_widths);
         let atlas_size = atlas.size();
         drop(atlas);
         drop(text_system);
@@ -683,26 +713,17 @@ impl TextInstance {
                 + prepared.dropped_glyphs,
             max_glyphs,
         )?;
-        let dropped_glyphs = prepared.dropped_glyphs;
-        let dropping = dropped_glyphs > 0;
-        bound.text_dropped_glyphs |= dropping;
-        if dropping != state.dropping_glyphs {
-            if dropping {
-                tracing::warn!(
-                    target: "lumen_text",
-                    node_id = self.node_id.0,
-                    dropped_glyphs,
-                    atlas_size,
-                    "text glyphs dropped: glyph atlas full"
-                );
-            } else {
-                tracing::info!(
-                    target: "lumen_text",
-                    node_id = self.node_id.0,
-                    "text glyphs no longer dropped"
-                );
-            }
-            state.dropping_glyphs = dropping;
+        if prepared.dropped_glyphs > 0 {
+            return Err(RenderError::evaluating::<Text>(
+                self.node_id,
+                format!(
+                    "{} glyphs do not fit the room left in the {atlas_size}x{atlas_size} glyph \
+                     atlas; draw fewer distinct glyphs at large sizes in one frame, or use \
+                     `render_mode: \"msdf\"`, whose glyphs take less room",
+                    prepared.dropped_glyphs
+                ),
+            )
+            .into());
         }
 
         let upload_count = prepared.uploads.len();
@@ -1138,8 +1159,6 @@ pub(crate) struct TextState {
     paints: Vec<GpuTextPaint>,
     /// Rect instances of the decorations: those under the glyphs, then those over them.
     decorations: Vec<lumen_text::GpuGlyphInstance>,
-    dropping_glyphs: bool,
-    overfull: Option<u64>,
     /// The stroke of each span, kept across frames like the buffers below.
     strokes: Vec<Option<SpanStroke>>,
     /// The half width of each span's stroke, or none when no span draws one.
@@ -1211,7 +1230,8 @@ where
 
 impl TextLayoutParams {
     /// The request that shapes this text, with each span's baseline shift from `span_styles`.
-    /// A `max_width` or `line_height` of 0 or less is automatic.
+    /// Sizes and weights are clamped as `clamp_length` and `clamp_weight` clamp them, and a
+    /// `max_width` or `line_height` of 0 is automatic.
     pub(crate) fn request(&self, span_styles: &[SpanStyle]) -> lumen_text::TextLayoutRequest {
         let spans = self
             .content
@@ -1224,8 +1244,10 @@ impl TextLayoutParams {
             })
             .collect();
         let mut request = lumen_text::TextLayoutRequest::from_spans(spans);
-        request.max_width = Some(self.max_width as f32).filter(|width| *width > 0.0);
-        request.line_height = (self.line_height > 0.0).then_some(self.line_height as f32);
+        request.max_width =
+            Some(clamp_length(self.max_width, false) as f32).filter(|width| *width > 0.0);
+        let line_height = clamp_length(self.line_height, false);
+        request.line_height = (line_height > 0.0).then_some(line_height as f32);
         request.paragraph_spacing = self.paragraph_spacing.max(0.0) as f32;
         request.align = self.alignment_horizontal.into();
         request.max_lines = self
@@ -1234,7 +1256,7 @@ impl TextLayoutParams {
         request.max_height = self.max_height.map(|height| height.max(0.0) as f32);
         request.overflow = self.overflow.into();
         request.min_fit_scale = (self.fit == TextFit::Shrink)
-            .then(|| (self.min_font_size / self.font_size.max(1.0)) as f32);
+            .then(|| (self.min_font_size / clamp_length(self.font_size, false)) as f32);
         request
     }
 
@@ -1246,10 +1268,11 @@ impl TextLayoutParams {
                 .as_deref()
                 .unwrap_or(&self.font_family)
                 .to_string(),
-            font_size: span.font_size.unwrap_or(self.font_size) as f32,
-            font_weight: span.font_weight.unwrap_or(self.font_weight).clamp(1, 1000) as u16,
+            font_size: clamp_length(span.font_size.unwrap_or(self.font_size), false) as f32,
+            font_weight: clamp_weight(span.font_weight.unwrap_or(self.font_weight)) as u16,
             font_style: span.font_style.unwrap_or(self.font_style).into(),
-            letter_spacing: span.letter_spacing.unwrap_or(self.letter_spacing) as f32,
+            letter_spacing: clamp_length(span.letter_spacing.unwrap_or(self.letter_spacing), true)
+                as f32,
             font_features: self.font_features.merged(span.font_features.as_ref()),
             transform: span.text_transform.unwrap_or(self.text_transform).into(),
             baseline_shift: baseline_shift.unwrap_or(0.0) as f32,
