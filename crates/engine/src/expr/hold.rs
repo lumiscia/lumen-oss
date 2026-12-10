@@ -421,12 +421,10 @@ impl Holding<'_, '_> {
                 };
                 (unary(*op, operand.value)?, hold)
             }
+            // The walk keeps the steps it evaluates, this one too.
+            Op::Binary(..) if step.walked => return self.binaries(index),
             Op::Binary(lhs, op, rhs) => {
-                let held = if self.is_binary(*lhs) {
-                    self.binaries(*lhs)
-                } else {
-                    self.step(*lhs)
-                }?;
+                let held = self.step(*lhs)?;
                 let left = Operand {
                     step: *lhs,
                     number: held.value.as_f64(),
@@ -542,6 +540,8 @@ impl Holding<'_, '_> {
 
     /// Binary step `index`, which isn't in its memo slot, walked as
     /// [`EvalPlan::evaluate_binaries`] walks it.
+    #[cold]
+    #[inline(never)]
     fn binaries(&mut self, index: usize) -> crate::Result<HeldStep> {
         let start = self.scratch.binaries.len();
         let held = self.binaries_above(start, index);

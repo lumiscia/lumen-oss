@@ -4,8 +4,8 @@ use crate::{
     error::ExpressionError,
     expr::{
         ast::{
-            BinaryOp, BuiltinFn, ExprNode, Expression, ExpressionValue, GlobalVar, UnaryOp,
-            parse_hex_color,
+            BinaryOp, BuiltinFn, CHAIN_MIN, ExprNode, Expression, ExpressionValue, GlobalVar,
+            UnaryOp, parse_hex_color,
         },
         builtins::{
             FONT_STYLES, FROM_TO, SMOOTH_NEEDS_KEYS, font_style, handle_x_error, is_key_value,
@@ -436,6 +436,38 @@ fn binary_op(kind: &TokenKind) -> Option<(BinaryOp, u8)> {
     })
 }
 
+/// The operands of the run of `op` down the left of `node`, counting up to [`CHAIN_MIN`].
+fn run(mut node: &ExprNode, op: BinaryOp) -> usize {
+    let mut operands = 1;
+    while operands < CHAIN_MIN
+        && let ExprNode::Binary(lhs, last, _) = node
+        && *last == op
+    {
+        operands += 1;
+        node = lhs;
+    }
+    operands
+}
+
+/// The operands of the run of `op` down the left of `node`, in order.
+fn flatten(mut node: ExprNode, op: BinaryOp) -> Vec<ExprNode> {
+    let mut operands = Vec::new();
+    loop {
+        match node {
+            ExprNode::Binary(lhs, last, rhs) if last == op => {
+                operands.push(*rhs);
+                node = *lhs;
+            }
+            first => {
+                operands.push(first);
+                break;
+            }
+        }
+    }
+    operands.reverse();
+    operands
+}
+
 struct Parser<'a> {
     /// Always ends with `TokenKind::Eof`.
     tokens: Vec<Token>,
@@ -485,8 +517,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses operators binding at least as tightly as `min`, grouping equal ones to the left.
-    /// One operator applied to the result of the same operator, as in `a + b + c` or
-    /// `(a + b) + c`, extends a chain, which is one level deep however long it is.
+    /// A run of [`CHAIN_MIN`] or more operands joined by one operator, as in `a + b + c + …` or
+    /// `((a + b) + c) + …`, is a chain, which is one level deep however long it is. A shorter run
+    /// is nested binaries.
     fn parse_binary(&mut self, min: u8) -> Result<ExprNode, ExpressionError> {
         let mut node = self.parse_unary()?;
         // The depth of `node`, once a chain needs it.
@@ -497,20 +530,23 @@ impl<'a> Parser<'a> {
             self.position += 1;
             let rhs = self.parse_binary(binding + 1)?;
             node = match node {
-                ExprNode::Binary(_, last, _) | ExprNode::Chain(last, _) if last == op => {
+                ExprNode::Chain(last, _) if last == op => {
                     let extended = depth.unwrap_or_else(|| node.depth()).max(1 + rhs.depth());
                     self.budget.spend(1, extended)?;
                     depth = Some(extended);
-                    match node {
-                        ExprNode::Binary(lhs, _, middle) => {
-                            ExprNode::Chain(op, vec![*lhs, *middle, rhs])
-                        }
-                        ExprNode::Chain(_, mut operands) => {
-                            operands.push(rhs);
-                            ExprNode::Chain(op, operands)
-                        }
-                        _ => unreachable!("matched as a binary or a chain"),
-                    }
+                    let ExprNode::Chain(_, mut operands) = node else {
+                        unreachable!("matched as a chain")
+                    };
+                    operands.push(rhs);
+                    ExprNode::Chain(op, operands)
+                }
+                ExprNode::Binary(_, last, _) if last == op && run(&node, op) + 1 >= CHAIN_MIN => {
+                    let mut operands = flatten(node, op);
+                    operands.push(rhs);
+                    let extended = 1 + operands.iter().map(ExprNode::depth).max().unwrap_or(0);
+                    self.budget.spend(1, extended)?;
+                    depth = Some(extended);
+                    ExprNode::Chain(op, operands)
                 }
                 node => {
                     depth = None;

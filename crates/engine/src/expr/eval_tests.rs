@@ -1675,6 +1675,55 @@ fn a_long_run_of_one_operator_is_one_level_deep() {
 }
 
 #[test]
+fn a_short_run_of_one_operator_is_a_level_for_each_operator() {
+    for (source, chain) in [
+        ("frame - 1 - 1 - 1 - 1 - 1 - 1".to_owned(), false),
+        (
+            format!("{}frame{}", "(".repeat(6), " - 1)".repeat(6)),
+            false,
+        ),
+        ("frame - 1 - 1 - 1 - 1 - 1 - 1 - 1".to_owned(), true),
+        (format!("{}frame{}", "(".repeat(7), " - 1)".repeat(7)), true),
+    ] {
+        let expression = Expression::parse(&source).unwrap();
+        assert_eq!(
+            matches!(expression.ast, ExprNode::Chain(..)),
+            chain,
+            "{source}"
+        );
+        assert_eq!(expression.depth, if chain { 2 } else { 7 }, "{source}");
+    }
+}
+
+#[test]
+fn chains_sharing_a_prefix_evaluate_it_once() {
+    let ones = " + 1".repeat(19);
+    let graph = chained_text_nodes(2, "frame + 1", "'a'");
+    let ctx = ExpressionContext {
+        graph: Some(&graph),
+        ..test_context()
+    };
+    let evaluations = |source: &str| {
+        let expression = Expression::parse(source).unwrap();
+        let before = evaluation_count();
+        let value = expression.evaluate(&ctx).unwrap();
+        let held = expression.evaluate_held(&ctx).unwrap().value;
+        assert_eq!(held, value, "{source}");
+        (value, evaluation_count() - before)
+    };
+    // `p` is the root of one chain and inside the other.
+    let p = format!("frame{ones}");
+    let (value, _) = evaluations(&format!("({p}) * ({p} + 2)"));
+    assert_eq!(value, ExpressionValue::Number(67.0 * 69.0));
+
+    let read = "node(1, 'font_size')";
+    let p = format!("frame + {read}{ones}");
+    let (value, count) = evaluations(&format!("({p}) * ({p} + 2)"));
+    assert_eq!(value, ExpressionValue::Number(116.0 * 118.0));
+    assert_eq!(count, evaluations(&format!("{read} + {read}")).1);
+}
+
+#[test]
 fn wide_shallow_reads_stay_within_budget() {
     let read = "node({next}, 'font_size')";
     let graph = chained_text_nodes(8, &format!("{read} + {read}"), "'a'");

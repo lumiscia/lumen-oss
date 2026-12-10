@@ -173,12 +173,16 @@ pub enum UnaryOp {
     Frames,
 }
 
+/// The fewest operands of an [`ExprNode::Chain`]. A shorter run of one operator stays nested
+/// binaries, a level for each operator.
+pub(super) const CHAIN_MIN: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, lumen_macros::StructuralHash)]
 pub enum ExprNode {
     Literal(ExpressionValue),
     Binary(Box<ExprNode>, BinaryOp, Box<ExprNode>),
-    /// Three or more operands joined by one operator, `a + b + c`, which evaluates as
-    /// `(a + b) + c`. A chain is one level deep however long it is.
+    /// Eight (`CHAIN_MIN`) or more operands joined by one operator, `a + b + c + …`, which
+    /// evaluates as `((a + b) + c) + …`. A chain is one level deep however long it is.
     Chain(BinaryOp, Vec<ExprNode>),
     Unary(UnaryOp, Box<ExprNode>),
     Builtin(BuiltinFn, Vec<ExprNode>),
