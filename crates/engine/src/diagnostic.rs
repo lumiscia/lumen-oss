@@ -323,7 +323,7 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "expression.evaluate",
         found_by: FoundBy::CheckAndRender,
-        meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right of `&&` and `||` that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails.",
+        meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails.",
     },
     CodeDoc {
         code: "media.not_found",
