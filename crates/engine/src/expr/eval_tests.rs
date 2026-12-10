@@ -590,6 +590,10 @@ fn rejects_bad_easings_and_keys_at_parse_time() {
             "a key at 1.5s follows one at 2s",
         ),
         (
+            "keyframes(frame, key(2 * fps, 0), key(1 * fps, 1))",
+            "a key at 1s follows one at 2s",
+        ),
+        (
             "keyframes(frame, key(-1s, 0), key(-2s, 1))",
             "a key at -2s follows one at -1s",
         ),

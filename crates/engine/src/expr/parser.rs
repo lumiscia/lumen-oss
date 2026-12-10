@@ -753,14 +753,12 @@ fn static_kind(node: &ExprNode) -> Option<ValueKind> {
 /// in different units can't be ordered before `fps` is known.
 fn literal_key_time(node: &ExprNode) -> Option<(f64, &'static str)> {
     match node {
-        ExprNode::Unary(UnaryOp::Frames, frames) => match &**frames {
-            ExprNode::Binary(seconds, BinaryOp::Mul, fps)
-                if matches!(**fps, ExprNode::Global(GlobalVar::Fps)) =>
-            {
-                literal_number(seconds).map(|seconds| (seconds, "s"))
-            }
-            _ => None,
-        },
+        ExprNode::Unary(UnaryOp::Frames, frames) => literal_key_time(frames),
+        ExprNode::Binary(seconds, BinaryOp::Mul, fps)
+            if matches!(**fps, ExprNode::Global(GlobalVar::Fps)) =>
+        {
+            literal_number(seconds).map(|seconds| (seconds, "s"))
+        }
         ExprNode::Unary(UnaryOp::Neg, value) => {
             literal_key_time(value).map(|(time, unit)| (-time, unit))
         }
