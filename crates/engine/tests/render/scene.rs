@@ -316,6 +316,55 @@ fn point_and_spot_lights_leave_what_they_do_not_reach_unlit() {
 }
 
 #[test]
+fn orthographic_keeps_sizes_that_perspective_shrinks_with_distance() {
+    // Two unit squares facing the camera, the right one 4 units farther away.
+    let square = |id, position: [f64; 3]| {
+        flat(
+            id,
+            id + 10,
+            json!({ "shape": "plane", "rotation": [90, 0, 0], "position": position }),
+            json!({ "color": GREEN }),
+        )
+    };
+    let with_camera = |camera: Value| {
+        let mut camera = camera;
+        camera["position"] = json!([0, 0, 5]);
+        let mut nodes = square(1, [-1.0, 0.0, 0.0]).to_vec();
+        nodes.extend(square(2, [1.0, 0.0, -4.0]));
+        nodes.extend([
+            json!({ "id": 3, "type": "camera_3d", "params": camera }),
+            merge(4, &[1, 2, 3], json!({})),
+        ]);
+        render_3d(nodes)
+    };
+    let widths = |frames: &[Frame]| {
+        (
+            covered(&frames[0], CENTER, 0..CENTER),
+            covered(&frames[0], CENTER, CENTER..SIZE.0),
+        )
+    };
+    check(vec![
+        Case::new(
+            "orthographic",
+            with_camera(json!({ "projection": "orthographic", "ortho_height": 4 })),
+            Expect::Custom(Box::new(move |frames| {
+                // 4 units over 64 pixels makes each square 16 pixels wide.
+                assert_eq!(widths(frames), (16, 16));
+            })),
+        ),
+        Case::new(
+            "perspective",
+            with_camera(json!({ "projection": "perspective" })),
+            Expect::Custom(Box::new(move |frames| {
+                let (near, far) = widths(frames);
+                assert!((17..=19).contains(&near), "near square {near} pixels wide");
+                assert!((9..=11).contains(&far), "far square {far} pixels wide");
+            })),
+        ),
+    ]);
+}
+
+#[test]
 fn a_merge_3d_transform_places_its_children() {
     check(vec![Case::new(
         "moved and halved, a child half a unit right lands three quarters right",
@@ -470,6 +519,34 @@ fn a_merge_3d_that_is_not_visible_reads_nothing_wired_into_it() {
     };
     assert_eq!(render(0.0), Ok(()));
     assert!(render(1.0).is_err(), "the shown plane reads its image");
+}
+
+#[test]
+fn rotation_yaws_then_rolls() {
+    // A bar along one axis shows which way the rotation turned it: up the image, across it, or
+    // end on towards the camera.
+    let bar = |size: [f64; 3], rotation: [f64; 3]| {
+        render_3d(
+            flat(
+                1,
+                11,
+                json!({ "size": size, "rotation": rotation }),
+                json!({ "color": GREEN }),
+            )
+            .to_vec(),
+        )
+    };
+    let (above, beside) = ((CENTER, CENTER - 12), (CENTER + 12, CENTER));
+    let upright = || Expect::Probes(vec![(above.0, above.1, GREEN), (beside.0, beside.1, CLEAR)]);
+    check(vec![
+        // Rolling +X by 90° turns it to +Y, which the yaw then leaves alone. Yawing first would
+        // have turned it towards the camera.
+        Case::new(
+            "a bar along X, yawed and rolled",
+            bar([2.0, 0.2, 0.2], [0.0, 90.0, 90.0]),
+            upright(),
+        ),
+    ]);
 }
 
 /// A box under a camera at `position`, aimed at the origin.

@@ -400,8 +400,8 @@ fn sweeps_crossfade_between_two_passes_and_every_tap() {
         let farthest = (256.0 - center[0]).hypot(256.0 - center[1]);
         (center, ((amount * farthest).round() + 0.4) / farthest)
     };
-    let streaks = [0.1768, 0.705].map(|amount| streak([0.0, 0.0], amount));
-    let canvases = [1.1547, 1.49].map(|amount| streak([128.0, 128.0], amount));
+    let streaks = [0.1768, 0.45, 0.705].map(|amount| streak([0.0, 0.0], amount));
+    let canvases = [1.1547, 1.27, 1.49].map(|amount| streak([128.0, 128.0], amount));
     for (center, amount) in streaks.into_iter().chain(canvases) {
         let jump = (at(center, amount)
             .rgba

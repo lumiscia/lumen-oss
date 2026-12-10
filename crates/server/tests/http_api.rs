@@ -1005,9 +1005,13 @@ fn renders_past_the_queue_limit_are_refused_until_one_leaves() {
     let invalid = server.post(&json!({ "composition": {} }));
     assert_eq!(invalid.status(), StatusCode::SERVICE_UNAVAILABLE);
 
+    // Cancelling twice frees the one place once.
+    cancel(&server, &waiting);
     cancel(&server, &waiting);
     let accepted = server.submit(&failing_body());
     assert_eq!(server.progress(&accepted)["status"], "queued");
+    let refused = server.post(&failing_body());
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     media.release.send(()).expect("release held download");
     server.wait_for_state(&held, &["failed", "succeeded"]);

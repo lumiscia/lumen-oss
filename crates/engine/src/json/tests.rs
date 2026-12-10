@@ -588,6 +588,61 @@ fn audio_keys_the_format_does_not_name_fail() {
 }
 
 #[test]
+fn parses_and_evaluates_vec2_expression() {
+    let json = r##"{
+            "timeline": { "fps": 24, "duration_frames": 48 },
+            "render_settings": { "width": 800, "height": 600 },
+            "nodes": [
+                { "id": 1, "type": "path_2d", "params": {
+                    "data": "M 0 0 L 100 100",
+                    "position": "=vec2(frame * 2, time + 3)"
+                }},
+                { "id": 3, "type": "stroke_2d" },
+                { "id": 4, "type": "render_2d" },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 3, "to_port": "geometry" },
+                { "from_node": 3, "to_node": 4, "to_port": "drawing" },
+                { "from_node": 4, "from_port": "output", "to_node": 2, "to_port": "source" }
+            ]
+        }"##;
+
+    let composition = parse(json).expect("should parse vec2 expression");
+    let crate::node::NodeKind::Path2d(path) = composition
+        .graph()
+        .nodes
+        .get(&NodeId::new(1))
+        .expect("path node")
+    else {
+        panic!("expected path node");
+    };
+    for (frame, expected) in [(0.0, (0.0, 3.0)), (24.0, (48.0, 4.0)), (48.0, (96.0, 5.0))] {
+        let context = crate::expr::ExpressionContext {
+            frame,
+            fps: 24.0,
+            width: 800,
+            height: 600,
+            graph: Some(composition.graph()),
+            media: None,
+            glyph: None,
+            instance: None,
+            props: None,
+            held: None,
+        };
+
+        assert_eq!(
+            path.params
+                .transform
+                .position
+                .eval(path.id, "position", &context)
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn parse_rejects_invalid_enum_property_name() {
     let json = r#"{
             "timeline": { "fps": 30, "duration_frames": 60 },

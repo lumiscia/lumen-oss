@@ -636,9 +636,11 @@ mod msdf_tests {
         let mut atlas = GlyphAtlas::new(1024);
         let mut uploads = 0;
         let mut fields = HashSet::new();
-        for frame in 0..8 {
-            let mut request = TextLayoutRequest::new("Lumen MSDF text");
-            request.spans[0].font_size = 32.0 + frame as f32 * (348.0 / 7.0);
+        // Two sizes in each field tier, so that every tier is generated once and then reused.
+        let sizes = [32.0, 150.0, 200.0, 380.0, 400.0, 760.0, 800.0, 1000.0];
+        for (frame, font_size) in sizes.into_iter().enumerate() {
+            let mut request = TextLayoutRequest::new("LH");
+            request.spans[0].font_size = font_size;
             let layout = system.shape(&request).place([frame as f32 * 0.37, 0.0]);
             fields.extend(
                 layout
@@ -659,6 +661,7 @@ mod msdf_tests {
             }).count();
         }
 
+        assert_eq!(fields.len(), 2 * 4, "two glyphs in each of four tiers");
         assert!(uploads <= fields.len());
     }
 

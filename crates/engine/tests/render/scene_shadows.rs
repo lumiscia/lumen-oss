@@ -8,7 +8,7 @@ use crate::support::scene::{
     model, plane, plate, quads, render_3d_with, with_material,
 };
 use crate::support::{
-    CLEAR, Case, Expect, Frame, RED, Scene, TestMedia, check, frame_of, gpu, render,
+    CLEAR, Case, Expect, Frame, RED, Scene, TestMedia, check, frame_of, gpu, render, scene,
 };
 
 /// `params` with shadows cast or not.
@@ -501,6 +501,31 @@ fn lights_past_the_first_eight_casting_shadows_cast_none_and_are_named_in_a_warn
 }
 
 #[test]
+fn shadows_of_lights_and_objects_too_far_or_large_to_place_draw_nothing() {
+    let view = GroundView::WHOLE;
+    let objects = vec![
+        json!({ "id": 1, "type": "shape_3d", "params": { "size": [1, 0.2, 1], "position": [0, 1, 0] } }),
+        json!({ "id": 2, "type": "shape_3d", "params": { "size": [1e30, 1e30, 1e30], "position": [0, 1, 0] } }),
+        json!({ "id": 3, "type": "shape_3d", "params": { "position": [1e300, 0, 0] } }),
+        light(
+            60,
+            json!({ "light": "point", "intensity": 3, "position": [1e300, 2, 0], "cast_shadows": true,
+                         "shadow_softness": 1e300 }),
+        ),
+        light(
+            61,
+            json!({ "light": "directional", "intensity": 3, "rotation": [1e300, 0, 0], "cast_shadows": true }),
+        ),
+        light(
+            62,
+            json!({ "light": "spot", "intensity": 3, "position": [0, 3, 0], "rotation": [-90, 0, 0],
+                         "spot_angle": 0, "cast_shadows": true }),
+        ),
+    ];
+    frame_of(view.scene(objects, json!({})), &TestMedia::default());
+}
+
+#[test]
 fn an_image_plane_catches_shadows_where_its_raster_covers_it_and_shows_none_of_its_colour() {
     let view = GroundView::WHOLE;
     let scene = |catcher: bool| {
@@ -655,6 +680,37 @@ fn shadows_of_small_objects_on_a_floor_far_wider_than_the_view_are_kept() {
 }
 
 #[test]
+fn point_and_wide_spot_lights_shadow_casters_off_their_views_axes() {
+    let view = GroundView::WHOLE;
+    // A small box a metre up, which a light at (2, 3, 2) shadows around (-1, 0, -1): much nearer
+    // along the view it falls in than in a straight line, and alone, as the floor casts nothing.
+    let lights = [
+        json!({ "light": "point", "intensity": 100, "position": [2, 3, 2] }),
+        json!({ "light": "spot", "intensity": 100, "position": [2, 3, 2], "rotation": [-90, 0, 0],
+                "spot_angle": 160 }),
+    ];
+    for params in lights {
+        let frame = |cast: bool| {
+            let mut nodes = view.nodes(
+                vec![
+                    json!({ "id": 1, "type": "shape_3d", "params": {
+                        "size": [0.3, 0.3, 0.3], "position": [0, 1, 0] } }),
+                    light(60, casting(&params, cast)),
+                ],
+                json!({}),
+            );
+            // The ground's material, which `GroundView` lists first.
+            nodes[0]["params"]["cast_shadows"] = json!(false);
+            frame_of(scene(SIZE, json!(nodes)), &TestMedia::default())
+        };
+        let (shadowed, lit) = (frame(true), frame(false));
+        let (x, y) = view.pixel(-1.0, -1.0);
+        let ([a, ..], [b, ..]) = (shadowed.pixel(x, y), lit.pixel(x, y));
+        assert!(b > 30 && a < b / 4, "{params}: {a} where unshadowed is {b}");
+    }
+}
+
+#[test]
 fn a_directional_lights_shadows_fade_out_toward_its_shadow_distance() {
     let view = GroundView::WHOLE;
     // The ground lies 4 units along the view from the camera looking straight down at it.
@@ -681,4 +737,61 @@ fn a_directional_lights_shadows_fade_out_toward_its_shadow_distance() {
     let partial = darkness(4.2);
     assert!((0.15..0.4).contains(&partial), "in the fade: {partial}");
     assert_eq!(darkness(3.9), 0.0, "beyond");
+}
+
+#[test]
+fn how_far_directional_shadows_reach_doesnt_depend_on_their_softness() {
+    // Boxes at increasing distances along a floor to the horizon, which casts nothing.
+    let frame = |softness: f64, cast: bool| {
+        let mut nodes = vec![
+            material(6, json!({ "roughness": 1, "cast_shadows": false })),
+            material(7, json!({ "receive_shadows": false })),
+            with_material(
+                json!({ "id": 1, "type": "shape_3d", "params": {
+                    "shape": "plane", "size": [10000, 1, 10000] } }),
+                6,
+            ),
+            json!({ "id": 3, "type": "camera_3d", "params": {
+                "position": [0, 10, 12], "look_at": true, "target": [0, 0, -25] } }),
+            light(
+                4,
+                json!({ "light": "directional", "intensity": 3, "rotation": [-50, 35, 0],
+                        "cast_shadows": cast, "shadow_softness": softness }),
+            ),
+        ];
+        let mut ids = vec![1, 3, 4];
+        for (index, z) in [-10, -18, -26, -34].into_iter().enumerate() {
+            let id = 10 + index as u32;
+            let x = if index % 2 == 0 { 5 } else { -5 };
+            nodes.push(with_material(
+                json!({ "id": id, "type": "shape_3d", "params": {
+                    "size": [2, 1, 2], "position": [x, 0.5, z] } }),
+                7,
+            ));
+            ids.push(id);
+        }
+        nodes.push(merge(5, &ids, json!({})));
+        nodes.push(json!({ "id": 100, "type": "render_3d", "params": { "environment": 0 }, "in": { "scene": 5 } }));
+        frame_of(scene((128, 128), json!(nodes)), &TestMedia::default())
+    };
+    let lit = frame(0.0, false);
+    let shadows = [0.0, 0.3].map(|softness| darkened(&frame(softness, true), &lit));
+    let ((sharp_mean, sharp_bounds), (soft_mean, soft_bounds)) =
+        (extent(&shadows[0]), extent(&shadows[1]));
+    assert!(
+        shadows[0].len() > 20,
+        "{} pixels shadowed",
+        shadows[0].len()
+    );
+    assert!(
+        (sharp_mean[0] - soft_mean[0]).abs() <= 1.5 && (sharp_mean[1] - soft_mean[1]).abs() <= 1.5,
+        "{sharp_mean:?} sharp, {soft_mean:?} soft"
+    );
+    assert!(
+        sharp_bounds
+            .iter()
+            .zip(soft_bounds)
+            .all(|(a, b)| a.abs_diff(b) <= 3),
+        "{sharp_bounds:?} sharp, {soft_bounds:?} soft"
+    );
 }

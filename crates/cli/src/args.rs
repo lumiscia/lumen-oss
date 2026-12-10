@@ -416,6 +416,13 @@ pub(super) mod tests {
             kind(&["render", "in.json", "-o", "o.mp4", "--format", "json"]),
             ErrorKind::UnknownArgument
         );
+        for removed in [
+            &["--composition", "in.json", "--output", "o.mp4"][..],
+            &["--composition", "in.json", "--check"],
+            &["render", "--composition", "in.json", "-o", "o.mp4"],
+        ] {
+            assert_eq!(kind(removed), ErrorKind::UnknownArgument, "{removed:?}");
+        }
     }
 
     #[test]
@@ -619,6 +626,56 @@ pub(super) mod tests {
         assert_eq!(alpha(&[]), None);
         assert_eq!(alpha(&["--alpha"]), Some(true));
         assert_eq!(alpha(&["--alpha", "false"]), Some(false));
+    }
+
+    /// Runs `parsed_font_dir` in a child process, since clap reads `LUMEN_FONT_DIR` from the real
+    /// environment and a test must not change that for the others.
+    fn font_dir_with(env_dir: Option<&str>, flags: &[&str]) -> String {
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        child
+            .args(["--exact", "args::tests::parsed_font_dir", "--nocapture"])
+            .env("LUMEN_TEST_FONT_FLAGS", flags.join(" "))
+            .env_remove("LUMEN_FONT_DIR");
+        if let Some(env_dir) = env_dir {
+            child.env("LUMEN_FONT_DIR", env_dir);
+        }
+        let output = child.output().expect("run test binary");
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("font_dir=").map(str::to_string))
+            .expect("child output")
+    }
+
+    #[test]
+    fn parsed_font_dir() {
+        let Ok(flags) = std::env::var("LUMEN_TEST_FONT_FLAGS") else {
+            return;
+        };
+        let cli = parse(&flags.split_whitespace().collect::<Vec<_>>()).unwrap();
+        println!("font_dir={:?}", cli.source.font_dir());
+    }
+
+    #[test]
+    fn cli_font_directory_takes_precedence_over_environment() {
+        let (cli_dir, environment_dir) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (cli_dir, environment_dir) = (
+            cli_dir.path().to_str().unwrap(),
+            environment_dir.path().to_str().unwrap(),
+        );
+        let output = ["--output", "o.png"];
+        let with = |env_dir, flags: &[&str]| font_dir_with(env_dir, &[&output[..], flags].concat());
+        assert_eq!(
+            with(Some(environment_dir), &["--font-dir", cli_dir]),
+            format!("Some({cli_dir:?})")
+        );
+        assert_eq!(
+            with(Some(environment_dir), &[]),
+            format!("Some({environment_dir:?})")
+        );
+        assert_eq!(with(Some(""), &[]), "None");
+        assert_eq!(with(None, &[]), "None");
     }
 
     #[test]

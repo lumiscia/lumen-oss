@@ -102,6 +102,7 @@ mod tests {
             RegionDelegate::from_json_value(&json!([1, 2, "=frame", 4]), "region").expect("parses");
         assert!(region.has_expressions());
         assert_eq!(region.to_json_value(), Some(json!([1, 2, "=frame", 4])));
+        assert_eq!(RegionDelegate::default().to_json_value(), None);
     }
 
     #[test]

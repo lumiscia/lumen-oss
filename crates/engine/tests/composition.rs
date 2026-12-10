@@ -60,6 +60,12 @@ fn scene((width, height): (u32, u32), nodes: Value) -> Composition {
     .unwrap_or_else(|error| panic!("scene does not parse: {error:#}"))
 }
 
+fn solid(id: u64, color: [u8; 4]) -> Value {
+    json!({ "id": id, "type": "background", "params": {
+        "paint": color, "width": 8, "height": 4
+    } })
+}
+
 /// Uniform buffers bound by the passes compiled for `node`, whose labels carry its id.
 #[derive(Debug, Clone)]
 struct TestMediaStore {
@@ -623,6 +629,29 @@ fn media_prediction_sees_a_video_shown_on_an_image_plane() {
 
     assert_eq!(requirements.videos.len(), 1);
     assert_eq!(requirements.videos[0].frames, [5]);
+}
+
+#[test]
+fn color_grade_interpolation_is_a_sampling_name() {
+    let load = |value: Value| {
+        lumen_engine::json::parse_value(&json!({
+            "timeline": { "fps": 24, "duration_frames": 12 },
+            "render_settings": { "width": 8, "height": 4 },
+            "nodes": [
+                solid(1, [255, 0, 0, 255]),
+                { "id": 2, "type": "color_grade", "params": { "interpolation": value } },
+                { "id": 3, "type": "media_output" },
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 2, "to_port": "source" },
+                { "from_node": 2, "to_node": 3, "to_port": "source" },
+            ],
+        }))
+    };
+    load(json!("nearest")).unwrap();
+    for value in [json!(0), json!("cubic")] {
+        assert!(load(value.clone()).is_err(), "{value}");
+    }
 }
 
 #[test]

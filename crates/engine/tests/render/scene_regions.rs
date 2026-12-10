@@ -31,6 +31,14 @@ fn an_unlit_plane_filling_the_frame_reproduces_its_source_whatever_the_tone_mapp
             "with ACES and an extra stop",
             json!({ "supersample": 1, "tone_mapping": "aces", "exposure": 1 }),
         ),
+        exact(
+            "with AgX and a stop less",
+            json!({ "supersample": 1, "tone_mapping": "agx", "exposure": -1 }),
+        ),
+        exact(
+            "with the default supersampling and ACES",
+            json!({ "tone_mapping": "aces", "exposure": 1 }),
+        ),
     ]);
 }
 
@@ -105,11 +113,37 @@ fn a_region_is_cut_off_at_the_edges_of_its_source_as_a_crop_is() {
         .media(gradient())
         .tolerance(1),
         Case::new(
+            "starting before the origin",
+            region_of([-20, -10, 40, 30], json!({})),
+            Expect::Matches(crop_of([-20, -10, 40, 30], json!({})).into()),
+        )
+        .media(gradient())
+        .tolerance(1),
+        Case::new(
             "wholly outside",
             region_of([64, 0, 10, 10], json!({})),
             nothing(),
         )
         .media(gradient()),
+        Case::new(
+            "with no width",
+            region_of([10, 10, 0, 20], json!({})),
+            nothing(),
+        )
+        .media(gradient()),
+    ]);
+}
+
+#[test]
+fn a_region_covering_the_whole_source_is_the_plane_without_one() {
+    check(vec![
+        Case::new(
+            "the whole source",
+            region_of([0, 0, 64, 64], json!({})),
+            Expect::Matches(plane_showing(None, json!({})).into()),
+        )
+        .media(gradient())
+        .tolerance(1),
     ]);
 }
 
@@ -395,7 +429,7 @@ fn a_plane_drawn_pixel_for_pixel_keeps_one_pixel_detail_at_any_supersample() {
         render_3d_with(json!({ "supersample": supersample }), nodes)
     };
     check(
-        [1, 2, 3]
+        [1, 2, 3, 4]
             .map(|supersample| {
                 Case::new(
                     format!("supersample {supersample}"),

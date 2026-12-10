@@ -166,4 +166,20 @@ mod tests {
             assert_eq!(integral_i64(&value), None, "{value}");
         }
     }
+
+    #[test]
+    fn int_errors_distinguish_fractions_from_range() {
+        assert_eq!(
+            integer_mismatch(&serde_json::json!(23.84)),
+            "must be a whole number, got 23.84"
+        );
+        assert_eq!(
+            integer_mismatch(&serde_json::json!(1e30)),
+            "must be an integer within the i64 range, got 1e+30"
+        );
+        assert_eq!(
+            integer_mismatch(&serde_json::json!("3")),
+            "must be an integer within the i64 range, got \"3\""
+        );
+    }
 }

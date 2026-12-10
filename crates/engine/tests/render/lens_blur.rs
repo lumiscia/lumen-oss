@@ -220,8 +220,11 @@ fn a_large_radius_costs_a_few_passes_more_than_a_small_one() {
         let frame = point(&mut renderer, params);
         (frame, renderer.recorded_pass_count())
     };
-    let (_, none) = passes(None);
-    let (_, small) = passes(Some(json!({ "radius": 4 })));
+    let (sharp, none) = passes(None);
+    let (blurred, small) = passes(Some(json!({ "radius": 4 })));
+    // Two pixels from the point, inside the small disc, so a blur that was skipped can't pass.
+    assert_eq!(sharp.pixel(34, 32), [0, 0, 0, 255]);
+    assert!(blurred.pixel(34, 32)[0] > 0, "{:?}", blurred.pixel(34, 32));
     let (frame, large) = passes(Some(json!({ "radius": 200 })));
     // At most a preparation, a reduction per level and a resolve: levels to half of 200 / 6 and
     // one more.

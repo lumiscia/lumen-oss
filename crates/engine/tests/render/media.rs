@@ -134,6 +134,25 @@ fn unbound_images_within_the_budget_stay_cached() {
 }
 
 #[test]
+fn images_past_the_budget_are_freed_once_no_frame_shows_them() {
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    renderer.set_cache_budgets(lumen_engine::gpu::CacheBudgets {
+        image_textures: 0,
+        ..renderer.cache_budgets()
+    });
+    let composition = media_in(json!({ "source": "plate" })).into();
+    for (frame, color) in [RED, BLUE].into_iter().enumerate() {
+        let media = plate(&format!("{color:?}"), CANVAS, color);
+        render(&mut renderer, &composition, frame as f64, &media);
+    }
+    // Only the image the frame shows is kept.
+    assert_eq!(renderer.cached_media_texture_count(), 1);
+    renderer.set_static_output_reuse(false);
+    assert_eq!(renderer.cached_media_texture_count(), 0);
+}
+
+#[test]
 fn images_a_failed_recording_bound_are_freed() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();

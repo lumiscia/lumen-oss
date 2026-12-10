@@ -282,7 +282,12 @@ fn gaussian_continuity() {
     let mut cases = Vec::new();
     // The reduced levels fade in over radius 30.7-37.6 and 124-152. A stripe on the canvas edge
     // is extended by the clamped edge, and must keep its alpha across each switch.
-    for (width, radii) in [(1, [28.0, 40.0]), (1, [123.5, 152.5])] {
+    for (width, radii) in [
+        (1, [34.14, 34.15]),
+        (4, [138.06, 138.07]),
+        (1, [28.0, 40.0]),
+        (1, [123.5, 152.5]),
+    ] {
         for x in [0, 512 - width] {
             cases.push(
                 swept(
@@ -306,7 +311,7 @@ fn gaussian_continuity() {
         ));
     }
     // A rectangle shifted fully off the canvas still bleeds back in at every level.
-    let radii = [10.0, 80.0, 200.0, 28.0, 40.0];
+    let radii = [10.0, 80.0, 200.0, 34.14, 34.15, 138.06, 138.07];
     for (rect, offset, probe) in [
         (white(100.0, 200.0, 128, 128), [-230.0, 0.0], (0, 264)),
         (white(200.0, 100.0, 128, 128), [0.0, -230.0], (264, 0)),
@@ -316,7 +321,7 @@ fn gaussian_continuity() {
             (512, 512),
             vec![rect, shadow(offset, by_frame(&radii))],
             radii.len(),
-            continuous(vec![probe], 10.0, 6.0, vec![[3, 4]]),
+            continuous(vec![probe], 10.0, 6.0, vec![[3, 4], [5, 6]]),
         ));
     }
     check(cases);
@@ -382,7 +387,7 @@ fn animated_cases() -> Vec<Case> {
             ],
             (1100, 800),
             5,
-            &[2.0, 4.0],
+            &[0.0, 2.0, 3.0, 4.0],
         ),
         motion(
             "blur of a moving shape",
@@ -498,6 +503,7 @@ fn text_bounds_match_reference() {
         row((383, 289), (171.3, 133.6), 29, 8.5, None),
         row((385, 291), (-3.4, 277.5), 41, 21.0, None),
         row((769, 577), (311.2, 201.1), 33, 40.0, None),
+        row((769, 577), (311.2, 201.1), 33, 12.7, Some((-17.5, 26.4))),
         row((385, 291), (301.7, 22.3), 41, 30.6, Some((24.5, -9.5))),
         row((1031, 771), (355.7, 300.1), 37, 34.15, Some((-67.5, 32.5))),
     ]);
@@ -510,7 +516,7 @@ fn transform_bounds_match_reference() {
     // the shader sees them, so any is bounded. The bound is dropped past 1e6 in any value the
     // shader computes, where single precision cannot place the shape. Shapes that single
     // precision throws off the canvas, or scales to infinity, draw nothing in either render.
-    for (rotate, scale, pivot, bounded, drawn) in [
+    let literal = [
         (5.7e4, 1.0, None, true, true),
         (5.8e4, 1.0, None, true, true),
         (1e9, 1.0, None, true, true),
@@ -521,12 +527,28 @@ fn transform_bounds_match_reference() {
         (0.0, 1.0, Some(1e7), false, true),
         (0.0, 1.0, Some(1e10), false, false),
         (30.0, 1.0, Some(1e6), true, false),
-    ] {
-        let mut params = json!({ "rotate": rotate, "scale_x": scale, "scale_y": scale });
+    ]
+    .map(|row| (row, false));
+    // A pivot from an expression is only known per frame, either side of the cutoff.
+    let animated = [
+        ((0.0, 1.0, Some(9e5), true, true), true),
+        ((0.0, 1.0, Some(1.1e6), false, true), true),
+    ];
+    for ((rotate, scale, pivot, bounded, drawn), animated) in literal.into_iter().chain(animated) {
+        let param = |value: f64| {
+            if animated {
+                json!(format!("={value:.0} + 0 * frame"))
+            } else {
+                json!(value)
+            }
+        };
+        let mut params = json!({
+            "rotate": param(rotate), "scale_x": param(scale), "scale_y": param(scale)
+        });
         if let Some(pivot) = pivot {
             params["custom_pivot"] = json!(true);
-            params["pivot_x"] = json!(pivot);
-            params["pivot_y"] = json!(pivot);
+            params["pivot_x"] = param(pivot);
+            params["pivot_y"] = param(pivot);
         }
         let nodes = vec![
             small(json!([40, 45])),
@@ -539,7 +561,7 @@ fn transform_bounds_match_reference() {
         };
         cases.push(
             Case::new(
-                format!("rotate {rotate}, scale {scale:e}, pivot {pivot:?}"),
+                format!("rotate {rotate}, scale {scale:e}, pivot {pivot:?}, animated {animated}"),
                 chain((256, 192), nodes).frames(2),
                 expect,
             )

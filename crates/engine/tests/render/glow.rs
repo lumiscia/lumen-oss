@@ -229,7 +229,7 @@ fn glow_bounds_match_reference() {
     let canvas = (384, 288);
     let small = |position: Value| square(position, 14, [255, 230, 120, 210]);
     let mut cases = Vec::new();
-    for radius in [6.0, 40.0] {
+    for radius in [0.0, 6.0, 40.0, 100.0] {
         for position in [json!([2, 3]), json!([368, 274]), json!([-5, 270])] {
             for glow_only in [false, true] {
                 cases.push(
