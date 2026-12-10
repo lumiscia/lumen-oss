@@ -33,8 +33,14 @@ export async function render(
   composition: CompositionSource,
   options: RenderOptions,
 ): Promise<OutputResult> {
-  succeeded(await run(resolveBinary(), renderArgs(options), JSON.stringify(composition), options));
-  return { output: options.output };
+  const result = await run(
+    resolveBinary(),
+    renderArgs(options),
+    JSON.stringify(composition),
+    options,
+  );
+  succeeded(result);
+  return { output: options.output, files: writtenFiles(result.stdout) };
 }
 
 /** Writes a contact sheet of `composition`, like `lumen preview - -o <output>`. */
@@ -42,8 +48,24 @@ export async function preview(
   composition: CompositionSource,
   options: PreviewOptions,
 ): Promise<OutputResult> {
-  succeeded(await run(resolveBinary(), previewArgs(options), JSON.stringify(composition), options));
-  return { output: options.output };
+  const result = await run(
+    resolveBinary(),
+    previewArgs(options),
+    JSON.stringify(composition),
+    options,
+  );
+  succeeded(result);
+  return { output: options.output, files: writtenFiles(result.stdout) };
+}
+
+const WRITTEN = "output written to ";
+
+/** The paths of the `output written to <path>` lines `lumen` prints, one per file it wrote. */
+function writtenFiles(stdout: string): string[] {
+  return stdout
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith(WRITTEN))
+    .map((line) => line.slice(WRITTEN.length));
 }
 
 /**

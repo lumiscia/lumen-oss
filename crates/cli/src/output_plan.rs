@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::{Result, bail};
 use lumen_engine::composition::Composition;
 use lumen_engine::render::{
@@ -15,6 +17,25 @@ pub(super) struct OutputPlan {
     pub(super) only: Option<Vec<u32>>,
 }
 
+impl OutputPlan {
+    /// Where frame `frame` of `composition` is written for `output`. A sequence pads its numbers
+    /// for the timeline's last frame, so every render of a composition names a frame alike.
+    pub(super) fn file_path(
+        &self,
+        output: &Path,
+        frame: u32,
+        composition: &Composition,
+    ) -> PathBuf {
+        match &self.files {
+            Files::One => output.to_path_buf(),
+            Files::Sequence(pattern) => {
+                let last_frame = composition.timeline().duration_frames.saturating_sub(1);
+                output.with_file_name(pattern.file_name(frame, last_frame))
+            }
+        }
+    }
+}
+
 pub(super) enum Files {
     /// The output path, written whole.
     One,
@@ -26,7 +47,8 @@ pub(super) enum Files {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct SequencePattern {
     before: String,
-    /// The `N` of `%0Nd`. Without one, the numbers are as wide as [`frame_number_width`] says.
+    /// The `N` of `%0Nd`, the least digits a number is written with. Without one, the numbers are as
+    /// wide as [`frame_number_width`] says for the timeline's last frame.
     width: Option<usize>,
     after: String,
 }
@@ -70,11 +92,9 @@ impl SequencePattern {
         }))
     }
 
-    pub(super) fn file_name(&self, frame: u32, last_frame: u32) -> String {
-        let width = match self.width {
-            Some(width) => width.max(last_frame.to_string().len()),
-            None => frame_number_width(last_frame),
-        };
+    /// The name of `frame` in a timeline whose last frame is `last_frame`.
+    fn file_name(&self, frame: u32, last_frame: u32) -> String {
+        let width = self.width.unwrap_or_else(|| frame_number_width(last_frame));
         format!("{}{frame:0width$}{}", self.before, self.after)
     }
 }
@@ -211,7 +231,7 @@ impl RenderArgs {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, path::Path};
 
     use lumen_ffmpeg::RateControl;
 
@@ -220,10 +240,10 @@ mod tests {
     use super::SequencePattern;
     use crate::args::tests::parse;
 
-    /// A one-frame composition of a black background.
-    fn composition() -> lumen_engine::composition::Composition {
+    /// A composition of a black background.
+    fn composition(duration_frames: u32) -> lumen_engine::composition::Composition {
         lumen_engine::json::parse_value(&serde_json::json!({
-            "timeline": { "duration_frames": 1 },
+            "timeline": { "duration_frames": duration_frames },
             "render_settings": { "width": 16, "height": 16 },
             "nodes": [
                 { "id": 1, "type": "background", "params": { "paint": [0, 0, 0, 255], "width": 16, "height": 16 } },
@@ -241,7 +261,7 @@ mod tests {
         let render_message = |flags: &[&str]| {
             let args = parse(flags).unwrap();
             let output = args.plan().unwrap().output;
-            let error = args.render_plan(&output, &composition()).unwrap_err();
+            let error = args.render_plan(&output, &composition(1)).unwrap_err();
             error.to_string()
         };
         assert!(plan(&["--output", "o.mp4", "--crf", "23"]).is_ok());
@@ -338,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn sequence_patterns_number_frames_and_pad_to_the_range() {
+    fn sequence_patterns_number_frames_and_pad_to_the_timeline() {
         let name = |pattern: &str, frame: u32, last: u32| {
             SequencePattern::parse(pattern)
                 .unwrap()
@@ -348,9 +368,29 @@ mod tests {
         assert_eq!(name("shot_%d.png", 7, 59), "shot_0007.png");
         assert_eq!(name("shot_%d.png", 7, 12_000), "shot_00007.png");
         assert_eq!(name("%06d.jpg", 30, 59), "000030.jpg");
-        assert_eq!(name("%02d.jpg", 30, 100_000), "000030.jpg");
+        assert_eq!(name("%02d.jpg", 30, 100_000), "30.jpg");
+        assert_eq!(name("%02d.jpg", 12_345, 100_000), "12345.jpg");
         assert_eq!(name("a_%d_b.png", 3, 5), "a_0003_b.png");
         assert_eq!(SequencePattern::parse("still.png").unwrap(), None);
+
+        let long = composition(12_000);
+        let path = |flags: &[&str], frame: u32| {
+            let args = parse(flags).unwrap();
+            let plan = args.plan().unwrap();
+            plan.file_path(&args.output, frame, &long)
+        };
+        assert_eq!(
+            path(&["--output", "f/a_%d.png", "--frames", "28..30"], 28),
+            Path::new("f/a_00028.png")
+        );
+        assert_eq!(
+            path(&["--output", "f/a_%d.png", "--frame", "9999,10001"], 9999),
+            Path::new("f/a_09999.png")
+        );
+        assert_eq!(
+            path(&["--output", "f/a.png", "--frame", "28"], 28),
+            Path::new("f/a.png")
+        );
         for invalid in [
             "a_%s.png",
             "a_%.png",
@@ -373,7 +413,7 @@ mod tests {
             r#"{ "presets": { "archive": { "encoders": { "libx264": { "crf": 16 } } } } }"#,
         )
         .expect("write config");
-        let composition = composition();
+        let composition = composition(1);
         let choice = |flags: &[&str]| {
             let config = config.to_str().unwrap();
             let base = ["--output", "o.mp4", "--quality-config", config];

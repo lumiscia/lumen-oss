@@ -26,6 +26,7 @@ pub(crate) use cache::{HeldCache, same_value};
 pub use eval::evaluation_count;
 pub(crate) use eval::{DataList, InstanceEvaluator};
 pub use functions::FunctionScope;
+pub(crate) use parser::quoted_source;
 pub use spec::{
     BUILTINS, BuiltinArg, BuiltinSpec, FORMS, FormSpec, GLOBALS, GlobalSpec, NamedEasing,
     ValueKind, reserved_names,

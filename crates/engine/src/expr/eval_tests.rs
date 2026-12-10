@@ -1628,6 +1628,26 @@ fn fan_out_through_properties_and_measurements_shares_one_budget() {
 }
 
 #[test]
+fn a_long_run_of_one_operator_is_one_level_deep() {
+    // As written, and bracketed on the left as the TypeScript builder writes it.
+    let flat = format!("frame{}", " - 1".repeat(4_000));
+    let bracketed = format!("{}frame{}", "(".repeat(60), " - 1)".repeat(60));
+    on_worker_stack(move || {
+        for (source, ones) in [(flat, 4_000.0), (bracketed, 60.0)] {
+            let expression = Expression::parse(&source).unwrap();
+            assert_eq!(expression.depth, 2, "{ones}");
+            let ctx = ExpressionContext {
+                frame: 5_000.0,
+                ..test_context()
+            };
+            let expected = ExpressionValue::Number(5_000.0 - ones);
+            assert_eq!(expression.evaluate(&ctx).unwrap(), expected);
+            assert_eq!(expression.evaluate_held(&ctx).unwrap().value, expected);
+        }
+    });
+}
+
+#[test]
 fn wide_shallow_reads_stay_within_budget() {
     let read = "node({next}, 'font_size')";
     let graph = chained_text_nodes(8, &format!("{read} + {read}"), "'a'");

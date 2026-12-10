@@ -174,6 +174,9 @@ pub enum UnaryOp {
 pub enum ExprNode {
     Literal(ExpressionValue),
     Binary(Box<ExprNode>, BinaryOp, Box<ExprNode>),
+    /// Three or more operands joined by one operator, `a + b + c`, which evaluates as
+    /// `(a + b) + c`. A chain is one level deep however long it is.
+    Chain(BinaryOp, Vec<ExprNode>),
     Unary(UnaryOp, Box<ExprNode>),
     Builtin(BuiltinFn, Vec<ExprNode>),
     Global(GlobalVar),
@@ -228,7 +231,7 @@ impl ExprNode {
             Self::Conditional(condition, when_true, when_false) => {
                 ([Some(condition), Some(when_true), Some(when_false)], &[])
             }
-            Self::Builtin(_, args) => ([None; 3], args),
+            Self::Builtin(_, args) | Self::Chain(_, args) => ([None; 3], args),
             Self::Literal(_)
             | Self::Global(_)
             | Self::Node(_)
@@ -258,6 +261,9 @@ impl ExprNode {
                 *builtin,
                 args.iter().map(rebuild).collect::<Result<_, _>>()?,
             ),
+            Self::Chain(op, operands) => {
+                Self::Chain(*op, operands.iter().map(rebuild).collect::<Result<_, _>>()?)
+            }
             Self::Literal(_)
             | Self::Global(_)
             | Self::Node(_)
@@ -271,9 +277,17 @@ impl ExprNode {
         1 + self.children().map(Self::depth).max().unwrap_or(0)
     }
 
-    /// Nodes in this tree.
+    /// What the parser spends on this node alone: one, or one for each operator of a chain.
+    pub(super) fn cost(&self) -> usize {
+        match self {
+            Self::Chain(_, operands) => operands.len().saturating_sub(1),
+            _ => 1,
+        }
+    }
+
+    /// What the parser spends on this tree.
     pub(super) fn count(&self) -> usize {
-        1 + self.children().map(Self::count).sum::<usize>()
+        self.cost() + self.children().map(Self::count).sum::<usize>()
     }
 }
 
@@ -323,6 +337,7 @@ fn frame_dependent(ast: &ExprNode) -> bool {
             }
             ExprNode::Literal(_)
             | ExprNode::Binary(..)
+            | ExprNode::Chain(..)
             | ExprNode::Unary(..)
             | ExprNode::Conditional(..) => false,
         };

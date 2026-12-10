@@ -1599,6 +1599,7 @@ dependencies = [
  "anyhow",
  "clap",
  "image",
+ "libc",
  "lumen-engine",
  "lumen-engine-ffmpeg",
  "serde_json",
