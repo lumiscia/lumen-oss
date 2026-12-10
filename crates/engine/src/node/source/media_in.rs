@@ -4,7 +4,7 @@ use crate::error::{MediaError, RenderError};
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
-use crate::scope::FrameTime;
+use crate::scope::{FrameTime, snap_frame};
 
 use crate::gpu::MediaTextureKey;
 
@@ -134,13 +134,12 @@ fn saturate_frame(frame: i64) -> u32 {
     u32::try_from(frame).unwrap_or(if frame < 0 { 0 } else { u32::MAX })
 }
 
-/// The source position at `frame`, a fraction of whole numbers, by the exact rates and floored.
-/// `None` when the speed or a rate isn't a simple fraction, or the whole numbers divided are too
-/// large to be exact. A quotient of whole numbers an `f64` holds never rounds up to the next one.
-fn exact_source_frame(frame: FrameTime, media_fps: f64, comp_fps: f64, speed: f64) -> Option<f64> {
+/// The source position at the whole `frame`, by the exact rates and floored. `None` when the speed
+/// or a rate isn't a simple fraction, or the whole numbers divided are too large to be exact. A
+/// quotient of whole numbers an `f64` holds never rounds up to the next one.
+fn exact_source_frame(frame: f64, media_fps: f64, comp_fps: f64, speed: f64) -> Option<f64> {
     const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
     let (mut num, mut den) = simple_fraction(speed)?;
-    den *= frame.den();
     if media_fps != comp_fps {
         let (media_num, media_den) = rate_fraction(media_fps)?;
         let (comp_num, comp_den) = rate_fraction(comp_fps)?;
@@ -151,13 +150,13 @@ fn exact_source_frame(frame: FrameTime, media_fps: f64, comp_fps: f64, speed: f6
             den *= media_den;
         }
     }
-    let position = frame.num() * num;
+    let position = frame * num;
     (position.abs() < EXACT_LIMIT && den < EXACT_LIMIT).then(|| (position / den).floor())
 }
 
 /// The fraction a frame rate stands for. One within 1.5 millionths of `n / 1001` stands for that
 /// NTSC rate: the nearest `f32` to it, or a short spelling like 29.97.
-pub(crate) fn rate_fraction(fps: f64) -> Option<(f64, f64)> {
+fn rate_fraction(fps: f64) -> Option<(f64, f64)> {
     if fps.fract() != 0.0 {
         let num = (fps * 1.001).round() * 1000.0;
         let ntsc = num / 1001.0;
@@ -221,22 +220,33 @@ pub(crate) fn map_to_source_frame(
             composition_fps
         };
     let scale = speed.abs();
-    // The exact rates are only for fractions of whole frames at simple speeds. Other times and
-    // speeds can come from the rates as stored, such as `1s` or `fps / 24`, and land on whole
-    // source frames only with the same rates.
-    let whole = frame.den().fract() == 0.0 && frame.num().fract() == 0.0;
+    // The exact rates are only for whole frames at simple speeds. Other times and speeds can come
+    // from the rates as stored, such as `1s`, a clip's time or `fps / 24`, and land on whole source
+    // frames only with the same rates.
+    let whole = frame.den() == 1.0 && frame.num().fract() == 0.0;
     let exact = whole
-        .then(|| exact_source_frame(frame, media_fps, composition_fps, scale))
+        .then(|| exact_source_frame(frame.num(), media_fps, composition_fps, scale))
         .flatten();
     // The time is divided once, after it is multiplied out, so whole frames convert exactly.
     // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
-    // a looped `time_remap` target) up onto the next one.
+    // a looped `time_remap` target) up onto the next one. A clip's time is instead the rates as
+    // stored times whole numbers, and dividing them back out puts it within a few rounding steps
+    // of where it lands, so it is snapped to a whole source frame. A source's rate is an `f32`
+    // of the rate it stands for.
     let relative = if let Some(exact) = exact {
         exact
-    } else if media_fps == composition_fps {
-        ((frame.num() * scale) / frame.den()).floor()
     } else {
-        ((frame.num() * media_fps * scale) / (frame.den() * composition_fps)).floor()
+        let position = if media_fps == composition_fps {
+            (frame.num() * scale) / frame.den()
+        } else {
+            let media_fps = rate_fraction(media_fps).map_or(media_fps, |(num, den)| num / den);
+            (frame.num() * media_fps * scale) / (frame.den() * composition_fps)
+        };
+        if frame.den() == 1.0 {
+            position.floor()
+        } else {
+            snap_frame(position).floor()
+        }
     } as i64;
     let offset = match loop_mode {
         LoopMode::Clamp => relative.clamp(0, span - 1),
@@ -625,7 +635,7 @@ mod tests {
         assert_eq!(map(second.into(), 29.97, 30.0, 1.0), Some(30));
         assert_eq!(map(second.into(), 29.97, film, 1.001), Some(24));
         // A 24 fps template in a film-rate composition, and a 29.97 one in a 24 fps composition.
-        let clip = FrameTime::new(24.0, f64::from(film));
+        let clip = FrameTime::new(24.0, 24_000.0 / 1001.0);
         assert_eq!(map(clip, 24.0, film, 1.0), Some(1));
         let clip = FrameTime::new(1001.0 * second, 24.0);
         assert_eq!(map(clip, 29.97, film, 1.0), Some(1000));

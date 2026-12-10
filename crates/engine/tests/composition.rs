@@ -546,8 +546,13 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
         }
     }
 
-    // A 24 fps video in a film-rate template, played on a 24 fps timeline.
-    for template_fps in [24_000.0 / 1001.0, 23.976] {
+    // A 24 fps video in a film-rate template, played on a 24 fps timeline, where the clip is at
+    // the source's speed or 0.7 of it.
+    for (template_fps, speed) in [
+        (24_000.0 / 1001.0, 1.0),
+        (23.976, 1.0),
+        (24_000.0 / 1001.0, 0.7),
+    ] {
         let composition = lumen_engine::json::parse_value(&json!({
             "timeline": { "fps": 24, "duration_frames": 1000 },
             "render_settings": { "width": 8, "height": 4 },
@@ -560,7 +565,7 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
             }},
             "nodes": [
-                { "id": 1, "type": "clip", "params": { "composition": "card" } },
+                { "id": 1, "type": "clip", "params": { "composition": "card", "speed": speed } },
                 { "id": 2, "type": "media_output" }
             ],
             "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
@@ -568,10 +573,11 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
         .unwrap();
         for frame in 0..240 {
             let requirements = collect_frame_requirements(&composition, &Store, frame).unwrap();
+            let expected = if speed == 1.0 { frame } else { frame * 7 / 10 };
             assert_eq!(
                 requirements.videos[0].frames,
-                [frame],
-                "{template_fps} fps template at {frame}"
+                [expected],
+                "{template_fps} fps template at speed {speed}, frame {frame}"
             );
         }
     }

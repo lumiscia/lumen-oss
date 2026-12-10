@@ -21,7 +21,6 @@ use crate::{
     expr::ExpressionContext,
     node::{
         ClipPropValue, ClipProps, Deferred, DelegateEvalContext, NodeId, NodeParams, OutputRef,
-        source::media_in::rate_fraction,
     },
     scope::{FrameTime, PropValues, Routed, Scope},
 };
@@ -154,7 +153,13 @@ impl ClipWindow {
             if decimal_speed && elapsed.fract() == 0.0 {
                 let frame = nearest_whole(shown / unit);
                 if frame.fract() == 0.0 {
-                    return (frame, 1.0);
+                    // Over a whole unit the time stays in it, so a video divides out the rates
+                    // as stored, as at every other frame of the clip.
+                    return if unit.fract() == 0.0 {
+                        (frame * unit, unit)
+                    } else {
+                        (frame, 1.0)
+                    };
                 }
             }
             (shown, unit)
@@ -193,30 +198,20 @@ impl ClipWindow {
 
     /// `content_fps` and `fps` divided by the largest number of at least 1 that both are whole
     /// multiples of, so times through nested clips grow only by the rates' ratio, like 2:1 for
-    /// 59.94 into 29.97. Other rates that are simple fractions, with NTSC rates read as `media_in`
-    /// reads them, become the whole numbers in their ratio, like 1000:1001 for 23.976 into 24.
-    /// Any other rates are returned as they are.
+    /// 59.94 into 29.97. Rates with no such common factor are returned as they are.
     fn reduced_rates(&self) -> (f64, f64) {
         if self.content_fps == self.fps {
             return (1.0, 1.0);
         }
-        let common = |(mut a, mut b): (f64, f64)| {
-            // `%` is exact on floats. Once a remainder is below 1, so is every common factor.
-            while b >= 1.0 {
-                (a, b) = (b, a % b);
-            }
-            (b == 0.0).then_some(a)
-        };
-        if let Some(a) = common((self.content_fps, self.fps)) {
-            return (self.content_fps / a, self.fps / a);
+        // `%` is exact on floats. Once a remainder is below 1, so is every common factor.
+        let (mut a, mut b) = (self.content_fps, self.fps);
+        while b >= 1.0 {
+            (a, b) = (b, a % b);
         }
-        match (rate_fraction(self.content_fps), rate_fraction(self.fps)) {
-            (Some((num, den)), Some((fps_num, fps_den))) => {
-                let (content, fps) = (num * fps_den, den * fps_num);
-                let a = common((content, fps)).unwrap_or(1.0);
-                (content / a, fps / a)
-            }
-            _ => (self.content_fps, self.fps),
+        if b == 0.0 {
+            (self.content_fps / a, self.fps / a)
+        } else {
+            (self.content_fps, self.fps)
         }
     }
 }

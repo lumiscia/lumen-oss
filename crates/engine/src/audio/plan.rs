@@ -932,16 +932,17 @@ impl<'a> Planner<'a> {
                     from,
                     to,
                 } = run.trace;
-                // Positions are off by the rounding of a few steps of `f64::EPSILON` of their
-                // size, and a sample that far from an edge is on it.
-                let slack = (position.abs() + clip_start + duration) / step * (4.0 * f64::EPSILON);
+                let traced = position;
                 let position = position - clip_start;
                 let from = (from - clip_start).max(0.0);
                 let to = (to - clip_start).min(duration);
+                // Positions are off by a few units in the last place of their size, and a sample
+                // that close to an edge is on it.
                 let steps_to = |edge: f64| {
                     let steps = (edge - position) / step;
+                    let size = traced.abs().max((edge + clip_start).abs()) / step;
                     let whole = steps.round();
-                    if (steps - whole).abs() <= slack {
+                    if (steps - whole).abs() <= size * (4.0 * f64::EPSILON) {
                         whole
                     } else {
                         steps.ceil()

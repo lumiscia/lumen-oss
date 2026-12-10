@@ -593,17 +593,41 @@ fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
         Some(audio(vec![audio_clip("tone", "tone", 11, 250, json!({}))])),
         vec![],
     );
-    let document = document(
+    let film = document(
         24.0,
         48,
         None,
         json!({ "card": card }),
         vec![clip_node(json!({ "composition": "card" }))],
     );
-    let segments = plan(&composition(&document), None, 0, RATE as u64)
+    let segments = plan(&composition(&film), None, 0, RATE as u64)
         .unwrap()
         .segments;
     assert_eq!((segments[0].start, segments[0].position), (528, 0.0));
+    // An hour-long clip placed a ten-millionth of a sample late starts on the next sample.
+    let card = template(
+        24.0,
+        48,
+        Some(audio(vec![audio_clip(
+            "tone",
+            "tone",
+            11,
+            3_600_000,
+            json!({}),
+        )])),
+        vec![],
+    );
+    let late = document(
+        24.0,
+        48,
+        None,
+        json!({ "card": card }),
+        vec![clip_node(json!({ "composition": "card", "start": 5e-11 }))],
+    );
+    let segments = plan(&composition(&late), None, 0, RATE as u64)
+        .unwrap()
+        .segments;
+    assert_eq!(segments[0].start, 529);
 }
 
 #[test]
