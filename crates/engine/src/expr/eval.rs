@@ -386,6 +386,9 @@ pub(super) struct Step {
     /// Whether it reads `instance`, `instance_count` or `instance_data`, itself or through a step
     /// it reads.
     copied: bool,
+    /// Whether it is the root of a chain, whose binary steps down its left operands are
+    /// evaluated in a loop.
+    pub(super) walked: bool,
 }
 
 /// What an evaluation of a plan works in: the memo of its steps, and the arguments of the builtin
@@ -614,6 +617,10 @@ impl EvalPlan {
             ..PlanBuilder::default()
         };
         let roots: Vec<usize> = asts.iter().map(|ast| builder.add(ast)).collect();
+        let mut walked = vec![false; builder.ops.len()];
+        for root in builder.chains {
+            walked[root] = true;
+        }
         let (ops, constants, data) = (builder.ops, builder.constants, builder.data);
         let mut reads = vec![0_u32; ops.len()];
         // Whether a step reads the instance scope, whether it reads something that is not pure,
@@ -671,7 +678,8 @@ impl EvalPlan {
             .zip(&slots)
             .zip(repeatable)
             .zip(copied)
-            .map(|(((op, slot), repeatable), copied)| Step {
+            .zip(walked)
+            .map(|((((op, slot), repeatable), copied), walked)| Step {
                 op,
                 memo: slot.map(|class| {
                     next[class as usize] += 1;
@@ -679,6 +687,7 @@ impl EvalPlan {
                 }),
                 repeatable,
                 copied,
+                walked,
             })
             .collect();
         Self {
@@ -751,12 +760,10 @@ impl EvalPlan {
             Op::Constant(index) => self.constants[*index].clone(),
             Op::Global(global) => global_value(*global, ctx)?,
             Op::Unary(op, value) => unary(*op, self.evaluate_step(*value, ctx, scratch)?)?,
+            // The walk keeps the memo slots of the steps it evaluates, this one's too.
+            Op::Binary(..) if step.walked => return self.evaluate_binaries(index, ctx, scratch),
             Op::Binary(lhs, op, rhs) => {
-                let lhs = if self.is_binary(*lhs, |slot| scratch.memo[slot].is_some()) {
-                    self.evaluate_binaries(*lhs, ctx, scratch)
-                } else {
-                    self.evaluate_step(*lhs, ctx, scratch)
-                }?;
+                let lhs = self.evaluate_step(*lhs, ctx, scratch)?;
                 binary(lhs, *op, || self.evaluate_step(*rhs, ctx, scratch))?
             }
             Op::Builtin(builtin, args) => {
@@ -808,6 +815,8 @@ impl EvalPlan {
     /// Binary step `index`, which isn't in its memo slot. The binary steps down its left
     /// operands, as a chain like `a + b + c` gives, are evaluated in a loop, so a chain's length
     /// doesn't deepen the stack.
+    #[cold]
+    #[inline(never)]
     fn evaluate_binaries(
         &self,
         index: usize,
@@ -864,6 +873,8 @@ struct PlanBuilder<'d> {
     given_data: &'d [DataList],
     /// The lists of `given_data` that steps read.
     data: Vec<DataList>,
+    /// The steps that evaluate chains.
+    chains: Vec<usize>,
 }
 
 impl PlanBuilder<'_> {
@@ -885,7 +896,10 @@ impl PlanBuilder<'_> {
                     let rhs = self.add(operand);
                     lhs = self.push(Op::Binary(lhs, *op, rhs));
                 }
-                Op::Binary(lhs, *op, self.add(last))
+                let rhs = self.add(last);
+                let root = self.push(Op::Binary(lhs, *op, rhs));
+                self.chains.push(root);
+                return root;
             }
             ExprNode::Builtin(builtin, args) => match (builtin, args.as_slice()) {
                 (BuiltinFn::TextHeight | BuiltinFn::TextWidth, [ExprNode::Node(node_id)]) => {

@@ -96,6 +96,7 @@ fn held_values_match_evaluation_and_hold_where_they_say() {
         "fps + width - height",
         "frame * 2 + 1",
         "frame / 2 + 1 + tween(0, 1, 30, 20) + frame",
+        "frame / 2 + 1 + tween(0, 1, 30, 20) + frame + 1 + 1 + 1 + 1",
         "frame * 1e-9",
         "frame / 3",
         "(frame + 1e12) - 1e12",
