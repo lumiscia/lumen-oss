@@ -1615,8 +1615,10 @@ fn mix_fixtures() -> Vec<MixFixture> {
         ),
         mix_fixture(
             "an animated gain moves linearly between control points",
+            // Arches of a parabola rather than a sine: `sin` differs in its last bits between
+            // platforms' math libraries, and these gains are compared exactly.
             root(
-                json!([{ "id": "main", "gain": "=0.5 + sin(time * 20) / 2" }]),
+                json!([{ "id": "main", "gain": "=4 * fract(time * 3) * (1 - fract(time * 3))" }]),
                 vec![clip("clip", 0, 2_000)],
             ),
             tone(),
