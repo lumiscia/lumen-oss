@@ -1720,6 +1720,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -1760,6 +1761,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -1957,6 +1959,12 @@
                   "aperture_blades": {
                     "anyOf": [
                       {
+                        "maximum": 16.0,
+                        "minimum": 0.0,
+                        "not": {
+                          "exclusiveMaximum": 3.0,
+                          "exclusiveMinimum": 0.0
+                        },
                         "type": "integer"
                       },
                       {
@@ -2738,6 +2746,10 @@
                     "anyOf": [
                       {
                         "minimum": -1.0,
+                        "not": {
+                          "exclusiveMaximum": 0.0,
+                          "exclusiveMinimum": -1.0
+                        },
                         "type": "number"
                       },
                       {
@@ -2745,7 +2757,7 @@
                       }
                     ],
                     "default": -1.0,
-                    "description": "Frames the clip plays for; -1 plays the template to its end, or a source to the end of\nthis composition.",
+                    "description": "Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source\nto the end of this composition.",
                     "title": "Duration",
                     "x-lumen-constraints": {
                       "min": -1.0,
@@ -3338,6 +3350,8 @@
                   "height": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3356,6 +3370,8 @@
                   "width": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3374,6 +3390,8 @@
                   "x": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3391,6 +3409,8 @@
                   "y": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3943,6 +3963,8 @@
                   "bevel_segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -4305,6 +4327,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -4431,6 +4455,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -4471,6 +4496,8 @@
                   "octaves": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -4542,6 +4569,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -4559,6 +4588,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -5539,6 +5569,8 @@
                   "segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -5657,6 +5689,12 @@
                   "aperture_blades": {
                     "anyOf": [
                       {
+                        "maximum": 16.0,
+                        "minimum": 0.0,
+                        "not": {
+                          "exclusiveMaximum": 3.0,
+                          "exclusiveMinimum": 0.0
+                        },
                         "type": "integer"
                       },
                       {
@@ -6781,6 +6819,8 @@
                   "range_end": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -6798,6 +6838,8 @@
                   "range_start": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -7717,6 +7759,8 @@
                   "samples": {
                     "anyOf": [
                       {
+                        "maximum": 64.0,
+                        "minimum": 1.0,
                         "type": "integer"
                       },
                       {
@@ -7736,6 +7780,8 @@
                   "shutter": {
                     "anyOf": [
                       {
+                        "maximum": 360.0,
+                        "minimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -8096,6 +8142,8 @@
                   "levels": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -8262,6 +8310,7 @@
                   "count": {
                     "anyOf": [
                       {
+                        "maximum": 100000.0,
                         "minimum": 0.0,
                         "type": "integer"
                       },
@@ -8436,6 +8485,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -8838,6 +8889,8 @@
                   "levels": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9111,6 +9164,7 @@
                   "dof_samples": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 1.0,
                         "type": "integer"
                       },
@@ -9271,6 +9325,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -9331,6 +9386,7 @@
                   "supersample": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 1.0,
                         "type": "integer"
                       },
@@ -9377,6 +9433,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -9450,6 +9507,8 @@
                   "height": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9522,6 +9581,8 @@
                   "width": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9540,6 +9601,8 @@
                   "x": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9557,6 +9620,8 @@
                   "y": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10452,6 +10517,8 @@
                   "selected_layer": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10507,6 +10574,8 @@
                   "selected_layer": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10921,6 +10990,8 @@
                   "max_lines": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -11676,6 +11747,8 @@
                   "bevel_segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -12094,6 +12167,8 @@
                   "loop_end": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -12112,6 +12187,8 @@
                   "loop_start": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {

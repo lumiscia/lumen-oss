@@ -446,9 +446,10 @@ impl CompositionBuilder {
             }
         }
         if let Some(audio) = &self.audio {
-            errors.extend(audio.problems(None).into_iter().map(|details| {
+            errors.extend(audio.problems(None).into_iter().map(|(field, details)| {
                 GraphValidationError::InvalidAudio {
                     at: At::default(),
+                    field: format!("/audio{field}").into(),
                     details,
                 }
                 .into()
@@ -458,18 +459,16 @@ impl CompositionBuilder {
             let Some(audio) = &template.audio else {
                 continue;
             };
-            errors.extend(
-                audio
-                    .problems(Some(&template.props))
-                    .into_iter()
-                    .map(|details| {
-                        GraphValidationError::InvalidAudio {
-                            at: At::default().in_template(Some(name)),
-                            details,
-                        }
-                        .into()
-                    }),
-            );
+            errors.extend(audio.problems(Some(&template.props)).into_iter().map(
+                |(field, details)| {
+                    GraphValidationError::InvalidAudio {
+                        at: At::default().in_template(Some(name)),
+                        field: format!("/audio{field}").into(),
+                        details,
+                    }
+                    .into()
+                },
+            ));
         }
         if let Some(templates) = self.template_cycle() {
             errors.push(GraphValidationError::TemplateCycle { templates }.into());
@@ -485,6 +484,7 @@ impl CompositionBuilder {
                 errors.push(
                     GraphValidationError::InvalidAudio {
                         at: At::default(),
+                        field: "/audio".into(),
                         details: format!(
                             "clips play templates with sound {played}, counting the clips inside the templates they play, and at most {limit} are supported. Play a template with sound fewer times, or put its sound on the root's timeline"
                         ),

@@ -12,10 +12,10 @@ Category: source. Output: raster.
 
 Params:
 
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`paint`** ([paint](#type-paint); default `[0,0,0,255]`) Background paint.
 - **`paint_supersample`** (boolean; default `true`) Enables 4×4 supersampling when evaluating paint at each pixel.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `fractal_noise`
 
@@ -28,14 +28,14 @@ Params:
 - **`brightness`** (number, -1 to 1; default `0`) Added to every pixel after contrast.
 - **`contrast`** (number, at least 0; default `1`) Contrast multiplier around mid grey.
 - **`evolution`** (number; default `0`) Morphs the pattern smoothly, in turns: it repeats every whole turn, so `=time` loops once a second.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mode`** (`"smooth"` | `"turbulent"`; default `"smooth"`) How the layers are summed.
 - **`octaves`** (integer, 1 to 8; default `4`) Layers of detail, from 1 to 8. Each adds features half the size, at half the strength.
 - **`offset_x`** (number; default `0`) Moves the pattern right by this many pixels.
 - **`offset_y`** (number; default `0`) Moves the pattern down by this many pixels.
 - **`scale`** (number, at least 1; default `64`) Size of the largest features in pixels.
 - **`seed`** (integer; default `0`) Picks an unrelated pattern.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `media_in`
 
@@ -1061,7 +1061,7 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for; -1 plays the template to its end, or a source to the end of this composition.
+- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
@@ -1404,12 +1404,12 @@ Params:
 - **`exposure`** (number; default `0`) Exposure adjustment in stops before tone mapping.
 - **`fog_color`** ([color](#type-color); default `[255,255,255,255]`) Colour surfaces fade to with distance.
 - **`fog_density`** (number, at least 0; default `0`) How quickly surfaces fade into the fog: the fraction of their colour left after `d` world units is e^(-density * d). 0 turns fog off.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
 - **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
 - **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges. Shading costs about its square, soft shadows far less: the samples of a pixel share its shadow filter.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `shape_3d`
 

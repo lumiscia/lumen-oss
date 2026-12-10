@@ -1956,8 +1956,8 @@ export interface ClipNode extends CompositionNodeBase<"clip"> {
      */
     readonly composition?: string;
     /**
-     * Frames the clip plays for; -1 plays the template to its end, or a source to the end of
-     * this composition.
+     * Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source
+     * to the end of this composition.
      */
     readonly duration?: ExpressionValue<number>;
     /** What the clip shows after its window: nothing, its last frame, or the window again. */
