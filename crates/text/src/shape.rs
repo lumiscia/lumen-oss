@@ -13,6 +13,8 @@ use crate::{DEFAULT_FONT_FAMILY, TextSystem};
 
 /// Most shapes a fit takes, counting the final one of text that fits at no factor tried.
 const FIT_SHAPES: usize = 12;
+/// Smallest font size and line height shaped, since cosmic-text takes neither at 0.
+const MIN_FONT_SIZE: f32 = 1e-6;
 /// Smallest factor a fit shrinks text by when its requested floor is not a positive number.
 const MIN_FIT_SCALE: f32 = 0.01;
 /// Most recently shaped requests a text system keeps.
@@ -385,7 +387,8 @@ impl TextSystem {
                 ));
                 if span_metrics[span].is_none() {
                     let font = self.font_metrics(&mut fonts, &glyph);
-                    span_metrics[span] = Some(font.decorations(spans[span].font_size.max(1.0)));
+                    span_metrics[span] =
+                        Some(font.decorations(spans[span].font_size.max(MIN_FONT_SIZE)));
                 }
                 let lift = lift(span);
                 glyphs.push(ShapedGlyph {
@@ -879,10 +882,12 @@ impl TextLayoutRequest {
     }
 
     fn span_metrics(&self, span: &TextSpan) -> Metrics {
-        let font_size = span.font_size.max(1.0);
+        let font_size = span.font_size.max(MIN_FONT_SIZE);
         Metrics::new(
             font_size,
-            self.line_height.unwrap_or(font_size * 1.2).max(1.0),
+            self.line_height
+                .unwrap_or(font_size * 1.2)
+                .max(MIN_FONT_SIZE),
         )
     }
 }

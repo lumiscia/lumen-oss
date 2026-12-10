@@ -15,6 +15,7 @@ import {
 import type { MediaEntryState } from "../media/lifecycle.js";
 import { sameMediaInput } from "../media/source.js";
 import { assetHint } from "../asset-hint.js";
+import { invokeCallback } from "../callback.js";
 import { createModuleWorker } from "../module-worker.js";
 import { internalsOf, type LumenPreviewInternals } from "../preview-internals.js";
 import type {
@@ -256,12 +257,15 @@ export class LumenPreviewSession {
     worker.onerror = (event) => this.#workerCrashed(event.message);
     worker.onmessageerror = () => this.#workerCrashed("a message could not be read");
     attachment.post({ canvas: offscreen, type: "attach-canvas" }, [offscreen]);
-    for (const [requestId, { call }] of this.#engineCalls) {
-      attachment.post({ call, requestId, type: "engine-call" });
+    for (const [requestId, pending] of this.#engineCalls) {
+      this.#postEngineCall(attachment, requestId, pending);
     }
     this.#syncOptions(attachment);
     this.#applyPlayback(attachment, this.#readPlayback(this.#inputs));
-    this.#syncInputs(attachment);
+    // The onError of an option that can't be used may have disposed or attached again.
+    if (attachment === this.#live) {
+      this.#syncInputs(attachment);
+    }
   }
 
   /**
@@ -313,9 +317,19 @@ export class LumenPreviewSession {
       const pending = { call: call(), reject, resolve: resolve as (result: unknown) => void };
       this.#engineCalls.set(requestId, pending);
       if (this.#live?.worker) {
-        this.#live.post({ call: pending.call, requestId, type: "engine-call" });
+        this.#postEngineCall(this.#live, requestId, pending);
       }
     });
+  }
+
+  /** Rejects a call whose arguments can't be cloned to the worker, which no worker can then run. */
+  #postEngineCall(live: Attachment, requestId: number, pending: PendingEngineCall): void {
+    try {
+      live.post({ call: pending.call, requestId, type: "engine-call" });
+    } catch (error) {
+      this.#engineCalls.delete(requestId);
+      pending.reject(error);
+    }
   }
 
   #settleEngineCall({ error, requestId, result }: WorkerEvent<"engine-call-settled">): void {
@@ -465,7 +479,7 @@ export class LumenPreviewSession {
         totalFrames: 0,
         width: 0,
       });
-      this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
+      invokeCallback(this.#inputs, this.#inputs.onStats, EMPTY_PREVIEW_STATS);
       this.#settleAttempt(attempt, null);
       return;
     }
@@ -507,7 +521,7 @@ export class LumenPreviewSession {
     const attempt = this.#readyAttempt;
     load.failed();
     live.transport.failLoad();
-    this.#inputs.onStats?.(EMPTY_PREVIEW_STATS);
+    invokeCallback(this.#inputs, this.#inputs.onStats, EMPTY_PREVIEW_STATS);
     this.#previewInternals.update({ isLoaded: false });
     this.#settleAttempt(
       attempt,
@@ -557,7 +571,7 @@ export class LumenPreviewSession {
         break;
       case "ended":
         if (load?.id === event.loadId && transport.ended(event.seekId, event.playbackRevision)) {
-          this.#inputs.onEnded?.();
+          invokeCallback(this.#inputs, this.#inputs.onEnded);
         }
         break;
       case "media":
@@ -573,6 +587,9 @@ export class LumenPreviewSession {
         break;
       case "engine-call-settled":
         this.#settleEngineCall(event);
+        break;
+      case "crashed":
+        this.#workerCrashed(event.message);
         break;
       case "ready":
       case "startup-failed":
@@ -631,25 +648,31 @@ export class LumenPreviewSession {
   }
 
   #loadAudioSource(
-    { transport }: Attachment,
+    live: Attachment,
     { input, requestId, source }: WorkerEvent<"audio-source">,
   ): void {
-    const settled = (failure: MediaFailure | null) =>
-      this.#live?.post({ failure, requestId, type: "audio-source-settled" });
-    const audio = transport.audio;
+    const audio = live.transport.audio;
     if (!audio) {
       return;
     }
+    // Request ids restart with each worker, so only the worker that asked may hear the answer.
     audio.loadSource(source, input).then(
-      () => settled(null),
+      () => {
+        if (live === this.#live) {
+          live.post({ failure: null, requestId, type: "audio-source-settled" });
+        }
+      },
       (error: unknown) => {
+        if (live !== this.#live) {
+          return;
+        }
         const failure = errorMediaFailure(error) ?? {
           code: "media.decode",
           details: describeError(error),
           source,
           wanted: ["audio"],
         };
-        settled(failure);
+        live.post({ failure, requestId, type: "audio-source-settled" });
         this.#reportError("audio_failed", "audio", error, [], failure);
       },
     );
@@ -662,7 +685,7 @@ export class LumenPreviewSession {
     }
     load.loaded();
     const frame = transport.load(event, this.preview.getSnapshot().frame);
-    this.#inputs.onStats?.({
+    invokeCallback(this.#inputs, this.#inputs.onStats, {
       ...EMPTY_PREVIEW_STATS,
       targetFrameDurationMs: 1_000 / event.fps,
       timelineFps: event.fps,
@@ -702,12 +725,12 @@ export class LumenPreviewSession {
     // A seek to the frame on screen is answered without showing anything.
     if (event.frame !== live.reportedFrame) {
       live.reportedFrame = event.frame;
-      this.#inputs.onTimeUpdate?.({
+      invokeCallback(this.#inputs, this.#inputs.onTimeUpdate, {
         frame: event.frame,
         timeMs: (event.frame * 1_000) / timeline.fps,
       });
     }
-    this.#inputs.onStats?.({
+    invokeCallback(this.#inputs, this.#inputs.onStats, {
       actualFps: event.actualFps,
       frame: event.frame,
       renderMs: event.renderMs,
@@ -728,9 +751,10 @@ export class LumenPreviewSession {
   #workerCrashed(message: string): void {
     const attempt = this.#readyAttempt;
     this.#teardown();
-    this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
+    // Stopped before anything is published, so a subscriber that attaches again starts afresh.
     const stopped = `the preview worker stopped: ${message}`;
     this.#rejectEngineCalls(new Error(stopped));
+    this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
     this.#settleAttempt(attempt, this.#reportError("worker_failed", "worker", stopped));
   }
 
@@ -745,7 +769,7 @@ export class LumenPreviewSession {
     const message = describeError(error);
     const reported = { code, diagnostics, media, message };
     this.#previewInternals.update({ error: message, errorCode: code });
-    this.#inputs.onError?.(reported);
+    invokeCallback(this.#inputs, this.#inputs.onError, reported);
     return reported;
   }
 }

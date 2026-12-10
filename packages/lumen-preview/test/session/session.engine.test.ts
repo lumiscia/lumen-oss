@@ -94,6 +94,22 @@ describe("LumenPreviewSession: engine calls", () => {
     await expect(checked).resolves.toEqual([]);
   });
 
+  it("rejects a call that can't cross to the worker, and leaves later attaches alone", async () => {
+    FakeWorker.clonesMessages = true;
+    const { session } = await started();
+    const request = { frame: 0, node: 1, param: "x", extra: () => {} };
+    await expect(session.evaluate(composition("other"), request)).rejects.toMatchObject({
+      name: "DataCloneError",
+    });
+
+    const attached = session.attach({ append: () => {} } as unknown as HTMLElement);
+    const next = FakeWorker.instances.at(-1) as FakeWorker;
+    next.emit({ type: "ready" });
+    await expect(attached).resolves.toBeUndefined();
+    expect(next.ofType("engine-call")).toEqual([]);
+    expect(next.ofType("load")).toHaveLength(1);
+  });
+
   it("rejects a call still pending when the session is disposed", async () => {
     const { session } = await started();
     const checked = session.check(composition("other"));

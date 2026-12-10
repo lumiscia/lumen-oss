@@ -119,7 +119,7 @@ fn the_shared_atlas_outlives_a_release_of_resources_until_its_own() {
 }
 
 #[test]
-fn glyphs_beyond_the_atlas_are_not_uploaded_again_on_every_bind() {
+fn glyphs_beyond_the_atlas_fail_the_render_and_oversized_ones_upload_once() {
     const CONTENT: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let gpu = gpu();
     let media = TestMedia::default();
@@ -129,23 +129,14 @@ fn glyphs_beyond_the_atlas_are_not_uploaded_again_on_every_bind() {
     };
 
     let overflowing = text(CONTENT, 1800);
-    let first = renderer
+    let error = renderer
         .bind_frame(&overflowing, 0, &media, RenderTarget::Owned)
-        .unwrap();
-    let placed = first.atlas_region_count();
+        .expect_err("the glyphs overflow the atlas")
+        .to_string();
     assert!(
-        (1..CONTENT.len()).contains(&placed),
-        "{placed} of {} glyphs fit, so the layout overflows",
-        CONTENT.len()
+        error.contains("text node 1") && error.contains("glyph atlas"),
+        "{error}"
     );
-    renderer.upload_frame(&first).unwrap();
-    for frame in 1..4 {
-        let repeated = renderer
-            .bind_frame(&overflowing, frame, &media, RenderTarget::Owned)
-            .unwrap();
-        assert_eq!(repeated.atlas_region_count(), 0, "frame {frame}");
-        renderer.upload_frame(&repeated).unwrap();
-    }
 
     // A glyph too big for the atlas is drawn from one distance field, uploaded once.
     let oversized = text("W", 20000);
@@ -234,6 +225,34 @@ impl StaleUpload {
             "the rejected upload left the atlas as frame 1 needs it"
         );
     }
+}
+
+#[test]
+fn text_a_full_atlas_failed_is_placed_again_once_it_fits() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let mut renderer = gpu.renderer();
+    // At frame 0 the first text fills most of the atlas, leaving no room for the second.
+    let composition: Composition = scene(
+        (1024, 256),
+        json!([
+            text_node(1, json!({ "content": "ABCDEFO", "font_size": "=if(frame == 0, 1800, 16)" })),
+            text_node(2, json!({ "content": "GHKMN", "font_size": 1800 })),
+            { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 } },
+        ]),
+    )
+    .into();
+    let Err(error) = renderer.bind_frame(&composition, 0, &media, RenderTarget::Owned) else {
+        panic!("the second text does not fit");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("text node 2") && error.contains("glyph atlas"),
+        "{error}"
+    );
+    renderer
+        .bind_frame(&composition, 1, &media, RenderTarget::Owned)
+        .expect("the second text fits once the first shrinks");
 }
 
 #[test]

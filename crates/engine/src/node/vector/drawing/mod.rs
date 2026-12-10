@@ -42,9 +42,8 @@ pub use instance::{
 pub(crate) use outline::{Contour, flatten};
 pub(crate) use path::{MAX_PATH_POINTS, build_lyon_path};
 #[cfg(feature = "3d")]
-pub(crate) use text::{
-    TextGlyphs, check_length, check_weight, literal_text_errors, outline_path, shape_text,
-};
+pub(crate) use text::{TextGlyphs, check_length, outline_path, shape_text};
+pub(crate) use text::{clamp_length, clamp_weight, literal_text_errors};
 
 /// Where an outline or a merged drawing sits. Scale and rotation pivot about
 /// `position + anchor`.
@@ -299,20 +298,22 @@ pub struct Text2dParams {
     pub font_family: String,
     /// Font size in pixels: the height of the font's em square. 0 draws nothing, and so does
     /// anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and
-    /// `line_height`.
-    #[meta(min = 0, enforced_min, step = 1)]
+    /// `line_height`. A literal outside these ranges fails the check, and a value from an
+    /// expression is clamped into them.
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub font_size: f64,
-    /// Font weight. Variable fonts render any value in their weight range.
-    #[meta(min = 1, max = 1000)]
+    /// Font weight. Variable fonts render any value in their weight range. A literal outside 1
+    /// to 1000 fails the check, and a value from an expression is clamped into that range.
+    #[meta(min = 1, enforced_min, max = 1000, enforced_max)]
     pub font_weight: i64,
     /// Font style.
     #[meta()]
     pub font_style: TextFontStyle,
     /// Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub max_width: f64,
     /// Extra space after every glyph in pixels. Negative values tighten the text.
-    #[meta(step = 0.1)]
+    #[meta(min = -1000000, enforced_min, max = 1000000, enforced_max, step = 0.1)]
     pub letter_spacing: f64,
     /// OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
     /// feature off, 1 turns it on and larger values select an alternate. Values take literals
@@ -320,7 +321,7 @@ pub struct Text2dParams {
     #[meta()]
     pub font_features: FontFeatures,
     /// Distance between lines in pixels. Use 0 for 1.2 × the font size.
-    #[meta(min = 0, enforced_min, step = 1)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 1)]
     pub line_height: f64,
     /// How lines align with each other, and which point of the text's box sits at `position`:
     /// its left edge, centre or right edge. Justified lines anchor at the left edge.

@@ -1342,6 +1342,38 @@ fn a_measured_string_takes_the_defaults_of_a_text_node() {
 }
 
 #[test]
+fn shrunk_text_stops_at_its_min_font_size_below_a_pixel() {
+    let params = crate::node::source::text::TextParamsDelegate::from_json_value(
+        &serde_json::json!({
+            "content": "I", "font_size": 0.5, "min_font_size": 0.4, "fit": "shrink", "max_width": 0.001
+        }),
+        "params",
+    )
+    .unwrap();
+    let mut graph = Graph::new();
+    graph.nodes.insert(
+        NodeId::new(8),
+        NodeKind::Text(Box::new(Text {
+            id: NodeId::new(8),
+            params,
+        })),
+    );
+    let ctx = ExpressionContext {
+        graph: Some(&graph),
+        ..test_context()
+    };
+    let measure = |source: &str| match Expression::parse(source).unwrap().evaluate(&ctx) {
+        Ok(ExpressionValue::Number(value)) => value,
+        other => panic!("{source}: {other:?}"),
+    };
+    let (shrunk, smallest) = (
+        measure("text_width(node(8))"),
+        measure("text_width('I', 0.4)"),
+    );
+    assert!((shrunk - smallest).abs() < 1e-6, "{shrunk} {smallest}");
+}
+
+#[test]
 fn text_height_measures_a_text_2d_and_takes_a_line_height() {
     use crate::node::vector::drawing::{Text2d, Text2dParamsDelegate};
 

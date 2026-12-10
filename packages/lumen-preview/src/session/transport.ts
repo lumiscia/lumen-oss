@@ -255,8 +255,12 @@ export class Transport {
     this.audio?.loadAudioTimeline(null);
   }
 
-  /** The load failed: playback stops where it was, and the timeline is no longer one to play. */
+  /**
+   * The load failed: playback stops where it was, the seeks asked of it are answered, and the
+   * timeline is no longer one to play.
+   */
   failLoad(): void {
+    this.settleSeeks(false);
     this.pause();
     this.range = null;
     this.timeline = null;

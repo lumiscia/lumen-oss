@@ -1151,6 +1151,38 @@ fn prop_reads_must_name_a_declared_prop_inside_a_template() {
 }
 
 #[test]
+fn text_measured_by_node_must_be_a_text_or_text_2d_node() {
+    for (target, expected) in [
+        (9, "`text_width(node(9))` measures no node"),
+        (2, "`text_width(node(2))` measures a shape_2d node"),
+        (1, ""),
+    ] {
+        let document = serde_json::json!({
+            "timeline": { "fps": 30, "duration_frames": 1 },
+            "render_settings": { "width": 8, "height": 8 },
+            "nodes": [
+                { "id": 1, "type": "text", "params": { "content": "a" } },
+                { "id": 2, "type": "shape_2d", "params": {
+                    "width": format!("=text_width(node({target}))")
+                } },
+                { "id": 3, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }]
+        });
+        let diagnostics = check_value(&document, None, None);
+        if expected.is_empty() {
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        } else {
+            assert_eq!(
+                codes_and_paths(&diagnostics),
+                [("node.invalid_param", "/nodes/1/params", Some(2))]
+            );
+            assert!(diagnostics[0].message.contains(expected), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn prop_reads_are_checked_however_deeply_a_param_holds_them() {
     let read = "=prop('index')";
     for (kind, params) in [
@@ -2028,6 +2060,43 @@ fn check_warns_of_a_text_3d_family_the_host_cannot_resolve() {
     assert_eq!(
         codes_and_paths(&diagnostics),
         [("font.fallback", "/nodes/3/params/font_family", Some(4))]
+    );
+}
+
+#[test]
+fn check_rejects_text_literals_out_of_range() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 3, "type": "text", "params": {
+                "font_weight": 1200, "font_size": -1, "max_width": -5, "line_height": "=-1",
+                "content": [{ "text": "a", "font_size": -2 }, { "text": "b", "font_weight": 0 }]
+            } },
+            { "id": 4, "type": "text_2d", "params": { "font_weight": 0, "font_size": "=-1" } },
+            { "id": 5, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 3, "to_node": 5, "to_port": "source" }]
+    });
+    let diagnostics = check_value(&document, None, None);
+    let mut found = codes_and_paths(&diagnostics);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/font_size", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/font_weight", Some(3)),
+            ("node.invalid_param", "/nodes/0/params/max_width", Some(3)),
+            ("node.invalid_param", "/nodes/1/params/font_weight", Some(4)),
+        ]
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("in `content[1]`, `font_weight`")),
+        "{diagnostics:?}"
     );
 }
 
