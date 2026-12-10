@@ -202,8 +202,8 @@ fn frame_counts_come_from_the_video_track() {
 }
 
 /// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
-/// latest sample by its time, alone, in order and stepping back. A constant rate clip keeps the
-/// average rate whatever FFmpeg guesses.
+/// latest sample by its time, alone, in order and stepping back. So does a clip whose last sample is
+/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let Some(path) = encode_clip(
@@ -227,6 +227,34 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     for (frame, sample) in [(4, 2), (3, 1), (2, 0), (5, 2)] {
         assert_eq!(decode(&mut stepping, frame), sample, "frame {frame}");
     }
+
+    // 60 samples 1/30 s apart, the last held for 31/30 s, an average of under 20 fps.
+    let Some(held) = encode_clip(
+        "final_hold.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[
+            "-enc_time_base:v",
+            "1/30",
+            "-video_track_timescale",
+            "15360",
+            "-bsf:v",
+            "setts=duration='if(eq(N,59),31,DURATION)'",
+        ],
+    ) else {
+        return;
+    };
+    let mut held_decoder =
+        LibavStreamDecoder::open(held.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((held_decoder.fps, held_decoder.frame_count), (30.0, 90));
+    for (frame, sample) in [(1, 1), (59, 59), (89, 59)] {
+        assert_eq!(
+            decode(&mut held_decoder, frame),
+            sample,
+            "held frame {frame}"
+        );
+    }
+    let _ = fs::remove_file(held);
 
     // AVI keeps no presentation timestamps, so its B-frames are placed by decode order.
     let avi =
