@@ -268,6 +268,36 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     }
     let _ = fs::remove_file(held);
 
+    // 60 frames at 30 fps after a one-second empty edit, as when video starts after audio. The
+    // stream starts at the edit's end, and its duration doesn't include the edit.
+    let Some(video) = encode_clip(
+        "empty_edit_source.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[],
+    ) else {
+        return;
+    };
+    let empty_edit = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_empty_edit.mp4",
+        std::process::id()
+    ));
+    let muxed = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "sine=d=3", "-itsoffset", "1", "-i"])
+        .arg(&video)
+        .args(["-map", "1:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac"])
+        .arg(&empty_edit)
+        .status()
+        .expect("run ffmpeg");
+    assert!(muxed.success(), "mux the empty edit clip");
+    let mut delayed =
+        LibavStreamDecoder::open(empty_edit.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((delayed.fps, delayed.frame_count), (30.0, 60));
+    assert_eq!(decode(&mut delayed, 59), 59);
+    let _ = fs::remove_file(video);
+    let _ = fs::remove_file(empty_edit);
+
     // AVI keeps no presentation timestamps, so its B-frames are placed by decode order.
     let avi =
         std::env::temp_dir().join(format!("lumen_engine_{}_b_frames.avi", std::process::id()));
