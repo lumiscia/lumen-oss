@@ -3,11 +3,13 @@
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::mem::Discriminant;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 
 use lumen_engine::{
     composition::Composition,
@@ -41,13 +43,25 @@ pub const ORANGE: [u8; 4] = [255, 128, 0, 255];
 const OUTPUT_NODE: u32 = 9999;
 
 // One device for the whole binary. Holding its guard runs a test alone, as fonts are process-global.
-static GPU: LazyLock<Result<Mutex<lumen_gpu::Renderer>, String>> = LazyLock::new(|| {
+static GPU: LazyLock<Result<Mutex<Device>, String>> = LazyLock::new(|| {
     pollster::block_on(lumen_gpu::Renderer::new())
-        .map(Mutex::new)
+        .map(|gpu| {
+            Mutex::new(Device {
+                gpu,
+                shared: RefCell::new(None),
+            })
+        })
         .map_err(|error| format!("{error:#}"))
 });
 
-pub struct Gpu(MutexGuard<'static, lumen_gpu::Renderer>);
+struct Device {
+    gpu: lumen_gpu::Renderer,
+    /// The renderers of the test running on this thread. Each test runs on a thread of its own, so
+    /// a test that finds another thread's drops them.
+    shared: RefCell<Option<(ThreadId, Shared)>>,
+}
+
+pub struct Gpu(MutexGuard<'static, Device>);
 
 /// Waits for the shared device, and panics if this machine has none. A test takes it once and
 /// makes as many renderers from it as it needs, and `check` takes it itself.
@@ -70,9 +84,9 @@ impl Gpu {
     /// A production renderer with its default output dither.
     pub fn dithered_renderer(&self) -> GpuCompositionRenderer {
         GpuCompositionRenderer::from_renderer(lumen_gpu::Renderer::from_device_with_adapter_info(
-            self.0.device.clone(),
-            self.0.queue.clone(),
-            self.0.adapter_info().cloned(),
+            self.0.gpu.device.clone(),
+            self.0.gpu.queue.clone(),
+            self.0.gpu.adapter_info().cloned(),
         ))
     }
 
@@ -83,6 +97,49 @@ impl Gpu {
         renderer.set_static_output_reuse(false);
         renderer
     }
+
+    /// Runs `run` on the production renderer this test shares between its rows and frames, as
+    /// `renderer` makes it, with nothing kept from the frames it drew before.
+    pub fn with_renderer<R>(&self, run: impl FnOnce(&mut GpuCompositionRenderer) -> R) -> R {
+        self.with_shared(|shared| run(&mut shared.production))
+    }
+
+    /// Runs `run` on the renderers this test shares, made on its first use. Each starts with
+    /// nothing kept from the frames it drew before, but keeps its compiled programs, pooled
+    /// textures, text atlas and cached media textures.
+    fn with_shared<R>(&self, run: impl FnOnce(&mut Shared) -> R) -> R {
+        let mut shared = self.0.shared.borrow_mut();
+        let test = thread::current().id();
+        if shared.as_ref().is_none_or(|(owner, _)| *owner != test) {
+            *shared = None;
+            let renderers = Shared {
+                production: self.renderer(),
+                reference: self.reference(),
+                other: self.renderer(),
+            };
+            *shared = Some((test, renderers));
+        }
+        let (_, shared) = shared.as_mut().expect("made above");
+        forget_frames(&mut shared.production, true);
+        forget_frames(&mut shared.reference, false);
+        forget_frames(&mut shared.other, true);
+        run(shared)
+    }
+}
+
+/// The renderers a test reuses, so that it compiles each program once rather than once per row.
+struct Shared {
+    production: GpuCompositionRenderer,
+    reference: GpuCompositionRenderer,
+    /// Renders what a row must match.
+    other: GpuCompositionRenderer,
+}
+
+/// Drops what `renderer`'s frames recorded and kept, and keeps its compiled programs. `reuse` is
+/// whether it reuses static output, which turning off and back on resets.
+pub fn forget_frames(renderer: &mut GpuCompositionRenderer, reuse: bool) {
+    renderer.set_static_output_reuse(!reuse);
+    renderer.set_static_output_reuse(reuse);
 }
 
 /// A composition as JSON, so a row can edit it before it is built.
@@ -228,8 +285,10 @@ pub struct TestMedia {
 }
 
 impl TestMedia {
+    /// Serves `rgba` as the image `source`, under an identity of its pixels.
     pub fn image(self, source: &str, width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        self.image_with_id(source, source, width, height, rgba)
+        let id = identity_of(source, &rgba);
+        self.image_with_id(source, &id, width, height, rgba)
     }
 
     /// Like `image`, as the identity keyed `id`. The engine tells two images of one source apart by
@@ -250,9 +309,9 @@ impl TestMedia {
 
     /// Like `image`, with straight-alpha pixels, as a decoded image file has.
     pub fn straight_image(mut self, source: &str, width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        let id = identity_of(source, &rgba);
         let frame = MediaFrame::RawRgba(still_frame(width, height, rgba));
-        self.images
-            .insert(source.to_string(), (source.to_string(), frame));
+        self.images.insert(source.to_string(), (id, frame));
         self
     }
 
@@ -340,9 +399,11 @@ impl TestMedia {
         self.image_requests.load(Ordering::Relaxed)
     }
 
+    /// Serves `bytes` as the model `source`, under an identity of its bytes.
     #[cfg(feature = "3d")]
     pub fn model(self, source: &str, bytes: Vec<u8>) -> Self {
-        self.model_with_id(source, source, bytes)
+        let id = identity_of(source, &bytes);
+        self.model_with_id(source, &id, bytes)
     }
 
     /// Like `model`, under the identity key `id`. The engine tells two files of one source apart
@@ -359,9 +420,11 @@ impl TestMedia {
         self.model_loads.load(Ordering::Relaxed)
     }
 
+    /// Serves `bytes` as the environment map `source`, under an identity of its bytes.
     #[cfg(feature = "3d")]
     pub fn environment(self, source: &str, bytes: Vec<u8>) -> Self {
-        self.environment_with_id(source, source, bytes)
+        let id = identity_of(source, &bytes);
+        self.environment_with_id(source, &id, bytes)
     }
 
     /// Like `environment`, under the identity key `id`, as `model_with_id`.
@@ -389,6 +452,14 @@ impl TestMedia {
     pub fn lut_loads(&self) -> usize {
         self.lut_loads.load(Ordering::Relaxed)
     }
+}
+
+/// An identity key of `source` that differs for other `bytes`, as a renderer that keeps loaded
+/// files by identity across compositions needs.
+fn identity_of(source: &str, bytes: &[u8]) -> String {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(bytes);
+    format!("{source}#{hash:x}")
 }
 
 /// A run-length encoded Radiance `.hdr` file of `width` by `height` linear RGB `texels`, rows
@@ -754,9 +825,9 @@ pub fn render_inspecting(
     }
 }
 
-/// Renders `scene` at frame 0 on a fresh renderer and reads back its output.
+/// Renders `scene` at frame 0 on the test's shared renderer and reads back its output.
 pub fn frame_of(scene: Scene, media: &TestMedia) -> Frame {
-    render(&mut gpu().renderer(), &scene.into(), 0.0, media)
+    gpu().with_renderer(|renderer| render(renderer, &scene.into(), 0.0, media))
 }
 
 /// [`frame_of`] with no media.
@@ -980,15 +1051,14 @@ impl Case {
         self
     }
 
-    fn run(&self, gpu: &Gpu) {
+    fn run(&self, renderers: &mut Shared) {
         assert!(!self.frames.is_empty(), "a case needs at least one frame");
-        let mut renderer = gpu.renderer();
-        let frames = self.render_frames(&mut renderer, self.bounded);
-        self.expect.assert(self, gpu, &frames);
+        let frames = self.render_frames(&mut renderers.production, self.bounded);
+        self.expect.assert(self, &mut renderers.other, &frames);
         if self.check_working_space || self.has_unchecked_kind() {
-            self.assert_working_space(&mut renderer);
+            self.assert_working_space(&mut renderers.production);
         }
-        let reference = self.render_frames(&mut gpu.reference(), self.bounded.map(|_| false));
+        let reference = self.render_frames(&mut renderers.reference, self.bounded.map(|_| false));
         for (frame, reference) in frames.iter().zip(&reference) {
             if self.uniform_columns {
                 assert!(
@@ -1019,6 +1089,10 @@ impl Case {
                 panic!("frame {at}: texel {index} is {texel:?}, outside the working space");
             }
         }
+        // Back to the 8-bit output the renderer's other frames take.
+        renderer
+            .compile(&self.scene)
+            .unwrap_or_else(|error| panic!("the scene does not compile: {error}"));
     }
 
     fn render_frames(
@@ -1065,7 +1139,7 @@ impl Case {
 }
 
 impl Expect {
-    fn assert(&self, case: &Case, gpu: &Gpu, frames: &[Frame]) {
+    fn assert(&self, case: &Case, renderer: &mut GpuCompositionRenderer, frames: &[Frame]) {
         let same_pixel = |frame: &Frame, x, y, expected: [u8; 4]| {
             let actual = frame.pixel(x, y);
             assert!(
@@ -1098,9 +1172,8 @@ impl Expect {
                 }
             }
             Self::Matches(other) => {
-                let mut renderer = gpu.renderer();
                 for frame in frames {
-                    let other = render(&mut renderer, other, frame.at, &case.media);
+                    let other = render(renderer, other, frame.at, &case.media);
                     assert_eq!(
                         (frame.width, frame.height),
                         (other.width, other.height),
@@ -1126,7 +1199,7 @@ impl Expect {
             Self::PerFrame(expects) => {
                 assert_eq!(expects.len(), frames.len(), "one expectation per frame");
                 for (expect, frame) in expects.iter().zip(frames) {
-                    expect.assert(case, gpu, std::slice::from_ref(frame));
+                    expect.assert(case, renderer, std::slice::from_ref(frame));
                 }
             }
             Self::Custom(check) => check(frames),
@@ -1179,7 +1252,7 @@ pub fn check_matching(cases: Vec<Case>, filter: Option<&str>) {
     run_matching(
         cases.iter().map(|case| (case.name.as_str(), case)),
         filter,
-        |case| case.run(&gpu),
+        |case| gpu.with_shared(|renderers| case.run(renderers)),
     );
 }
 

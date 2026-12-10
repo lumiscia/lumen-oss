@@ -195,12 +195,8 @@ fn half_white_over_black_is_half_the_light() {
         ]),
     );
     let gpu = gpu();
-    let frame = render(
-        &mut gpu.renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default(),
-    );
+    let frame =
+        gpu.with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &TestMedia::default()));
     let expected = srgb8(0.5);
     assert_eq!(expected, 188);
     assert_eq!(frame.pixel(1, 1), [expected, expected, expected, 255]);
@@ -216,12 +212,8 @@ fn json_colours_round_trip_through_linear_light() {
                 "paint": [code, 255 - code, code, 255]
             } }]),
         );
-        let frame = render(
-            &mut gpu.renderer(),
-            &scene.into(),
-            0.0,
-            &TestMedia::default(),
-        );
+        let frame = gpu
+            .with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &TestMedia::default()));
         assert_eq!(
             frame.pixel(0, 0),
             [code, 255 - code, code, 255],
@@ -245,13 +237,9 @@ fn an_srgb_blend_space_mixes_encoded_codes_as_browsers_do() {
             ]),
         );
         scene.0["blend_space"] = json!(blend_space);
-        render(
-            &mut gpu().renderer(),
-            &scene.into(),
-            0.0,
-            &TestMedia::default(),
-        )
-        .pixel(1, 1)
+        gpu()
+            .with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &TestMedia::default()))
+            .pixel(1, 1)
     };
     let srgb = half_over("srgb");
     for (channel, base) in [242.0, 239.0, 232.0].into_iter().enumerate() {
@@ -287,7 +275,7 @@ fn an_srgb_blur_keeps_the_mean_code() {
             ],
         );
         scene.0["blend_space"] = json!(blend_space);
-        let frame = render(&mut gpu().renderer(), &scene.into(), 0.0, &media);
+        let frame = gpu().with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &media));
         // Four whole periods, far enough from the edges that the blur reads none past them.
         (16..48)
             .map(|x| f64::from(frame.pixel(x, 32)[0]))
@@ -1118,7 +1106,7 @@ fn a_cube_domain_maps_the_unclamped_colour() {
     )
     .into();
     let media = TestMedia::default().lut("grade.cube", &text);
-    let frame = render(&mut gpu().renderer(), &composition, 0.0, &media);
+    let frame = gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
     assert_eq!(frame.pixel(0, 0), [255, 0, 0, 255]);
 }
 
@@ -1134,11 +1122,7 @@ fn nearest_reads_an_inline_lut_stop_not_a_ramp_between_them() {
         ],
     )
     .into();
-    let frame = render(
-        &mut gpu().renderer(),
-        &composition,
-        0.0,
-        &TestMedia::default(),
-    );
+    let frame =
+        gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()));
     assert_eq!(frame.pixel(0, 0), [0, 0, 0, 255]);
 }

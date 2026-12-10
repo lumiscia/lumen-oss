@@ -83,13 +83,8 @@ fn matte_only_is_white_with_the_alpha_of_the_keyed_image() {
         params["matte_only"] = json!(matte_only);
         let composition = key([90, 200, 90, 255], params).into();
         let gpu = gpu();
-        render(
-            &mut gpu.renderer(),
-            &composition,
-            0.0,
-            &TestMedia::default(),
-        )
-        .pixel(0, 0)
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()))
+            .pixel(0, 0)
     };
     let keyed = render_pixel(false);
     let matte = render_pixel(true);

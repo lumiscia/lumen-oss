@@ -24,7 +24,7 @@ fn sorted(
         ]),
     )
     .into();
-    render(&mut gpu().renderer(), &composition, 0.0, &media)
+    gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }
 
 fn grey(value: u8) -> [u8; 4] {
@@ -156,6 +156,6 @@ fn a_source_off_the_canvas_origin_keeps_its_pixels() {
         ]),
     )
     .into();
-    let frame = render(&mut gpu().renderer(), &composition, 0.0, &media);
+    let frame = gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
     assert_eq!(&row(&frame, 0)[1..4], [90, 120, 180]);
 }

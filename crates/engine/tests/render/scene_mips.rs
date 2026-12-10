@@ -64,7 +64,7 @@ fn a_raster_shown_much_smaller_than_it_is_filtered_instead_of_aliased() {
     let gpu = gpu();
     let render_plane = |pixels: Vec<u8>, supersample: u32| {
         let (composition, media) = tilted_plane(pixels, 512, supersample, "linear");
-        render(&mut gpu.renderer(), &composition, 0.0, &media)
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
     };
     // The average of single-texel squares is the grey of a plane showing nothing finer: what any
     // number of samples per pixel would converge on. Light averages, so half black and half white
@@ -101,7 +101,7 @@ fn a_nearest_plane_shows_only_whole_texels_magnified_or_minified() {
     let gpu = gpu();
     // How many pixels inside the plane blend the checker's black and white.
     let blended = |(composition, media): (Composition, TestMedia)| {
-        let frame = render(&mut gpu.renderer(), &composition, 0.0, &media);
+        let frame = gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
         let pixels = interior(&frame);
         assert!(
             pixels.len() > 1000,
@@ -161,7 +161,7 @@ fn a_models_raster_is_filtered_where_a_thin_diagonal_surface_squeezes_it() {
     // but its 96 texels cover only 28 pixels across its width.
     let render_screen = |pixels: Vec<u8>| {
         let (composition, media) = model_screen(pixels, 96);
-        render(&mut gpu.renderer(), &composition, 0.0, &media)
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
     };
     let frame = render_screen(checker(96));
     let pixels = interior(&frame);
@@ -194,12 +194,14 @@ fn a_raster_shown_at_its_own_size_is_not_filtered() {
             merge(3, &[1, 2], json!({})),
         ],
     );
-    let frame = render(
-        &mut gpu.renderer(),
-        &scene.into(),
-        0.0,
-        &TestMedia::default().image("plate", 64, 64, pixels.clone()),
-    );
+    let frame = gpu.with_renderer(|renderer| {
+        render(
+            renderer,
+            &scene.into(),
+            0.0,
+            &TestMedia::default().image("plate", 64, 64, pixels.clone()),
+        )
+    });
     let worst = frame
         .rgba
         .iter()

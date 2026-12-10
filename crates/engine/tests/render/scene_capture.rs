@@ -288,8 +288,8 @@ fn an_override_camera_draws_what_the_scene_would_through_that_camera_until_clear
     let media = TestMedia::default();
     let front: Composition = viewed_from([0.0, 0.0, 5.0]).into();
     let side: Composition = viewed_from([4.0, 0.0, 3.0]).into();
-    let expected_front = render(&mut gpu.renderer(), &front, 0.0, &media);
-    let expected_side = render(&mut gpu.renderer(), &side, 0.0, &media);
+    let expected_front = gpu.with_renderer(|renderer| render(renderer, &front, 0.0, &media));
+    let expected_side = gpu.with_renderer(|renderer| render(renderer, &side, 0.0, &media));
     assert_ne!(expected_front.rgba, expected_side.rgba);
 
     let mut renderer = gpu.renderer();

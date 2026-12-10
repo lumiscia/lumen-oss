@@ -26,7 +26,7 @@ fn composition(mut node: Value) -> Composition {
 
 fn draw(node: Value, size: u32, pixels: Vec<u8>) -> Frame {
     let media = TestMedia::default().image("plate", size, size, pixels);
-    render(&mut gpu().renderer(), &composition(node), 0.0, &media)
+    gpu().with_renderer(|renderer| render(renderer, &composition(node), 0.0, &media))
 }
 
 fn transform(params: Value) -> Value {
@@ -138,7 +138,7 @@ fn a_footprint_past_the_filters_span_reads_a_smaller_level() {
     )
     .into();
     let media = TestMedia::default().image("plate", size, size, stripes());
-    let frame = render(&mut gpu().renderer(), &composition, 0.0, &media);
+    let frame = gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
     assert_grey(&inside(&frame, 8, 1), 3, "cropped resize");
 }
 
@@ -199,7 +199,8 @@ fn a_clear_border_neither_darkens_nor_fringes_what_is_shrunk() {
     ] {
         let kind = node["type"].clone();
         let media = TestMedia::default().straight_image("plate", CANVAS, CANVAS, plate.clone());
-        let frame = render(&mut gpu().renderer(), &composition(node), 0.0, &media);
+        let frame =
+            gpu().with_renderer(|renderer| render(renderer, &composition(node), 0.0, &media));
         let mut partial = 0;
         for y in 0..CANVAS {
             for x in 0..CANVAS {

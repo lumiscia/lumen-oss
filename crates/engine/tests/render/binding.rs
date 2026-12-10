@@ -503,12 +503,8 @@ fn crop_clamps_extreme_values_to_its_source() {
                   "params": { "x": x, "y": y, "width": width, "height": height } },
             ]),
         );
-        let drawn = render(
-            &mut gpu().renderer(),
-            &composition,
-            0.0,
-            &TestMedia::default(),
-        );
+        let drawn = gpu()
+            .with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()));
         assert_eq!(drawn.rgba, expected.repeat(32), "{name}");
     }
 }

@@ -16,12 +16,9 @@ fn noise(params: Value) -> Scene {
 
 fn render_noise(params: Value) -> Frame {
     let gpu = gpu();
-    render(
-        &mut gpu.renderer(),
-        &noise(params).into(),
-        0.0,
-        &TestMedia::default(),
-    )
+    gpu.with_renderer(|renderer| {
+        render(renderer, &noise(params).into(), 0.0, &TestMedia::default())
+    })
 }
 
 fn hash(value: u32) -> u32 {

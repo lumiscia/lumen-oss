@@ -296,7 +296,8 @@ fn differing(a: &Frame, b: &Frame) -> f64 {
 fn aligned_particles_tilt_with_the_surface() {
     let gpu = gpu();
     let media = TestMedia::default();
-    let frame = |scene: &Composition| render(&mut gpu.renderer(), scene, 0.0, &media);
+    let frame =
+        |scene: &Composition| gpu.with_renderer(|renderer| render(renderer, scene, 0.0, &media));
     let tilted = frame(&posts(40.0, true, false));
     assert!(tilted.rgba.iter().any(|&byte| byte > 0), "nothing is drawn");
     // Posts standing on a tilted plane are posts on a flat one, all tilted together.
@@ -378,17 +379,19 @@ fn particles_refuse_what_they_cant_draw_at_once() {
 
 #[test]
 fn a_surface_with_no_thickness_still_emits() {
-    let frame = render(
-        &mut gpu().renderer(),
-        &scattered(
-            400,
-            vec![shape(1, json!({ "shape": "plane", "size": [4, 0, 4] }))],
-            above(),
+    let frame = gpu().with_renderer(|renderer| {
+        render(
+            renderer,
+            &scattered(
+                400,
+                vec![shape(1, json!({ "shape": "plane", "size": [4, 0, 4] }))],
+                above(),
+            )
+            .into(),
+            0.0,
+            &TestMedia::default(),
         )
-        .into(),
-        0.0,
-        &TestMedia::default(),
-    );
+    });
     let covered = covered(&frame);
     assert!(
         covered.len() > 250,
@@ -405,21 +408,23 @@ fn a_surface_with_no_thickness_still_emits() {
 #[test]
 fn an_extruded_solid_emits_over_its_faces() {
     // A 2 by 1 slab centred on the origin, 1 unit deep: 36 to 60 by 42 to 54 pixels.
-    let frame = render(
-        &mut gpu().renderer(),
-        &scattered(
-            400,
-            vec![
-                json!({ "id": 6, "type": "shape_2d",
+    let frame = gpu().with_renderer(|renderer| {
+        render(
+            renderer,
+            &scattered(
+                400,
+                vec![
+                    json!({ "id": 6, "type": "shape_2d",
                     "params": { "width": 200, "height": 100, "position": [-100, -50] } }),
-                json!({ "id": 1, "type": "extrude_3d", "in": { "geometry": 6 } }),
-            ],
-            facing(),
+                    json!({ "id": 1, "type": "extrude_3d", "in": { "geometry": 6 } }),
+                ],
+                facing(),
+            )
+            .into(),
+            0.0,
+            &TestMedia::default(),
         )
-        .into(),
-        0.0,
-        &TestMedia::default(),
-    );
+    });
     let covered = covered(&frame);
     assert!(
         covered.len() > 150,
@@ -438,22 +443,24 @@ fn an_extruded_solid_emits_over_its_faces() {
 fn an_image_plane_emits_only_from_the_region_it_shows() {
     let pixels = (0..96 * 96).flat_map(|_| [255, 255, 255, 255]).collect();
     let media = TestMedia::default().image("white", 96, 96, pixels);
-    let frame = render(
-        &mut gpu().renderer(),
-        &scattered(
-            400,
-            vec![
-                json!({ "id": 5, "type": "media_in",
+    let frame = gpu().with_renderer(|renderer| {
+        render(
+            renderer,
+            &scattered(
+                400,
+                vec![
+                    json!({ "id": 5, "type": "media_in",
                     "params": { "kind": "image", "source": "white" } }),
-                json!({ "id": 1, "type": "image_plane_3d",
+                    json!({ "id": 1, "type": "image_plane_3d",
                     "params": { "width": 4, "region": [0, 0, 48, 96] }, "in": { "source": 5 } }),
-            ],
-            facing(),
+                ],
+                facing(),
+            )
+            .into(),
+            0.0,
+            &media,
         )
-        .into(),
-        0.0,
-        &media,
-    );
+    });
     // The plane's left half is 24 to 48 pixels across, and a box sticks out of it by a pixel.
     let covered = covered(&frame);
     assert!(

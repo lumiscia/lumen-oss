@@ -245,12 +245,7 @@ fn blur_and_shadow_share_a_kernel_but_not_an_edge_mode() {
     let gpu = gpu();
     let alphas = |nodes: Vec<Value>, canvas| {
         let composition = chain((canvas, canvas), nodes).into();
-        render(
-            &mut gpu.renderer(),
-            &composition,
-            0.0,
-            &TestMedia::default(),
-        )
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()))
     };
     let square = |effect| vec![white(24.0, 24.0, 16, 16), effect];
     let (blurred, shadowed) = (

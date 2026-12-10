@@ -27,7 +27,7 @@ fn shape_frame(
         );
     }
     let composition = scene((size, size), Value::Array(nodes)).into();
-    render(&mut gpu().renderer(), &composition, 0.0, &media)
+    gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }
 
 /// The 10 by 10 square at columns and rows 11 to 20 of a 32 pixel frame.

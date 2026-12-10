@@ -8,7 +8,9 @@ use lumen_engine::{
 };
 use serde_json::{Value, json};
 
-use crate::support::{BLUE, RED, Scene, TestMedia, filled_shape, gpu, read_rgba8, render, scene};
+use crate::support::{
+    BLUE, RED, Scene, TestMedia, filled_shape, forget_frames, gpu, read_rgba8, render, scene,
+};
 
 const CANVAS: (u32, u32) = (32, 16);
 
@@ -60,7 +62,10 @@ fn uncached(
     composition: &Composition,
     frame: f64,
 ) -> Vec<u8> {
-    renderer.release_resources();
+    // Compiling drops what earlier frames recorded and kept, and keeps the programs built.
+    renderer
+        .compile(composition)
+        .unwrap_or_else(|error| panic!("the composition does not compile: {error}"));
     at(renderer, composition, frame)
 }
 
@@ -484,7 +489,7 @@ fn a_static_image_is_kept_until_its_image_is_replaced() {
         ] {
             let skipped = renderer.skipped_pass_count();
             let pixels = render(&mut renderer, &composition, f64::from(frame), media).rgba;
-            reference.release_resources();
+            forget_frames(&mut reference, true);
             let expected = render(&mut reference, &composition, f64::from(frame), media).rgba;
             assert!(
                 pixels == expected,
@@ -508,7 +513,7 @@ fn a_static_image_is_redrawn_when_replaced_by_one_of_another_size() {
     let small = TestMedia::default().image_with_id("logo", "logo#2", 2, 2, BLUE.repeat(4));
     for (frame, media, color) in [(0, &large, RED), (1, &large, RED), (2, &small, BLUE)] {
         let pixels = render(&mut renderer, &composition, f64::from(frame), media).rgba;
-        reference.release_resources();
+        forget_frames(&mut reference, true);
         let expected = render(&mut reference, &composition, f64::from(frame), media).rgba;
         assert!(pixels == expected, "frame {frame}");
         assert_eq!(pixel(&pixels, 9, 1), color, "frame {frame}");
@@ -528,7 +533,7 @@ fn an_image_picked_by_frame_is_never_kept() {
     let composition = image_under_animated("=if(frame % 2 < 1, 'red', 'blue')", true);
     for frame in 0..4 {
         let pixels = render(&mut renderer, &composition, f64::from(frame), &media).rgba;
-        reference.release_resources();
+        forget_frames(&mut reference, true);
         let expected = render(&mut reference, &composition, f64::from(frame), &media).rgba;
         assert!(pixels == expected, "frame {frame}");
         let color = if frame % 2 == 0 {

@@ -41,7 +41,7 @@ pub fn merged(mut base: Value, params: Value) -> Value {
 }
 
 pub fn frame_of(gpu: &Gpu, scene: Scene, media: &TestMedia) -> Frame {
-    render(&mut gpu.renderer(), &scene.into(), 0.0, media)
+    gpu.with_renderer(|renderer| render(renderer, &scene.into(), 0.0, media))
 }
 
 /// Runs `run` on every row with the device held; see `check_each`.
@@ -116,9 +116,9 @@ pub fn frame_with(
     })
 }
 
-/// Renders `scene` on a new renderer, whose glyphs must all draw in `mode`.
+/// Renders `scene` on the test's shared renderer, whose glyphs must all draw in `mode`.
 pub fn frame_in(gpu: &Gpu, scene: Scene, media: &TestMedia, mode: Mode) -> Frame {
-    frame_with(&mut gpu.renderer(), scene, media, mode)
+    gpu.with_renderer(|renderer| frame_with(renderer, scene, media, mode))
 }
 
 pub fn alpha(frame: &Frame, x: usize, y: usize) -> u8 {
