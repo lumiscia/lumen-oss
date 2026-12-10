@@ -306,7 +306,7 @@ fn a_lit_plane_is_lit_alike_in_either_blend_space() {
             ],
         );
         scene.0["blend_space"] = json!(blend_space);
-        render(&mut gpu().renderer(), &scene.into(), 0.0, &gradient())
+        gpu().with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &gradient()))
     };
     for output in ["color", "light", "albedo"] {
         let (linear, srgb) = (lit(output, "linear"), lit(output, "srgb"));

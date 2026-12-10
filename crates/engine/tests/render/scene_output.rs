@@ -27,7 +27,7 @@ fn output(params: Value, scene_nodes: Vec<Value>) -> Scene {
 }
 
 fn frame(scene: Scene, media: &TestMedia) -> Frame {
-    render(&mut gpu().renderer(), &scene.into(), 0.0, media)
+    gpu().with_renderer(|renderer| render(renderer, &scene.into(), 0.0, media))
 }
 
 /// A plane facing the default camera, `size` wide and tall, at `position`.
@@ -629,7 +629,8 @@ fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing
     let json = reading(nodes, "normal", "depth").into();
     assert_eq!(
         drawn.rgba,
-        render(&mut gpu.renderer(), &json, 0.0, &media).rgba
+        gpu.with_renderer(|renderer| render(renderer, &json, 0.0, &media))
+            .rgba
     );
 }
 

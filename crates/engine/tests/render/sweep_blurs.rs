@@ -361,10 +361,14 @@ fn sweeps_are_deterministic_and_smooth_across_tap_counts() {
             json!({ "center": [20, 30], "amount": 0.252 }),
         ),
     ] {
-        let at =
-            |params: &Value| frame_without_media(blurred((96, 64), source(), kind, params.clone()));
+        let scene_at = |params: &Value| blurred((96, 64), source(), kind, params.clone());
+        let at = |params: &Value| frame_without_media(scene_at(params));
         let base = at(&params);
-        assert_eq!(base.rgba, at(&params).rgba, "{kind} is not deterministic");
+        assert_eq!(
+            base.rgba,
+            crate::support::fresh_frame_without_media(scene_at(&params)).rgba,
+            "{kind} is not deterministic"
+        );
         let jump = (base.rgba.iter().zip(&at(&stepped).rgba))
             .map(|(a, b)| a.abs_diff(*b))
             .max();

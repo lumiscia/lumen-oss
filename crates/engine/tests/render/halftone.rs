@@ -29,12 +29,8 @@ fn a_flat_colour_gives_dots_of_one_size_on_a_rotated_grid() {
     )
     .into();
     let gpu = gpu();
-    let frame = render(
-        &mut gpu.renderer(),
-        &composition,
-        0.0,
-        &TestMedia::default(),
-    );
+    let frame =
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()));
 
     let (sin, cos) = ANGLE.to_radians().sin_cos();
     let mut ink = std::collections::BTreeMap::<(i64, i64), f64>::new();
@@ -83,12 +79,8 @@ fn grey_coverage(value: u8) -> f64 {
     )
     .into();
     let gpu = gpu();
-    let frame = render(
-        &mut gpu.renderer(),
-        &composition,
-        0.0,
-        &TestMedia::default(),
-    );
+    let frame =
+        gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &TestMedia::default()));
     let mut total = 0.0;
     for y in 0..16 {
         for x in 0..16 {

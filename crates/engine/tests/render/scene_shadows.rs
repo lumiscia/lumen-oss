@@ -176,7 +176,8 @@ fn a_walking_models_shadow_takes_its_posed_shape() {
             camera["params"]["near"] = json!(0.05);
             camera["params"]["far"] = json!(3.9);
         }
-        let frame = render(&mut gpu().renderer(), &scene.into(), at, &fox_media());
+        let frame =
+            gpu().with_renderer(|renderer| render(renderer, &scene.into(), at, &fox_media()));
         // A pixel at least half in shadow has under half the light of the lit ground in its
         // corner, which in sRGB is under about 0.73 of its value.
         let lit = f32::from(frame.pixel(0, SIZE.1 - 1)[0]);

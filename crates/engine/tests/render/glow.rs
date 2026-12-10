@@ -186,15 +186,19 @@ fn white_glows_as_it_blurs() {
 
 #[test]
 fn glow_is_deterministic_and_continuous_in_threshold() {
-    let at = |threshold: f64| {
-        frame_without_media(glowing(
+    let scene_at = |threshold: f64| {
+        glowing(
             CANVAS,
             square(json!([20.5, 14.25]), 30, [255, 180, 40, 230]),
             json!({ "threshold": threshold, "radius": 10, "intensity": 2 }),
-        ))
+        )
     };
+    let at = |threshold: f64| frame_without_media(scene_at(threshold));
     let base = at(0.5);
-    assert_eq!(base.rgba, at(0.5).rgba);
+    assert_eq!(
+        base.rgba,
+        crate::support::fresh_frame_without_media(scene_at(0.5)).rgba
+    );
     let stepped = at(0.505);
     assert_ne!(base.rgba, stepped.rgba);
     let jump = (base.rgba.iter().zip(&stepped.rgba))

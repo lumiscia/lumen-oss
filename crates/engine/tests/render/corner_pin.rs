@@ -48,7 +48,7 @@ fn grey_plate(size: u32, grey: impl Fn(u32, u32) -> u8) -> TestMedia {
 }
 
 fn draw(composition: &Composition, media: &TestMedia) -> Frame {
-    render(&mut gpu().renderer(), composition, 0.0, media)
+    gpu().with_renderer(|renderer| render(renderer, composition, 0.0, media))
 }
 
 fn render_error(composition: &Composition) -> String {

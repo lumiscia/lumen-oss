@@ -922,7 +922,9 @@ fn a_closed_lens_or_one_sample_draws_a_pinhole_and_an_open_lens_blurs_what_is_ou
     {
         let gpu = gpu();
         let media = TestMedia::default();
-        let draw = |scene: Scene| render(&mut gpu.renderer(), &scene.into(), 0.0, &media);
+        let draw = |scene: Scene| {
+            gpu.with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &media))
+        };
         let pinhole = draw(through_a_lens(json!({}), json!({})));
         sharp(&pinhole);
         for (name, scene) in [

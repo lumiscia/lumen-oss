@@ -574,8 +574,8 @@ fn scaling_keeps_the_edge_as_narrow_as_the_direct_drawing() {
         ("stroked ellipse", scaled_ellipse(), direct_ellipse()),
         ("rectangle", scaled_rectangle(), direct_rectangle()),
     ] {
-        let scaled = render(&mut gpu.renderer(), &scaled.into(), 0.0, &media);
-        let direct = render(&mut gpu.renderer(), &direct.into(), 0.0, &media);
+        let scaled = gpu.with_renderer(|renderer| render(renderer, &scaled.into(), 0.0, &media));
+        let direct = gpu.with_renderer(|renderer| render(renderer, &direct.into(), 0.0, &media));
         assert!(
             partially_covered(&direct) > 0,
             "{name}: no antialiased edge"
@@ -612,8 +612,8 @@ fn shape_rotation_and_anchor_match_the_transform_node() {
     let via_node = scene((128, 128), json!(nodes));
     let gpu = gpu();
     let media = TestMedia::default();
-    let own = render(&mut gpu.renderer(), &own.into(), 0.0, &media);
-    let via_node = render(&mut gpu.renderer(), &via_node.into(), 0.0, &media);
+    let own = gpu.with_renderer(|renderer| render(renderer, &own.into(), 0.0, &media));
+    let via_node = gpu.with_renderer(|renderer| render(renderer, &via_node.into(), 0.0, &media));
 
     let alpha = |frame: &Frame| -> u64 { pixels(frame).map(|pixel| u64::from(pixel[3])).sum() };
     let differences: Vec<u8> = own

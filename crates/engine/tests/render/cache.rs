@@ -60,7 +60,10 @@ fn uncached(
     composition: &Composition,
     frame: f64,
 ) -> Vec<u8> {
-    renderer.release_resources();
+    // Compiling drops what earlier frames recorded and kept, and keeps the programs built.
+    renderer
+        .compile(composition)
+        .unwrap_or_else(|error| panic!("the composition does not compile: {error}"));
     at(renderer, composition, frame)
 }
 
