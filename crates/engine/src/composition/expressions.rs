@@ -317,6 +317,11 @@ fn visit_unconditional(node: &ExprNode, f: &mut dyn FnMut(&ExprNode)) {
     match node {
         ExprNode::Conditional(condition, ..) => visit_unconditional(condition, f),
         ExprNode::Binary(left, BinaryOp::And | BinaryOp::Or, _) => visit_unconditional(left, f),
+        ExprNode::Chain(BinaryOp::And | BinaryOp::Or, operands) => {
+            if let Some(first) = operands.first() {
+                visit_unconditional(first, f);
+            }
+        }
         _ => {
             for child in node.children() {
                 visit_unconditional(child, f);
@@ -546,7 +551,11 @@ mod tests {
         ];
         assert_eq!(check(&branches), []);
         assert_eq!(
-            check(&[(2, "rotate", json!("=frame > 99 && node(2, 'rotate') > 0"))]),
+            check(&[(
+                2,
+                "rotate",
+                json!("=frame > 99 && frame < 200 && node(2, 'rotate') > 0")
+            )]),
             []
         );
         let deep = [
