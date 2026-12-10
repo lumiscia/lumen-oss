@@ -139,10 +139,18 @@ impl Quad {
         })
     }
 
-    /// Why this quad can't be pinned to, or `None` when it is convex with some area.
-    fn problem(&self) -> Option<String> {
-        if self.0.iter().flatten().any(|value| !value.is_finite()) {
-            return Some("corner_pin corners must be finite numbers".to_string());
+    /// The corner at fault and why this quad can't be pinned to, or `None` when it is convex with
+    /// some area. Corners that cross each other are put down to `top_left`.
+    fn problem(&self) -> Option<(&'static str, String)> {
+        if let Some(index) = self
+            .0
+            .iter()
+            .position(|corner| corner.iter().any(|value| !value.is_finite()))
+        {
+            return Some((
+                CORNERS[index],
+                "corner_pin corners must be finite numbers".to_string(),
+            ));
         }
         let corner = |index: usize| self.0[index % 4];
         let side = |index: usize| {
@@ -159,10 +167,13 @@ impl Quad {
             .fold(0.0, f64::max);
         let flat = FLATNESS * longest * longest;
         if let Some(index) = turns.iter().position(|turn| turn.abs() <= flat) {
-            return Some(format!(
-                "corner_pin corners must form a convex quad with some area; {} is in line with \
-                 its neighbours",
-                CORNERS[index]
+            return Some((
+                CORNERS[index],
+                format!(
+                    "corner_pin corners must form a convex quad with some area; {} is in line \
+                     with its neighbours",
+                    CORNERS[index]
+                ),
             ));
         }
         let positive = turns.iter().filter(|turn| **turn > 0.0).count();
@@ -173,16 +184,20 @@ impl Quad {
                     .iter()
                     .position(|turn| (*turn > 0.0) == (positive == 1))
                     .unwrap_or_default();
-                Some(format!(
-                    "corner_pin corners must form a convex quad; {} is bent inwards",
-                    CORNERS[odd]
+                Some((
+                    CORNERS[odd],
+                    format!(
+                        "corner_pin corners must form a convex quad; {} is bent inwards",
+                        CORNERS[odd]
+                    ),
                 ))
             }
-            _ => Some(
+            _ => Some((
+                CORNERS[0],
                 "corner_pin corners must form a convex quad; the corners cross each other, so \
                  check that they run clockwise from top_left"
                     .to_string(),
-            ),
+            )),
         }
     }
 
@@ -366,6 +381,25 @@ impl crate::gpu::frame_graph::RecordNode for CornerPin {
         programs.compute(&CORNER_PIN)
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        use crate::node::Deferred;
+        let params = &self.params;
+        let corners = [
+            &params.top_left,
+            &params.top_right,
+            &params.bottom_right,
+            &params.bottom_left,
+        ];
+        let mut quad = [[0.0; 2]; 4];
+        for (to, corner) in quad.iter_mut().zip(corners) {
+            let Deferred::Value((x, y)) = corner else {
+                return Vec::new();
+            };
+            *to = [*x, *y];
+        }
+        Quad(quad).problem().into_iter().collect()
+    }
+
     fn record(
         &self,
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,
@@ -389,7 +423,7 @@ impl crate::gpu::frame_graph::RecordNode for CornerPin {
         };
         let frame_quad = Quad::of(&evaluated);
         let quads = taps.as_deref().unwrap_or(std::slice::from_ref(&frame_quad));
-        if let Some(problem) = std::iter::once(&frame_quad)
+        if let Some((_, problem)) = std::iter::once(&frame_quad)
             .chain(taps.iter().flatten())
             .find_map(Quad::problem)
         {
@@ -475,7 +509,7 @@ mod tests {
 
     #[test]
     fn corners_that_are_not_a_convex_quad_are_problems() {
-        let problem = |corners: [[f64; 2]; 4]| Quad(corners).problem().expect("a problem");
+        let problem = |corners: [[f64; 2]; 4]| Quad(corners).problem().expect("a problem").1;
         // Top right and bottom right swapped, so the quad crosses itself.
         let crossed = problem([[0.0, 0.0], [60.0, 60.0], [60.0, 0.0], [0.0, 60.0]]);
         assert!(

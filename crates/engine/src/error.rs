@@ -913,6 +913,13 @@ pub enum MediaError {
         frame: u32,
         frame_count: u32,
     },
+    #[code("media.empty_range")]
+    #[error("media_in range {range} holds none of the {frame_count} frames of {media_source}")]
+    EmptyRange {
+        media_source: String,
+        range: String,
+        frame_count: u32,
+    },
     #[code("audio.unknown_track")]
     #[error("audio clip `{clip}` names unknown track `{track}`")]
     UnknownAudioTrack { clip: String, track: String },
@@ -973,6 +980,15 @@ impl MediaError {
             } => Self::FrameOutOfRange {
                 media_source: media_source.replace(resolved, written),
                 frame,
+                frame_count,
+            },
+            Self::EmptyRange {
+                media_source,
+                range,
+                frame_count,
+            } => Self::EmptyRange {
+                media_source: media_source.replace(resolved, written),
+                range,
                 frame_count,
             },
             error => error,

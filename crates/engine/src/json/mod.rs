@@ -40,7 +40,7 @@ use crate::{
     expr::FunctionScope,
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
-    media::{AssetKind, AssetResolver, Found, MediaLocation, asset_id, resolve_asset_of},
+    media::{AssetKind, Found, MediaLocation, SourceChecker, asset_id},
     node::{Node, NodeId, NodeKind, OutputPort},
 };
 
@@ -752,16 +752,17 @@ pub fn parse_value(root: &Value) -> Result<Composition, ParseError> {
 
 /// Everything wrong with a composition that can be told without rendering it: its errors, or the
 /// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
-/// `assets` is the host's asset store, which `asset:` references are checked against; without
-/// them, fonts and asset references aren't checked. Values set by expressions, and anything that
-/// only rendering finds, aren't covered.
+/// `sources` checks the media sources and `asset:` font families the composition holds as
+/// literals, such as [`crate::media::AssetSources`] for a host's asset store; without them, fonts
+/// and sources aren't checked. Values set by expressions, and anything that only rendering finds,
+/// aren't covered.
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
-    assets: Option<&dyn AssetResolver>,
+    sources: Option<&dyn SourceChecker>,
 ) -> Vec<Diagnostic> {
     match read_json(json) {
-        Ok(root) => check_value(&root, known_font, assets),
+        Ok(root) => check_value(&root, known_font, sources),
         Err(error) => vec![Diagnostic::from_error(&error, &Value::Null)],
     }
 }
@@ -770,10 +771,10 @@ pub fn check(
 pub fn check_value(
     root: &Value,
     known_font: Option<&dyn Fn(&str) -> bool>,
-    assets: Option<&dyn AssetResolver>,
+    sources: Option<&dyn SourceChecker>,
 ) -> Vec<Diagnostic> {
     match load(root) {
-        Ok(composition) => check_composition(&composition, root, known_font, assets),
+        Ok(composition) => check_composition(&composition, root, known_font, sources),
         Err(errors) => ParseError::new(root, errors).into_diagnostics(),
     }
 }
@@ -783,10 +784,11 @@ pub fn check_composition(
     composition: &Composition,
     root: &Value,
     known_font: Option<&dyn Fn(&str) -> bool>,
-    assets: Option<&dyn AssetResolver>,
+    sources: Option<&dyn SourceChecker>,
 ) -> Vec<Diagnostic> {
-    let mut diagnostics =
-        assets.map_or_else(Vec::new, |assets| asset_errors(composition, root, assets));
+    let mut diagnostics = sources.map_or_else(Vec::new, |sources| {
+        source_errors(composition, root, sources)
+    });
     if let Some(known_font) = known_font {
         diagnostics.extend(font_fallbacks(composition, root, known_font));
     }
@@ -1161,24 +1163,23 @@ fn build_template(
     }
 }
 
-/// An error for each asset a source names as a literal that `assets` doesn't have, or has as
-/// another kind than the source reads.
-fn asset_errors(
+/// An error for each media source, and each `asset:` font family, held as a literal that `sources`
+/// finds missing or of another kind than the place using it reads.
+fn source_errors(
     composition: &Composition,
     root: &Value,
-    assets: &dyn AssetResolver,
+    sources: &dyn SourceChecker,
 ) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     crate::media::walk_media(composition, &mut |found| {
         let (source, kinds, at) = match found {
             Found::Media { source, kinds, at } => (source, kinds, at),
-            Found::Font { family, at } => (family, vec![AssetKind::Font], MediaLocation::Node(at)),
-            Found::Dynamic { .. } => return,
+            Found::Font { family, at } if asset_id(family).is_some() => {
+                (family, vec![AssetKind::Font], MediaLocation::Node(at))
+            }
+            Found::Font { .. } | Found::Dynamic { .. } => return,
         };
-        let Some(id) = asset_id(source) else {
-            return;
-        };
-        if let Err(error) = resolve_asset_of(assets, id, &kinds) {
+        if let Err(error) = sources.check_source(source, &kinds) {
             let error = LumenError::from(error).media_used_as(&kinds, || at);
             errors.push(Diagnostic::from_error(&error, root));
         }

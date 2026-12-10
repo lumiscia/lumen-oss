@@ -4360,10 +4360,11 @@ export interface TransformNode extends CompositionNodeBase<"transform"> {
 export interface WgslShaderNode extends CompositionNodeBase<"wgsl_shader"> {
   readonly params?: {
     /**
-     * WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name;
-     * the prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds
-     * `resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`,
-     * `projection` and `camera_position`.
+     * WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name.
+     * Its entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude
+     * provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,
+     * `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and
+     * `camera_position`.
      */
     readonly shader?: ExpressionValue<string>;
     /**

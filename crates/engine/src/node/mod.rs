@@ -119,6 +119,8 @@ pub trait Node: Send + Sync {
 
 pub trait PropertyEval {
     fn get_property(&self, id: &str) -> Option<PropertyRead<'_>>;
+    /// The id of each param, in declaration order.
+    fn param_ids(&self) -> Vec<&'static str>;
     /// The param `id` as it evaluates at `ctx`, in the JSON that sets it, or `None` when the node
     /// has no such param. A param with no value evaluates to `null`.
     fn evaluate_property(

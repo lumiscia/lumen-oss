@@ -146,6 +146,11 @@ impl crate::gpu::frame_graph::RecordNode for Resize {
         programs.compute(&RESIZE)
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        let params = &self.params;
+        super::crop::literal_rect_errors([&params.x, &params.y, &params.width, &params.height])
+    }
+
     fn record(
         &self,
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,

@@ -23,8 +23,8 @@ mod yuv;
 pub use ffmpeg::{FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver};
 
 pub use asset::{
-    ASSET_SCHEME, Asset, AssetKind, AssetResolver, NoAssets, asset_id, resolve_asset,
-    resolve_asset_of,
+    ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, NoAssets, SourceChecker, asset_id,
+    resolve_asset, resolve_asset_of,
 };
 pub use identity::MediaIdentity;
 #[cfg(feature = "image")]

@@ -765,6 +765,7 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
     for (gain, read) in [
         ("=node(1, 'opacity')", "reads node 1"),
         ("=glyph / 2", "reads `glyph`"),
+        ("=instance / 2", "reads `instance`"),
         ("=text_width('hi') / 100", "measures text with `text_width`"),
         (
             "=prop('level')",
@@ -784,7 +785,7 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
 
 /// A composition whose output plays `clips` template clips one inside another, down to a template
 /// with a sounding audio clip and `leaf_layers` layers. Each clip costs its `merge` and itself.
-fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Composition {
+fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Value {
     let mut compositions = serde_json::Map::new();
     compositions.insert(
         "t0".to_string(),
@@ -808,7 +809,7 @@ fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Composition {
             ),
         );
     }
-    composition(&document(
+    document(
         30.0,
         30,
         None,
@@ -816,7 +817,7 @@ fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Composition {
         vec![clip_node(
             json!({ "composition": format!("t{}", clips - 1) }),
         )],
-    ))
+    )
 }
 
 #[test]
@@ -824,26 +825,21 @@ fn audio_is_allowed_exactly_the_depth_limit_of_nodes() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
     // The output and each clip's `merge` and clip are 47 nodes, so the leaf's source is the 48th.
     let clips = crate::scope::MAX_GRAPH_DEPTH as usize / 2 - 1;
-    let allowed = nested_clips(clips, vec![]);
+    let allowed = composition(&nested_clips(clips, vec![]));
     let mixed = mix(&allowed, &provider, 0, 64, 64);
     assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
-    // A layer in the leaf puts the `merge`'s inputs a node deeper.
-    let too_deep = nested_clips(clips, vec![json!({ "type": "background" })]);
-    let error = AudioMixer::new(&too_deep, &provider)
-        .mix_range(0, 16)
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("more than 48 nodes deep"),
-        "{error}"
-    );
-    // Past the limit before any sound.
-    let error = AudioMixer::new(&nested_clips(clips * 2, vec![]), &provider)
-        .mix_range(0, 16)
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("more than 48 nodes deep"),
-        "{error}"
-    );
+    // A layer in the leaf puts the `merge`'s inputs a node deeper, which loading rejects, as it
+    // does nesting past the limit before any sound.
+    for too_deep in [
+        nested_clips(clips, vec![json!({ "type": "background" })]),
+        nested_clips(clips * 2, vec![]),
+    ] {
+        let error = crate::json::parse_value(&too_deep).unwrap_err();
+        assert!(
+            error.to_string().contains("more than 48 nodes deep"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

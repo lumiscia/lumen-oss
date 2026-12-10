@@ -424,7 +424,7 @@ fn a_merge_3d_that_is_not_visible_leaves_the_scene_with_its_camera() {
         // Nothing but `visible` is evaluated while it is false.
         Case::new(
             "hidden, with a matte that fails",
-            scene(json!({ "visible": false, "matte": "=1 / 0" })),
+            scene(json!({ "visible": false, "matte": "=1 / (frame - frame)" })),
             green_alone(),
         ),
         Case::new(

@@ -526,7 +526,7 @@ impl crate::gpu::frame_graph::RecordNode for Transform {
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
         self.ignored_pivots()
-            .find(|(_, pivot)| matches!(pivot, Deferred::Value(_)))
+            .next()
             .map(|(param, _)| (param, IGNORED_PIVOT.to_string()))
             .into_iter()
             .collect()
@@ -588,8 +588,15 @@ mod tests {
         );
         assert_eq!(check(json!({ "pivot_x": 12, "custom_pivot": true })), []);
 
-        // An expression's value is only known at a render.
-        assert_eq!(check(json!({ "pivot_x": "=frame" })), []);
+        // A render rejects a pivot set by an expression whatever its value.
+        assert_eq!(
+            check(json!({ "pivot_x": "=frame" })),
+            [("node.invalid_param", "/nodes/1/params/pivot_x".to_string())]
+        );
+        assert_eq!(
+            check(json!({ "pivot_x": "=frame", "custom_pivot": true })),
+            []
+        );
         let mut transform = Transform::default();
         transform.params.pivot_x =
             Deferred::Expr(Box::new(crate::expr::Expression::parse("frame").unwrap()));

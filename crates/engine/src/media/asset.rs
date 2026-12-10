@@ -116,6 +116,27 @@ impl AssetResolver for NoAssets {
     }
 }
 
+/// What checking a composition asks a host about each media source it holds as a literal, without
+/// opening the media.
+pub trait SourceChecker {
+    /// Whether the host has `source` as media of one of `kinds`: `Ok`, or the failure rendering
+    /// it would raise. `Ok` too for a source the host doesn't check.
+    fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError>;
+}
+
+/// Checks `asset:` references against an asset store, and no other source.
+#[derive(Debug, Clone, Copy)]
+pub struct AssetSources<'a>(pub &'a dyn AssetResolver);
+
+impl SourceChecker for AssetSources<'_> {
+    fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
+        match asset_id(source) {
+            Some(id) => resolve_asset_of(self.0, id, kinds).map(drop),
+            None => Ok(()),
+        }
+    }
+}
+
 /// The id `source` references, if it is an asset reference.
 pub fn asset_id(source: &str) -> Option<&str> {
     source.strip_prefix(ASSET_SCHEME)

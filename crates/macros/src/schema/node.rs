@@ -71,6 +71,9 @@ pub(crate) fn expand_node(input: DeriveInput) -> Result<proc_macro2::TokenStream
     let metas_default_properties = metas
         .iter()
         .map(|(field, _)| quote!(defaults.#field.json_properties()));
+    let metas_param_ids = metas
+        .iter()
+        .map(|(_, ty)| quote!(<#ty as ::lumen_engine::node::NodeParams>::field_ids()));
     let metas_property_matches = metas.iter().map(|(field, _)| {
         quote! {
             if let Some(value) = self.#field.get_property(id) {
@@ -261,6 +264,12 @@ pub(crate) fn expand_node(input: DeriveInput) -> Result<proc_macro2::TokenStream
             ) -> ::core::option::Option<::lumen_engine::node::PropertyRead<'_>> {
                 #(#metas_property_matches)*
                 None
+            }
+
+            fn param_ids(&self) -> ::std::vec::Vec<&'static str> {
+                let mut ids = ::std::vec::Vec::new();
+                #(ids.extend(#metas_param_ids);)*
+                ids
             }
 
             fn evaluate_property(

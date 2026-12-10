@@ -406,7 +406,10 @@ export interface WgslShaderOptions<TUniforms extends WgslUniforms> {
    */
   readonly name?: string;
   readonly uniforms?: TUniforms;
-  /** WGSL source that reads `uniforms.<name>`; the struct and its binding are appended. */
+  /**
+   * WGSL source that reads `uniforms.<name>`; the struct and its binding are appended. Its entry
+   * point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`.
+   */
   readonly shader: string;
 }
 

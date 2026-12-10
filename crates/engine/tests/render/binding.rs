@@ -22,14 +22,16 @@ fn solid(id: u64, color: [u8; 4]) -> Value {
 
 struct BindError {
     name: String,
-    composition: Composition,
+    /// The composition, or the error loading it fails with.
+    composition: Result<Composition, String>,
     message: String,
 }
 
 fn row(name: &str, nodes: Value, message: impl Into<String>) -> BindError {
+    let document = scene((8, 4), nodes).frames(12).0;
     BindError {
         name: name.to_string(),
-        composition: composition((8, 4), nodes),
+        composition: lumen_engine::json::parse_value(&document).map_err(|error| error.to_string()),
         message: message.into(),
     }
 }
@@ -61,21 +63,19 @@ fn bind_errors() {
     };
 
     let mut rows = Vec::new();
-    // Origins are `i32` and extents `u32` on the GPU.
+    // Origins are `i32` and extents `u32` on the GPU. Loading rejects literals beyond them, so
+    // expressions set these.
     let valid = [0, 0, 4, 4];
-    for (index, path) in ["x", "y", "width", "height"].into_iter().enumerate() {
-        let mut invalid = valid;
-        invalid[index] = 1 << 32;
-        rows.push(row(
-            &format!("crop {path} beyond the GPU range"),
-            crop_resize(invalid, valid),
-            property(2, path),
-        ));
-        rows.push(row(
-            &format!("resize {path} beyond the GPU range"),
-            crop_resize(valid, invalid),
-            property(3, path),
-        ));
+    for path in ["x", "y", "width", "height"] {
+        for (kind, node) in [("crop", 2), ("resize", 3)] {
+            let mut nodes = crop_resize(valid, valid);
+            nodes[node as usize - 1]["params"][path] = json!("=4294967296");
+            rows.push(row(
+                &format!("{kind} {path} beyond the GPU range"),
+                nodes,
+                property(node, path),
+            ));
+        }
     }
     for source in ["0,0,0; nan,1,1", "0,0,0; inf,1,1", "0,0,0; 1e99,1,1"] {
         rows.push(row(
@@ -106,11 +106,9 @@ fn bind_errors() {
         ]),
         "`lut` and `lut_source` are both set",
     ));
-    rows.push(row(
-        "crop origin below i32::MIN",
-        crop_resize([i64::from(i32::MIN) - 1, 0, 4, 4], valid),
-        property(2, "x"),
-    ));
+    let mut below = crop_resize(valid, valid);
+    below[1]["params"]["x"] = json!(format!("={}", i64::from(i32::MIN) - 1));
+    rows.push(row("crop origin below i32::MIN", below, property(2, "x")));
     rows.push(row(
         "word outside glyph params",
         json!([text("Lumen", json!({ "position": "=vec2(word * 10, 0)" }))]),
@@ -230,14 +228,19 @@ fn bind_errors() {
     let gpu = gpu();
     let media = TestMedia::default();
     for row in rows {
-        let composition = row.composition;
-        let mut renderer = gpu.renderer();
-        renderer.compile(&composition).unwrap();
-        let error = renderer
-            .bind_frame(&composition, 0, &media, RenderTarget::Owned)
-            .map(|_| ())
-            .expect_err(&row.name)
-            .to_string();
+        // Loading finds the mistakes every frame has, with the message a render gives.
+        let error = match row.composition {
+            Err(error) => error,
+            Ok(composition) => {
+                let mut renderer = gpu.renderer();
+                renderer.compile(&composition).unwrap();
+                renderer
+                    .bind_frame(&composition, 0, &media, RenderTarget::Owned)
+                    .map(|_| ())
+                    .expect_err(&row.name)
+                    .to_string()
+            }
+        };
         assert!(error.contains(&row.message), "{}: {error}", row.name);
     }
 }

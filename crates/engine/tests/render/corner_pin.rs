@@ -267,11 +267,11 @@ fn a_trapezoid_pin_shrinks_the_far_end_and_antialiases_its_edges() {
 
 #[test]
 fn corners_that_are_not_a_convex_quad_are_errors() {
-    // Top right and bottom right swapped, so the quad crosses itself.
-    let crossed = render_error(&pin(
-        64,
-        [[0.0, 0.0], [60.0, 60.0], [60.0, 0.0], [0.0, 60.0]],
-    ));
+    // Top right and bottom right swapped, so the quad crosses itself. Loading rejects literal
+    // corners that do, so an expression sets one.
+    let mut corners = corners_of([[0.0, 0.0], [60.0, 60.0], [60.0, 0.0], [0.0, 60.0]]);
+    corners["top_right"] = json!("=vec2(60, 60)");
+    let crossed = render_error(&through(64, "corner_pin", corners));
     assert!(
         crossed.contains("corner_pin") && crossed.contains("convex") && crossed.contains("cross"),
         "{crossed}"
