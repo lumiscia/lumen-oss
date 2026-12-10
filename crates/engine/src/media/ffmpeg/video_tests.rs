@@ -95,10 +95,12 @@ fn first_alpha(frame: &YuvFrame) -> Option<f32> {
 
 #[test]
 fn frame_indexes_count_from_the_stream_start_time() {
-    // MPEG-TS seeks land between keyframes, so that case only reads forward.
+    // The clip's only keyframe is its first. MPEG-TS and FLV seeks land by time, after it, and a
+    // seek back to frame 58 reaches the end without finding one.
     for (name, frames) in [
         ("offset.mp4", &[0, 5, 40, 12][..]),
-        ("offset.ts", &[0, 5, 40][..]),
+        ("offset.ts", &[59, 58, 0, 40, 5][..]),
+        ("offset.flv", &[59, 58, 0, 40, 5][..]),
     ] {
         let Some(path) = encode_counting_clip(name, &["-output_ts_offset", "1.4"]) else {
             return;
@@ -201,10 +203,19 @@ fn frame_counts_come_from_the_video_track() {
     );
 }
 
-/// Samples at 0, 1.5 and 2 s, an average of 1 fps. The frame at 1 s still shows the first, and the
-/// frame at 2 s the third, alone, in order and stepping back.
+/// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
+/// latest sample by its time, alone, in order and stepping back. So does a clip whose last sample is
+/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses. Without B-frames,
+/// an MP4's index holds the times, and its packets aren't read.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
+    let indexed = |path: &std::path::Path| {
+        let input = open_input(&path.to_string_lossy()).expect("open");
+        let stream = input.best_video_stream().expect("video stream");
+        input
+            .indexed_presentation_times(stream.stream_index)
+            .is_some()
+    };
     let Some(path) = encode_clip(
         "variable_rate.mp4",
         "nullsrc=s=32x32:r=1:d=3,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/1000,\
@@ -213,19 +224,79 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     ) else {
         return;
     };
+    assert!(indexed(&path));
     let source = path.to_string_lossy().to_string();
     let mut cache = FrameLruCache::default();
     let mut decode = |decoder: &mut LibavStreamDecoder, frame| {
         frame_index(&decoder.decode_frame(frame, &mut cache).expect("decode"))
     };
     let mut in_order = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
-    assert_eq!(in_order.frame_count, 3);
-    let shown: Vec<_> = (0..3).map(|frame| decode(&mut in_order, frame)).collect();
-    assert_eq!(shown, [0, 0, 2]);
+    assert_eq!((in_order.fps, in_order.frame_count), (2.0, 6));
+    let shown: Vec<_> = (0..6).map(|frame| decode(&mut in_order, frame)).collect();
+    assert_eq!(shown, [0, 0, 0, 1, 2, 2]);
     let mut stepping = LibavStreamDecoder::open(source, Default::default()).expect("open");
-    for (frame, sample) in [(2, 2), (1, 0), (2, 2)] {
+    for (frame, sample) in [(4, 2), (3, 1), (2, 0), (5, 2)] {
         assert_eq!(decode(&mut stepping, frame), sample, "frame {frame}");
     }
+
+    // 60 samples 1/30 s apart, the last held for 31/30 s, an average of under 20 fps.
+    let Some(held) = encode_clip(
+        "final_hold.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[
+            "-enc_time_base:v",
+            "1/30",
+            "-video_track_timescale",
+            "15360",
+            "-bsf:v",
+            "setts=duration='if(eq(N,59),31,DURATION)'",
+        ],
+    ) else {
+        return;
+    };
+    assert!(indexed(&held));
+    let mut held_decoder =
+        LibavStreamDecoder::open(held.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((held_decoder.fps, held_decoder.frame_count), (30.0, 90));
+    for (frame, sample) in [(1, 1), (59, 59), (89, 59)] {
+        assert_eq!(
+            decode(&mut held_decoder, frame),
+            sample,
+            "held frame {frame}"
+        );
+    }
+    let _ = fs::remove_file(held);
+
+    // 60 frames at 30 fps after a one-second empty edit, as when video starts after audio. The
+    // stream starts at the edit's end, and its duration doesn't include the edit.
+    let Some(video) = encode_clip(
+        "empty_edit_source.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[],
+    ) else {
+        return;
+    };
+    let empty_edit = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_empty_edit.mp4",
+        std::process::id()
+    ));
+    let muxed = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "sine=d=3", "-itsoffset", "1", "-i"])
+        .arg(&video)
+        .args(["-map", "1:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac"])
+        .arg(&empty_edit)
+        .status()
+        .expect("run ffmpeg");
+    assert!(muxed.success(), "mux the empty edit clip");
+    let mut delayed =
+        LibavStreamDecoder::open(empty_edit.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((delayed.fps, delayed.frame_count), (30.0, 60));
+    assert_eq!(decode(&mut delayed, 59), 59);
+    let _ = fs::remove_file(video);
+    let _ = fs::remove_file(empty_edit);
 
     // AVI keeps no presentation timestamps, so its B-frames are placed by decode order.
     let avi =
@@ -260,6 +331,43 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     }
     let _ = fs::remove_file(avi);
     let _ = fs::remove_file(path);
+
+    // Constant 30 fps HEVC whose decode times alternate, so FFmpeg guesses 60 fps. Its stream holds no
+    // rate for FFmpeg to prefer, and its shorter last sample leaves an average above 30.
+    let hevc = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_alternating.mp4",
+        std::process::id()
+    ));
+    let encoded = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "nullsrc=s=32x32:r=30:d=2,format=yuv420p"])
+        .args([
+            "-enc_time_base:v",
+            "1/15360",
+            "-video_track_timescale",
+            "15360",
+        ])
+        .args(["-c:v", "libx265", "-x265-params"])
+        .args(["log-level=error:bframes=3:vui-timing-info=0"])
+        .args(["-bsf:v", "setts=dts='DTS-mod(N,2)/(60*TB)'"])
+        .arg(&hevc)
+        .output()
+        .expect("run ffmpeg");
+    if !encoded.status.success() {
+        eprintln!("libx265 unavailable; skipping the HEVC clip");
+        return;
+    }
+    assert!(!indexed(&hevc));
+    let alternating =
+        LibavStreamDecoder::open(hevc.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!(alternating.frame_count, 58);
+    assert!(
+        (alternating.fps - 3600.0 / 119.0).abs() < 1e-9,
+        "{}",
+        alternating.fps
+    );
+    let _ = fs::remove_file(hevc);
 }
 
 /// Two samples count as on frame 1's grid line, which shows the first of them. The second shows at
@@ -534,15 +642,15 @@ fn a_missing_file_fails_to_open() {
 }
 
 #[test]
-fn missing_duration_is_an_error_instead_of_a_one_frame_clip() {
-    let Some(path) = encode_counting_clip("elementary.h264", &["-f", "h264"]) else {
-        return;
-    };
-    let error = open_cpu(&path)
-        .err()
-        .expect("no duration to count frames from");
-    assert!(error.to_string().contains("frame count"), "{error}");
-    let _ = fs::remove_file(path);
+fn formats_without_frame_timestamps_are_unsupported() {
+    for (name, format) in [("elementary.h264", "h264"), ("program.mpg", "mpeg")] {
+        let Some(path) = encode_counting_clip(name, &["-f", format]) else {
+            return;
+        };
+        let error = open_cpu(&path).err().expect("refused");
+        assert_eq!(error.code(), "media.unsupported", "{name}: {error}");
+        let _ = fs::remove_file(path);
+    }
 }
 
 #[test]
@@ -713,6 +821,100 @@ fn seeks_after_a_reopen_decode_the_right_frames_and_leave_the_source_unsettled()
         assert_eq!(frame_index(&decoded), frame);
     }
     assert!(origin.get().is_none());
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_reopen_after_the_retries_places_an_untimed_first_sample_at_the_start() {
+    let Some(path) = encode_counting_clip("untimed_reopen.ts", &[]) else {
+        return;
+    };
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    let spent = PendingSeek {
+        timestamp: decoder.start_time,
+        remembered: false,
+        landed: Some(decoder.start_time + 1),
+        keyframe: false,
+        retries: SEEK_BY_TIME_RETRIES,
+    };
+    decoder.seek_before_landing(50, spent).expect("reopen");
+    assert_eq!(decoder.grid_frame(None), (0, true));
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_seek_by_time_steps_back_past_a_long_gop() {
+    // Keyframes at frames 0 and 40, 8 seconds apart. A seek to 39 lands by time just before 40, and
+    // only a step back of more than 7 seconds reaches frame 0.
+    let Some(path) = encode_clip(
+        "long_gop.ts",
+        "nullsrc=s=32x32:r=5:d=12,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &["-g", "40", "-sc_threshold", "0"],
+    ) else {
+        return;
+    };
+    let mut cache = FrameLruCache::default();
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    for frame in [50, 39, 38, 20] {
+        let decoded = decoder.decode_frame(frame, &mut cache).expect("decode");
+        assert_eq!(frame_index(&decoded), frame);
+        let landing = decoder.retried_landing.as_ref().map(|(_, frames)| frames);
+        assert_eq!(landing, (frame < 50).then_some(&(0..=39)), "frame {frame}");
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_frame_past_the_end_of_a_cut_mp4_is_out_of_range() {
+    // The sample table lists frames whose data was cut from the end of the file, so a seek to the
+    // last frame reads nothing.
+    let Some(path) = encode_clip(
+        "cut.mp4",
+        "nullsrc=s=32x32:r=30:d=8,geq=lum='16+3*mod(N\\,60)':cb=128:cr=128,format=yuv420p",
+        &["-g", "12", "-movflags", "+faststart"],
+    ) else {
+        return;
+    };
+    let packets = match Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v", "-show_entries"])
+        .args(["packet=pos,flags", "-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+    {
+        Ok(packets) => packets,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("ffprobe CLI not installed; skipping the cut MP4");
+            let _ = fs::remove_file(path);
+            return;
+        }
+        Err(error) => panic!("failed to run ffprobe: {error}"),
+    };
+    let last_keyframe = String::from_utf8_lossy(&packets.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(','))
+        .filter(|(_, flags)| flags.starts_with('K'))
+        .filter_map(|(pos, _)| pos.parse::<u64>().ok())
+        .max()
+        .expect("keyframe positions");
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_len(last_keyframe))
+        .expect("cut clip");
+    let mut cache = FrameLruCache::default();
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    assert!(matches!(
+        decoder.decode_frame(239, &mut cache),
+        Err(MediaError::FrameOutOfRange { frame: 239, .. })
+    ));
+    let decoded = decoder.decode_frame(30, &mut cache).expect("decode");
+    assert_eq!(frame_index(&decoded), 30);
     let _ = fs::remove_file(path);
 }
 

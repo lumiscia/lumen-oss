@@ -252,6 +252,8 @@ struct HeldScratch {
     memo: Vec<Option<HeldStep>>,
     args: Vec<ExpressionValue>,
     holds: Vec<Hold>,
+    /// The binary steps of open [`Holding::binaries`] walks.
+    binaries: Vec<usize>,
 }
 
 impl HeldScratch {
@@ -260,6 +262,7 @@ impl HeldScratch {
             memo: vec![None; plan.memo_slots],
             args: Vec::new(),
             holds: Vec::new(),
+            binaries: Vec::new(),
         }
     }
 }
@@ -419,7 +422,11 @@ impl Holding<'_, '_> {
                 (unary(*op, operand.value)?, hold)
             }
             Op::Binary(lhs, op, rhs) => {
-                let held = self.step(*lhs)?;
+                let held = if self.is_binary(*lhs) {
+                    self.binaries(*lhs)
+                } else {
+                    self.step(*lhs)
+                }?;
                 let left = Operand {
                     step: *lhs,
                     number: held.value.as_f64(),
@@ -509,14 +516,77 @@ impl Holding<'_, '_> {
             }
             Op::Data(data) => (plan.data_value(*data, ctx)?, Hold::at(frame)),
         };
+        Ok(self.kept(index, value, hold))
+    }
+
+    /// Step `index`, which evaluated to `value` held as `hold`, kept in its memo slot.
+    fn kept(&mut self, index: usize, value: ExpressionValue, hold: Hold) -> HeldStep {
+        let step = &self.plan.steps[index];
         let finite = matches!(value, ExpressionValue::Number(number) if number.is_finite());
         let hold = match hold.shape {
-            Shape::Monotone(_) if !finite || !step.repeatable => Hold::at(frame),
+            Shape::Monotone(_) if !finite || !step.repeatable => Hold::at(self.ctx.frame),
             _ => hold,
         };
         let held = HeldStep { value, hold };
         if let Some(slot) = step.memo {
             self.scratch.memo[slot] = Some(held.clone());
+        }
+        held
+    }
+
+    /// Whether step `index` is a binary one to walk, rather than one whose memo slot holds it.
+    fn is_binary(&self, index: usize) -> bool {
+        self.plan
+            .is_binary(index, |slot| self.scratch.memo[slot].is_some())
+    }
+
+    /// Binary step `index`, which isn't in its memo slot, walked as
+    /// [`EvalPlan::evaluate_binaries`] walks it.
+    fn binaries(&mut self, index: usize) -> crate::Result<HeldStep> {
+        let start = self.scratch.binaries.len();
+        let held = self.binaries_above(start, index);
+        self.scratch.binaries.truncate(start);
+        held
+    }
+
+    /// [`Self::binaries`], with the binary steps it walks pushed on `scratch.binaries` above
+    /// `start`.
+    fn binaries_above(&mut self, start: usize, index: usize) -> crate::Result<HeldStep> {
+        let mut step = index;
+        let mut lhs = loop {
+            self.scratch.binaries.push(step);
+            let Op::Binary(lhs, ..) = self.plan.steps[step].op else {
+                unreachable!("only binary steps are walked")
+            };
+            if !self.is_binary(lhs) {
+                break lhs;
+            }
+            step = lhs;
+        };
+        let mut held = self.step(lhs)?;
+        for at in (start..self.scratch.binaries.len()).rev() {
+            let step = self.scratch.binaries[at];
+            let Op::Binary(_, op, rhs) = self.plan.steps[step].op else {
+                unreachable!("only binary steps are walked")
+            };
+            let left = Operand {
+                step: lhs,
+                number: held.value.as_f64(),
+                hold: held.hold,
+            };
+            let mut right = None;
+            let value = binary(held.value, op, || {
+                let held = self.step(rhs)?;
+                right = Some(Operand {
+                    step: rhs,
+                    number: held.value.as_f64(),
+                    hold: held.hold,
+                });
+                Ok(held.value)
+            })?;
+            let hold = self.binary_hold(op, left, right, &value);
+            held = self.kept(step, value, hold);
+            lhs = step;
         }
         Ok(held)
     }

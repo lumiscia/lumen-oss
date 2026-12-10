@@ -471,6 +471,7 @@ fn always_read(node: &ExprNode, read: &mut impl FnMut(&str)) {
         }
         ExprNode::Conditional(condition, ..) => always_read(condition, read),
         ExprNode::Binary(lhs, BinaryOp::And | BinaryOp::Or, _) => always_read(lhs, read),
+        ExprNode::Chain(BinaryOp::And | BinaryOp::Or, operands) => always_read(&operands[0], read),
         node => node.children().for_each(|child| always_read(child, read)),
     }
 }

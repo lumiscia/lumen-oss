@@ -37,10 +37,13 @@ impl<const MAX: u32> ParamValue for InstanceCount<MAX> {
         Value::from(self.0)
     }
 
-    /// Rounds down and clamps to 0..=`MAX`.
+    /// Rounds down and clamps to 0..=`MAX`, infinities included.
     fn from_expression(value: ExpressionValue) -> crate::Result<Self> {
-        let count = truncated_int(value)?.clamp(0, i64::from(MAX));
-        Ok(Self(count as u32))
+        let count = match value.as_f64() {
+            Some(count) if count.is_infinite() => count.clamp(0.0, f64::from(MAX)) as u32,
+            _ => truncated_int(value)?.clamp(0, i64::from(MAX)) as u32,
+        };
+        Ok(Self(count))
     }
 
     fn to_expression(&self) -> Option<ExpressionValue> {
@@ -117,5 +120,26 @@ pub(crate) fn at_instance(error: LumenError, index: u32) -> LumenError {
             })
         }
         error => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InstanceCount;
+    use crate::{expr::ExpressionValue, node::ParamValue};
+
+    #[test]
+    fn an_expression_count_is_rounded_down_and_clamped() {
+        let count = |value| InstanceCount::<5>::from_expression(ExpressionValue::Number(value));
+        for (value, expected) in [
+            (2.9, 2),
+            (-3.0, 0),
+            (1e12, 5),
+            (f64::INFINITY, 5),
+            (f64::NEG_INFINITY, 0),
+        ] {
+            assert_eq!(count(value).unwrap().0, expected, "{value}");
+        }
+        assert!(count(f64::NAN).is_err());
     }
 }

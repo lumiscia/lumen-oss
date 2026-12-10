@@ -1068,21 +1068,30 @@ fn checks_past_the_queue_limit_are_refused_before_their_body_is_read() {
     let server = Server::start(&["--max-queued-renders", "0"]);
     let body = json!({ "composition": solid_composition() }).to_string();
     // Its place is taken once the head arrives, and held while the body never does.
-    let waiting = send_raw(
-        &server,
-        &format!(
-            "POST /renders/check HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}",
-            body.len()
-        ),
-        &[],
-    );
+    let hold_place = || {
+        let stream = send_raw(
+            &server,
+            &format!(
+                "POST /renders/check HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}",
+                body.len()
+            ),
+            &[],
+        );
+        stream.set_nonblocking(true).expect("nonblocking stream");
+        stream
+    };
     let check = || {
         server.post_to(
             "/renders/check",
             &json!({ "composition": solid_composition() }),
         )
     };
+    let mut waiting = hold_place();
     wait_until("a check past the limit was taken", TIMEOUT, || {
+        // Any answer means its head arrived while a polling check held the place.
+        if waiting.peek(&mut [0]).is_ok() {
+            waiting = hold_place();
+        }
         check().status() == StatusCode::SERVICE_UNAVAILABLE
     });
     let refused = check();

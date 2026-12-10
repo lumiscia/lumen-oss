@@ -117,6 +117,9 @@ pub struct VideoStreamInfo {
     pub avg_frame_rate: Rational,
     /// `avg_frame_rate`, or FFmpeg's guess when the stream has no average.
     pub frame_rate: Option<Rational>,
+    /// FFmpeg's guess at the rate on whose grid the samples start. A variable frame rate stream has
+    /// one above its average, but so can a constant one whose timestamps are rounded.
+    pub base_frame_rate: Option<Rational>,
     pub frame_count: Option<u64>,
     pub duration_ts: Option<i64>,
     /// First presentation timestamp in `time_base` units, or 0 when the stream doesn't report one.
@@ -150,6 +153,10 @@ impl Packet {
 
     pub fn dts(&self) -> Option<i64> {
         self.inner.dts()
+    }
+
+    pub fn is_key(&self) -> bool {
+        self.inner.is_key()
     }
 }
 
@@ -364,6 +371,18 @@ impl InputContext {
         self.demuxer() != "avi"
     }
 
+    /// Whether video frames read from this input may lack timestamps: MPEG-PS leaves them off
+    /// keyframes, and raw H.264 and HEVC streams have none.
+    pub fn lacks_frame_timestamps(&self) -> bool {
+        matches!(self.demuxer().as_ref(), "mpeg" | "h264" | "hevc")
+    }
+
+    /// Whether seeks land by time rather than on a keyframe the container indexes, as in MPEG-TS
+    /// and FLV.
+    pub fn seeks_by_time(&self) -> bool {
+        matches!(self.demuxer().as_ref(), "mpegts" | "flv")
+    }
+
     /// Whether an image demuxer read this input. They report no frame count or duration.
     pub fn is_image(&self) -> bool {
         let name = self.demuxer();
@@ -426,6 +445,7 @@ impl InputContext {
                 time_base: (*stream).time_base.into(),
                 avg_frame_rate: (*stream).avg_frame_rate.into(),
                 frame_rate: stream_frame_rate(self.ptr, stream),
+                base_frame_rate: guessed_frame_rate(self.ptr, stream),
                 frame_count: ((*stream).nb_frames > 0).then_some((*stream).nb_frames as u64),
                 duration_ts: video_stream_duration(&self.demuxer(), stream),
                 start_time: if (*stream).start_time == sys::AV_NOPTS_VALUE {
@@ -500,6 +520,35 @@ impl InputContext {
                 "av_seek_frame",
             )
             .map_err(|error| error.with_path(self.path.clone()))
+        }
+    }
+
+    /// The presentation time of every sample in a stream, from the container's index, without
+    /// reading packets. An index holds decode times, so this is `None` unless the stream doesn't
+    /// reorder frames: its codec reports no delay and its first entry is its start time. It is also
+    /// `None` unless the index lists every sample, which a fragmented MP4's doesn't at open.
+    pub fn indexed_presentation_times(&self, stream_index: usize) -> Option<Vec<i64>> {
+        unsafe {
+            if stream_index >= (*self.ptr).nb_streams as usize {
+                return None;
+            }
+            let stream = *(*self.ptr).streams.add(stream_index);
+            let count = sys::avformat_index_get_entries_count(stream);
+            if (*(*stream).codecpar).video_delay != 0
+                || count <= 0
+                || i64::from(count) != (*stream).nb_frames
+            {
+                return None;
+            }
+            let mut times = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let entry = sys::avformat_index_get_entry(stream, index);
+                if entry.is_null() || (*entry).flags() & sys::AVINDEX_DISCARD_FRAME != 0 {
+                    return None;
+                }
+                times.push((*entry).timestamp);
+            }
+            (times.first() == Some(&(*stream).start_time)).then_some(times)
         }
     }
 
@@ -614,6 +663,13 @@ unsafe fn stream_frame_rate(
     if average.num > 0 && average.den > 0 {
         return Some(average.into());
     }
+    unsafe { guessed_frame_rate(context, stream) }
+}
+
+unsafe fn guessed_frame_rate(
+    context: *mut sys::AVFormatContext,
+    stream: *mut sys::AVStream,
+) -> Option<Rational> {
     let guess = unsafe { sys::av_guess_frame_rate(context, stream, ptr::null_mut()) };
     let time_base = unsafe { (*stream).time_base };
     // With nothing better to go on, FFmpeg reports the inverted time base, which is not a frame rate.
