@@ -848,71 +848,73 @@ fn stroke_continuity() {
         .map(|row| (row.name.to_string(), row))
         .collect();
     check_rows(rows, |gpu, row| {
-        let mut renderer = gpu.renderer();
-        let off = row.draw(&mut renderer, None);
-        // Each width is drawn once. Crossing a tier is compared with a width 0.001 px either side.
-        let mut widths: Vec<f32> = row
-            .growth
-            .iter()
-            .flat_map(|&(narrow, wide)| [narrow, wide])
-            .chain(row.tiers.iter().copied())
-            .collect();
-        if row.allowed.is_some() {
-            widths.extend(
-                row.tiers
-                    .iter()
-                    .flat_map(|&limit| [limit - 0.001, limit + 0.001]),
-            );
-        }
-        let mut frames = HashMap::new();
-        for width in widths {
-            frames
-                .entry(width.to_bits())
-                .or_insert_with(|| row.draw(&mut renderer, Some(width)));
-        }
-        let at = |width: f32| &frames[&width.to_bits()];
-        // A stroke that draws nothing would pass every comparison below.
-        let widest = row
-            .growth
-            .last()
-            .map(|&(_, wide)| wide)
-            .or(row.tiers.last().copied());
-        let widest = widest.expect("a row draws strokes");
-        assert!(mass(&off) > 0, "blank control");
-        assert!(
-            changes(&off, at(widest)).0 > 0,
-            "a stroke of {widest} draws nothing"
-        );
-        for &(narrow, wide) in row.growth {
-            assert_grows(
-                &off,
-                at(narrow),
-                at(wide),
-                row.reach(wide) - row.reach(narrow),
-            );
-        }
-        // A tier's field covers a wider range, so crossing it changes the render by no more than
-        // the rounding that moving the width by 0.001 px does inside a field.
-        if let Some(allowed) = row.allowed {
-            for &limit in row.tiers {
-                let within = changes(at(limit - 0.001), at(limit)).0;
-                let (changed, most) = changes(at(limit), at(limit + 0.001));
-                assert!(
-                    changed <= 2 * within.max(1) && most <= allowed,
-                    "width {limit}: {changed} pixels changed by up to {most}, against {within} within a field"
+        gpu.with_renderer(|renderer| {
+            let off = row.draw(renderer, None);
+            // Each width is drawn once. Crossing a tier is compared with a width 0.001 px either
+            // side.
+            let mut widths: Vec<f32> = row
+                .growth
+                .iter()
+                .flat_map(|&(narrow, wide)| [narrow, wide])
+                .chain(row.tiers.iter().copied())
+                .collect();
+            if row.allowed.is_some() {
+                widths.extend(
+                    row.tiers
+                        .iter()
+                        .flat_map(|&limit| [limit - 0.001, limit + 0.001]),
                 );
             }
-        }
-        let mut previous = (0.0, &off);
-        for &width in row.tiers.iter().filter(|_| row.ladder) {
-            assert_grows(
-                &off,
-                previous.1,
-                at(width),
-                row.reach(width) - row.reach(previous.0),
+            let mut frames = HashMap::new();
+            for width in widths {
+                frames
+                    .entry(width.to_bits())
+                    .or_insert_with(|| row.draw(renderer, Some(width)));
+            }
+            let at = |width: f32| &frames[&width.to_bits()];
+            // A stroke that draws nothing would pass every comparison below.
+            let widest = row
+                .growth
+                .last()
+                .map(|&(_, wide)| wide)
+                .or(row.tiers.last().copied());
+            let widest = widest.expect("a row draws strokes");
+            assert!(mass(&off) > 0, "blank control");
+            assert!(
+                changes(&off, at(widest)).0 > 0,
+                "a stroke of {widest} draws nothing"
             );
-            previous = (width, at(width));
-        }
+            for &(narrow, wide) in row.growth {
+                assert_grows(
+                    &off,
+                    at(narrow),
+                    at(wide),
+                    row.reach(wide) - row.reach(narrow),
+                );
+            }
+            // A tier's field covers a wider range, so crossing it changes the render by no more
+            // than the rounding that moving the width by 0.001 px does inside a field.
+            if let Some(allowed) = row.allowed {
+                for &limit in row.tiers {
+                    let within = changes(at(limit - 0.001), at(limit)).0;
+                    let (changed, most) = changes(at(limit), at(limit + 0.001));
+                    assert!(
+                        changed <= 2 * within.max(1) && most <= allowed,
+                        "width {limit}: {changed} pixels changed by up to {most}, against {within} within a field"
+                    );
+                }
+            }
+            let mut previous = (0.0, &off);
+            for &width in row.tiers.iter().filter(|_| row.ladder) {
+                assert_grows(
+                    &off,
+                    previous.1,
+                    at(width),
+                    row.reach(width) - row.reach(previous.0),
+                );
+                previous = (width, at(width));
+            }
+        })
     });
 }
 
@@ -935,12 +937,8 @@ fn hairline_strokes_fade_in_with_their_width() {
     check_rows(rows, |gpu, &mode| {
         let draw = |width| {
             let (params, mode) = glyph(mode, width, 64, 1.0, [40.0, 20.0]);
-            frame_with(
-                &mut gpu.renderer(),
-                text_scene((128, 128), json!({}), params),
-                &media(),
-                mode,
-            )
+            let scene = text_scene((128, 128), json!({}), params);
+            gpu.with_renderer(|renderer| frame_with(renderer, scene, &media(), mode))
         };
         let plain = draw(None);
         // A hairline at the contour draws almost nothing, and a visible stroke draws a lot.
@@ -1016,32 +1014,33 @@ fn distance_field_stroke_follows_its_fill_across_font_sizes() {
         .map(|size| (format!("font size {size}"), size))
         .into();
     check_rows(rows, |gpu, &size| {
-        let mut renderer = gpu.renderer();
-        let mut draw = |font_size: f64, stroke: bool| {
-            let mut params = json!({
-                "content": "O", "font_family": "Inter", "font_size": font_size,
-                "position": [30.3, 30.3], "render_mode": "msdf"
-            });
-            if stroke {
-                params["stroke"] = json!({ "paint": RED, "width": 1, "align": "center" });
-            }
-            frame_with(
-                &mut renderer,
-                text_scene((192, 192), json!({}), params),
-                &media(),
-                Mode::Msdf,
-            )
-        };
-        let size = f64::from(size);
-        let plain = draw(size, false);
-        let fill = light_changes(&draw(size - 0.001, false), &plain).1;
-        let stroked = draw(size, true);
-        let (changed, most) = light_changes(&draw(size - 0.001, true), &stroked);
-        assert!(mass(&stroked) > mass(&plain), "the stroke adds no coverage");
-        assert!(
-            most <= fill + 8.0,
-            "{changed} pixels changed by up to {most:.1}, against {fill:.1} for the fill"
-        );
+        gpu.with_renderer(|renderer| {
+            let mut draw = |font_size: f64, stroke: bool| {
+                let mut params = json!({
+                    "content": "O", "font_family": "Inter", "font_size": font_size,
+                    "position": [30.3, 30.3], "render_mode": "msdf"
+                });
+                if stroke {
+                    params["stroke"] = json!({ "paint": RED, "width": 1, "align": "center" });
+                }
+                frame_with(
+                    renderer,
+                    text_scene((192, 192), json!({}), params),
+                    &media(),
+                    Mode::Msdf,
+                )
+            };
+            let size = f64::from(size);
+            let plain = draw(size, false);
+            let fill = light_changes(&draw(size - 0.001, false), &plain).1;
+            let stroked = draw(size, true);
+            let (changed, most) = light_changes(&draw(size - 0.001, true), &stroked);
+            assert!(mass(&stroked) > mass(&plain), "the stroke adds no coverage");
+            assert!(
+                most <= fill + 8.0,
+                "{changed} pixels changed by up to {most:.1}, against {fill:.1} for the fill"
+            );
+        })
     });
 }
 

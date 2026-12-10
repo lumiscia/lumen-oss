@@ -814,7 +814,7 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
         }
         let draw = |nodes: Vec<Value>| {
             let scene = scene((256, 128), json!(nodes));
-            render(&mut gpu.renderer(), &scene.into(), 0.0, &media)
+            gpu.with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &media))
         };
         let (stacked, chained) = (draw(stacked), draw(chained));
         assert!(stacked.rgba.iter().any(|&byte| byte != 0));

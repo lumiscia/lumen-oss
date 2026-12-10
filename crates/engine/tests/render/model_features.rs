@@ -979,7 +979,7 @@ fn a_sheen_brightens_a_surface_at_grazing_angles() {
         let model = json!({ "source": name, "rotation": [0, yaw, 0], "scale": [4, 4, 4] });
         let headlight = light(40, json!({ "rotation": [0, 0, 0], "intensity": 3 }));
         let scene = view(json!({ "environment": 0 }), &[model], vec![headlight]);
-        let frame = render(&mut gpu().renderer(), &scene.into(), 0.0, &media);
+        let frame = gpu().with_renderer(|renderer| render(renderer, &scene.into(), 0.0, &media));
         frame.pixel(CENTER, CENTER)[0]
     };
     let (plain, velvet) = (

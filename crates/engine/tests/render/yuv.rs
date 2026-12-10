@@ -272,7 +272,7 @@ fn yuv_frames_convert_to_premultiplied_rgba() {
             json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip", "alpha": alpha } }]),
         )
         .into();
-        let shown = render(&mut gpu.renderer(), &composition, 0.0, &media);
+        let shown = gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
         for y in 0..height {
             for x in 0..width {
                 let source_x = x * display_w / width;
@@ -308,7 +308,7 @@ fn raw_rgba_video_is_premultiplied_unless_the_node_says_it_already_is() {
             json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip", "alpha": alpha } }]),
         )
         .into();
-        let shown = render(&mut gpu.renderer(), &composition, 0.0, &media);
+        let shown = gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
         let actual = shown.pixel(0, 0);
         assert!(
             actual
@@ -339,7 +339,9 @@ fn premultiplied_colour_above_its_alpha_keeps_its_light_as_rgba_video_does() {
             ]),
         )
         .into();
-        render(&mut gpu().renderer(), &composition, 0.0, media).pixel(2, 2)
+        gpu()
+            .with_renderer(|renderer| render(renderer, &composition, 0.0, media))
+            .pixel(2, 2)
     };
     let yuv = darkened(&TestMedia::default().yuv_video("clip", WIDTH, HEIGHT, frame(&row)));
     let rgba = darkened(&TestMedia::default().raw_video(

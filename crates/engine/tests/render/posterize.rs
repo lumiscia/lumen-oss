@@ -20,7 +20,7 @@ fn ramp(rows: u32, params: Value) -> Frame {
         ]),
     )
     .into();
-    render(&mut gpu().renderer(), &composition, 0.0, &media)
+    gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }
 
 fn colors(frame: &Frame, y: u32) -> BTreeSet<[u8; 3]> {
