@@ -455,6 +455,11 @@ fn render_2d_fails_on_placements_that_are_not_finite() {
             json!({ "type": "instance_2d", "params": { "count": 2, "scale": format!("=vec2(1, instance * {nan})") } }),
             "instance_2d node 3 evaluation failed: `scale` is not a finite number",
         ),
+        (
+            json!({}),
+            json!({ "type": "shadow_2d", "params": { "shadows": [{ "offset": format!("=vec2({nan}, 0)") }] } }),
+            "shadow_2d node 3 evaluation failed: `shadows.offset` is not a finite number",
+        ),
     ] {
         let mut placing = placing;
         placing["id"] = json!(3);

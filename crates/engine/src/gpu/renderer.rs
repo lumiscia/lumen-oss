@@ -698,14 +698,31 @@ impl GpuCompositionRenderer {
         &self.renderer
     }
 
-    /// Fails with the error a render of `composition` gives when its output, at the render scale,
-    /// is larger than the device's texture limit, for callers that create the output texture
-    /// themselves.
+    /// Fails when the output of `composition`, at the render scale, is larger than the device's
+    /// texture limit.
     pub fn check_output_size(&self, composition: &Composition) -> crate::Result<()> {
-        let canvas = self.output_size(composition);
-        let output = &composition.graph().nodes[&composition.output()];
+        let output = self.output_size(composition);
         let max = self.renderer.device.limits().max_texture_dimension_2d;
-        super::frame_graph::ensure_texture_fits(output, canvas, canvas, max)
+        if output.width <= max && output.height <= max {
+            return Ok(());
+        }
+        let settings = composition.render_settings();
+        let scaled = if self.render_scale.0 == 1.0 {
+            String::new()
+        } else {
+            format!(
+                " at scale {} ({}x{} at scale 1)",
+                self.render_scale.0, settings.width, settings.height
+            )
+        };
+        Err(RenderError::Limit {
+            details: format!(
+                "the composition is {}x{} pixels{scaled}, more than the {max} pixels a side this \
+                 GPU can draw",
+                output.width, output.height
+            ),
+        }
+        .into())
     }
 }
 

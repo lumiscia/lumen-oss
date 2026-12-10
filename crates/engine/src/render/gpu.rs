@@ -37,7 +37,8 @@ pub struct RenderedOutput {
 }
 
 /// Renders `composition` as `options.output` says: an MP4, MOV or WebM, a PNG or JPEG of one frame, or a ZIP of
-/// a PNG or JPEG per frame, named `frame_0000.png` and so on with the composition's frame numbers.
+/// a PNG or JPEG per frame, named `frame_0000.png` and so on with the composition's frame numbers,
+/// padded for the timeline's last frame whatever range is rendered.
 /// An output that can't be rendered, or a sequence past `options.sequence_limits`, ends the render
 /// before any GPU work. Frames are encoded while later ones render and written to the ZIP in order,
 /// so a sequence takes memory for a frame per encoder thread plus the readback ring and, at the
@@ -154,6 +155,7 @@ pub fn render_project_to_path(
         } else {
             write_archive(
                 render,
+                composition.timeline().duration_frames - 1,
                 &partial,
                 format,
                 &options.sequence_limits,
@@ -195,16 +197,17 @@ fn output_io(context: &str, error: std::io::Error) -> Error {
     Error::new(ErrorCode::OutputIo, context, true).caused_by(error)
 }
 
-/// Runs `render` and stores each of its frames in the ZIP at `path`.
+/// Runs `render` and stores each of its frames in the ZIP at `path`, named for a timeline whose last
+/// frame is `last_frame`.
 fn write_archive(
     render: ImageRender<'_>,
+    last_frame: u32,
     path: &Path,
     format: OutputFormat,
     limits: &SequenceLimits,
     on_progress: &mut dyn FnMut(RenderProgress),
 ) -> Result<(), Error> {
     let extension = format.image_extension().expect("a sequence is images");
-    let last_frame = render.frames().end - 1;
     let file =
         fs::File::create(path).map_err(|err| output_io("failed to create the archive", err))?;
     let mut zip = StoredZip::new(std::io::BufWriter::new(file));

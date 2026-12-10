@@ -91,13 +91,9 @@ impl<'a> Lexer<'a> {
             '!' => self.two('=', TokenKind::Neq, TokenKind::Bang),
             '>' => self.two('=', TokenKind::Gte, TokenKind::Gt),
             '<' => self.two('=', TokenKind::Lte, TokenKind::Lt),
-            '=' => self.doubled(
-                '=',
-                TokenKind::EqEq,
-                "unexpected `=`; use `==` for equality",
-            )?,
-            '&' => self.doubled('&', TokenKind::AndAnd, "unexpected `&`; use `&&`")?,
-            '|' => self.doubled('|', TokenKind::OrOr, "unexpected `|`; use `||`")?,
+            '=' => self.doubled('=', TokenKind::EqEq, "`==` for equality")?,
+            '&' => self.doubled('&', TokenKind::AndAnd, "`&&`")?,
+            '|' => self.doubled('|', TokenKind::OrOr, "`||`")?,
             '#' => TokenKind::Color(self.read_color()?),
             '\'' | '"' => TokenKind::String(self.read_string(ch)?),
             c if c.is_ascii_digit() => self.read_number_or_duration()?,
@@ -130,19 +126,21 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// `pair` when the current character is followed by `second`, otherwise a failure.
+    /// `pair` when the current character is followed by `second`, otherwise a failure that
+    /// suggests `instead`.
     fn doubled(
         &mut self,
         second: char,
         pair: TokenKind,
-        alone: &str,
+        instead: &str,
     ) -> Result<TokenKind, ExpressionError> {
+        let start = self.position;
         self.bump_char();
         if self.peek_char() == Some(second) {
             Ok(self.one(pair))
         } else {
             Err(ExpressionError::Parse {
-                details: alone.to_string(),
+                details: format!("unexpected `{second}` at byte {start}; use {instead}"),
             })
         }
     }
@@ -180,7 +178,7 @@ impl<'a> Lexer<'a> {
                 '\\' => {
                     let Some(escaped) = self.peek_char() else {
                         return Err(ExpressionError::Parse {
-                            details: "unterminated escape sequence".to_string(),
+                            details: format!("unterminated escape sequence at byte {escape}"),
                         });
                     };
                     self.bump_char();
@@ -260,7 +258,9 @@ impl<'a> Lexer<'a> {
         }
         let literal = &self.source[start..self.position];
         parse_hex_color(&literal[1..]).ok_or_else(|| ExpressionError::Parse {
-            details: format!("invalid colour `{literal}`; use #rrggbb or #rrggbbaa"),
+            details: format!(
+                "invalid colour `{literal}` at byte {start}; use #rrggbb or #rrggbbaa"
+            ),
         })
     }
 
@@ -300,6 +300,52 @@ pub fn parse_expression(source: &str) -> Result<Expression, ExpressionError> {
         return Err(ExpressionError::Parse { details });
     }
     Ok(Expression::new(ast, source.to_string()))
+}
+
+/// Most characters of an expression's source that a parse error quotes.
+const QUOTED_CHARS: usize = 80;
+
+/// `source` as a parse error quotes it: whole when it is short, or else the part around the byte
+/// that `details` names `at byte N`, with `…` where it is cut.
+pub(crate) fn quoted_source(source: &str, details: &str) -> String {
+    if source.chars().count() <= QUOTED_CHARS {
+        return source.to_string();
+    }
+    let mut at = details
+        .rfind("at byte ")
+        .and_then(|start| {
+            let digits = &details[start + "at byte ".len()..];
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits[..end].parse().ok()
+        })
+        .unwrap_or(0)
+        .min(source.len());
+    while !source.is_char_boundary(at) {
+        at -= 1;
+    }
+    // Half the characters before the byte, the rest after, and all of them before the end.
+    let before = source[..at].char_indices().rev().nth(QUOTED_CHARS / 2 - 1);
+    let mut start = before.map_or(0, |(index, _)| index);
+    let end = source[start..]
+        .char_indices()
+        .nth(QUOTED_CHARS)
+        .map_or(source.len(), |(index, _)| start + index);
+    if end == source.len() {
+        start = source
+            .char_indices()
+            .rev()
+            .nth(QUOTED_CHARS - 1)
+            .map_or(0, |(index, _)| index);
+    }
+    let cut = |cut: bool| if cut { "…" } else { "" };
+    format!(
+        "{}{}{}",
+        cut(start > 0),
+        &source[start..end],
+        cut(end < source.len())
+    )
 }
 
 /// Parses the body of a composition function, where `params` are in scope.
@@ -420,8 +466,9 @@ impl<'a> Parser<'a> {
         if self.depth >= functions::MAX_EXPANDED_DEPTH {
             return Err(ExpressionError::Parse {
                 details: format!(
-                    "expression nests deeper than {} levels",
-                    functions::MAX_EXPANDED_DEPTH
+                    "expression nests deeper than {} levels at byte {}",
+                    functions::MAX_EXPANDED_DEPTH,
+                    self.peek().span.start
                 ),
             });
         }
@@ -438,14 +485,38 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses operators binding at least as tightly as `min`, grouping equal ones to the left.
+    /// One operator applied to the result of the same operator, as in `a + b + c` or
+    /// `(a + b) + c`, extends a chain, which is one level deep however long it is.
     fn parse_binary(&mut self, min: u8) -> Result<ExprNode, ExpressionError> {
         let mut node = self.parse_unary()?;
+        // The depth of `node`, once a chain needs it.
+        let mut depth = None;
         while let Some((op, binding)) = binary_op(&self.peek().kind)
             && binding >= min
         {
             self.position += 1;
             let rhs = self.parse_binary(binding + 1)?;
-            node = self.binary(node, op, rhs)?;
+            node = match node {
+                ExprNode::Binary(_, last, _) | ExprNode::Chain(last, _) if last == op => {
+                    let extended = depth.unwrap_or_else(|| node.depth()).max(1 + rhs.depth());
+                    self.budget.spend(1, extended)?;
+                    depth = Some(extended);
+                    match node {
+                        ExprNode::Binary(lhs, _, middle) => {
+                            ExprNode::Chain(op, vec![*lhs, *middle, rhs])
+                        }
+                        ExprNode::Chain(_, mut operands) => {
+                            operands.push(rhs);
+                            ExprNode::Chain(op, operands)
+                        }
+                        _ => unreachable!("matched as a binary or a chain"),
+                    }
+                }
+                node => {
+                    depth = None;
+                    self.binary(node, op, rhs)?
+                }
+            };
         }
         Ok(node)
     }
@@ -492,7 +563,9 @@ impl<'a> Parser<'a> {
             TokenKind::Color(value) => self
                 .budget
                 .push(ExprNode::Literal(ExpressionValue::color_from_u8(value))),
-            TokenKind::Identifier(identifier) => self.parse_identifier(identifier),
+            TokenKind::Identifier(identifier) => self
+                .parse_identifier(identifier)
+                .map_err(|error| located(error, span.start)),
             TokenKind::LParen => {
                 let expr = self.nested(|parser| parser.parse_binary(0))?;
                 self.expect(TokenKind::RParen, "`)`")?;
@@ -644,6 +717,18 @@ impl<'a> Parser<'a> {
 
     fn peek(&self) -> &Token {
         &self.tokens[self.position]
+    }
+}
+
+/// `error` placed at byte `at`, unless it already names where it is.
+fn located(error: ExpressionError, at: usize) -> ExpressionError {
+    match error {
+        ExpressionError::Parse { details } if !details.contains("at byte ") => {
+            ExpressionError::Parse {
+                details: format!("{details} at byte {at}"),
+            }
+        }
+        error => error,
     }
 }
 

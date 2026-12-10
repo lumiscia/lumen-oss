@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     audio::AudioTimeline,
-    error::{At, GraphValidationError, LumenError},
+    error::{At, DocumentError, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
     graph::{Graph, TemplateOutputs},
     node::{
@@ -434,6 +434,15 @@ impl CompositionBuilder {
                         .into(),
                     );
                 }
+                if let Some(details) = measured_node_problem(node, graph) {
+                    errors.push(
+                        DocumentError::InvalidParam {
+                            at: At::param(node.id(), "").in_template(template.map(String::as_str)),
+                            details,
+                        }
+                        .into(),
+                    );
+                }
             }
         }
         if let Some(audio) = &self.audio {
@@ -721,6 +730,39 @@ fn prop_read_problem(node: &NodeKind, props: Option<&BTreeMap<String, PropDef>>)
         if problem.is_none() {
             problem = prop_problem(expression, props);
         }
+    });
+    problem
+}
+
+/// What's wrong with the first `text_width(node(id))` or `text_height(node(id))` in `node` whose
+/// `id` is not that of a `text` or `text_2d` node in `graph`.
+fn measured_node_problem(node: &NodeKind, graph: &Graph) -> Option<String> {
+    let mut problem = None;
+    node.for_each_expression(&mut |expression| {
+        crate::expr::functions::visit(expression.ast(), &mut |part| {
+            let ExprNode::Builtin(builtin @ (BuiltinFn::TextWidth | BuiltinFn::TextHeight), args) =
+                part
+            else {
+                return;
+            };
+            let [ExprNode::Node(id)] = args.as_slice() else {
+                return;
+            };
+            let found = match graph.nodes.get(id) {
+                Some(NodeKind::Text(_) | NodeKind::Text2d(_)) => return,
+                Some(other) => format!("a {} node", other.kind_name()),
+                None => "no node".to_string(),
+            };
+            problem.get_or_insert_with(|| {
+                format!(
+                    "`{}(node({}))` measures {found}; it measures `text` and `text_2d` nodes, in \
+                     `={}`",
+                    builtin.name(),
+                    id.0,
+                    expression.source
+                )
+            });
+        });
     });
     problem
 }

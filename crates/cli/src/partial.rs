@@ -5,8 +5,9 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 
-/// Renders to a new file beside `output` and moves it into place only on success, so a failed render
-/// keeps any earlier output. A process killed mid-render leaves the temporary file behind.
+/// Renders to a new file beside `output` and moves it into place only on success, so a failed or
+/// cancelled render keeps any earlier output. A process killed outright leaves the temporary file
+/// behind.
 pub(super) fn render_to_partial(
     output: &Path,
     render: impl FnOnce(&Path) -> Result<()>,

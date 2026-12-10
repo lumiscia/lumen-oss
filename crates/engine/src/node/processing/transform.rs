@@ -294,6 +294,21 @@ impl Lerp for TransformKey {
 }
 
 impl TransformKey {
+    /// The first param this key places by that is NaN or infinite.
+    fn non_finite(&self) -> Option<&'static str> {
+        [
+            ("scale_x", self.scale.0),
+            ("scale_y", self.scale.1),
+            ("translate_x", self.translate.0),
+            ("translate_y", self.translate.1),
+            ("rotate", self.rotate),
+            ("pivot_x", self.pivot.0),
+            ("pivot_y", self.pivot.1),
+        ]
+        .into_iter()
+        .find_map(|(name, value)| (!value.is_finite()).then_some(name))
+    }
+
     /// Where the source pixel at `point` lands on the canvas.
     fn to_canvas(self, point: [f64; 2]) -> [f64; 2] {
         let (sin, cos) = self.rotate.to_radians().sin_cos();
@@ -435,6 +450,17 @@ impl crate::gpu::frame_graph::RecordNode for Transform {
         };
         let frame_key = [motion.key(&evaluated)];
         let keys = taps.as_deref().unwrap_or(&frame_key);
+        if let Some(name) = frame_key
+            .iter()
+            .chain(keys)
+            .find_map(TransformKey::non_finite)
+        {
+            return Err(RenderError::evaluating::<Transform>(
+                self.id,
+                format!("`{name}` is not a finite number"),
+            )
+            .into());
+        }
         let bounds = motion.bounds_of_keys(data_rect, density, keys);
         let bounds = cx.bounds_of(bounds);
         let domain = cx.source_domain(bounds);

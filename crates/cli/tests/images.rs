@@ -116,6 +116,7 @@ fn writes_stills_sequences_and_ranged_videos() {
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        String::from_utf8(output.stdout).expect("utf-8 stdout")
     };
 
     run(&[
@@ -138,12 +139,18 @@ fn writes_stills_sequences_and_ranged_videos() {
     assert!(late > early + 80, "{early} then {late}");
     assert!(red_of(&out.join("first.jpg")) < 20);
 
-    run(&[
-        "--output",
-        out.join("seq/shot_%d.png").to_str().unwrap(),
-        "--frames",
-        "5..9",
-    ]);
+    let sequence = out.join("seq/shot_%d.png");
+    let stdout = run(&["--output", sequence.to_str().unwrap(), "--frames", "5..9"]);
+    assert_eq!(
+        stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("output written to "))
+            .collect::<Vec<_>>(),
+        (5..9)
+            .map(|frame| out.join(format!("seq/shot_{frame:04}.png")))
+            .map(|path| path.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         names(&out.join("seq")),
         [

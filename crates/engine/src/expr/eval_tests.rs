@@ -1342,6 +1342,38 @@ fn a_measured_string_takes_the_defaults_of_a_text_node() {
 }
 
 #[test]
+fn shrunk_text_stops_at_its_min_font_size_below_a_pixel() {
+    let params = crate::node::source::text::TextParamsDelegate::from_json_value(
+        &serde_json::json!({
+            "content": "I", "font_size": 0.5, "min_font_size": 0.4, "fit": "shrink", "max_width": 0.001
+        }),
+        "params",
+    )
+    .unwrap();
+    let mut graph = Graph::new();
+    graph.nodes.insert(
+        NodeId::new(8),
+        NodeKind::Text(Box::new(Text {
+            id: NodeId::new(8),
+            params,
+        })),
+    );
+    let ctx = ExpressionContext {
+        graph: Some(&graph),
+        ..test_context()
+    };
+    let measure = |source: &str| match Expression::parse(source).unwrap().evaluate(&ctx) {
+        Ok(ExpressionValue::Number(value)) => value,
+        other => panic!("{source}: {other:?}"),
+    };
+    let (shrunk, smallest) = (
+        measure("text_width(node(8))"),
+        measure("text_width('I', 0.4)"),
+    );
+    assert!((shrunk - smallest).abs() < 1e-6, "{shrunk} {smallest}");
+}
+
+#[test]
 fn text_height_measures_a_text_2d_and_takes_a_line_height() {
     use crate::node::vector::drawing::{Text2d, Text2dParamsDelegate};
 
@@ -1593,6 +1625,26 @@ fn fan_out_through_properties_and_measurements_shares_one_budget() {
     assert!(error.to_string().contains("more than 10000 evaluations"));
     let after = evaluate_in(&graph, "node(8, 'font_size')").unwrap();
     assert!(matches!(after, ExpressionValue::Number(_)));
+}
+
+#[test]
+fn a_long_run_of_one_operator_is_one_level_deep() {
+    // As written, and bracketed on the left as the TypeScript builder writes it.
+    let flat = format!("frame{}", " - 1".repeat(4_000));
+    let bracketed = format!("{}frame{}", "(".repeat(60), " - 1)".repeat(60));
+    on_worker_stack(move || {
+        for (source, ones) in [(flat, 4_000.0), (bracketed, 60.0)] {
+            let expression = Expression::parse(&source).unwrap();
+            assert_eq!(expression.depth, 2, "{ones}");
+            let ctx = ExpressionContext {
+                frame: 5_000.0,
+                ..test_context()
+            };
+            let expected = ExpressionValue::Number(5_000.0 - ones);
+            assert_eq!(expression.evaluate(&ctx).unwrap(), expected);
+            assert_eq!(expression.evaluate_held(&ctx).unwrap().value, expected);
+        }
+    });
 }
 
 #[test]

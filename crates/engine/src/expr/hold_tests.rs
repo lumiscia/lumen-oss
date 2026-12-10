@@ -95,6 +95,7 @@ fn held_values_match_evaluation_and_hold_where_they_say() {
         "time",
         "fps + width - height",
         "frame * 2 + 1",
+        "frame / 2 + 1 + tween(0, 1, 30, 20) + frame",
         "frame * 1e-9",
         "frame / 3",
         "(frame + 1e12) - 1e12",
@@ -380,7 +381,7 @@ fn a_hold_walk_is_only_started_up_to_the_levels_that_fit_its_stack() {
         .map(|levels| Expression::parse(&nested_additions(levels, leaf)).unwrap());
     assert_eq!(expressions[0].depth, walk_depth);
     assert_eq!(expressions[1].depth, walk_depth + 1);
-    on_stack(768 * 1024, move || {
+    on_stack(1 << 20, move || {
         for (expression, wide) in expressions.iter().zip([true, false]) {
             let held = expression.evaluate_held(&base()).unwrap();
             assert_eq!(held.value, expression.evaluate(&base()).unwrap());

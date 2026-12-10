@@ -27,6 +27,8 @@ pub(super) struct StoredZip<W: Write> {
     out: W,
     written: u64,
     entries: Vec<Entry>,
+    /// The size of the central directory the entries so far need.
+    directory_size: u64,
 }
 
 /// The archive can't hold another file.
@@ -48,6 +50,7 @@ impl<W: Write> StoredZip<W> {
             out,
             written: 0,
             entries: Vec::new(),
+            directory_size: 0,
         }
     }
 
@@ -56,7 +59,7 @@ impl<W: Write> StoredZip<W> {
         let headers = 30 + 46 + 2 * name.len() as u64;
         let entry_end = self.written + headers + data.len() as u64;
         if self.entries.len() >= MAX_ARCHIVE_FRAMES as usize
-            || entry_end + self.directory_size() + 22 >= u64::from(u32::MAX)
+            || entry_end + self.directory_size + 22 >= u64::from(u32::MAX)
         {
             return Err(ArchiveError::Full);
         }
@@ -77,6 +80,7 @@ impl<W: Write> StoredZip<W> {
         header.extend(name.as_bytes());
         self.write(&header)?;
         self.write(data)?;
+        self.directory_size += 46 + name.len() as u64;
         self.entries.push(Entry {
             name: name.to_string(),
             crc,
@@ -89,7 +93,7 @@ impl<W: Write> StoredZip<W> {
     /// Writes the directory and returns the writer.
     pub(super) fn finish(mut self) -> Result<W, ArchiveError> {
         let directory_offset = self.written as u32;
-        let mut directory = Vec::with_capacity(self.directory_size() as usize + 22);
+        let mut directory = Vec::with_capacity(self.directory_size as usize + 22);
         for entry in &self.entries {
             directory.extend(CENTRAL_HEADER.to_le_bytes());
             directory.extend(VERSION_NEEDED.to_le_bytes()); // made by
@@ -111,19 +115,12 @@ impl<W: Write> StoredZip<W> {
         directory.extend([0_u8; 4]); // this disk, directory disk
         directory.extend(count.to_le_bytes());
         directory.extend(count.to_le_bytes());
-        directory.extend((self.directory_size() as u32).to_le_bytes());
+        directory.extend((self.directory_size as u32).to_le_bytes());
         directory.extend(directory_offset.to_le_bytes());
         directory.extend(0_u16.to_le_bytes()); // comment
         self.write(&directory)?;
         self.out.flush()?;
         Ok(self.out)
-    }
-
-    fn directory_size(&self) -> u64 {
-        self.entries
-            .iter()
-            .map(|entry| 46 + entry.name.len() as u64)
-            .sum()
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

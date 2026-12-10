@@ -184,14 +184,14 @@
       "expected": 0.25
     },
     "units": { "expression": "=((1.5s + 300ms) - -0.5s)", "expected": 69 },
-    "globals": { "expression": "=((((frame + time) + fps) + width) + height)", "expected": 3076.5 },
+    "globals": { "expression": "=(frame + time + fps + width + height)", "expected": 3076.5 },
     "moves_vec2": {
-      "expression": "=((vec2(960, 1200) + (vec2(0, -660) * tween(0, 1, 0, 18, 'out_expo'))) + (vec2(-1360, 0) * tween(0, 1, 90, 14, 'in_back')))",
+      "expression": "=(vec2(960, 1200) + (vec2(0, -660) * tween(0, 1, 0, 18, 'out_expo')) + (vec2(-1360, 0) * tween(0, 1, 90, 14, 'in_back')))",
       "expected": [960, 540]
     },
     "moves_number": { "expression": "=(100 + (50 * tween(0, 1, 30, 30)))", "expected": 125 },
     "number_formatting": {
-      "expression": "=(vec2(1e-7, 1e+21) + vec2(0, 0.30000000000000004))",
+      "expression": "=(vec2(1e-7, 1e+21) + vec2(-0, 0.30000000000000004))",
       "expected": [1e-7, 1e21]
     },
     "when_number": { "expression": "=if(((frame >= 30) && (frame < 60)), 1, 0.35)", "expected": 1 },
@@ -209,7 +209,7 @@
     },
     "when_number_condition": { "expression": "=if(mod(frame, 2), 7, 8)", "expected": 7 },
     "when_logic": {
-      "expression": "=if(((((frame < 10) || (frame == 45)) && (frame != 3)) && (!(frame > 60))), 2, 3)",
+      "expression": "=if((((frame < 10) || (frame == 45)) && (frame != 3) && (!(frame > 60))), 2, 3)",
       "expected": 2
     },
     "tag_escapes": { "expression": "=uppercase('it\\'s a\\\\b')", "expected": "IT'S A\\B" },

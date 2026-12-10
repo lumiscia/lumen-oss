@@ -1805,6 +1805,12 @@ export interface BackgroundNode extends CompositionNodeBase<"background"> {
  * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
  * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
  * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+ * 
+ * A blur spreads past the source's pixels but not past its size, so a source smaller than the
+ * canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own
+ * edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads
+ * over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
+ * the source's size the same way.
  */
 export interface BlurNode extends CompositionNodeBase<"blur"> {
   readonly params?: {
@@ -2154,12 +2160,15 @@ export interface DisplacementMapNode extends CompositionNodeBase<"displacement_m
  * 
  * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
  * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
- * shape, so the result composites without a dark fringe. A negative `radius` makes every pixel
- * within that distance of transparency, or of an edge of the raster's area that is not an edge of
- * the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never
- * lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many
- * pixels. Growing widens the output past the source's area by the radius; shrinking keeps the
- * source's area. With `radius` and `softness` 0, the raster is unchanged.
+ * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
+ * own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only
+ * fades outward from the edge. A negative `radius` makes every pixel within that distance of
+ * transparency, or of an edge of the raster's area that is not an edge of the canvas,
+ * transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing
+ * nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing
+ * widens the output past the source's area by the radius, up to the source's size as `blur`
+ * does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is
+ * unchanged.
  * 
  * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
  * `radius` 4 result outlines a rasterized letter.
@@ -2168,7 +2177,8 @@ export interface ErodeDilateNode extends CompositionNodeBase<"erode_dilate"> {
   readonly params?: {
     /**
      * How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves
-     * the edge where it is.
+     * the edge where it is and the shape's own pixels as they are, though a `softness` above 0
+     * still fades outward from the edge, giving the transparent pixels beside it some alpha.
      */
     readonly radius?: ExpressionValue<number>;
     /** Whether corners round off or stay square. */
@@ -2743,7 +2753,8 @@ export interface Lathe3dNode extends CompositionNodeBase<"lathe_3d"> {
  * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
  * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
  * texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
- * widens the output past the source's area by the radius.
+ * widens the output past the source's area by the radius, up to the source's size, as `blur`
+ * does.
  * 
  * Defocusing a whole frame into hexagonal bokeh:
  * 
@@ -3969,7 +3980,8 @@ export interface TextNode extends CompositionNodeBase<"text"> {
      * Text to render: a string, or spans that each override the style these params give. A
      * node draws at most 16384 glyphs unless the host sets another limit, counting a stroked
      * glyph twice and each decoration rect once; whitespace is not drawn, and more is a render
-     * error.
+     * error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at
+     * hundreds of pixels can be; MSDF glyphs take less of it.
      */
     readonly content?: ExpressionValue<TextContent>;
     /**
@@ -3987,13 +3999,17 @@ export interface TextNode extends CompositionNodeBase<"text"> {
      * or expressions, but the whole map cannot be an expression.
      */
     readonly font_features?: FontFeatures;
-    /** Font size in pixels. */
+    /**
+     * Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,
+     * `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges
+     * fails the check, and a value from an expression is clamped into them.
+     */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
     /**
-     * Font weight. Variable fonts render any value in their weight range. Weights above 1000
-     * render as 1000.
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
      */
     readonly font_weight?: ExpressionValue<number>;
     /**
@@ -4159,12 +4175,16 @@ export interface Text2dNode extends CompositionNodeBase<"text_2d"> {
     /**
      * Font size in pixels: the height of the font's em square. 0 draws nothing, and so does
      * anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and
-     * `line_height`.
+     * `line_height`. A literal outside these ranges fails the check, and a value from an
+     * expression is clamped into them.
      */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
-    /** Font weight. Variable fonts render any value in their weight range. */
+    /**
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
+     */
     readonly font_weight?: ExpressionValue<number>;
     /** Extra space after every glyph in pixels. Negative values tighten the text. */
     readonly letter_spacing?: ExpressionValue<number>;
@@ -4253,12 +4273,16 @@ export interface Text3dNode extends CompositionNodeBase<"text_3d"> {
      * of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is
      * wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,
      * `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times
-     * it, and at most 1000000 themselves.
+     * it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a
+     * value from an expression is clamped into them.
      */
     readonly font_size?: ExpressionValue<number>;
     /** Font style. */
     readonly font_style?: ExpressionValue<TextFontStyle>;
-    /** Font weight. Variable fonts render any value in their weight range. */
+    /**
+     * Font weight. Variable fonts render any value in their weight range. A literal outside 1
+     * to 1000 fails the check, and a value from an expression is clamped into that range.
+     */
     readonly font_weight?: ExpressionValue<number>;
     /** Extra space after every glyph in world units. Negative values tighten the text. */
     readonly letter_spacing?: ExpressionValue<number>;
@@ -5045,6 +5069,12 @@ export const nodeInputPorts = {
    * Applies a separable Gaussian blur to a raster. It averages colour in the composition's
    * `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter
    * than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
+   * 
+   * A blur spreads past the source's pixels but not past its size, so a source smaller than the
+   * canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own
+   * edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads
+   * over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
+   * the source's size the same way.
    */
   "blur": { "source": { kind: "raster", variadic: false } },
   /**
@@ -5157,12 +5187,15 @@ export const nodeInputPorts = {
    * 
    * A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes
    * every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the
-   * shape, so the result composites without a dark fringe. A negative `radius` makes every pixel
-   * within that distance of transparency, or of an edge of the raster's area that is not an edge of
-   * the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never
-   * lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many
-   * pixels. Growing widens the output past the source's area by the radius; shrinking keeps the
-   * source's area. With `radius` and `softness` 0, the raster is unchanged.
+   * shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's
+   * own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only
+   * fades outward from the edge. A negative `radius` makes every pixel within that distance of
+   * transparency, or of an edge of the raster's area that is not an edge of the canvas,
+   * transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing
+   * nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing
+   * widens the output past the source's area by the radius, up to the source's size as `blur`
+   * does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is
+   * unchanged.
    * 
    * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
    * `radius` 4 result outlines a rasterized letter.
@@ -5377,7 +5410,8 @@ export const nodeInputPorts = {
    * The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies
    * of the source at half, a quarter or less of its resolution, so each pixel reads about 210
    * texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring
-   * widens the output past the source's area by the radius.
+   * widens the output past the source's area by the radius, up to the source's size, as `blur`
+   * does.
    * 
    * Defocusing a whole frame into hexagonal bokeh:
    * 
