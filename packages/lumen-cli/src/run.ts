@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 
 const STDERR_TAIL_CHARS = 16_384;
 
@@ -106,22 +106,46 @@ export function run(
 
 /**
  * Writes what `from` reads to `to`, pausing `from` while `to` is full instead of queueing the
- * output for a slow reader. Returns a function that stops waiting for `to` to drain.
+ * output for a slow reader. A `to` that fails, such as a closed pipe, is no longer written to,
+ * and `from` keeps flowing. Returns a function that stops forwarding.
  */
-function forward(from: Readable, to: NodeJS.WriteStream): () => void {
+function forward(from: Readable, to: Writable): () => void {
   let waitingForDrain = false;
+  let writing = 0;
+  let stopped = false;
   const resume = () => {
     waitingForDrain = false;
     from.resume();
   };
-  from.on("data", (chunk: string) => {
-    if (!to.write(chunk) && !waitingForDrain) {
+  const stopWriting = () => {
+    from.off("data", write);
+    to.off("drain", resume);
+    resume();
+  };
+  // A failed write calls back before `to` emits its error, so the listener stays a tick longer.
+  const release = () => {
+    if (stopped && writing === 0) {
+      setImmediate(() => to.off("error", stopWriting));
+    }
+  };
+  const written = () => {
+    writing -= 1;
+    release();
+  };
+  function write(chunk: string) {
+    writing += 1;
+    if (!to.write(chunk, written) && !waitingForDrain) {
       waitingForDrain = true;
       from.pause();
       to.once("drain", resume);
     }
-  });
+  }
+  from.on("data", write);
+  to.on("error", stopWriting);
   return () => {
+    stopped = true;
+    from.off("data", write);
     to.off("drain", resume);
+    release();
   };
 }
