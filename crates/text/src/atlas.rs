@@ -134,8 +134,8 @@ impl TextSystem {
     /// The outline glyphs of each span `strokes` gives a positive half width are stroked by that
     /// many pixels to each side. A stroke follows the path its glyph takes: a true distance field
     /// where the glyph draws one and the stroke is no wider than about its font size to each
-    /// side, else the stroked raster outline, or a true distance field where that is too large
-    /// for the atlas. A field's range doubles as often as the stroke needs, and a stroke whose
+    /// side or the field is the smaller, else the stroked raster outline, or a true distance
+    /// field where that is too large for the atlas. A field's range doubles as often as the stroke needs, and a stroke whose
     /// field is too large for the atlas is dropped.
     pub fn prepare_glyphs(
         &mut self,
@@ -584,7 +584,7 @@ impl GlyphAtlas {
     }
 
     /// The key of the stroke `half_width` pixels to each side of `key`'s outline: a field
-    /// where the glyph draws one and the stroke's range fits [`msdf::stroke_field_fits`], or
+    /// where the glyph draws one and [`msdf::stroke_uses_field`], or
     /// where its stroked raster outline is too large for the atlas, unless the outline can only
     /// be rasterized.
     fn stroke_key_for(&mut self, key: GlyphKey, mode: TextRenderMode, half_width: f32) -> AtlasKey {
@@ -592,7 +592,12 @@ impl GlyphAtlas {
         let oversized = self.mark_used(&raster, true);
         let (field, tier) = msdf::stroke_key(key.0, half_width);
         let wanted = (matches!(self.key_for(key, mode), AtlasKey::Msdf(_))
-            && msdf::stroke_field_fits(field, tier))
+            && msdf::stroke_uses_field(
+                field,
+                tier,
+                f32::from_bits(key.0.font_size_bits),
+                half_width,
+            ))
             || oversized;
         let field = AtlasKey::Sdf(field, tier);
         if wanted && !self.mark_used(&field, false) {

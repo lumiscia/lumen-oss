@@ -811,6 +811,16 @@ mod msdf_tests {
             assert_eq!(prepared.dropped_glyphs, 0, "{font_size}");
             assert_eq!(msdf_instances(&prepared), 10, "{font_size}");
         }
+        // Past the bound a stroke keeps its field where the field is smaller: here about 1700
+        // texels a side, where the stroked raster outline would be over 3000 pixels.
+        let mut request = TextLayoutRequest::new("HI");
+        request.spans[0].font_size = 760.0;
+        let layout = system.shape(&request).place([0.0; 2]);
+        let mut atlas = GlyphAtlas::new(4096);
+        for glyph in &layout.glyphs {
+            let key = atlas.stroke_key_for(glyph.key, TextRenderMode::Msdf, 1520.0);
+            assert!(matches!(key, AtlasKey::Sdf(..)), "{key:?}");
+        }
     }
 
     #[test]
