@@ -277,9 +277,17 @@ impl ExprNode {
         1 + self.children().map(Self::depth).max().unwrap_or(0)
     }
 
-    /// Nodes in this tree.
+    /// What the parser spends on this node alone: one, or one for each operator of a chain.
+    pub(super) fn cost(&self) -> usize {
+        match self {
+            Self::Chain(_, operands) => operands.len().saturating_sub(1),
+            _ => 1,
+        }
+    }
+
+    /// What the parser spends on this tree.
     pub(super) fn count(&self) -> usize {
-        1 + self.children().map(Self::count).sum::<usize>()
+        self.cost() + self.children().map(Self::count).sum::<usize>()
     }
 }
 

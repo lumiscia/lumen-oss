@@ -91,13 +91,9 @@ impl<'a> Lexer<'a> {
             '!' => self.two('=', TokenKind::Neq, TokenKind::Bang),
             '>' => self.two('=', TokenKind::Gte, TokenKind::Gt),
             '<' => self.two('=', TokenKind::Lte, TokenKind::Lt),
-            '=' => self.doubled(
-                '=',
-                TokenKind::EqEq,
-                "unexpected `=`; use `==` for equality",
-            )?,
-            '&' => self.doubled('&', TokenKind::AndAnd, "unexpected `&`; use `&&`")?,
-            '|' => self.doubled('|', TokenKind::OrOr, "unexpected `|`; use `||`")?,
+            '=' => self.doubled('=', TokenKind::EqEq, "`==` for equality")?,
+            '&' => self.doubled('&', TokenKind::AndAnd, "`&&`")?,
+            '|' => self.doubled('|', TokenKind::OrOr, "`||`")?,
             '#' => TokenKind::Color(self.read_color()?),
             '\'' | '"' => TokenKind::String(self.read_string(ch)?),
             c if c.is_ascii_digit() => self.read_number_or_duration()?,
@@ -130,19 +126,21 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// `pair` when the current character is followed by `second`, otherwise a failure.
+    /// `pair` when the current character is followed by `second`, otherwise a failure that
+    /// suggests `instead`.
     fn doubled(
         &mut self,
         second: char,
         pair: TokenKind,
-        alone: &str,
+        instead: &str,
     ) -> Result<TokenKind, ExpressionError> {
+        let start = self.position;
         self.bump_char();
         if self.peek_char() == Some(second) {
             Ok(self.one(pair))
         } else {
             Err(ExpressionError::Parse {
-                details: alone.to_string(),
+                details: format!("unexpected `{second}` at byte {start}; use {instead}"),
             })
         }
     }
@@ -180,7 +178,7 @@ impl<'a> Lexer<'a> {
                 '\\' => {
                     let Some(escaped) = self.peek_char() else {
                         return Err(ExpressionError::Parse {
-                            details: "unterminated escape sequence".to_string(),
+                            details: format!("unterminated escape sequence at byte {escape}"),
                         });
                     };
                     self.bump_char();
@@ -260,7 +258,9 @@ impl<'a> Lexer<'a> {
         }
         let literal = &self.source[start..self.position];
         parse_hex_color(&literal[1..]).ok_or_else(|| ExpressionError::Parse {
-            details: format!("invalid colour `{literal}`; use #rrggbb or #rrggbbaa"),
+            details: format!(
+                "invalid colour `{literal}` at byte {start}; use #rrggbb or #rrggbbaa"
+            ),
         })
     }
 
@@ -466,8 +466,9 @@ impl<'a> Parser<'a> {
         if self.depth >= functions::MAX_EXPANDED_DEPTH {
             return Err(ExpressionError::Parse {
                 details: format!(
-                    "expression nests deeper than {} levels",
-                    functions::MAX_EXPANDED_DEPTH
+                    "expression nests deeper than {} levels at byte {}",
+                    functions::MAX_EXPANDED_DEPTH,
+                    self.peek().span.start
                 ),
             });
         }
@@ -562,7 +563,9 @@ impl<'a> Parser<'a> {
             TokenKind::Color(value) => self
                 .budget
                 .push(ExprNode::Literal(ExpressionValue::color_from_u8(value))),
-            TokenKind::Identifier(identifier) => self.parse_identifier(identifier),
+            TokenKind::Identifier(identifier) => self
+                .parse_identifier(identifier)
+                .map_err(|error| located(error, span.start)),
             TokenKind::LParen => {
                 let expr = self.nested(|parser| parser.parse_binary(0))?;
                 self.expect(TokenKind::RParen, "`)`")?;
@@ -714,6 +717,18 @@ impl<'a> Parser<'a> {
 
     fn peek(&self) -> &Token {
         &self.tokens[self.position]
+    }
+}
+
+/// `error` placed at byte `at`, unless it already names where it is.
+fn located(error: ExpressionError, at: usize) -> ExpressionError {
+    match error {
+        ExpressionError::Parse { details } if !details.contains("at byte ") => {
+            ExpressionError::Parse {
+                details: format!("{details} at byte {at}"),
+            }
+        }
+        error => error,
     }
 }
 

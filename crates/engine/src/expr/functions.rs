@@ -221,7 +221,7 @@ fn substitute(
     {
         return substitute(arg, &[], level, budget);
     }
-    budget.spend(1, level)?;
+    budget.spend(node.cost(), level)?;
     node.map_children(|child| substitute(child, args, level + 1, budget))
 }
 
@@ -413,6 +413,22 @@ mod tests {
             error.contains("expression expands to more than 10000 nodes"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_call_spends_what_its_expansion_written_out_spends() {
+        let body = vec!["x"; 100].join(" + ");
+        let _scope = FunctionScope::enter(&definitions(&[("f(x)", &body)])).unwrap();
+        let ones = vec!["1"; 100].join(" + ");
+        for each in [ones.as_str(), "f(1)"] {
+            let calls = |count: usize| format!("min({})", vec![each; count].join(", "));
+            assert!(Expression::parse(&calls(50)).is_ok(), "{each}");
+            let error = Expression::parse(&calls(60)).unwrap_err().to_string();
+            assert!(
+                error.contains("expression expands to more than 10000 nodes"),
+                "{each}: {error}"
+            );
+        }
     }
 
     #[test]

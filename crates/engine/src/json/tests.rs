@@ -217,14 +217,27 @@ fn unknown_variables_name_the_node_param_and_variable_at_load() {
 
 #[test]
 fn a_long_expression_that_does_not_parse_is_quoted_around_the_failure() {
-    let source = format!("={} + )", vec!["frame"; 200].join(" + "));
-    let error = graph_error(
-        serde_json::json!([{ "id": 3, "type": "opacity", "params": { "opacity": source } }]),
-        serde_json::json!([]),
-    );
-    let quoted = format!("`=…{}`", &source[source.len() - 80..]);
-    assert!(error.contains(&quoted), "{error}");
-    assert!(error.len() < 400, "{error}");
+    let frames = vec!["frame"; 100].join(" + ");
+    let tail = |source: &str| format!("`=…{}`", &source[source.len() - 80..]);
+    for (source, failure) in [
+        (format!("{frames} + {frames} + )"), "+ )"),
+        (format!("{frames} + {frames} &"), "&"),
+        (format!("{frames} + {frames} + frmae"), "frmae"),
+        (format!("{frames} + nope(1) + {frames}"), "nope"),
+    ] {
+        let error = graph_error(
+            serde_json::json!([{ "id": 3, "type": "opacity", "params": { "opacity": format!("={source}") } }]),
+            serde_json::json!([]),
+        );
+        let at = source.find(failure).unwrap();
+        let quoted = if at + 40 >= source.len() {
+            tail(&source)
+        } else {
+            format!("`=…{}…`", &source[at - 40..at + 40])
+        };
+        assert!(error.contains(&quoted), "{failure}: {error}");
+        assert!(error.len() < 400, "{error}");
+    }
 }
 
 #[test]
