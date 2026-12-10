@@ -558,9 +558,6 @@ impl FrameGraph {
             // A font loaded during the walk may have changed what it measured.
             if font_generation(media) == generation {
                 let raster = raster?;
-                if bound.text_dropped_glyphs {
-                    self.drop_pending();
-                }
                 self.resolve(raster)?;
                 let captured = std::mem::take(&mut self.state.pending_captures);
                 self.state.captures.extend(captured);

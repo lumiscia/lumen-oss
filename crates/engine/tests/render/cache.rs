@@ -402,16 +402,20 @@ fn kept_text_keeps_its_glyphs_in_the_shared_atlas() {
     // Glyphs this large fill most of the atlas, so the static "W" and the "M" that grows on
     // frame 1 cannot both fit. A kept frame holds the "W" it already drew without placing it
     // again, so the "M" fits there too.
-    let composition: Composition = scene(
-        (256, 128),
-        json!([
-            text(1, "W", json!(3800), 0),
-            text(2, "M", json!("=12 + 3788 * min(frame, 1)"), 120),
-            merge(3, &[1, 2]),
-        ]),
-    )
-    .frames(3)
-    .into();
+    let composition = |m: &str| -> Composition {
+        scene(
+            (256, 128),
+            json!([
+                text(1, "W", json!(3800), 0),
+                text(2, m, json!("=12 + 3788 * min(frame, 1)"), 120),
+                merge(3, &[1, 2]),
+            ]),
+        )
+        .frames(3)
+        .into()
+    };
+    // Uncached, the grown "M" does not fit beside the "W", so the W's reference leaves it out.
+    let (composition, w_alone) = (composition("M"), composition(""));
     let split = |pixels: &[u8]| -> (Vec<u8>, Vec<u8>) {
         let (mut left, mut right) = (Vec::new(), Vec::new());
         for row in pixels.as_chunks::<{ 256 * 4 }>().0 {
@@ -424,7 +428,8 @@ fn kept_text_keeps_its_glyphs_in_the_shared_atlas() {
     for frame in 0..3 {
         let pixels = at(&mut renderer, &composition, f64::from(frame));
         assert!(nonblank(&pixels));
-        let expected = uncached(&mut reference, &composition, f64::from(frame));
+        let reference_composition = if frame == 0 { &composition } else { &w_alone };
+        let expected = uncached(&mut reference, reference_composition, f64::from(frame));
         if frame == 0 {
             assert!(
                 pixels == expected,

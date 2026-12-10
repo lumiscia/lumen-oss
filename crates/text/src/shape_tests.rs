@@ -48,6 +48,19 @@ fn wraps_text_to_max_width() {
 }
 
 #[test]
+fn sizes_under_one_pixel_measure_at_their_size() {
+    let mut system = TextSystem::new();
+    let mut measure = |font_size: f32| {
+        let mut request = TextLayoutRequest::new("Hamburg");
+        request.spans[0].font_size = font_size;
+        system.measure(&request)
+    };
+    let (large, small) = (measure(50.0), measure(0.5));
+    assert!((small.width * 100.0 - large.width).abs() < 0.01 * large.width);
+    assert!((small.height * 100.0 - large.height).abs() < 0.01 * large.height);
+}
+
+#[test]
 fn letter_spacing_widens_advance_and_line_height_spaces_lines() {
     let mut system = TextSystem::new();
     let mut request = TextLayoutRequest::new("Spacing");

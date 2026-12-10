@@ -1329,6 +1329,8 @@
         "font_size": {
           "anyOf": [
             {
+              "maximum": 1000000.0,
+              "minimum": 0.0,
               "type": "number"
             },
             {
@@ -1338,7 +1340,8 @@
           "description": "Font size in pixels. Where spans of one family, weight and style meet, a ligature or\nother cluster across the boundary takes the size of the span it starts in.",
           "title": "Font Size",
           "x-lumen-constraints": {
-            "min": 1.0,
+            "max": 1000000.0,
+            "min": 0.0,
             "step": 1.0
           },
           "x-lumen-kind": "float"
@@ -1376,8 +1379,8 @@
         "font_weight": {
           "anyOf": [
             {
-              "maximum": 9223372036854775807,
-              "minimum": -9223372036854775808,
+              "maximum": 1000.0,
+              "minimum": 1.0,
               "type": "integer"
             },
             {
@@ -1408,6 +1411,8 @@
         "letter_spacing": {
           "anyOf": [
             {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
               "type": "number"
             },
             {
@@ -1417,6 +1422,8 @@
           "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
           "title": "Letter Spacing",
           "x-lumen-constraints": {
+            "max": 1000000.0,
+            "min": -1000000.0,
             "step": 0.1
           },
           "x-lumen-kind": "float"
@@ -10724,7 +10731,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "Text to render: a string, or spans that each override the style these params give. A\nnode draws at most 16384 glyphs unless the host sets another limit, counting a stroked\nglyph twice and each decoration rect once; whitespace is not drawn, and more is a render\nerror.",
+                    "description": "Text to render: a string, or spans that each override the style these params give. A\nnode draws at most 16384 glyphs unless the host sets another limit, counting a stroked\nglyph twice and each decoration rect once; whitespace is not drawn, and more is a render\nerror. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at\nhundreds of pixels can be; MSDF glyphs take less of it.",
                     "title": "Content",
                     "x-lumen-constraints": {
                       "multiline": true,
@@ -10780,6 +10787,8 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -10787,10 +10796,11 @@
                       }
                     ],
                     "default": 16.0,
-                    "description": "Font size in pixels.",
+                    "description": "Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,\n`letter_spacing` and `line_height`, and those of spans. A literal outside these ranges\nfails the check, and a value from an expression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
-                      "min": 1.0,
+                      "max": 1000000.0,
+                      "min": 0.0,
                       "step": 1.0
                     },
                     "x-lumen-kind": "float"
@@ -10831,8 +10841,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
-                        "maximum": 9223372036854775807,
-                        "minimum": -9223372036854775808,
+                        "maximum": 1000.0,
+                        "minimum": 1.0,
                         "type": "integer"
                       },
                       {
@@ -10840,7 +10850,7 @@
                       }
                     ],
                     "default": 400,
-                    "description": "Font weight. Variable fonts render any value in their weight range. Weights above 1000\nrender as 1000.",
+                    "description": "Font weight. Variable fonts render any value in their weight range. A literal outside 1\nto 1000 fails the check, and a value from an expression is clamped into that range.",
                     "title": "Font Weight",
                     "x-lumen-constraints": {
                       "max": 1000.0,
@@ -10921,6 +10931,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -10931,6 +10943,8 @@
                     "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.1
                     },
                     "x-lumen-kind": "float"
@@ -10938,6 +10952,8 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -10948,6 +10964,7 @@
                     "description": "Distance between lines in pixels. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -10992,6 +11009,8 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -11002,6 +11021,7 @@
                     "description": "Maximum line width in pixels. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11415,6 +11435,7 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11423,9 +11444,10 @@
                       }
                     ],
                     "default": 64.0,
-                    "description": "Font size in pixels: the height of the font's em square. 0 draws nothing, and so does\nanything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and\n`line_height`.",
+                    "description": "Font size in pixels: the height of the font's em square. 0 draws nothing, and so does\nanything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and\n`line_height`. A literal outside these ranges fails the check, and a value from an\nexpression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11467,8 +11489,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
-                        "maximum": 9223372036854775807,
-                        "minimum": -9223372036854775808,
+                        "maximum": 1000.0,
+                        "minimum": 1.0,
                         "type": "integer"
                       },
                       {
@@ -11476,7 +11498,7 @@
                       }
                     ],
                     "default": 400,
-                    "description": "Font weight. Variable fonts render any value in their weight range.",
+                    "description": "Font weight. Variable fonts render any value in their weight range. A literal outside 1\nto 1000 fails the check, and a value from an expression is clamped into that range.",
                     "title": "Font Weight",
                     "x-lumen-constraints": {
                       "max": 1000.0,
@@ -11487,6 +11509,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -11497,6 +11521,8 @@
                     "description": "Extra space after every glyph in pixels. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.1
                     },
                     "x-lumen-kind": "float"
@@ -11504,6 +11530,7 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11515,6 +11542,7 @@
                     "description": "Distance between lines in pixels. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11523,6 +11551,7 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11534,6 +11563,7 @@
                     "description": "Maximum line width in pixels, at which lines wrap. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 1.0
                     },
@@ -11738,6 +11768,7 @@
                   "bevel_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11749,6 +11780,7 @@
                     "description": "How far the bevel rounds off each glyph's edges in world units, in from the outline and in\nfrom the front and back, up to half of `depth`; 0 is none. The outline keeps its size\nwhere the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the\nwidest one that fits it, so at regular weights bevels past about 0.04 of the font size\nstop growing on most glyphs.",
                     "title": "Bevel Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.005
                     },
@@ -11775,6 +11807,7 @@
                   "depth": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11786,6 +11819,7 @@
                     "description": "Thickness along Z in world units, centred on `position`, so the front faces +Z at half of\nit. 0 is flat.",
                     "title": "Depth",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11818,6 +11852,7 @@
                   "font_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11826,9 +11861,10 @@
                       }
                     ],
                     "default": 1.0,
-                    "description": "Font size in world units: the height of the font's em square, so capitals are about 0.7\nof it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is\nwide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,\n`bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times\nit, and at most 1000000 themselves.",
+                    "description": "Font size in world units: the height of the font's em square, so capitals are about 0.7\nof it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is\nwide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`,\n`bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times\nit, and at most 1000000 themselves. A literal outside these ranges fails the check, and a\nvalue from an expression is clamped into them.",
                     "title": "Font Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11870,8 +11906,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
-                        "maximum": 9223372036854775807,
-                        "minimum": -9223372036854775808,
+                        "maximum": 1000.0,
+                        "minimum": 1.0,
                         "type": "integer"
                       },
                       {
@@ -11879,7 +11915,7 @@
                       }
                     ],
                     "default": 400,
-                    "description": "Font weight. Variable fonts render any value in their weight range.",
+                    "description": "Font weight. Variable fonts render any value in their weight range. A literal outside 1\nto 1000 fails the check, and a value from an expression is clamped into that range.",
                     "title": "Font Weight",
                     "x-lumen-constraints": {
                       "max": 1000.0,
@@ -11890,6 +11926,8 @@
                   "letter_spacing": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
+                        "minimum": -1000000.0,
                         "type": "number"
                       },
                       {
@@ -11900,6 +11938,8 @@
                     "description": "Extra space after every glyph in world units. Negative values tighten the text.",
                     "title": "Letter Spacing",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
+                      "min": -1000000.0,
                       "step": 0.01
                     },
                     "x-lumen-kind": "float"
@@ -11907,6 +11947,7 @@
                   "line_height": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11918,6 +11959,7 @@
                     "description": "Distance between lines in world units. Use 0 for 1.2 × the font size.",
                     "title": "Line Height",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -11940,6 +11982,7 @@
                   "max_width": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -11951,6 +11994,7 @@
                     "description": "Maximum line width in world units, at which lines wrap. Use 0 for automatic width.",
                     "title": "Max Width",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.1
                     },

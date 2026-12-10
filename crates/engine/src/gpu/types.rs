@@ -193,8 +193,6 @@ pub struct BoundFrame {
     glyph_instances: Vec<lumen_text::GpuGlyphInstance>,
     pub(crate) text_atlas: Option<Arc<Mutex<lumen_text::GlyphAtlas>>>,
     pub(crate) text_atlas_frame: u64,
-    /// Whether text dropped glyphs that a later frame with more atlas room may draw.
-    pub(crate) text_dropped_glyphs: bool,
     /// The texture of the external target the frame was recorded for.
     pub(crate) external: Option<Arc<lumen_gpu::wgpu::Texture>>,
 }
