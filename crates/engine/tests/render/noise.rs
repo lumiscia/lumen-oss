@@ -3,7 +3,9 @@
 
 use serde_json::{Value, json};
 
-use crate::support::{Case, Expect, Frame, Scene, TestMedia, check, gpu, render, scene};
+use crate::support::{
+    Case, Expect, Frame, Scene, TestMedia, check, fresh_frame_without_media, gpu, render, scene,
+};
 
 const SIZE: (u32, u32) = (61, 47);
 
@@ -169,7 +171,10 @@ fn noise_matches_its_definition() {
 fn noise_is_deterministic_and_loops_every_turn() {
     let params = |evolution: f64, seed: i64| json!({ "scale": 17, "octaves": 5, "seed": seed, "evolution": evolution, "mode": "turbulent" });
     let base = render_noise(params(0.2, 3));
-    assert_eq!(base.rgba, render_noise(params(0.2, 3)).rgba);
+    assert_eq!(
+        base.rgba,
+        fresh_frame_without_media(noise(params(0.2, 3))).rgba
+    );
     assert_eq!(base.rgba, render_noise(params(1.2, 3)).rgba);
     assert_eq!(base.rgba, render_noise(params(-4.8, 3)).rgba);
     assert_ne!(base.rgba, render_noise(params(0.7, 3)).rgba);

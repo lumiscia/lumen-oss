@@ -137,7 +137,7 @@ struct Shared {
 
 /// Drops what `renderer`'s frames recorded and kept, and keeps its compiled programs. `reuse` is
 /// whether it reuses static output, which turning off and back on resets.
-pub fn forget_frames(renderer: &mut GpuCompositionRenderer, reuse: bool) {
+fn forget_frames(renderer: &mut GpuCompositionRenderer, reuse: bool) {
     renderer.set_static_output_reuse(!reuse);
     renderer.set_static_output_reuse(reuse);
 }
@@ -833,6 +833,17 @@ pub fn frame_of(scene: Scene, media: &TestMedia) -> Frame {
 /// [`frame_of`] with no media.
 pub fn frame_without_media(scene: Scene) -> Frame {
     frame_of(scene, &TestMedia::default())
+}
+
+/// [`frame_without_media`] from a renderer of its own, for checks that a result doesn't depend on
+/// the renderer drawing it.
+pub fn fresh_frame_without_media(scene: Scene) -> Frame {
+    render(
+        &mut gpu().renderer(),
+        &scene.into(),
+        0.0,
+        &TestMedia::default(),
+    )
 }
 
 /// The message of the error that rendering `scene` at frame 0 fails with.
