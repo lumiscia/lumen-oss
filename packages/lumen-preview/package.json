@@ -30,6 +30,7 @@
     "urls.d.ts",
     "urls.js",
     "wasm",
+    "licenses",
     "NOTICE"
   ],
   "type": "module",
@@ -82,7 +83,7 @@
     "clean": "rm -rf dist wasm wasm.tmp-* *.tsbuildinfo",
     "test": "vitest run",
     "test:node": "node test/node-load.mjs && node test/init-overlap.mjs && node test/wasm-2d.mjs && node test/urls.mjs",
-    "prepack": "cp ../../NOTICE NOTICE"
+    "prepack": "test -s licenses/rust-crates.txt && cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*",

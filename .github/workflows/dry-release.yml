@@ -13,6 +13,7 @@ on:
       - .changeset/config.json
       - Cargo.toml
       - crates/*/Cargo.toml
+      - crates/cli/release/about.*
       - packages/*/package.json
       - tooling/release/**
       - package.json
@@ -46,6 +47,10 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
 
       - uses: ./.github/actions/setup
         with:

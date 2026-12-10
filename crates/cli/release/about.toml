@@ -1,4 +1,5 @@
-# The licenses deny.toml allows, for the notices build.sh writes into each binary package.
+# The licenses deny.toml allows, for the notices build.sh writes into each binary package and
+# `just wasm-licenses` writes into lumen-preview.
 accepted = [
   "0BSD",
   "Apache-2.0",
