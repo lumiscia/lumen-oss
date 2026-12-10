@@ -144,7 +144,7 @@ export class LumenPreviewContext {
   #setState(nextState: LumenPreviewState): void {
     this.#state = nextState;
     for (const listener of this.#listeners) {
-      invokeCallback(listener);
+      invokeCallback(undefined, listener);
     }
   }
 }

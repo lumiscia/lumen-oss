@@ -479,7 +479,7 @@ export class LumenPreviewSession {
         totalFrames: 0,
         width: 0,
       });
-      invokeCallback(this.#inputs.onStats, EMPTY_PREVIEW_STATS);
+      invokeCallback(this.#inputs, this.#inputs.onStats, EMPTY_PREVIEW_STATS);
       this.#settleAttempt(attempt, null);
       return;
     }
@@ -521,7 +521,7 @@ export class LumenPreviewSession {
     const attempt = this.#readyAttempt;
     load.failed();
     live.transport.failLoad();
-    invokeCallback(this.#inputs.onStats, EMPTY_PREVIEW_STATS);
+    invokeCallback(this.#inputs, this.#inputs.onStats, EMPTY_PREVIEW_STATS);
     this.#previewInternals.update({ isLoaded: false });
     this.#settleAttempt(
       attempt,
@@ -571,7 +571,7 @@ export class LumenPreviewSession {
         break;
       case "ended":
         if (load?.id === event.loadId && transport.ended(event.seekId, event.playbackRevision)) {
-          invokeCallback(this.#inputs.onEnded);
+          invokeCallback(this.#inputs, this.#inputs.onEnded);
         }
         break;
       case "media":
@@ -685,7 +685,7 @@ export class LumenPreviewSession {
     }
     load.loaded();
     const frame = transport.load(event, this.preview.getSnapshot().frame);
-    invokeCallback(this.#inputs.onStats, {
+    invokeCallback(this.#inputs, this.#inputs.onStats, {
       ...EMPTY_PREVIEW_STATS,
       targetFrameDurationMs: 1_000 / event.fps,
       timelineFps: event.fps,
@@ -725,12 +725,12 @@ export class LumenPreviewSession {
     // A seek to the frame on screen is answered without showing anything.
     if (event.frame !== live.reportedFrame) {
       live.reportedFrame = event.frame;
-      invokeCallback(this.#inputs.onTimeUpdate, {
+      invokeCallback(this.#inputs, this.#inputs.onTimeUpdate, {
         frame: event.frame,
         timeMs: (event.frame * 1_000) / timeline.fps,
       });
     }
-    invokeCallback(this.#inputs.onStats, {
+    invokeCallback(this.#inputs, this.#inputs.onStats, {
       actualFps: event.actualFps,
       frame: event.frame,
       renderMs: event.renderMs,
@@ -751,9 +751,10 @@ export class LumenPreviewSession {
   #workerCrashed(message: string): void {
     const attempt = this.#readyAttempt;
     this.#teardown();
-    this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
+    // Stopped before anything is published, so a subscriber that attaches again starts afresh.
     const stopped = `the preview worker stopped: ${message}`;
     this.#rejectEngineCalls(new Error(stopped));
+    this.#previewInternals.update({ isLoaded: false, isPlaying: false, media: NO_MEDIA });
     this.#settleAttempt(attempt, this.#reportError("worker_failed", "worker", stopped));
   }
 
@@ -768,7 +769,7 @@ export class LumenPreviewSession {
     const message = describeError(error);
     const reported = { code, diagnostics, media, message };
     this.#previewInternals.update({ error: message, errorCode: code });
-    invokeCallback(this.#inputs.onError, reported);
+    invokeCallback(this.#inputs, this.#inputs.onError, reported);
     return reported;
   }
 }

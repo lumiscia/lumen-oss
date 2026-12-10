@@ -85,8 +85,11 @@ export class LumenAudioEngine {
   // Every stop or restart bumps this, and async work or chunks from an older value are dropped.
   #generation = 0;
   #initialization: Promise<AudioWorkletNode | null> | null = null;
-  // Sources whose samples were in an audio worker that failed, which the next worker decodes again.
+  // Sources whose samples were in an audio worker that failed, or were decoded after it failed,
+  // which the next worker decodes again.
   #lostSources = new Set<string>();
+  // Set while the last audio worker has failed, until a play starts the next one.
+  #mixerFailed = false;
   #muted = false;
   #node: AudioWorkletNode | null = null;
   #pausedMs = 0;
@@ -178,6 +181,10 @@ export class LumenAudioEngine {
     try {
       const samples = await decodeStereo(entry.source, entry.abort.signal);
       if (this.#sources.get(id) !== entry) {
+        return null;
+      }
+      if (this.#mixerFailed) {
+        this.#lostSources.add(id);
         return null;
       }
       this.#lostSources.delete(id);
@@ -488,6 +495,19 @@ export class LumenAudioEngine {
       );
     }
     node.connect(this.#outputGain());
+    // A processor that throws outputs silence for good, so the next play builds a new node.
+    node.onprocessorerror = () => {
+      if (this.#node !== node) {
+        return;
+      }
+      node.disconnect();
+      this.#node = null;
+      this.#initialization = null;
+      this.#pausedMs = this.currentTimeMs();
+      this.#halt();
+      this.#options.onError?.(`the audio worklet from ${workletUrl} failed while playing`);
+      this.#options.onClockChange?.();
+    };
     node.port.onmessage = (event: MessageEvent<WorkletEventMessage>) => {
       const message = event.data;
       if (message.type === "error") {
@@ -558,14 +578,15 @@ export class LumenAudioEngine {
       }
       this.#post(node, event.data, [event.data.samples.buffer as ArrayBuffer]);
     };
-    // Without a mixer no chunk ever arrives, so stop holding the video. The next worker, which the
-    // next play starts, is sent every source again.
+    // Without a mixer no chunk ever arrives, so stop holding the video. The next worker, which only
+    // the next play starts, is sent every source again.
     worker.onerror = (event) => {
       const message = `the audio worker failed at ${workerUrl}: ${event.message}. ${assetHint(workerUrl)}`;
       console.error("[LumenAudioEngine]", message);
       this.#halt();
       worker.terminate();
       this.#worker = null;
+      this.#mixerFailed = true;
       for (const [id, entry] of this.#sources) {
         if (entry.mixed) {
           this.#lostSources.add(id);
@@ -578,6 +599,7 @@ export class LumenAudioEngine {
     worker.postMessage({ type: "set-timeline", timeline: this.#timeline });
     worker.postMessage({ type: "set-range", range: this.#range });
     this.#worker = worker;
+    this.#mixerFailed = false;
     for (const id of this.#lostSources) {
       const entry = this.#sources.get(id);
       if (entry) {

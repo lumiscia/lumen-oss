@@ -270,6 +270,31 @@ describe("LumenAudioEngine", () => {
     expect(engine.isPlaying()).toBe(true);
   });
 
+  it("reports a worklet processor that fails, and builds a new one on the next play", async () => {
+    const onError = vi.fn();
+    const engine = new LumenAudioEngine({
+      onError,
+      workerUrl: "worker.js",
+      workletUrl: "worklet.js",
+    });
+    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.play(0);
+    await settled(fakes);
+
+    const failed = fakes.nodes[0] as unknown as {
+      connected: boolean;
+      onprocessorerror: () => void;
+    };
+    failed.onprocessorerror();
+    failed.onprocessorerror();
+    expect(onError).toHaveBeenCalledOnce();
+    expect(engine.isPlaying()).toBe(false);
+    expect(failed.connected).toBe(false);
+
+    engine.play(0);
+    await vi.waitFor(() => expect(postedOfType(fakes.nodes[1]?.posted, "play")).toHaveLength(1));
+  });
+
   it("reports an audio worker that fails, and sends its sources to the next one", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const onError = vi.fn();
@@ -295,6 +320,37 @@ describe("LumenAudioEngine", () => {
       ]),
     );
     expect(fakes.decoded).toEqual([1, 1]);
+  });
+
+  it("starts no mixer after one fails until the next play, which gets every decoded source", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onError = vi.fn();
+    const engine = new LumenAudioEngine({
+      onError,
+      workerUrl: "worker.js",
+      workletUrl: "worklet.js",
+    });
+    engine.loadAudioTimeline(timelineJson("a", "b"), LENGTH);
+    let decodeB = () => {};
+    fakes.decodeGates.set(2, new Promise<void>((resolve) => (decodeB = resolve)));
+    await engine.loadSource("a", new Uint8Array([1]));
+    const loadingB = engine.loadSource("b", new Uint8Array([2]));
+
+    const failed = fakes.workers[0] as unknown as { onerror: (event: { message: string }) => void };
+    failed.onerror({ message: "blocked" });
+    decodeB();
+    await loadingB;
+    expect(fakes.workers).toHaveLength(1);
+    expect(onError).toHaveBeenCalledOnce();
+
+    engine.play(0);
+    await vi.waitFor(() =>
+      expect(
+        postedOfType(fakes.workers[1]?.posted, "set-source")
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual(["a", "b"]),
+    );
   });
 
   it("replaces a source's samples with each load, and drops them when it is removed", async () => {

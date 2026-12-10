@@ -72,13 +72,20 @@ describe("LumenPreviewSession: lifecycle", () => {
 
   it("settles when a callback throws, and throws its error again on its own task", async () => {
     vi.useFakeTimers();
-    const onError = vi.fn(() => {
-      throw new Error("handler failed");
-    });
-    const { attached, session, worker } = createSession({ onError });
+    const { attached, session, worker } = createSession();
+    const receivers: unknown[] = [];
+    const inputs = {
+      composition: composition("first"),
+      onError() {
+        receivers.push(this);
+        throw new Error("handler failed");
+      },
+    };
+    session.setInputs(inputs);
     worker.emit({ code: "webgpu_unavailable", message: "no adapter", type: "startup-failed" });
 
     await expect(attached).resolves.toBeUndefined();
+    expect(receivers).toEqual([inputs]);
     await expect(session.whenReady()).resolves.toMatchObject({ code: "webgpu_unavailable" });
     expect(() => vi.runAllTimers()).toThrow("handler failed");
     vi.useRealTimers();
@@ -297,6 +304,28 @@ describe("LumenPreviewSession: lifecycle", () => {
       await expect(checked).rejects.toThrow("out of memory");
     },
   );
+
+  it("gives a call made by a subscriber that attaches again after a crash to the new worker", async () => {
+    const { preview, session, worker } = await playable();
+    preview.play();
+    let reattached = false;
+    let checked: Promise<unknown> | undefined;
+    preview.subscribe(() => {
+      if (!reattached && !preview.getSnapshot().isPlaying) {
+        reattached = true;
+        void session.attach({ append: () => {} } as unknown as HTMLElement);
+        checked = session.check(composition("other"));
+      }
+    });
+    worker.emit({ message: "the engine crashed: unreachable", type: "crashed" });
+
+    const next = FakeWorker.instances.at(-1) as FakeWorker;
+    next.emit({ type: "ready" });
+    await Promise.resolve();
+    const { requestId } = next.ofType("engine-call")[0]!;
+    next.emit({ error: null, requestId, result: [], type: "engine-call-settled" });
+    await expect(checked).resolves.toEqual([]);
+  });
 
   it("holds the worker's clock until the audio moves, then follows it", async () => {
     const { preview, worker } = await playable();
