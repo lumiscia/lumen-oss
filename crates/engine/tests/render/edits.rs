@@ -435,11 +435,11 @@ fn an_animated_source_stays_bounded_at_fractional_binds() {
         .fps(24.0),
     );
     let gpu = gpu();
-    let mut renderer = gpu.renderer();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.reference());
     let media = TestMedia::default();
     for frame in [0.0, 0.25, 0.5, 1.5] {
         let recorded = render(&mut renderer, &composition, frame, &media);
-        let reference = render(&mut gpu.reference(), &composition, frame, &media);
+        let reference = render(&mut reference, &composition, frame, &media);
         assert!(recorded.rgba == reference.rgba, "frame {frame}");
         let domain = renderer
             .recorded_domain(&composition, NodeId::new(1))
@@ -471,37 +471,27 @@ fn static_under_animated() -> Scene {
     .frames(4)
 }
 
+/// What reuse keeps, and that it changes no pixel, is pinned in `cache.rs`.
 #[test]
-fn static_output_reuse_skips_passes_and_changes_no_pixel() {
+fn static_output_reuse_turned_off_skips_no_pass_and_changes_no_pixel() {
     let gpu = gpu();
     let media = TestMedia::default();
     let composition = Composition::from(static_under_animated());
-    for reuse in [true, false] {
-        let mut renderer = gpu.renderer();
-        renderer.set_static_output_reuse(reuse);
-        let mut reference = gpu.reference();
-        let mut skipped = Vec::new();
-        let mut frames = Vec::new();
-        for frame in 0..4 {
-            let at = f64::from(frame);
-            let actual = render(&mut renderer, &composition, at, &media);
-            let expected = render(&mut reference, &composition, at, &media);
-            if let Err(error) = within_rounding(&actual.rgba, &expected.rgba) {
-                panic!("reuse {reuse}, frame {frame} differs from an uncached render: {error}");
-            }
-            skipped.push(renderer.skipped_pass_count());
-            frames.push(actual.rgba);
+    let mut renderer = gpu.renderer();
+    renderer.set_static_output_reuse(false);
+    let mut reference = gpu.reference();
+    let mut skipped = Vec::new();
+    let mut frames = Vec::new();
+    for frame in 0..4 {
+        let at = f64::from(frame);
+        let actual = render(&mut renderer, &composition, at, &media);
+        let expected = render(&mut reference, &composition, at, &media);
+        if let Err(error) = within_rounding(&actual.rgba, &expected.rgba) {
+            panic!("frame {frame} differs from an uncached render: {error}");
         }
-        assert!(frames[0] != frames[3], "the animated square still moves");
-        if reuse {
-            let per_frame = skipped[1];
-            assert!(
-                per_frame >= 3,
-                "the background, square and their merge are kept"
-            );
-            assert_eq!(skipped, [0, per_frame, 2 * per_frame, 3 * per_frame]);
-        } else {
-            assert_eq!(skipped, [0; 4]);
-        }
+        skipped.push(renderer.skipped_pass_count());
+        frames.push(actual.rgba);
     }
+    assert!(frames[0] != frames[3], "the animated square still moves");
+    assert_eq!(skipped, [0; 4]);
 }

@@ -101,15 +101,11 @@ fn grid_by_hand() -> crate::support::Scene {
 
 #[test]
 fn a_grid_of_instances_draws_as_the_same_cubes_placed_by_hand() {
-    check(vec![
-        Case::new(
-            "nine lit, shadowed cubes",
-            grid_by_expression(),
+    check(vec![Case::new(
+        "nine lit, shadowed cubes, which show ground, lit cubes and their shadows",
+        grid_by_expression(),
+        Expect::All(vec![
             Expect::Matches(grid_by_hand().into()),
-        ),
-        Case::new(
-            "which show ground, lit cubes and their shadows",
-            grid_by_expression(),
             Expect::Custom(Box::new(|frames| {
                 let shades: Vec<u8> = frames[0]
                     .rgba
@@ -132,8 +128,8 @@ fn a_grid_of_instances_draws_as_the_same_cubes_placed_by_hand() {
                     count(180..255)
                 );
             })),
-        ),
-    ]);
+        ]),
+    )]);
 }
 
 /// Scales of the copies `facing_every_way` places: upright, mirrored, flattened and upright.
@@ -491,20 +487,16 @@ fn instances_of_a_skinned_model_share_its_pose_and_animate() {
     .fps(30.0);
     check(vec![
         Case::new(
-            "two walking foxes at several frames",
+            "two walking foxes at several frames, which pose differently at each of them",
             by_expression(),
-            Expect::Matches(by_hand.into()),
-        )
-        .media(fox_media())
-        .frames([0.0, 7.0, 15.0]),
-        Case::new(
-            "which pose differently at each of them",
-            by_expression(),
-            Expect::Custom(Box::new(|frames| {
-                assert!(frames[0].rgba != frames[1].rgba);
-                assert!(frames[1].rgba != frames[2].rgba);
-                assert!(frames[0].rgba.iter().any(|&byte| byte > 0));
-            })),
+            Expect::All(vec![
+                Expect::Matches(by_hand.into()),
+                Expect::Custom(Box::new(|frames| {
+                    assert!(frames[0].rgba != frames[1].rgba);
+                    assert!(frames[1].rgba != frames[2].rgba);
+                    assert!(frames[0].rgba.iter().any(|&byte| byte > 0));
+                })),
+            ]),
         )
         .media(fox_media())
         .frames([0.0, 7.0, 15.0]),

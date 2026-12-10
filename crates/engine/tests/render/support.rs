@@ -897,6 +897,8 @@ pub enum Expect {
     Nonblank,
     /// Each frame has its own expectation.
     PerFrame(Vec<Expect>),
+    /// Every frame meets each of these.
+    All(Vec<Expect>),
     /// Runs holding the device, so it must not call `gpu()`.
     Custom(Box<FramesCheck>),
 }
@@ -1127,6 +1129,11 @@ impl Expect {
                 assert_eq!(expects.len(), frames.len(), "one expectation per frame");
                 for (expect, frame) in expects.iter().zip(frames) {
                     expect.assert(case, gpu, std::slice::from_ref(frame));
+                }
+            }
+            Self::All(expects) => {
+                for expect in expects {
+                    expect.assert(case, gpu, frames);
                 }
             }
             Self::Custom(check) => check(frames),

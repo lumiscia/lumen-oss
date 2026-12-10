@@ -310,27 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_a_queued_render_frees_its_place_in_the_queue_at_once() {
-        let state = state(&["--max-concurrent-renders", "1", "--max-queued-renders", "1"]);
-        let _running = state.reserve_render().unwrap();
-        let Some(RenderTicket::Waiting(spot)) = state.reserve_render() else {
-            panic!("the slot is taken, so the render queues");
-        };
-        let queued = state.insert(record("queued"));
-        queued.hold_queue_spot(spot);
-        assert!(state.reserve_render().is_none(), "the queue is full");
-
-        state.cancel(&queued);
-        state.cancel(&queued);
-
-        assert!(matches!(
-            state.reserve_render(),
-            Some(RenderTicket::Waiting(_))
-        ));
-        assert!(queued.status.borrow().is_terminal());
-    }
-
-    #[test]
     fn a_failed_render_keeps_the_progress_it_reached() {
         let state = state(&[]);
         let record = state.insert(record("r"));

@@ -582,7 +582,11 @@ fn decoded_colours_match_software_inside_patches() {
         assert_expected_checked(&clips);
         return;
     }
-    let mut renderers = Renderers::new();
+    // Without Vulkan Video decode there is nothing to compare the clips on, so none is encoded.
+    let Some(mut renderers) = Renderers::new() else {
+        assert_expected_checked(&[]);
+        return;
+    };
     let mut checked = Vec::new();
     let directory = tempfile::tempdir().expect("temp dir");
     let [h264, hevc, av1] = ENCODERS;
@@ -613,10 +617,7 @@ fn decoded_colours_match_software_inside_patches() {
             ) else {
                 break;
             };
-            if renderers
-                .as_mut()
-                .is_some_and(|renderers| check_patch_clip(renderers, &clip))
-            {
+            if check_patch_clip(&mut renderers, &clip) {
                 checked.push(clip);
             }
         }

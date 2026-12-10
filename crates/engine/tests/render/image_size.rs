@@ -3,6 +3,7 @@
 
 use lumen_engine::composition::Composition;
 use lumen_engine::diagnostic::Severity;
+use lumen_engine::error::MediaReason;
 use lumen_engine::gpu::RenderTarget;
 use lumen_engine::node::NodeId;
 use serde_json::{Value, json};
@@ -247,6 +248,17 @@ fn an_image_past_the_device_limit_that_a_blur_reads_fails() {
         message.contains("`resize`, `transform` and `image_plane_3d`"),
         "{message}"
     );
+    let failure = error.media_failure().expect("a media failure");
+    assert!(
+        matches!(
+            failure.reason,
+            MediaReason::TooLarge { limit: found, actual: Some(actual), .. }
+                if found == u64::from(limit) && actual == u64::from(width)
+        ),
+        "{error}"
+    );
+    assert_eq!(failure.source, "photo");
+    assert!(failure.at.is_some(), "{error}");
 }
 
 #[test]

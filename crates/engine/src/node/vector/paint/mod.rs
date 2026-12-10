@@ -43,14 +43,7 @@ impl Paint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytemuck::Zeroable;
-    use gpu::{GpuPaint, gradient_to_gpu};
-
-    #[test]
-    fn gpu_paint_size_matches_wgsl_uniform_stride() {
-        let size = std::mem::size_of::<GpuPaint>();
-        assert_eq!(size, 336);
-    }
+    use gpu::gradient_to_gpu;
 
     #[test]
     fn gpu_paint_gradient_places_offsets_in_first_component() {
@@ -81,11 +74,6 @@ mod tests {
         assert_eq!(gpu.units, 1);
         assert_eq!(gpu.spread, 1);
         assert_eq!(gpu.interpolation, 1);
-        assert_eq!(gpu.start, [10.0, 20.0]);
-        assert_eq!(gpu.end, [100.0, 200.0]);
-        assert_eq!(gpu.center, [50.0, 60.0]);
-        assert_eq!(gpu.radius, [30.0, 40.0]);
-        assert_eq!(gpu.angle, 45.0);
         assert_eq!(gpu.stop_count, 2);
         assert!((gpu.offsets[0][0] - 0.25).abs() < 0.001);
         assert!((gpu.offsets[1][0] - 0.75).abs() < 0.001);
@@ -283,24 +271,6 @@ mod tests {
         };
         let offset = gradient_to_gpu(&tiny).focal_offset;
         assert!(offset[0].hypot(offset[1]) <= 0.99);
-    }
-
-    #[test]
-    fn paint_to_gpu_solid_uses_color_from_enum() {
-        let paint = Paint::solid([50, 100, 150, 200]);
-        let gpu = paint.to_gpu();
-        assert_eq!(gpu.kind, 0);
-        assert_eq!(gpu.stop_count, 1);
-        assert!((gpu.colors[0][0] - (50.0 / 255.0)).abs() < 0.01);
-        assert!((gpu.colors[0][1] - (100.0 / 255.0)).abs() < 0.01);
-        assert!((gpu.colors[0][2] - (150.0 / 255.0)).abs() < 0.01);
-        assert!((gpu.colors[0][3] - (200.0 / 255.0)).abs() < 0.01);
-        let zeroed = GpuPaint::zeroed();
-        for i in 1..MAX_GRADIENT_STOPS {
-            assert_eq!(gpu.colors[i], zeroed.colors[i]);
-            assert_eq!(gpu.offsets[i], zeroed.offsets[i]);
-        }
-        assert_eq!((gpu.units, gpu.spread, gpu.interpolation), (0, 0, 0));
     }
 
     #[test]

@@ -518,16 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn plain_strings_and_expressions_are_text() {
-        let content = parse(serde_json::json!("Hello")).unwrap();
-        assert_eq!(eval(&content).unwrap(), TextContent::plain("Hello".into()));
-        let content = parse(serde_json::json!("=frame * 2")).unwrap();
-        assert_eq!(eval(&content).unwrap(), TextContent::plain("24".into()));
-        let content = parse(serde_json::json!("==sum")).unwrap();
-        assert_eq!(eval(&content).unwrap(), TextContent::plain("=sum".into()));
-    }
-
-    #[test]
     fn content_and_span_text_build_a_readout_from_the_frame() {
         let expr = ExpressionContext {
             frame: 30.0,

@@ -8,23 +8,19 @@ use serde_json::json;
 use crate::support::{TestMedia, gpu, render, scene};
 
 /// The bytes `held` reads after `second` renders following `first` on one renderer, whose budgets
-/// `budgets` sets, and after `second` alone on a new one.
+/// `budgets` sets.
 fn held_after(
     first: &Composition,
     second: &Composition,
     media: &TestMedia,
     budgets: impl Fn(CacheBudgets) -> CacheBudgets,
     held: impl Fn(&CacheStats) -> u64,
-) -> (u64, u64) {
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
+) -> u64 {
+    let mut renderer = gpu().renderer();
     renderer.set_cache_budgets(budgets(renderer.cache_budgets()));
     render(&mut renderer, first, 0.0, media);
     render(&mut renderer, second, 0.0, media);
-    let both = held(&renderer.cache_stats());
-    let mut alone = gpu.renderer();
-    render(&mut alone, second, 0.0, media);
-    (both, held(&alone.cache_stats()))
+    held(&renderer.cache_stats())
 }
 
 /// A cache keeps what it held from `first` within its budget, and with none keeps only what
@@ -36,10 +32,15 @@ fn check_budget(
     zero: impl Fn(CacheBudgets) -> CacheBudgets,
     held: impl Fn(&CacheStats) -> u64 + Copy,
 ) {
-    let (kept, used) = held_after(&first, &second, &media, |budgets| budgets, held);
+    let used = {
+        let mut alone = gpu().renderer();
+        render(&mut alone, &second, 0.0, &media);
+        held(&alone.cache_stats())
+    };
     assert!(used > 0, "the second composition fills the cache");
+    let kept = held_after(&first, &second, &media, |budgets| budgets, held);
     assert!(kept > used, "within the budget what the first used stays");
-    let (kept, used) = held_after(&first, &second, &media, zero, held);
+    let kept = held_after(&first, &second, &media, zero, held);
     assert_eq!(kept, used, "past the budget only what the frame uses stays");
 }
 

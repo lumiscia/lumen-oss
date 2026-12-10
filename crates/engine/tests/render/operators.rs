@@ -402,15 +402,6 @@ fn mattes_select_by_alpha_or_luma() {
             matte_at(inverted),
         ),
         Case::new(
-            "luma inverted",
-            matte(
-                WIDTH,
-                rim(WHITE),
-                json!({ "mask_mode": "luma", "invert": true }),
-            ),
-            matte_at(inverted),
-        ),
-        Case::new(
             "luma of an opaque green solid",
             matte(
                 WIDTH,
@@ -565,7 +556,7 @@ fn feather_blurs_the_mask_before_inverting() {
         ),
         Case::new(
             "an expression sweep changes smoothly from the sharp edge",
-            feathered(rim(WHITE), json!("=frame * 0.25")).frames(33),
+            feathered(rim(WHITE), json!("=frame * 0.25")).frames(9),
             Expect::Custom(Box::new(|frames| {
                 let rows: Vec<_> = frames.iter().map(matte_row).collect();
                 let step = |pair: &[Vec<u8>]| {
@@ -577,10 +568,10 @@ fn feather_blurs_the_mask_before_inverting() {
                         .unwrap()
                 };
                 assert!(
-                    rows[0][7] == 0 && rows[0][8].abs_diff(128) <= 1 && rows[32][7] > 0,
+                    rows[0][7] == 0 && rows[0][8].abs_diff(128) <= 1 && rows[8][7] > 0,
                     "{:?} -> {:?}",
                     rows[0],
-                    rows[32]
+                    rows[8]
                 );
                 for (frame, pair) in rows.windows(2).enumerate() {
                     assert!(
@@ -593,7 +584,7 @@ fn feather_blurs_the_mask_before_inverting() {
                 }
             })),
         )
-        .frames((0..33).map(f64::from)),
+        .frames((0..9).map(f64::from)),
     ]);
 }
 

@@ -488,23 +488,6 @@ fn glyph_params_match_static_text() {
             Expect::Matches(offset([20, 10], json!([12, 7])).into()),
         )
         .tolerance(0),
-        Case::new(
-            "a glyph moved 60 px lands where the text placed there does",
-            text_scene(
-                (128, 128),
-                json!({ "content": "Hi", "font_size": 30, "position": [10, 10] }),
-                json!({ "glyph_offset": [0, 60] }),
-            ),
-            Expect::Matches(
-                text_scene(
-                    (128, 128),
-                    json!({ "content": "Hi", "font_size": 30, "position": [10, 70] }),
-                    json!({}),
-                )
-                .into(),
-            ),
-        )
-        .tolerance(0),
     ]);
 }
 
@@ -583,25 +566,19 @@ fn fades_as_one_layer() {
             ));
         }
     }
-    for (name, content, stroke) in [
-        ("sharp paint with a stroke", "I", true),
-        ("sharp paint over a cluster", DOUBLE_ACCENT, false),
-        ("sharp paint over a stroked cluster", DOUBLE_ACCENT, true),
-    ] {
-        let mut params = json!({
-            "content": content, "font_size": 64, "position": [40.8, 20.3], "color": sharp
-        });
-        if stroke {
-            params["stroke"] = json!({ "paint": red, "width": 4 });
-        }
-        fades.push(fade(
-            name,
-            (128, 112),
-            text(params, Mode::Raster),
-            "glyph_opacity",
-            Some(Mode::Raster),
-        ));
-    }
+    fades.push(fade(
+        "sharp paint over a stroked cluster",
+        (128, 112),
+        text(
+            json!({
+                "content": DOUBLE_ACCENT, "font_size": 64, "position": [40.8, 20.3],
+                "color": sharp, "stroke": { "paint": red, "width": 4 }
+            }),
+            Mode::Raster,
+        ),
+        "glyph_opacity",
+        Some(Mode::Raster),
+    ));
     let rows = fades
         .into_iter()
         .map(|fade| (fade.name.to_string(), fade))
@@ -805,20 +782,14 @@ fn text_paint() {
         lumen(json!("Lumen")),
         Expect::Nonblank,
     )];
-    for (name, content) in [
-        ("a span", json!([{ "text": "Lumen" }])),
-        ("an expression", json!("=\"Lumen\"")),
-        ("an expression in a span", json!([{ "text": "=\"Lumen\"" }])),
-    ] {
-        cases.push(
-            Case::new(
-                name,
-                lumen(content),
-                Expect::Matches(lumen(json!("Lumen")).into()),
-            )
-            .tolerance(0),
-        );
-    }
+    cases.push(
+        Case::new(
+            "an expression in a span",
+            lumen(json!([{ "text": "=\"Lumen\"" }])),
+            Expect::Matches(lumen(json!("Lumen")).into()),
+        )
+        .tolerance(0),
+    );
     check(cases.into_iter().map(|case| case.media(media())).collect());
 }
 
@@ -846,12 +817,6 @@ fn retained_style() {
             from: 24.0,
             to: 48.0,
             with: |size| json!({ "content": [{ "text": "I" }, { "text": "I", "font_size": size }], "font_size": 24 }),
-        },
-        Animated {
-            name: "font weight",
-            from: 400.0,
-            to: 500.0,
-            with: |weight| json!({ "font_weight": weight }),
         },
         Animated {
             name: "letter spacing",

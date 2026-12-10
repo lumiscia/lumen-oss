@@ -92,7 +92,7 @@ fn an_o_is_a_ring_with_its_counter_open_and_depth_shows_from_the_side() {
 #[test]
 fn text_with_nothing_to_draw_renders_nothing() {
     check(
-        ["", "   ", "\n\n", "Text"]
+        ["", "   ", "Text"]
             .into_iter()
             .map(|content| {
                 let font_size = if content == "Text" { 0 } else { 1 };

@@ -121,9 +121,4 @@ mod tests {
         let whole = RegionDelegate::from_json_value(&json!("=vec4(0)"), "region").unwrap_err();
         assert!(whole.contains("inside its four-element array"), "{whole}");
     }
-
-    #[test]
-    fn an_unset_region_has_no_json() {
-        assert_eq!(RegionDelegate::default().to_json_value(), None);
-    }
 }

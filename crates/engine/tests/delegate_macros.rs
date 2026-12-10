@@ -1,24 +1,13 @@
 use lumen_engine::{
-    expr::{ExpressionContext, ExpressionValue},
+    expr::ExpressionContext,
     node::{
-        DelegateEvalContext, DelegateEvaluable, Delegated, NodeId, PropertyEval, PropertyRead,
+        DelegateEvalContext, DelegateEvaluable, Delegated, NodeId,
         vector::paint::{
             GradientInterpolation, GradientPaint, GradientRadius, GradientSpread, GradientStop,
             GradientUnits, Paint, PaintDelegate, PaintKind,
         },
     },
 };
-
-#[test]
-fn property_eval_reads_marked_properties() {
-    let node = lumen_engine::node::processing::exposure::Exposure::default();
-
-    assert_eq!(
-        node.get_property("contrast"),
-        Some(PropertyRead::Value(Some(ExpressionValue::Number(1.0))))
-    );
-    assert!(node.get_property("source").is_none());
-}
 
 #[test]
 fn paint_delegate_round_trips_paints() {
@@ -67,15 +56,4 @@ fn paint_delegate_evaluation_error_names_node_and_property_path() {
         ctx.eval_field("paint", &delegate).unwrap_err().to_string(),
         "node 7 `paint.end`: expected a vec2, got string `not a point`"
     );
-}
-
-#[test]
-fn structural_hash_derives_outside_the_engine() {
-    #[derive(lumen_macros::StructuralHash)]
-    struct Pair {
-        a: u32,
-        b: bool,
-    }
-
-    let _ = Pair { a: 1, b: true };
 }

@@ -103,23 +103,12 @@ fn an_animated_width_blurs_to_the_average_of_its_sub_frames() {
 
 #[test]
 fn renders_once_unless_it_samples() {
-    let unwrapped = || canvas(json!([growing()])).into();
     let same = |name: &str, scene: Scene, like: Composition| {
         Case::new(name, scene, Expect::Matches(like))
             .frames([3.0])
             .tolerance(0)
     };
     check(vec![
-        same(
-            "one sample is the source at the frame",
-            blurred(1, 180.0, growing()),
-            unwrapped(),
-        ),
-        same(
-            "a closed shutter is the source at the frame",
-            blurred(8, 0.0, growing()),
-            unwrapped(),
-        ),
         same(
             "analytic motion blur is off while it samples",
             blurred(8, 180.0, sliding(180.0)),

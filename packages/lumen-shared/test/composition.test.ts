@@ -410,28 +410,27 @@ describe("Composition audio", () => {
 });
 
 describe("Composition timeline defaults", () => {
-  test("defaults to 30 fps", () => {
-    const composition = new Composition({ timeline: { durationSeconds: 2 } });
+  test.each([
+    ["defaults to 30 fps", { durationSeconds: 2 }, { duration_frames: 60, fps: 30 }],
+    [
+      "converts durationSeconds rather than emitting a key the engine rejects",
+      { durationSeconds: 2.5, fps: 24 },
+      { duration_frames: 60, fps: 24 },
+    ],
+    [
+      "counts a duration a hair past a whole frame in floating point as that frame",
+      { durationSeconds: 0.14, fps: 50 },
+      { duration_frames: 7, fps: 50 },
+    ],
+    [
+      "writes durationFrames as the timeline's duration_frames",
+      { durationFrames: 45, fps: 24 },
+      { duration_frames: 45, fps: 24 },
+    ],
+  ] as const)("%s", (_, timeline, expected) => {
+    const composition = new Composition({ timeline });
 
-    expect(composition.toJSON().timeline).toEqual({ duration_frames: 60, fps: 30 });
-  });
-
-  test("converts durationSeconds rather than emitting a key the engine rejects", () => {
-    const composition = new Composition({ timeline: { durationSeconds: 2.5, fps: 24 } });
-
-    expect(composition.toJSON().timeline).toEqual({ duration_frames: 60, fps: 24 });
-  });
-
-  test("counts a duration a hair past a whole frame in floating point as that frame", () => {
-    const composition = new Composition({ timeline: { durationSeconds: 0.14, fps: 50 } });
-
-    expect(composition.toJSON().timeline).toEqual({ duration_frames: 7, fps: 50 });
-  });
-
-  test("writes durationFrames as the timeline's duration_frames", () => {
-    const composition = new Composition({ timeline: { durationFrames: 45, fps: 24 } });
-
-    expect(composition.toJSON().timeline).toEqual({ duration_frames: 45, fps: 24 });
+    expect(composition.toJSON().timeline).toEqual(expected);
   });
 
   test("throws on the snake_case `duration_frames` rather than defaulting to one frame", () => {

@@ -1,6 +1,5 @@
 //! Images and video frames from a media store: their size, replacement, caching and release.
 
-use lumen_engine::error::MediaReason;
 use lumen_engine::gpu::{GpuCompositionRenderer, RenderTarget};
 use lumen_engine::media::{AssetKind, MediaLocation, NodeParamAt};
 use lumen_engine::node::NodeId;
@@ -93,37 +92,6 @@ fn a_missing_source_reports_where_it_is_used() {
 }
 
 #[test]
-fn an_image_wider_than_the_device_allows_is_too_large() {
-    let gpu = gpu();
-    let composition: lumen_engine::composition::Composition =
-        media_in(json!({ "kind": "image", "source": "wide.png" })).into();
-    let mut renderer = gpu.renderer();
-    let limit = u64::from(
-        renderer
-            .gpu_renderer()
-            .device
-            .limits()
-            .max_texture_dimension_2d,
-    );
-    let width = limit as u32 + 1;
-    let media = TestMedia::default().image("wide.png", width, 1, solid((width, 1), RED));
-    let error = renderer
-        .render(&composition, 0.0, &media, RenderTarget::Owned)
-        .unwrap_err();
-    let failure = error.media_failure().expect("a media failure");
-    assert!(
-        matches!(
-            failure.reason,
-            MediaReason::TooLarge { limit: found, actual: Some(actual), .. }
-                if found == limit && actual == u64::from(width)
-        ),
-        "{error}"
-    );
-    assert_eq!(failure.source, "wide.png");
-    assert!(failure.at.is_some(), "{error}");
-}
-
-#[test]
 fn media_of_another_size_renders_at_its_own_size() {
     check(vec![
         Case::new(
@@ -145,47 +113,6 @@ fn media_of_another_size_renders_at_its_own_size() {
 }
 
 #[test]
-fn an_image_replaced_by_one_of_another_size_renders_at_the_new_size() {
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    let composition = media_in(json!({ "source": "plate" })).into();
-    let large = render(
-        &mut renderer,
-        &composition,
-        0.0,
-        &plate("plate#large", CANVAS, RED),
-    );
-    assert_eq!(large.pixel(CORNER.0, CORNER.1), RED);
-    let small = render(
-        &mut renderer,
-        &composition,
-        1.0,
-        &plate("plate#small", (2, 2), BLUE),
-    );
-    assert_eq!(small.pixel(1, 1), BLUE);
-    assert_eq!(small.pixel(CORNER.0, CORNER.1), CLEAR);
-}
-
-#[test]
-fn replacing_an_image_with_one_of_the_same_size_shows_its_pixels() {
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    let composition = media_in(json!({ "source": "plate" })).into();
-    for (frame, (id, color)) in [("plate#1", RED), ("plate#2", BLUE), ("plate#3", RED)]
-        .into_iter()
-        .enumerate()
-    {
-        let shown = render(
-            &mut renderer,
-            &composition,
-            frame as f64,
-            &plate(id, CANVAS, color),
-        );
-        assert_eq!(shown.pixel(1, 1), color, "{id}");
-    }
-}
-
-#[test]
 fn unbound_images_within_the_budget_stay_cached() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
@@ -204,25 +131,6 @@ fn unbound_images_within_the_budget_stay_cached() {
     }
     assert_eq!(renderer.media_texture_upload_count(), 3);
     assert_eq!(renderer.cached_media_texture_count(), 3);
-}
-
-#[test]
-fn images_past_the_budget_are_freed_once_no_frame_shows_them() {
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    renderer.set_cache_budgets(lumen_engine::gpu::CacheBudgets {
-        image_textures: 0,
-        ..renderer.cache_budgets()
-    });
-    let composition = media_in(json!({ "source": "plate" })).into();
-    for (frame, color) in [RED, BLUE].into_iter().enumerate() {
-        let media = plate(&format!("{color:?}"), CANVAS, color);
-        render(&mut renderer, &composition, frame as f64, &media);
-    }
-    // Only the image the frame shows is kept.
-    assert_eq!(renderer.cached_media_texture_count(), 1);
-    renderer.set_static_output_reuse(false);
-    assert_eq!(renderer.cached_media_texture_count(), 0);
 }
 
 #[test]

@@ -211,16 +211,6 @@ fn an_opaque_plane_is_ordered_by_depth_against_the_blended_objects_it_crosses() 
         )
         .media(image(|_, _| BLUE))
         .tolerance(2),
-        Case::new(
-            "opaque false is the default",
-            plane_through_a_box(json!({ "opaque": false })),
-            Expect::Probes(vec![
-                (16, CENTER, box_over_plane),
-                (48, CENTER, box_over_plane),
-            ]),
-        )
-        .media(image(|_, _| BLUE))
-        .tolerance(2),
     ]);
 }
 

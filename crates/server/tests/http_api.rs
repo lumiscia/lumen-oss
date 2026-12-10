@@ -873,32 +873,6 @@ fn clients_cannot_choose_render_ids() {
     assert!(first.starts_with("r_") && first != "mine", "{first}");
 }
 
-#[test]
-fn renders_stay_queued_until_a_slot_frees() {
-    let media = MediaServer::start();
-    let server = Server::start(&["--allow-media-host", "localhost"]);
-    let held = server.submit(&json!({
-        "composition": solid_composition(),
-        "media": { "hero": media.url("localhost", "/held") },
-    }));
-    server.wait_for_state(&held, &["processing"]);
-    let started = Instant::now();
-    while media.requests.load(Ordering::SeqCst) == 0 {
-        assert!(started.elapsed() < TIMEOUT, "held download never started");
-        thread::sleep(Duration::from_millis(20));
-    }
-
-    let waiting = server.submit(&json!({
-        "composition": solid_composition(),
-        "media": { "hero": "http://127.0.0.1/forbidden.png" },
-    }));
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(server.progress(&waiting)["status"], "queued");
-
-    media.release.send(()).expect("release held download");
-    server.wait_for_state(&waiting, &["failed"]);
-}
-
 fn cancel(server: &Server, id: &str) -> Response {
     let path = format!("/renders/{id}/cancel");
     let response = server

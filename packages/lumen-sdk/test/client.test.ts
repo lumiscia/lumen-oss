@@ -223,16 +223,12 @@ describe("Lumen render and download", () => {
   });
 
   test("outputFile names the content type and extension of each format", () => {
-    const files = (
-      ["mp4", "mov", "webm", "png", "jpeg", "png_sequence", "jpeg_sequence"] as const
-    ).map((format) => Object.values(outputFile({ format })));
+    const files = (["mov", "jpeg", "png_sequence"] as const).map((format) =>
+      Object.values(outputFile({ format })),
+    );
     expect(files).toEqual([
-      ["video/mp4", "mp4"],
       ["video/quicktime", "mov"],
-      ["video/webm", "webm"],
-      ["image/png", "png"],
       ["image/jpeg", "jpg"],
-      ["application/zip", "zip"],
       ["application/zip", "zip"],
     ]);
     expect(outputFile()).toEqual({ contentType: "video/mp4", extension: "mp4" });

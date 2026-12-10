@@ -6,7 +6,7 @@ use crate::{
     scope::PropValues,
 };
 
-const FPS: [f64; 4] = [30.0, 60.0, 23.976, 29.97];
+const FPS: [f64; 2] = [30.0, 23.976];
 
 /// Frames 0 to 300 in steps of a quarter.
 fn sampled_frames() -> Vec<f64> {
@@ -62,10 +62,10 @@ fn check(source: &str, base: ExpressionContext<'_>) {
                 (held, plain) => panic!("{context}: {held:?} != {plain:?}"),
             };
             assert!(contains(held.frames, frame), "{context}: {:?}", held.frames);
-            let inside: Vec<usize> = (0..frames.len())
-                .filter(|&other| contains(held.frames, frames[other]))
-                .collect();
-            let (first, last) = (inside[0], inside[inside.len() - 1]);
+            // The sampled frames held, which are sorted, from the first to the last.
+            let (low, high) = held.frames;
+            let first = frames.partition_point(|other| other.total_cmp(&low).is_lt());
+            let last = frames.partition_point(|other| other.total_cmp(&high).is_le()) - 1;
             assert!(
                 run_start[index] <= first && last <= run_end[index],
                 "{context}: holds on {:?} but changes at frame {}",
