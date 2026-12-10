@@ -56,7 +56,7 @@ pub(crate) fn integer_mismatch(value: &Value) -> String {
     }
 }
 
-/// Parses `[r, g, b]`, `[r, g, b, a]` with integer components in 0–255, or a
+/// Parses `[r, g, b]`, `[r, g, b, a]` with whole-number components in 0–255, or a
 /// `#RRGGBB` / `#RRGGBBAA` string.
 pub fn parse_color(val: &Value) -> Option<[u8; 4]> {
     try_parse_color(val).ok()
@@ -66,8 +66,7 @@ pub fn parse_color(val: &Value) -> Option<[u8; 4]> {
 pub fn try_parse_color(val: &Value) -> Result<[u8; 4], String> {
     if let Some(arr) = val.as_array() {
         let channel = |index: usize| {
-            arr[index]
-                .as_u64()
+            integral_i64(&arr[index])
                 .and_then(|value| u8::try_from(value).ok())
                 .ok_or_else(|| {
                     format!(
@@ -115,6 +114,9 @@ mod tests {
         assert_eq!(c, [128, 64, 32, 255]);
 
         let c = parse_color(&serde_json::json!([128, 64, 32, 100])).unwrap();
+        assert_eq!(c, [128, 64, 32, 100]);
+
+        let c = parse_color(&serde_json::json!([128.0, 64, 32, 100.0])).unwrap();
         assert_eq!(c, [128, 64, 32, 100]);
     }
 

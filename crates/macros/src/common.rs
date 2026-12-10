@@ -9,6 +9,8 @@ pub(crate) struct PropertyConstraintsAttr {
     enforced_min: bool,
     max: Option<f64>,
     enforced_max: bool,
+    gap_from: Option<f64>,
+    gap_to: Option<f64>,
     step: Option<f64>,
     format: Option<LitStr>,
     multiline: bool,
@@ -27,6 +29,10 @@ impl PropertyConstraintsAttr {
             self.max = Some(float_value(meta)?);
         } else if meta.path.is_ident("enforced_max") {
             self.enforced_max = optional_bool(meta)?;
+        } else if meta.path.is_ident("gap_from") {
+            self.gap_from = Some(float_value(meta)?);
+        } else if meta.path.is_ident("gap_to") {
+            self.gap_to = Some(float_value(meta)?);
         } else if meta.path.is_ident("step") {
             self.step = Some(float_value(meta)?);
         } else if meta.path.is_ident("format") {
@@ -48,6 +54,11 @@ impl PropertyConstraintsAttr {
         let enforced_min = self.enforced_min;
         let max = option_f64_tokens(self.max);
         let enforced_max = self.enforced_max;
+        let gap = match (self.gap_from, self.gap_to) {
+            (Some(from), Some(to)) => quote!(Some((#from, #to))),
+            (None, None) => quote!(None),
+            _ => quote!(compile_error!("`gap_from` and `gap_to` go together")),
+        };
         let step = option_f64_tokens(self.step);
         let format = option_lit_str_tokens(&self.format);
         let multiline = self.multiline;
@@ -62,6 +73,7 @@ impl PropertyConstraintsAttr {
                 enforced_min: #enforced_min,
                 max: #max,
                 enforced_max: #enforced_max,
+                gap: #gap,
                 step: #step,
                 format: #format,
                 multiline: #multiline,
@@ -164,6 +176,7 @@ pub(crate) struct PropertyDefTokens<'a> {
     pub id: &'a LitStr,
     pub name: &'a LitStr,
     pub kind: proc_macro2::TokenStream,
+    pub integer_range: proc_macro2::TokenStream,
     pub enum_def: proc_macro2::TokenStream,
     pub media: proc_macro2::TokenStream,
     pub docs: &'a [String],
@@ -179,6 +192,7 @@ impl PropertyDefTokens<'_> {
             id,
             name,
             kind,
+            integer_range,
             enum_def,
             media,
             accepts_expressions,
@@ -200,6 +214,8 @@ impl PropertyDefTokens<'_> {
                 description: #description,
                 #[cfg(feature = "metadata")]
                 constraints: #constraints,
+                #[cfg(feature = "metadata")]
+                integer_range: #integer_range,
                 #[cfg(feature = "metadata")]
                 accepts_expressions: #accepts_expressions,
                 #[cfg(feature = "metadata")]

@@ -112,6 +112,12 @@ function assertKeywords(schema: JsonSchema): void {
 const number = (value: unknown): number | undefined =>
   typeof value === "number" ? value : undefined;
 
+/** A schema bound worth printing: not the edge of a 64-bit integer, which a reader never meets. */
+const bound = (value: unknown): number | undefined => {
+  const found = number(value);
+  return found !== undefined && Math.abs(found) !== 2 ** 63 ? found : undefined;
+};
+
 function rangeText({ min, max }: Range): string {
   if (min !== undefined && max !== undefined) return `, ${min} to ${max}`;
   if (min !== undefined) return `, at least ${min}`;
@@ -137,8 +143,8 @@ function describe(schema: JsonSchema, ctx: Context, inherited: Range): Described
   assertKeywords(schema);
   const constraints = object(schema["x-lumen-constraints"]);
   const bounds: Range = {
-    min: number(schema.minimum) ?? number(constraints.min) ?? inherited.min,
-    max: number(schema.maximum) ?? number(constraints.max) ?? inherited.max,
+    min: number(constraints.min) ?? inherited.min ?? bound(schema.minimum),
+    max: number(constraints.max) ?? inherited.max ?? bound(schema.maximum),
   };
 
   if (typeof schema.$ref === "string") {
