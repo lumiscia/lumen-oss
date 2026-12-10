@@ -222,12 +222,18 @@ impl GpuDecodeStatus {
 impl LibavStreamDecoder {
     /// Opens the source, and clears `prefer_hardware_decode` if the hardware decoder won't open, so
     /// the source stays on the CPU and warns once.
-    fn open(
-        source: impl Into<String>,
+    fn open(source: impl Into<String>, options: FfmpegResolverOptions) -> Result<Self, MediaError> {
+        Self::open_timed(source.into(), options, None)
+    }
+
+    /// Opens the source with its rate and frame count, which are resolved from the file unless
+    /// `timing` already holds them.
+    fn open_timed(
+        source: String,
         mut options: FfmpegResolverOptions,
+        timing: Option<(f64, u32)>,
     ) -> Result<Self, MediaError> {
-        let source = source.into();
-        let mut input = open_input(&source)?;
+        let input = open_input(&source)?;
         if input.lacks_frame_timestamps() {
             return Err(MediaFailure::unsupported(&source, UNTIMED_FORMAT).into());
         }
@@ -245,25 +251,10 @@ impl LibavStreamDecoder {
             .ok_or_else(|| {
                 MediaError::decode(&source, "stream has no valid time base".to_string())
             })?;
-        let fps = resolve_stream_fps(&stream, &source)?;
-        let frame_count = match resolve_frame_count(&stream, input.presented_duration_us(), fps) {
-            Some(frame_count) => Some(frame_count),
-            None if input.is_image() => {
-                let frame_count = count_frames(&mut input, stream_index);
-                // An image packet can hold the whole file, so the spent input goes before the next
-                // one reads it again.
-                drop(input);
-                input = open_input(&source)?;
-                frame_count
-            }
-            None => None,
-        }
-        .ok_or_else(|| {
-            MediaError::decode(
-                &source,
-                "unable to determine stream frame count".to_string(),
-            )
-        })?;
+        let (input, fps, frame_count) = match timing {
+            Some((fps, frame_count)) => (input, fps, frame_count),
+            None => resolve_timing(&source, input, &stream, time_base_seconds)?,
+        };
         let (decoder, gpu_decode_status) = open_video_decoder(&source, &input, &stream, &options)?;
         if let Some(reason) = gpu_decode_status.unavailable_reason() {
             tracing::warn!(reason, "hardware decode unavailable, decoding on the CPU");
@@ -805,7 +796,11 @@ impl LibavStreamDecoder {
     }
 
     fn reopen(&mut self) -> Result<(), MediaError> {
-        let mut reopened = Self::open(self.source.clone(), self.options.clone())?;
+        let mut reopened = Self::open_timed(
+            self.source.clone(),
+            self.options.clone(),
+            Some((self.fps, self.frame_count)),
+        )?;
         if let Some(reason) = reopened.gpu_decode_status.unavailable_reason()
             && !self.settle_on_cpu()
         {
@@ -1143,6 +1138,46 @@ fn unsupported_color(tags: lumen_ffmpeg::ColorTags, decodes_as_yuv: bool) -> Opt
     })
 }
 
+/// The stream's rate and frame count, and `input` reopened if they were found by reading it.
+fn resolve_timing(
+    source: &str,
+    mut input: InputContext,
+    stream: &VideoStreamInfo,
+    time_base_seconds: f64,
+) -> Result<(InputContext, f64, u32), MediaError> {
+    let mut fps = resolve_stream_fps(stream, source)?;
+    if let Some(base) = above_average_rate(stream, fps) {
+        let times = match input.indexed_presentation_times(stream.stream_index) {
+            Some(times) => times,
+            None => {
+                let times = packet_times(&mut input, stream.stream_index);
+                drop(input);
+                input = open_input(source)?;
+                times
+            }
+        };
+        if !samples_evenly_spaced(times, stream, time_base_seconds) {
+            fps = base;
+        }
+    }
+    let frame_count = match resolve_frame_count(stream, input.presented_duration_us(), fps) {
+        Some(frame_count) => Some(frame_count),
+        None if input.is_image() => {
+            let frame_count = count_frames(&mut input, stream.stream_index);
+            // An image packet can hold the whole file, so the spent input goes before the next
+            // one reads it again.
+            drop(input);
+            input = open_input(source)?;
+            frame_count
+        }
+        None => None,
+    }
+    .ok_or_else(|| {
+        MediaError::decode(source, "unable to determine stream frame count".to_string())
+    })?;
+    Ok((input, fps, frame_count))
+}
+
 fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, MediaError> {
     stream
         .frame_rate
@@ -1153,9 +1188,56 @@ fn resolve_stream_fps(stream: &VideoStreamInfo, source: &str) -> Result<f64, Med
         })
 }
 
+/// FFmpeg's guess at the stream's base rate, where it is above the average `fps`.
+fn above_average_rate(stream: &VideoStreamInfo, fps: f64) -> Option<f64> {
+    stream
+        .base_frame_rate
+        .and_then(|rate| rate.as_f64())
+        .filter(|base| *base > fps)
+}
+
+/// The presentation times of a stream's packets, read through the whole input.
+fn packet_times(input: &mut InputContext, stream_index: usize) -> Vec<i64> {
+    let mut times = Vec::new();
+    while let Ok(Some(packet)) = input.read_packet() {
+        if packet.stream_index() == stream_index {
+            times.extend(packet.pts());
+        }
+    }
+    times
+}
+
+/// Whether the stream's samples are evenly spaced, to within the time base or 2 ms, as a constant
+/// frame rate stream's are whatever its average says. The last sample's hold to the stream's end
+/// counts when it is longer than the others. A variable frame rate stream's samples start on the
+/// grid of its base rate instead. `times` are the samples' presentation times.
+fn samples_evenly_spaced(
+    mut times: Vec<i64>,
+    stream: &VideoStreamInfo,
+    time_base_seconds: f64,
+) -> bool {
+    times.sort_unstable();
+    times.dedup();
+    let gaps = times.windows(2).map(|pair| pair[1] - pair[0]);
+    let (shortest, longest) = gaps.fold((i64::MAX, i64::MIN), |(shortest, longest), gap| {
+        (shortest.min(gap), longest.max(gap))
+    });
+    let end = stream
+        .duration_ts
+        .map(|duration| stream.start_time.saturating_add(duration));
+    let hold = end
+        .zip(times.last())
+        .map_or(i64::MIN, |(end, last)| end.saturating_sub(*last));
+    let longest = longest.max(hold);
+    let tolerance = time_base_seconds.max(GRID_TOLERANCE_SECONDS);
+    longest.saturating_sub(shortest) as f64 * time_base_seconds <= 2.0 * tolerance
+}
+
 /// The stream's frame count, capped by what its duration holds. A stream-copied cut keeps preroll
-/// packets that an edit list hides, and the stream still counts them. Only a stream with neither
-/// falls back to the container's duration, which other streams can lengthen.
+/// packets that an edit list hides, and the stream still counts them. The stream counts samples,
+/// which are frames only at their average rate, so at any other rate its duration alone counts.
+/// Only a stream with neither falls back to the container's duration, which other streams can
+/// lengthen.
 fn resolve_frame_count(
     stream: &VideoStreamInfo,
     container_duration_us: Option<i64>,
@@ -1169,9 +1251,13 @@ fn resolve_frame_count(
     let explicit = stream
         .frame_count
         .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    let at_average = stream
+        .avg_frame_rate
+        .as_f64()
+        .is_none_or(|average| average <= 0.0 || average == fps);
     match (explicit, presented) {
-        (Some(explicit), Some(presented)) => Some(explicit.min(presented)),
-        (explicit, presented) => explicit.or(presented),
+        (Some(explicit), Some(presented)) if at_average => Some(explicit.min(presented)),
+        (explicit, presented) => presented.or(explicit),
     }
     .or_else(|| container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)))
 }

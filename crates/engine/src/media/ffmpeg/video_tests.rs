@@ -203,10 +203,19 @@ fn frame_counts_come_from_the_video_track() {
     );
 }
 
-/// Samples at 0, 1.5 and 2 s, an average of 1 fps. The frame at 1 s still shows the first, and the
-/// frame at 2 s the third, alone, in order and stepping back.
+/// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
+/// latest sample by its time, alone, in order and stepping back. So does a clip whose last sample is
+/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses. Without B-frames,
+/// an MP4's index holds the times, and its packets aren't read.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
+    let indexed = |path: &std::path::Path| {
+        let input = open_input(&path.to_string_lossy()).expect("open");
+        let stream = input.best_video_stream().expect("video stream");
+        input
+            .indexed_presentation_times(stream.stream_index)
+            .is_some()
+    };
     let Some(path) = encode_clip(
         "variable_rate.mp4",
         "nullsrc=s=32x32:r=1:d=3,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/1000,\
@@ -215,19 +224,79 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     ) else {
         return;
     };
+    assert!(indexed(&path));
     let source = path.to_string_lossy().to_string();
     let mut cache = FrameLruCache::default();
     let mut decode = |decoder: &mut LibavStreamDecoder, frame| {
         frame_index(&decoder.decode_frame(frame, &mut cache).expect("decode"))
     };
     let mut in_order = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
-    assert_eq!(in_order.frame_count, 3);
-    let shown: Vec<_> = (0..3).map(|frame| decode(&mut in_order, frame)).collect();
-    assert_eq!(shown, [0, 0, 2]);
+    assert_eq!((in_order.fps, in_order.frame_count), (2.0, 6));
+    let shown: Vec<_> = (0..6).map(|frame| decode(&mut in_order, frame)).collect();
+    assert_eq!(shown, [0, 0, 0, 1, 2, 2]);
     let mut stepping = LibavStreamDecoder::open(source, Default::default()).expect("open");
-    for (frame, sample) in [(2, 2), (1, 0), (2, 2)] {
+    for (frame, sample) in [(4, 2), (3, 1), (2, 0), (5, 2)] {
         assert_eq!(decode(&mut stepping, frame), sample, "frame {frame}");
     }
+
+    // 60 samples 1/30 s apart, the last held for 31/30 s, an average of under 20 fps.
+    let Some(held) = encode_clip(
+        "final_hold.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[
+            "-enc_time_base:v",
+            "1/30",
+            "-video_track_timescale",
+            "15360",
+            "-bsf:v",
+            "setts=duration='if(eq(N,59),31,DURATION)'",
+        ],
+    ) else {
+        return;
+    };
+    assert!(indexed(&held));
+    let mut held_decoder =
+        LibavStreamDecoder::open(held.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((held_decoder.fps, held_decoder.frame_count), (30.0, 90));
+    for (frame, sample) in [(1, 1), (59, 59), (89, 59)] {
+        assert_eq!(
+            decode(&mut held_decoder, frame),
+            sample,
+            "held frame {frame}"
+        );
+    }
+    let _ = fs::remove_file(held);
+
+    // 60 frames at 30 fps after a one-second empty edit, as when video starts after audio. The
+    // stream starts at the edit's end, and its duration doesn't include the edit.
+    let Some(video) = encode_clip(
+        "empty_edit_source.mp4",
+        "nullsrc=s=32x32:r=30:d=2,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &[],
+    ) else {
+        return;
+    };
+    let empty_edit = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_empty_edit.mp4",
+        std::process::id()
+    ));
+    let muxed = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "sine=d=3", "-itsoffset", "1", "-i"])
+        .arg(&video)
+        .args(["-map", "1:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac"])
+        .arg(&empty_edit)
+        .status()
+        .expect("run ffmpeg");
+    assert!(muxed.success(), "mux the empty edit clip");
+    let mut delayed =
+        LibavStreamDecoder::open(empty_edit.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!((delayed.fps, delayed.frame_count), (30.0, 60));
+    assert_eq!(decode(&mut delayed, 59), 59);
+    let _ = fs::remove_file(video);
+    let _ = fs::remove_file(empty_edit);
 
     // AVI keeps no presentation timestamps, so its B-frames are placed by decode order.
     let avi =
@@ -262,6 +331,43 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     }
     let _ = fs::remove_file(avi);
     let _ = fs::remove_file(path);
+
+    // Constant 30 fps HEVC whose decode times alternate, so FFmpeg guesses 60 fps. Its stream holds no
+    // rate for FFmpeg to prefer, and its shorter last sample leaves an average above 30.
+    let hevc = std::env::temp_dir().join(format!(
+        "lumen_engine_{}_alternating.mp4",
+        std::process::id()
+    ));
+    let encoded = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "nullsrc=s=32x32:r=30:d=2,format=yuv420p"])
+        .args([
+            "-enc_time_base:v",
+            "1/15360",
+            "-video_track_timescale",
+            "15360",
+        ])
+        .args(["-c:v", "libx265", "-x265-params"])
+        .args(["log-level=error:bframes=3:vui-timing-info=0"])
+        .args(["-bsf:v", "setts=dts='DTS-mod(N,2)/(60*TB)'"])
+        .arg(&hevc)
+        .output()
+        .expect("run ffmpeg");
+    if !encoded.status.success() {
+        eprintln!("libx265 unavailable; skipping the HEVC clip");
+        return;
+    }
+    assert!(!indexed(&hevc));
+    let alternating =
+        LibavStreamDecoder::open(hevc.to_string_lossy().to_string(), Default::default())
+            .expect("open");
+    assert_eq!(alternating.frame_count, 58);
+    assert!(
+        (alternating.fps - 3600.0 / 119.0).abs() < 1e-9,
+        "{}",
+        alternating.fps
+    );
+    let _ = fs::remove_file(hevc);
 }
 
 /// Two samples count as on frame 1's grid line, which shows the first of them. The second shows at
