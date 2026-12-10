@@ -1277,10 +1277,11 @@ fn renders_read_only_manifest_media_with_gpu() {
     assert!(!artifact.bytes().expect("artifact bytes").is_empty());
 }
 
-/// This size is below what hardware H.264 encoders accept, and software Vulkan has none, so the
-/// default encoder falls back wherever this runs.
+/// The platform's preferred H.264 encoder writes the video where it opens, such as VideoToolbox
+/// on macOS. Where it doesn't, such as Vulkan on a software GPU, the render warns once and falls
+/// back to libx264. Either way the video is correct.
 #[test]
-fn the_default_encoder_falls_back_to_a_correct_video_with_gpu() {
+fn the_default_encoder_writes_a_correct_video_with_or_without_a_fallback_with_gpu() {
     let server = Server::start_with(&[], |command| {
         command.env_remove("LUMEN_VIDEO_ENCODER");
     });
@@ -1307,18 +1308,32 @@ fn the_default_encoder_falls_back_to_a_correct_video_with_gpu() {
             .filter(|line| line.contains(text))
             .collect::<Vec<_>>()
     };
+    let encoder = |line: &str| {
+        let value = line.split("encoder=").nth(1).expect("an encoder field");
+        value
+            .trim_start_matches('"')
+            .split(['"', ' '])
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
     let selected = lines("selected video encoder");
-    assert!(
-        selected.len() == 1 && selected[0].contains("h264_vulkan"),
-        "{log}"
-    );
-    let warnings = lines("h264_vulkan is unavailable, encoding with libx264");
-    assert!(
-        warnings.len() == 1 && warnings[0].contains(id.as_str()),
-        "{log}"
-    );
     let opened = lines("opened video encoder");
-    assert!(opened.len() == 1 && opened[0].contains("libx264"), "{log}");
+    assert!(selected.len() == 1 && opened.len() == 1, "{log}");
+    let (selected, opened) = (encoder(selected[0]), encoder(opened[0]));
+    let warnings = lines("is unavailable, encoding with");
+    if opened == selected {
+        assert!(warnings.is_empty(), "{selected} opened, yet: {warnings:?}");
+    } else {
+        assert_eq!(opened, "libx264", "{log}");
+        let warning = format!("{selected} is unavailable, encoding with libx264");
+        assert!(
+            warnings.len() == 1
+                && warnings[0].contains(&warning)
+                && warnings[0].contains(id.as_str()),
+            "{log}"
+        );
+    }
 
     let directory = tempfile::tempdir().expect("temp directory");
     let path = directory.path().join("output.mp4");

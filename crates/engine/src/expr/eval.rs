@@ -1034,6 +1034,9 @@ pub(super) fn unary(op: UnaryOp, value: ExpressionValue) -> crate::Result<Expres
             other => Ok(ExpressionValue::Number(-to_number(&other)?)),
         },
         UnaryOp::Not => Ok(ExpressionValue::Boolean(!value.as_bool())),
+        UnaryOp::Frames => Ok(ExpressionValue::Number(crate::scope::snap_frame(
+            to_number(&value)?,
+        ))),
     }
 }
 

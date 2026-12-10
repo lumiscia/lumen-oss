@@ -168,6 +168,9 @@ pub enum BinaryOp {
 pub enum UnaryOp {
     Neg,
     Not,
+    /// A time literal's frame count, snapped to the whole frame it is within 1e-9 of, so
+    /// `0.28s` at 25 fps is frame 7 rather than 7.000000000000001.
+    Frames,
 }
 
 #[derive(Debug, Clone, PartialEq, lumen_macros::StructuralHash)]

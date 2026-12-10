@@ -555,7 +555,9 @@ impl<'a> Parser<'a> {
                     .budget
                     .push(ExprNode::Literal(ExpressionValue::Number(value)))?;
                 let fps = self.budget.push(ExprNode::Global(GlobalVar::Fps))?;
-                self.binary(seconds, BinaryOp::Mul, fps)
+                let frames = self.binary(seconds, BinaryOp::Mul, fps)?;
+                self.budget
+                    .push(ExprNode::Unary(UnaryOp::Frames, Box::new(frames)))
             }
             TokenKind::String(value) => self
                 .budget
@@ -751,6 +753,7 @@ fn static_kind(node: &ExprNode) -> Option<ValueKind> {
 /// in different units can't be ordered before `fps` is known.
 fn literal_key_time(node: &ExprNode) -> Option<(f64, &'static str)> {
     match node {
+        ExprNode::Unary(UnaryOp::Frames, frames) => literal_key_time(frames),
         ExprNode::Binary(seconds, BinaryOp::Mul, fps)
             if matches!(**fps, ExprNode::Global(GlobalVar::Fps)) =>
         {
