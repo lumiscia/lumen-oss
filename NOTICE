@@ -1,0 +1,17 @@
+Lumen
+Copyright 2026 Lumiscia LLC
+
+This product includes software developed by Lumiscia LLC (https://lumiscia.com).
+
+This product bundles the following third-party fonts, which are embedded in
+the engine and in the binaries and WebAssembly built from it:
+
+Roboto (crates/text/assets/roboto)
+Copyright 2011 Google Inc.
+Licensed under the Apache License, Version 2.0; see
+crates/text/assets/roboto/LICENSE.txt.
+
+Inter (crates/text/assets/inter)
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+Licensed under the SIL Open Font License, Version 1.1; see
+crates/text/assets/inter/OFL.txt.

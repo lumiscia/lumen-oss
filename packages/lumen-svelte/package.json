@@ -21,7 +21,8 @@
     "directory": "packages/lumen-svelte"
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "type": "module",
   "main": "./dist/index.js",
@@ -43,7 +44,8 @@
     "build": "svelte-package",
     "check": "tsc -p tsconfig.json --noEmit && svelte-check --tsconfig ./tsconfig.test.json",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-preview": "workspace:*"

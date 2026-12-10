@@ -21,7 +21,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "NOTICE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -37,7 +38,8 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*"

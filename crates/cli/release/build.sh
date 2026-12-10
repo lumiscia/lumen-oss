@@ -63,7 +63,9 @@ cp "$target/release/lumen" "$out/bin/lumen"
 # x264 and x265 put the binary as a whole under the GPL; licenses/ has each part's own license.
 cp "$manifest/GPL-3.0.txt" "$out/LICENSE"
 cp "$root/LICENSE" "$out/licenses/lumen.txt"
+cp "$root/NOTICE" "$out/licenses/lumen-notice.txt"
 cp "$root/crates/text/assets/roboto/LICENSE.txt" "$out/licenses/roboto-font.txt"
+cp "$root/crates/text/assets/inter/OFL.txt" "$out/licenses/inter-font.txt"
 cargo about generate \
   --config "$manifest/about.toml" \
   --manifest-path "$root/crates/cli/Cargo.toml" \
