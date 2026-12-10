@@ -512,6 +512,19 @@ fn a_sequence_is_a_zip_of_numbered_frames_that_match_the_stills() {
             assert_eq!(bytes, &still, "frame {frame}");
         }
     }
+    let long = parse_composition(&json!({
+        "timeline": { "fps": FPS, "duration_frames": 12_000 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [{ "id": 1, "type": "background", "params": { "paint": "#ff0000" } }, { "id": 2, "type": "media_output" }],
+        "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
+    }))
+    .unwrap();
+    let zip = setup.render(
+        &long,
+        image_format(OutputFormat::PngSequence, range(Some(28), Some(30))),
+    );
+    let names: Vec<_> = read_zip(&zip).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["frame_00028.png", "frame_00029.png"]);
     assert!(setup.nothing_left_behind());
 }
 

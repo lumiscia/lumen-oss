@@ -61,14 +61,14 @@ They're resolved when the render is requested, with the same resolver the render
 
 `format` is `mp4` (the default), `mov`, `webm`, `png`, `jpeg`, `png_sequence` or `jpeg_sequence`; `frames` is `start..end` of the timeline with `end` not included, either side optional; `jpegQuality` is 1 to 100 for the JPEG formats. The artifact is what the format says, with its `Content-Type` and a `Content-Disposition` filename of `<render id>.<extension>`:
 
-| `format`                        | `Content-Type`    | Artifact                                                                                     |
-| ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------- |
-| `mp4`                           | `video/mp4`       | The video of the frames, starting at time 0, with the audio cut to the same span.            |
-| `mov`                           | `video/quicktime` | The same video in ProRes 4444, with AAC audio.                                               |
-| `webm`                          | `video/webm`      | The same video in VP9, with Opus audio.                                                      |
-| `png`                           | `image/png`       | One frame, the one at `frames.start` (0 by default), with transparency.                      |
-| `jpeg`                          | `image/jpeg`      | One opaque frame, transparent pixels composited onto black.                                  |
-| `png_sequence`, `jpeg_sequence` | `application/zip` | A stored ZIP with `frame_0000.png` or `.jpg` per frame, numbered with the timeline's frames. |
+| `format`                        | `Content-Type`    | Artifact                                                                                                                   |
+| ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `mp4`                           | `video/mp4`       | The video of the frames, starting at time 0, with the audio cut to the same span.                                          |
+| `mov`                           | `video/quicktime` | The same video in ProRes 4444, with AAC audio.                                                                             |
+| `webm`                          | `video/webm`      | The same video in VP9, with Opus audio.                                                                                    |
+| `png`                           | `image/png`       | One frame, the one at `frames.start` (0 by default), with transparency.                                                    |
+| `jpeg`                          | `image/jpeg`      | One opaque frame, transparent pixels composited onto black.                                                                |
+| `png_sequence`, `jpeg_sequence` | `application/zip` | A stored ZIP with `frame_0000.png` or `.jpg` per frame, numbered with the timeline's frames and padded for its last frame. |
 
 `quality`, `codec`, `bitDepth` and `alpha` apply to videos only: sent with another format they return `422` with `invalid_output`, and an `output` can't carry encoder settings. The range and the format's options are checked when the render is requested: an empty range, one past the timeline, a still of more than one frame or a `jpegQuality` outside 1 to 100 or on another format is `422` with `invalid_output`, and a sequence longer than `--max-sequence-frames` is `422` with `output_too_large`. A sequence whose images add up to more than `--max-sequence-bytes` ends as `failed` with `output_too_large`. Progress counts the frames of the range, and cancelling a sequence stops it before its next frame.
 

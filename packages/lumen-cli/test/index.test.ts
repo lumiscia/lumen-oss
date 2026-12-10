@@ -16,6 +16,17 @@ vi.mock("../src/binary.js", () => ({ resolveBinary: () => stub }));
 
 const composition = { nodes: [], connections: [] } as unknown as LumenComposition;
 
+/** Stands in for `stream.write`, accepting each chunk as a stream with room does. */
+function spyOnWrite(stream: NodeJS.WriteStream) {
+  return vi.spyOn(stream, "write").mockImplementation(((
+    _chunk: string,
+    callback?: (error?: Error | null) => void,
+  ) => {
+    callback?.();
+    return true;
+  }) as typeof stream.write);
+}
+
 describe("argument mapping", () => {
   test("render maps every option to its flag and reaches every flag the CLI takes", () => {
     const args = renderArgs({
@@ -135,11 +146,59 @@ describe("running the binary", () => {
   test("render pipes the composition to stdin and closes it", async () => {
     vi.stubEnv("STUB_MODE", "ok");
     const result = await render({ toJSON: () => composition }, { output: "out.png", quiet: true });
-    expect(result).toEqual({ output: "out.png" });
+    expect(result).toEqual({ output: "out.png", files: [] });
     expect(recorded()).toEqual({
       args: ["render", "-", "--output=out.png"],
       stdin: JSON.stringify(composition),
     });
+  });
+
+  test("render resolves with each file the binary wrote, and passes stdout through unless quiet", async () => {
+    const stdout = [
+      "progress frame=1/2",
+      "output written to f/a_0028.png",
+      "output written to f/a_0029.png",
+      "render complete output=f/a_%d.png frames=2",
+      "",
+    ].join("\n");
+    vi.stubEnv("STUB_MODE", "report");
+    vi.stubEnv("STUB_STDOUT", stdout);
+    vi.stubEnv("STUB_EXIT", "0");
+    const written = spyOnWrite(process.stdout);
+
+    expect(await render(composition, { output: "f/a_%d.png" })).toEqual({
+      output: "f/a_%d.png",
+      files: ["f/a_0028.png", "f/a_0029.png"],
+    });
+    expect(written.mock.calls.map(([chunk]) => chunk).join("")).toBe(stdout);
+
+    written.mockClear();
+    await render(composition, { output: "f/a_%d.png", quiet: true });
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  test("a closed stdout stops the passthrough without failing the render or losing files", async () => {
+    vi.stubEnv("STUB_MODE", "report");
+    vi.stubEnv("STUB_STDOUT", "output written to a.png\n".repeat(2_000));
+    vi.stubEnv("STUB_EXIT", "0");
+    const closed = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    // As a pipe whose reader has gone: the write calls back with the error, then the stream emits it.
+    const written = vi.spyOn(process.stdout, "write").mockImplementation(((
+      _chunk: string,
+      callback?: (error?: Error | null) => void,
+    ) => {
+      process.nextTick(() => {
+        callback?.(closed);
+        process.nextTick(() => process.stdout.emit("error", closed));
+      });
+      return false;
+    }) as typeof process.stdout.write);
+
+    const result = await render(composition, { output: "a_%d.png" });
+    expect(result.files).toHaveLength(2_000);
+    expect(written).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(process.stdout.listenerCount("error")).toBe(0);
   });
 
   test("preview pipes the composition to stdin", async () => {
@@ -153,14 +212,14 @@ describe("running the binary", () => {
 
   test("a failed run rejects with the exit code and stderr, and passes stderr through unless quiet", async () => {
     vi.stubEnv("STUB_MODE", "fail");
-    const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const written = spyOnWrite(process.stderr);
 
     const error = await render(composition, { output: "out.mp4" }).catch(
       (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(LumenCliError);
     expect(error).toMatchObject({ exitCode: 3, signal: null, stderr: "lumen failed: boom\n" });
-    expect(written).toHaveBeenCalledWith("lumen failed: boom\n");
+    expect(written).toHaveBeenCalledWith("lumen failed: boom\n", expect.any(Function));
 
     written.mockClear();
     await expect(render(composition, { output: "out.mp4", quiet: true })).rejects.toMatchObject({
