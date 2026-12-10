@@ -97,7 +97,7 @@ export type DiagnosticCode =
   | "audio.limit"
   /** A frame past the composition's end was asked for. */
   | "render.frame_out_of_range"
-  /** A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. */
+  /** A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader not picked by an expression; the browser check doesn't compile shaders. */
   | "render.node_evaluation"
   /** A node read while rendering, or one whose param is evaluated by itself, doesn't exist. */
   | "render.missing_node"
@@ -168,7 +168,7 @@ export const diagnosticCodes = [
   { code: "audio.unknown_track", severity: "error", foundBy: "render", meaning: "An audio clip names a track that doesn't exist." },
   { code: "audio.limit", severity: "error", foundBy: "render", meaning: "Audio is more than the plan can hold: too many clips playing sound at once, a loop restarting too often, too many segments in one plan, or a preview timeline too long." },
   { code: "render.frame_out_of_range", severity: "error", foundBy: "render", meaning: "A frame past the composition's end was asked for." },
-  { code: "render.node_evaluation", severity: "error", foundBy: "render", meaning: "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile." },
+  { code: "render.node_evaluation", severity: "error", foundBy: "render", meaning: "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader not picked by an expression; the browser check doesn't compile shaders." },
   { code: "render.missing_node", severity: "error", foundBy: "render", meaning: "A node read while rendering, or one whose param is evaluated by itself, doesn't exist." },
   { code: "render.template_node", severity: "error", foundBy: "render", meaning: "A node of a template was asked for by itself, such as to evaluate one of its params. Only nodes of the root can be." },
   { code: "render.node_not_evaluated", severity: "error", foundBy: "render", meaning: "A node's param was asked for at a frame at which no clip or switch leading to the node shows it." },

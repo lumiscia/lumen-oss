@@ -247,24 +247,17 @@ fn shader_errors_name_the_problem_and_leave_the_renderer_usable() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
     let media = TestMedia::default();
-    let write_only_input = "
-@group(0) @binding(0) var input_tex: texture_storage_2d<rgba16float, write>;
-@compute @workgroup_size(8, 8, 1)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    textureStore(input_tex, vec2<i32>(id.xy), vec4<f32>(1.0));
-}
-"
-    .to_string();
+    let write_only_input = "@group(0) @binding(0) var input_tex: texture_storage_2d<rgba16float, write>; \
+        @compute @workgroup_size(8, 8, 1) fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) \
+        { textureStore(input_tex, vec2<i32>(id.xy), vec4<f32>(1.0)); }";
+    // Picked by an expression, so loading leaves them to the renderer.
     let rows = [
-        (
-            &fill_shader("vec4<f32>(1.0"),
-            json!({}),
-            "GPU validation failed",
-        ),
-        (&write_only_input, json!({}), "GPU validation failed"),
+        (fill_shader("vec4<f32>(1.0"), "GPU validation failed"),
+        (write_only_input.to_string(), "GPU validation failed"),
     ];
-    for (shader, uniforms, expected) in rows {
-        let composition = Composition::from(shader_scene(shader, uniforms, &[BLACK]));
+    for (shader, expected) in rows {
+        let shader = format!("='{shader}'");
+        let composition = Composition::from(shader_scene(&shader, json!({}), &[BLACK]));
         let error = renderer
             .render(&composition, 0.0, &media, RenderTarget::Owned)
             .expect_err(expected);

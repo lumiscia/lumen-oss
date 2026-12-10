@@ -378,7 +378,7 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "render.node_evaluation",
         found_by: FoundBy::Render,
-        meaning: "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile.",
+        meaning: "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader not picked by an expression; the browser check doesn't compile shaders.",
     },
     CodeDoc {
         code: "render.missing_node",

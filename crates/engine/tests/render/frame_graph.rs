@@ -137,43 +137,6 @@ fn compiling_builds_every_program_a_frame_records_with() {
     }
 }
 
-#[test]
-fn a_shader_that_does_not_compile_fails_before_the_first_frame() {
-    let mut composition = every_program();
-    composition.0["compositions"]["inner"]["nodes"][1]["params"]["shader"] = json!(
-        "@compute @workgroup_size(8, 8, 1)\n\
-         fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) { let x: NotAType = 1.0; }"
-    );
-    let composition = composition.into();
-    let gpu = gpu();
-    let mut renderer = gpu.renderer();
-    let error = compile(&mut renderer, &composition).unwrap_err();
-    assert!(error.contains("NotAType"), "{error}");
-    assert!(error.contains("wgsl-shader:2"), "{error}");
-}
-
-const BAD_SHADER: &str = "@compute @workgroup_size(8, 8, 1)\n\
-    fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) { let x: NotAType = 1.0; }";
-
-#[test]
-fn a_bad_shader_the_output_never_reaches_still_compiles() {
-    let background =
-        json!({ "id": 1, "type": "background", "params": { "paint": [40, 40, 200, 255] } });
-    let bad = json!({ "id": 2, "type": "wgsl_shader", "in": { "source": 1 }, "params": { "shader": BAD_SHADER } });
-    let mut composition = scene(
-        CANVAS,
-        json!([
-            background,
-            bad,
-            { "id": 3, "type": "switch", "in": { "layers": [2, 1] }, "params": { "selected_layer": 1 } },
-        ]),
-    );
-    composition.0["compositions"]["unplayed"] = scene(CANVAS, json!([background, bad])).0;
-    let composition = composition.into();
-    let gpu = gpu();
-    compile(&mut gpu.renderer(), &composition).unwrap();
-}
-
 fn target(renderer: &GpuCompositionRenderer, like: lumen_gpu::TextureDesc) -> wgpu::Texture {
     renderer
         .gpu_renderer()

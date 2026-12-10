@@ -203,6 +203,21 @@ pub(crate) struct SharedShader {
 }
 
 impl SharedShader {
+    /// Why the shader doesn't compile as a node with `inputs` inputs records it. Only a native
+    /// build compiles it here; the browser's WebGPU compiles it when it renders.
+    fn compile_problem(&self, inputs: usize) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return super::wgsl_compile::problem(
+            &self.interface.assemble(&self.source, inputs),
+            &self.source,
+        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = inputs;
+            None
+        }
+    }
+
     fn new(source: Arc<str>, interface: ShaderInterface) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Arc::new(Self {
@@ -259,6 +274,7 @@ pub(crate) fn resolve_shaders(
     // Each distinct inline source, or the index of its error in `broken_inline`.
     let mut inline: HashMap<Arc<str>, Result<Arc<SharedShader>, usize>> = HashMap::new();
     let mut broken_inline: Vec<(String, Vec<At>)> = Vec::new();
+    let mut compiles = Compiles::default();
     let graphs = std::iter::once((None, &mut scene.graph)).chain(
         compositions
             .iter_mut()
@@ -281,10 +297,12 @@ pub(crate) fn resolve_shaders(
                 continue;
             };
             let at = At::param(id, "shader").in_template(template);
+            let inputs = node.sources.len().max(1);
             if let Some(name) = literal.strip_prefix(SHADER_PREFIX) {
                 if let Some(shared) = table.get(name) {
                     node.shared = Some(shared.clone());
                     check_literal_uniforms(node, template, &mut errors);
+                    compiles.check(shared, Some(name.to_owned()), inputs, at);
                 } else if let Some((_, users)) = broken.get_mut(name) {
                     users.push(at);
                 } else {
@@ -303,12 +321,14 @@ pub(crate) fn resolve_shaders(
                 Some(Ok(shared)) => {
                     node.shared = Some(shared.clone());
                     check_literal_uniforms(node, template, &mut errors);
+                    compiles.check(shared, None, inputs, at);
                 }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
                 None => match ShaderInterface::load(source) {
                     Ok(interface) => {
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
+                        compiles.check(&shared, None, inputs, at);
                         node.shared = Some(shared);
                         check_literal_uniforms(node, template, &mut errors);
                     }
@@ -328,6 +348,15 @@ pub(crate) fn resolve_shaders(
             format!("; used by {}", node_list(&users))
         };
         errors.push(shader_entry_error(name, &format!("{details}{used_by}")));
+    }
+    for (details, name, users) in compiles.broken {
+        match name {
+            Some(name) => errors.push(shader_entry_error(
+                &name,
+                &format!("{details}; used by {}", node_list(&users)),
+            )),
+            None => broken_inline.push((details, users)),
+        }
     }
     for (details, users) in broken_inline {
         let also = match &users[1..] {
@@ -357,6 +386,36 @@ pub(crate) fn resolve_shaders(
         Ok((table, sources))
     } else {
         Err(errors)
+    }
+}
+
+/// Compiles each shader once for each number of inputs a node gives it, since the engine declares
+/// an input binding per input.
+#[derive(Default)]
+struct Compiles {
+    /// Whether the shader compiled for that many inputs, or the index of its failure in `broken`.
+    done: HashMap<(u64, usize), Option<usize>>,
+    /// Each failure, the `shaders` entry it's from if any, and the nodes it fails for.
+    broken: Vec<(String, Option<String>, Vec<At>)>,
+}
+
+impl Compiles {
+    fn check(&mut self, shared: &SharedShader, name: Option<String>, inputs: usize, at: At) {
+        let key = (shared.id, inputs);
+        let failure = match self.done.get(&key) {
+            Some(failure) => *failure,
+            None => {
+                let failure = shared.compile_problem(inputs).map(|details| {
+                    self.broken.push((details, name, Vec::new()));
+                    self.broken.len() - 1
+                });
+                self.done.insert(key, failure);
+                failure
+            }
+        };
+        if let Some(index) = failure {
+            self.broken[index].2.push(at);
+        }
     }
 }
 
