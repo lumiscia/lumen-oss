@@ -728,6 +728,7 @@ fn a_reopen_after_the_retries_places_an_untimed_first_sample_at_the_start() {
             .expect("open clip");
     let spent = PendingSeek {
         timestamp: decoder.start_time,
+        remembered: false,
         landed: Some(decoder.start_time + 1),
         keyframe: false,
         retries: SEEK_BY_TIME_RETRIES,
@@ -772,12 +773,20 @@ fn a_frame_past_the_end_of_a_cut_mp4_is_out_of_range() {
     ) else {
         return;
     };
-    let packets = Command::new("ffprobe")
+    let packets = match Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v", "-show_entries"])
         .args(["packet=pos,flags", "-of", "csv=p=0"])
         .arg(&path)
         .output()
-        .expect("run ffprobe");
+    {
+        Ok(packets) => packets,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("ffprobe CLI not installed; skipping the cut MP4");
+            let _ = fs::remove_file(path);
+            return;
+        }
+        Err(error) => panic!("failed to run ffprobe: {error}"),
+    };
     let last_keyframe = String::from_utf8_lossy(&packets.stdout)
         .lines()
         .filter_map(|line| line.split_once(','))

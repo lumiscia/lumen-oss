@@ -168,6 +168,8 @@ struct LibavStreamDecoder {
 struct PendingSeek {
     /// The timestamp sought.
     timestamp: i64,
+    /// Whether `timestamp` is the remembered landing of an earlier seek.
+    remembered: bool,
     /// The earliest timestamp of the first packet read after the seek.
     landed: Option<i64>,
     /// Whether a keyframe has been read since a seek that landed by time. The packets before it
@@ -677,11 +679,22 @@ impl LibavStreamDecoder {
             || target_frame.saturating_sub(self.next_frame_hint) > SEEK_REOPEN_THRESHOLD
     }
 
+    /// Seeks for `target_frame`, to the remembered landing that covers it if there is one. A
+    /// remembered landing that fails is forgotten, and the seek starts again from the frame's own
+    /// timestamp.
     fn seek_to_frame(&mut self, target_frame: u32) -> Result<(), MediaError> {
-        let timestamp = match &self.retried_landing {
-            Some((timestamp, frames)) if frames.contains(&target_frame) => *timestamp,
-            _ => self.frame_to_timestamp(target_frame),
-        };
+        let remembered = self
+            .retried_landing
+            .as_ref()
+            .filter(|(_, frames)| frames.contains(&target_frame))
+            .map(|(timestamp, _)| *timestamp);
+        if let Some(timestamp) = remembered {
+            if self.input.seek_stream(self.stream_index, timestamp).is_ok() {
+                return self.after_seek(target_frame, timestamp, 0, true);
+            }
+            self.retried_landing = None;
+        }
+        let timestamp = self.frame_to_timestamp(target_frame);
         if self
             .input
             .seek_stream(self.stream_index, timestamp)
@@ -694,7 +707,7 @@ impl LibavStreamDecoder {
                     ffmpeg_failure(&self.source, AssetKind::Video, "seek failed", &err)
                 })?;
         }
-        self.after_seek(target_frame, timestamp, 0)
+        self.after_seek(target_frame, timestamp, 0, false)
     }
 
     /// Seeks to the keyframe before the one `seek` landed on, whose first frame came after
@@ -706,6 +719,10 @@ impl LibavStreamDecoder {
         target_frame: u32,
         seek: PendingSeek,
     ) -> Result<(), MediaError> {
+        if seek.remembered {
+            self.retried_landing = None;
+            return self.seek_to_frame(target_frame);
+        }
         let (step_back, retries) = if self.seeks_by_time {
             let second = (1.0 / self.time_base_seconds).round() as i64;
             (
@@ -721,7 +738,7 @@ impl LibavStreamDecoder {
             .map(|landed| landed.saturating_sub(1).saturating_sub(step_back));
         match earlier {
             Some(timestamp) if self.input.seek_stream(self.stream_index, timestamp).is_ok() => {
-                self.after_seek(target_frame, timestamp, seek.retries + 1)
+                self.after_seek(target_frame, timestamp, seek.retries + 1, false)
             }
             _ => self.reopen(),
         }
@@ -732,6 +749,7 @@ impl LibavStreamDecoder {
         target_frame: u32,
         timestamp: i64,
         retries: u8,
+        remembered: bool,
     ) -> Result<(), MediaError> {
         if let Some(decoder) = &mut self.decoder {
             decoder.flush().map_err(|err| {
@@ -749,6 +767,7 @@ impl LibavStreamDecoder {
         self.ahead = None;
         self.seek = Some(PendingSeek {
             timestamp,
+            remembered,
             landed: None,
             keyframe: !self.seeks_by_time,
             retries,
