@@ -243,13 +243,13 @@ impl<'n> Placer<'n> {
         ];
         let (tint, tint_expression) = match &node.params.tint {
             Deferred::Value(color) => (TintSource::Fixed(linear_tint(*color)), None),
-            Deferred::Expr(expression) => (TintSource::Colour, Some(expression)),
+            Deferred::Expr(expression) => (TintSource::Colour, Some(&**expression)),
         };
         let expressions = InstanceEvaluator::new(
             params
                 .iter()
                 .filter_map(|(_, param)| match param {
-                    Deferred::Expr(expression) => Some(expression),
+                    Deferred::Expr(expression) => Some(&**expression),
                     Deferred::Value(_) => None,
                 })
                 .chain(tint_expression),

@@ -373,6 +373,8 @@ pub enum GraphValidationError {
     InvalidAudio {
         /// The scene the audio is in.
         at: At,
+        /// A JSON pointer to the entry at fault, from the scene.
+        field: Box<str>,
         details: String,
     },
     #[code("composition.cycle")]

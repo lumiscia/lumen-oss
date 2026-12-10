@@ -51,7 +51,7 @@ impl CompositionFixture for AnimatedShowcase {
 
         graph.nodes.insert(
             background,
-            NodeKind::Background(Background {
+            NodeKind::Background(Box::new(Background {
                 id: background,
                 params: BackgroundParamsDelegate {
                     paint: lumen_engine::node::vector::paint::PaintDelegate::from(
@@ -61,7 +61,7 @@ impl CompositionFixture for AnimatedShowcase {
                     height: Deferred::value(720),
                     paint_supersample: Deferred::value(true),
                 },
-            }),
+            })),
         );
         let mut next_id = 11;
         let mut id = || {
@@ -73,7 +73,7 @@ impl CompositionFixture for AnimatedShowcase {
             glow,
             &mut id,
             |id| {
-                NodeKind::Shape2d(Shape2d {
+                NodeKind::Shape2d(Box::new(Shape2d {
                     id,
                     params: Shape2dParamsDelegate {
                         geometry_kind: ShapeGeometryKind::Ellipse.into(),
@@ -85,7 +85,7 @@ impl CompositionFixture for AnimatedShowcase {
                         },
                         ..Default::default()
                     },
-                })
+                }))
             },
             Fill2dParamsDelegate {
                 paint: Paint::solid([37, 99, 235, 68]).into(),
@@ -98,7 +98,7 @@ impl CompositionFixture for AnimatedShowcase {
             card,
             &mut id,
             |id| {
-                NodeKind::Shape2d(Shape2d {
+                NodeKind::Shape2d(Box::new(Shape2d {
                     id,
                     params: Shape2dParamsDelegate {
                         width: Deferred::value(860.0),
@@ -110,7 +110,7 @@ impl CompositionFixture for AnimatedShowcase {
                         },
                         ..Default::default()
                     },
-                })
+                }))
             },
             Fill2dParamsDelegate {
                 paint: Paint::solid([15, 27, 49, 255]).into(),
@@ -124,7 +124,7 @@ impl CompositionFixture for AnimatedShowcase {
         );
         graph.nodes.insert(
             headline,
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: headline,
                 params: TextParamsDelegate {
                     placement: DrawablePlacementDelegate {
@@ -149,11 +149,11 @@ impl CompositionFixture for AnimatedShowcase {
                     },
                     ..Default::default()
                 },
-            }),
+            })),
         );
         graph.nodes.insert(
             subhead,
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: subhead,
                 params: TextParamsDelegate {
                     placement: DrawablePlacementDelegate {
@@ -178,7 +178,7 @@ impl CompositionFixture for AnimatedShowcase {
                     },
                     ..Default::default()
                 },
-            }),
+            })),
         );
 
         let fade_in = Expression::parse("smoothstep(0, 24, frame)").unwrap();
@@ -188,54 +188,54 @@ impl CompositionFixture for AnimatedShowcase {
 
         graph.nodes.insert(
             merge_bg_glow,
-            NodeKind::Merge(Merge {
+            NodeKind::Merge(Box::new(Merge {
                 id: merge_bg_glow,
                 params: MergeParamsDelegate {
-                    opacity: Deferred::Expr(fade_in),
+                    opacity: Deferred::Expr(Box::new(fade_in)),
                     ..Default::default()
                 },
                 ..Merge::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             merge_card,
-            NodeKind::Merge(Merge {
+            NodeKind::Merge(Box::new(Merge {
                 id: merge_card,
                 params: MergeParamsDelegate {
-                    opacity: Deferred::Expr(card_in),
+                    opacity: Deferred::Expr(Box::new(card_in)),
                     ..Default::default()
                 },
                 ..Merge::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             merge_headline,
-            NodeKind::Merge(Merge {
+            NodeKind::Merge(Box::new(Merge {
                 id: merge_headline,
                 params: MergeParamsDelegate {
-                    opacity: Deferred::Expr(headline_in),
+                    opacity: Deferred::Expr(Box::new(headline_in)),
                     ..Default::default()
                 },
                 ..Merge::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             merge_subhead,
-            NodeKind::Merge(Merge {
+            NodeKind::Merge(Box::new(Merge {
                 id: merge_subhead,
                 params: MergeParamsDelegate {
-                    opacity: Deferred::Expr(subhead_in),
+                    opacity: Deferred::Expr(Box::new(subhead_in)),
                     ..Default::default()
                 },
                 ..Merge::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             output,
-            NodeKind::MediaOutput(MediaOutput {
+            NodeKind::MediaOutput(Box::new(MediaOutput {
                 id: output,
                 ..MediaOutput::default()
-            }),
+            })),
         );
 
         connect(&mut graph, background, merge_bg_glow, "base");

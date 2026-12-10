@@ -728,11 +728,11 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
         let (message, path) = rejected(gain, false);
         assert!(message.contains(read), "{message}");
         assert!(message.contains("clip `c` gain"), "{message}");
-        assert_eq!(path, "/audio");
+        assert_eq!(path, "/audio/clips/0/gain");
     }
     let (message, path) = rejected("=prop('missing')", true);
     assert!(message.contains("unknown prop `missing`"), "{message}");
-    assert_eq!(path, "/compositions/sound/audio");
+    assert_eq!(path, "/compositions/sound/audio/clips/0/gain");
     composition(&document("=prop('level') * time", true));
 }
 

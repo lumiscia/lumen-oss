@@ -83,7 +83,7 @@ impl CompositionFixture for AntialiasingStress {
 
         graph.nodes.insert(
             background,
-            NodeKind::Background(Background {
+            NodeKind::Background(Box::new(Background {
                 id: background,
                 params: BackgroundParamsDelegate {
                     paint: background_paint.into(),
@@ -91,7 +91,7 @@ impl CompositionFixture for AntialiasingStress {
                     height: Deferred::value(1080),
                     paint_supersample: Deferred::value(true),
                 },
-            }),
+            })),
         );
 
         let mut next_id = 9;
@@ -116,7 +116,7 @@ impl CompositionFixture for AntialiasingStress {
                 render,
                 &mut id,
                 |id| {
-                    NodeKind::Path2d(Path2d {
+                    NodeKind::Path2d(Box::new(Path2d {
                         id,
                         params: Path2dParamsDelegate {
                             data: Deferred::value(data),
@@ -125,7 +125,7 @@ impl CompositionFixture for AntialiasingStress {
                                 ..Default::default()
                             },
                         },
-                    })
+                    }))
                 },
                 fill(paint),
                 stroke_enabled.then(|| Stroke2dParamsDelegate {
@@ -180,7 +180,7 @@ impl CompositionFixture for AntialiasingStress {
             hard_gradient,
             &mut id,
             |id| {
-                NodeKind::Shape2d(Shape2d {
+                NodeKind::Shape2d(Box::new(Shape2d {
                     id,
                     params: Shape2dParamsDelegate {
                         width: Deferred::value(460.0),
@@ -191,7 +191,7 @@ impl CompositionFixture for AntialiasingStress {
                         },
                         ..Default::default()
                     },
-                })
+                }))
             },
             fill(Paint::Gradient(GradientPaint {
                 kind: PaintKind::LinearGradient,
@@ -225,7 +225,7 @@ impl CompositionFixture for AntialiasingStress {
         );
         graph.nodes.insert(
             label,
-            NodeKind::Text(Text {
+            NodeKind::Text(Box::new(Text {
                 id: label,
                 params: TextParamsDelegate {
                     placement: DrawablePlacementDelegate {
@@ -267,22 +267,22 @@ impl CompositionFixture for AntialiasingStress {
                     },
                     ..Default::default()
                 },
-            }),
+            })),
         );
         graph.nodes.insert(
             merge,
-            NodeKind::Multimerge(Multimerge {
+            NodeKind::Multimerge(Box::new(Multimerge {
                 id: merge,
                 params: MultimergeParamsDelegate::default(),
                 ..Multimerge::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             output,
-            NodeKind::MediaOutput(MediaOutput {
+            NodeKind::MediaOutput(Box::new(MediaOutput {
                 id: output,
                 ..MediaOutput::default()
-            }),
+            })),
         );
 
         for layer in [

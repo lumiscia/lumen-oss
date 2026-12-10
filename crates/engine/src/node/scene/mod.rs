@@ -663,7 +663,15 @@ pub struct Camera3dParams {
     pub focus_distance: f64,
     /// Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a
     /// polygon with that many sides.
-    #[meta(min = 0, max = 16, step = 1)]
+    #[meta(
+        min = 0,
+        enforced_min,
+        max = 16,
+        enforced_max,
+        gap_from = 0,
+        gap_to = 3,
+        step = 1
+    )]
     pub aperture_blades: i64,
     /// Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
     #[meta(step = 1)]

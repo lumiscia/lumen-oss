@@ -61,17 +61,17 @@ fn build_small_media_transform(with_exposure: bool) -> Composition {
     let mut graph = Graph::new();
     graph.nodes.insert(
         media,
-        NodeKind::MediaIn(MediaIn {
+        NodeKind::MediaIn(Box::new(MediaIn {
             id: media,
             params: MediaInParamsDelegate {
                 source: Deferred::value(MEDIA_ID.to_string()),
                 ..Default::default()
             },
-        }),
+        })),
     );
     graph.nodes.insert(
         transform,
-        NodeKind::Transform(Transform {
+        NodeKind::Transform(Box::new(Transform {
             id: transform,
             params: TransformParamsDelegate {
                 translate_x: Deferred::value(800.0),
@@ -79,23 +79,23 @@ fn build_small_media_transform(with_exposure: bool) -> Composition {
                 ..Default::default()
             },
             ..Transform::default()
-        }),
+        })),
     );
     if with_exposure {
         graph.nodes.insert(
             exposure,
-            NodeKind::Exposure(Exposure {
+            NodeKind::Exposure(Box::new(Exposure {
                 id: exposure,
                 ..Exposure::default()
-            }),
+            })),
         );
     }
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             ..MediaOutput::default()
-        }),
+        })),
     );
     connect(&mut graph, media, transform, "source");
     let output_source = if with_exposure {

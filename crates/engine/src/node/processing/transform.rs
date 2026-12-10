@@ -565,7 +565,8 @@ mod tests {
         // An expression's value is only known at a render.
         assert_eq!(check(json!({ "pivot_x": "=frame" })), []);
         let mut transform = Transform::default();
-        transform.params.pivot_x = Deferred::Expr(crate::expr::Expression::parse("frame").unwrap());
+        transform.params.pivot_x =
+            Deferred::Expr(Box::new(crate::expr::Expression::parse("frame").unwrap()));
         let error = transform.reject_ignored_pivot().unwrap_err().to_string();
         assert!(error.contains("custom_pivot: true"), "{error}");
     }
