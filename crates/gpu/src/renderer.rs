@@ -273,6 +273,10 @@ impl Renderer {
 pub(crate) struct ValidationScope {
     #[cfg(not(target_arch = "wasm32"))]
     guard: wgpu::ErrorScopeGuard,
+    /// Internal errors too, for a user's shader, whose failure in the device's shader compiler is
+    /// the shader's error rather than the engine's.
+    #[cfg(not(target_arch = "wasm32"))]
+    internal: Option<wgpu::ErrorScopeGuard>,
 }
 
 impl ValidationScope {
@@ -281,6 +285,21 @@ impl ValidationScope {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             guard: device.push_error_scope(wgpu::ErrorFilter::Validation),
+            #[cfg(not(target_arch = "wasm32"))]
+            internal: None,
+        }
+    }
+
+    /// A scope that also catches internal errors, for building a user's shader.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub(crate) fn push_for_user_shader(device: &wgpu::Device) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let internal = Some(device.push_error_scope(wgpu::ErrorFilter::Internal));
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            guard: device.push_error_scope(wgpu::ErrorFilter::Validation),
+            #[cfg(not(target_arch = "wasm32"))]
+            internal,
         }
     }
 
@@ -291,13 +310,25 @@ impl ValidationScope {
                 future::Future,
                 task::{Context, Poll, Waker},
             };
-            // wgpu-core resolves the pop immediately.
-            let mut pop = std::pin::pin!(self.guard.pop());
-            if let Poll::Ready(Some(error)) =
-                pop.as_mut().poll(&mut Context::from_waker(Waker::noop()))
-            {
+            // wgpu-core resolves a pop immediately.
+            let popped = |guard: wgpu::ErrorScopeGuard| {
+                let mut pop = std::pin::pin!(guard.pop());
+                match pop.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                    Poll::Ready(error) => error,
+                    Poll::Pending => None,
+                }
+            };
+            // Scopes pop in the reverse of the order they were pushed.
+            let validation = popped(self.guard);
+            let internal = self.internal.and_then(popped);
+            if let Some(error) = validation {
                 return Err(FrameError::Device(format!(
                     "GPU validation failed: {error}"
+                )));
+            }
+            if let Some(error) = internal {
+                return Err(FrameError::Device(format!(
+                    "the GPU's shader compiler failed: {error}"
                 )));
             }
         }

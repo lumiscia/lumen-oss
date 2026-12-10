@@ -2532,6 +2532,43 @@ fn shader_code_that_does_not_compile_is_reported_at_its_line() {
 }
 
 #[test]
+fn shader_sources_are_limited_in_size() {
+    use crate::node::processing::wgsl_shader::MAX_SHADER_SOURCE_BYTES as MAX;
+    let valid = "@compute @workgroup_size(8, 8, 1) fn cs_main() {}";
+    let sized = |bytes: usize| format!("{valid}{}", " ".repeat(bytes - valid.len()));
+    let message = format!(
+        "the shader is {} bytes; a shader is limited to {MAX} bytes",
+        MAX + 1
+    );
+    for (bytes, expected) in [(MAX, None), (MAX + 1, Some(message.as_str()))] {
+        let inline = shader_document(serde_json::json!({}), &[&sized(bytes)], valid);
+        let entry = shader_document(
+            serde_json::json!({ "big": sized(bytes) }),
+            &["shader:big"],
+            valid,
+        );
+        for (document, path, node) in [
+            (inline, "/nodes/1/params/shader", Some(2)),
+            (entry, "/shaders/big", None),
+        ] {
+            let diagnostics = check_value(&document, None, None);
+            match expected {
+                None => assert!(diagnostics.is_empty(), "{path}: {diagnostics:?}"),
+                Some(expected) => {
+                    let code = if node.is_some() {
+                        "node.invalid_param"
+                    } else {
+                        "document.invalid"
+                    };
+                    assert_eq!(codes_and_paths(&diagnostics), [(code, path, node)]);
+                    assert!(diagnostics[0].message.contains(expected), "{diagnostics:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shader_uniform_values_are_checked_against_their_fields() {
     const SHADER: &str = "struct U { tint: vec4<f32>, boxes: array<vec4<f32>, 2> }\n\
         @group(0) @binding(1) var<uniform> uniforms: U;\n\

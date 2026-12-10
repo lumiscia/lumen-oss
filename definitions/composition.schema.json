@@ -12468,7 +12468,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name.\nIts entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude\nprovides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,\n`render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and\n`camera_position`.",
+                    "description": "WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name.\nIts entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude\nprovides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,\n`render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and\n`camera_position`. A source is at most 262144 bytes (256 KiB).",
                     "title": "Shader source",
                     "x-lumen-constraints": {
                       "format": "wgsl",
@@ -12623,7 +12623,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "WGSL shader sources by name, which `wgsl_shader` nodes here and in every template use as `shader:<name>`.",
+      "description": "WGSL shader sources by name, which `wgsl_shader` nodes here and in every template use as `shader:<name>`. Each is at most 262144 bytes (256 KiB).",
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       },

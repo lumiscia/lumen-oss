@@ -12,6 +12,11 @@ use naga::{
 /// naga's WGSL front end and validator as wgpu runs them, or to bind to the node's layout. Every
 /// capability is allowed, so a shader that some device compiles is never refused.
 pub(super) fn problem(assembled: &str, source: &str) -> Option<String> {
+    lumen_gpu::on_shader_compile_stack(|| compile_problem(assembled, source))
+        .unwrap_or_else(|error| Some(format!("could not start compiling the shader: {error}")))
+}
+
+fn compile_problem(assembled: &str, source: &str) -> Option<String> {
     let module = match Frontend::new().parse(assembled) {
         Ok(module) => module,
         Err(error) => {

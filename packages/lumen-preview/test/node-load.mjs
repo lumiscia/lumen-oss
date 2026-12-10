@@ -45,6 +45,24 @@ assert.deepEqual(
   [{ severity: "warning", code: "font.fallback", path: "/nodes/0/params/font_family", node: 1 }],
 );
 assert.equal(check("{").at(0)?.code, "document.syntax");
+
+const oversized = check(
+  JSON.stringify({
+    timeline: { fps: 30, duration_frames: 1 },
+    render_settings: { width: 8, height: 4 },
+    nodes: [
+      { id: 1, type: "wgsl_shader", params: { shader: `fn cs_main() {}${" ".repeat(262130)}` } },
+      { id: 2, type: "media_output" },
+    ],
+    connections: [{ from_node: 1, from_port: "output", to_node: 2, to_port: "source" }],
+  }),
+  [],
+);
+assert.deepEqual(
+  oversized.map(({ code, path }) => ({ code, path })),
+  [{ code: "node.invalid_param", path: "/nodes/0/params/shader" }],
+);
+assert.match(oversized[0].message, /262145 bytes; a shader is limited to 262144 bytes/);
 assert.throws(
   () => controller.loadComposition("{"),
   (error) => error instanceof Error && error.diagnostics[0]?.code === "document.syntax",
