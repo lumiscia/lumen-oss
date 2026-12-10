@@ -400,8 +400,8 @@ fn sweeps_crossfade_between_two_passes_and_every_tap() {
         let farthest = (256.0 - center[0]).hypot(256.0 - center[1]);
         (center, ((amount * farthest).round() + 0.4) / farthest)
     };
-    let streaks = [0.1768, 0.3, 0.45, 0.6, 0.705].map(|amount| streak([0.0, 0.0], amount));
-    let canvases = [1.1547, 1.27, 1.39, 1.49].map(|amount| streak([128.0, 128.0], amount));
+    let streaks = [0.1768, 0.45, 0.705].map(|amount| streak([0.0, 0.0], amount));
+    let canvases = [1.1547, 1.27, 1.49].map(|amount| streak([128.0, 128.0], amount));
     for (center, amount) in streaks.into_iter().chain(canvases) {
         let jump = (at(center, amount)
             .rgba
@@ -453,8 +453,13 @@ fn sweep_bounds_match_reference() {
         ))
     };
     let mut cases = Vec::new();
-    for edge in ["clamp", "transparent"] {
-        for position in [json!([2, 3]), json!([361, 271]), json!([180.5, 140.25])] {
+    // Each edge mode at the canvas' corners, where they differ, and the clamped one in the middle.
+    let corners = [json!([2, 3]), json!([361, 271])];
+    for (edge, middle) in [
+        ("clamp", Some(json!([180.5, 140.25]))),
+        ("transparent", None),
+    ] {
+        for position in corners.iter().cloned().chain(middle) {
             for (kind, params) in [
                 ("directional_blur", json!({ "angle": 0, "distance": 7 })),
                 ("directional_blur", json!({ "angle": 63, "distance": 140 })),

@@ -435,11 +435,11 @@ fn an_animated_source_stays_bounded_at_fractional_binds() {
         .fps(24.0),
     );
     let gpu = gpu();
-    let mut renderer = gpu.renderer();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.reference());
     let media = TestMedia::default();
     for frame in [0.0, 0.25, 0.5, 1.5] {
         let recorded = render(&mut renderer, &composition, frame, &media);
-        let reference = render(&mut gpu.reference(), &composition, frame, &media);
+        let reference = render(&mut reference, &composition, frame, &media);
         assert!(recorded.rgba == reference.rgba, "frame {frame}");
         let domain = renderer
             .recorded_domain(&composition, NodeId::new(1))

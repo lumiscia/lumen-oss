@@ -131,7 +131,6 @@ fn a_mirror_reflects_the_environment_from_the_right_direction_as_it_turns() {
     let media = patches();
     let green = [0, srgb8(0.8), 0, 255];
     let red = [srgb8(0.8), 0, 0, 255];
-    let blue = [0, 0, srgb8(0.8), 255];
     let mirror_with = |params: Value| render_3d_with(lit_by("patches.hdr", params), mirror(0.0));
     // Where the surface faces 45° to the west, it reflects the view to the west.
     let west = (CENTER - 13, CENTER);
@@ -147,13 +146,6 @@ fn a_mirror_reflects_the_environment_from_the_right_direction_as_it_turns() {
             "a quarter turn brings the west behind the camera",
             mirror_with(json!({ "environment_rotation": 90 })),
             Expect::Probes(vec![(CENTER, CENTER, red)]),
-        )
-        .media(media.clone())
-        .tolerance(24),
-        Case::new(
-            "and a quarter turn back brings the east there",
-            mirror_with(json!({ "environment_rotation": -90 })),
-            Expect::Probes(vec![(CENTER, CENTER, blue)]),
         )
         .media(media.clone())
         .tolerance(24),

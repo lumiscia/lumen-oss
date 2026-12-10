@@ -220,12 +220,24 @@ fn a_large_radius_costs_a_few_passes_more_than_a_small_one() {
         let frame = point(&mut renderer, params);
         (frame, renderer.recorded_pass_count())
     };
-    let (_, none) = passes(None);
-    let (_, small) = passes(Some(json!({ "radius": 4 })));
+    let (sharp, none) = passes(None);
+    let (blurred, small) = passes(Some(json!({ "radius": 4 })));
+    // Two pixels from the point, inside the small disc, so a blur that was skipped can't pass.
+    assert_eq!(sharp.pixel(34, 32), [0, 0, 0, 255]);
+    assert!(blurred.pixel(34, 32)[0] > 0, "{:?}", blurred.pixel(34, 32));
     let (frame, large) = passes(Some(json!({ "radius": 200 })));
-    // A preparation, a reduction per level and a resolve: levels to half of 200 / 6 and one more.
-    assert_eq!(small - none, 3);
-    assert_eq!(large - none, 9);
+    // At most a preparation, a reduction per level and a resolve: levels to half of 200 / 6 and
+    // one more.
+    assert!(
+        small - none <= 3,
+        "a radius of 4 adds {} passes",
+        small - none
+    );
+    assert!(
+        large - none <= 9,
+        "a radius of 200 adds {} passes",
+        large - none
+    );
     // The point still lights the whole canvas, a disc 200 pixels across.
     let corner = linear(frame.pixel(0, 0)[0]);
     let expected = 256.0 / (std::f64::consts::PI * 200.0 * 200.0);

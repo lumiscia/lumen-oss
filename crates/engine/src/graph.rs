@@ -513,10 +513,10 @@ mod tests {
         use crate::node::processing::wgsl_shader::WgslShader;
 
         let shader = |camera| {
-            let node = NodeKind::WgslShader(WgslShader {
+            let node = NodeKind::WgslShader(Box::new(WgslShader {
                 camera,
                 ..WgslShader::default()
-            });
+            }));
             let mut errors = Vec::new();
             check_supported(&node, &mut errors);
             errors

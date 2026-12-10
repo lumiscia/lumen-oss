@@ -538,6 +538,7 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(target_os = "linux")]
     fn image(source: &str) -> Composition {
         super::super::parse_composition(&serde_json::json!({
             "timeline": { "fps": 24, "duration_frames": 1 },
@@ -552,6 +553,7 @@ mod tests {
     }
 
     /// One transparent pixel.
+    #[cfg(target_os = "linux")]
     const TINY_PNG: &[u8] = &[
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
         0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
@@ -589,6 +591,7 @@ mod tests {
         assert!(!error.retryable(), "{error}");
     }
 
+    #[cfg(target_os = "linux")]
     fn frames(count: u32) -> Composition {
         super::super::parse_composition(&serde_json::json!({
             "timeline": { "fps": 24, "duration_frames": count },

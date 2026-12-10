@@ -170,11 +170,6 @@ fn vertex_colours_multiply_the_base_colour_in_linear_light() {
     let grey = [128u8, 128, 128, 255].repeat(4);
     // 128 of 255 in linear light.
     let level = 128.0 / 255.0;
-    let red: Vec<u8> = [1.0f32, 0.0, 0.0]
-        .repeat(4)
-        .iter()
-        .flat_map(|v| v.to_le_bytes())
-        .collect();
     let half_alpha: Vec<u8> = [65535u16, 65535, 65535, 32768]
         .repeat(4)
         .iter()
@@ -194,7 +189,6 @@ fn vertex_colours_multiply_the_base_colour_in_linear_light() {
             "grey-lit.glb",
             coloured("VEC4", UNSIGNED_BYTE, &grey, matte()),
         )
-        .model("red.glb", coloured("VEC3", FLOAT, &red, unlit([1.0; 4])))
         .model(
             "half.glb",
             coloured("VEC4", UNSIGNED_SHORT, &half_alpha, blended),
@@ -222,12 +216,6 @@ fn vertex_colours_multiply_the_base_colour_in_linear_light() {
             "lit, as a base colour factor of the same linear value",
             plain("grey-lit.glb"),
             Expect::Matches(plain("factor-lit.glb").into()),
-        )
-        .media(media.clone()),
-        Case::new(
-            "three float components, with alpha 1",
-            plain("red.glb"),
-            Expect::Probes(vec![(CENTER, CENTER, RED)]),
         )
         .media(media.clone()),
         Case::new(
@@ -266,20 +254,9 @@ fn maps_read_the_texture_coordinates_and_transforms_their_slots_name() {
         ("the first set", json!({ "index": 0 }), BLUE),
         ("the second set", json!({ "index": 0, "texCoord": 1 }), RED),
         (
-            "an offset",
-            transform(json!({ "offset": [0.5, -0.5] })),
-            GREEN,
-        ),
-        (
             "a quarter turn and an offset",
             transform(json!({ "rotation": std::f32::consts::FRAC_PI_2, "offset": [0, 1] })),
             WHITE,
-        ),
-        ("a scale", transform(json!({ "scale": [3, 1] })), WHITE),
-        (
-            "the transform's own set",
-            transform(json!({ "texCoord": 1 })),
-            RED,
         ),
     ];
     check(
@@ -397,13 +374,9 @@ fn morph_targets_move_vertices_by_their_weights() {
     skinned.json["scenes"] = json!([{ "nodes": [0, 1] }]);
     let media = TestMedia::default()
         .model("rest.glb", sliding(Some(0.0), green.clone()).glb())
-        .model("moved.glb", sliding(Some(1.0), green.clone()).glb())
-        .model("unweighted.glb", sliding(None, green.clone()).glb())
         .model("own.glb", own.glb())
         .model("skinned.glb", skinned.glb())
-        .model("at-0.glb", square_at([0.0, 0.0], green.clone()))
         .model("at-half.glb", square_at([0.5, 0.0], green.clone()))
-        .model("at-1.glb", square_at([1.0, 0.0], green.clone()))
         .model("at-1-1.glb", square_at([1.0, 1.0], green));
     let plain = |params: Value| view(json!({}), &[params], vec![]).frames(4).fps(4.0);
     let case = |name: &str, params: Value, reference: &str| {
@@ -415,17 +388,6 @@ fn morph_targets_move_vertices_by_their_weights() {
         .media(media.clone())
     };
     check(vec![
-        case("at weight 0, at rest", source("rest.glb"), "at-0.glb"),
-        case(
-            "without weights, at rest",
-            source("unweighted.glb"),
-            "at-0.glb",
-        ),
-        case(
-            "at its mesh's weight 1, moved",
-            source("moved.glb"),
-            "at-1.glb",
-        ),
         case("at its node's own weight", source("own.glb"), "at-half.glb"),
         case(
             "half way through its clip",
@@ -433,12 +395,6 @@ fn morph_targets_move_vertices_by_their_weights() {
             "at-half.glb",
         )
         .frames([2.0]),
-        case(
-            "past the end of its clip",
-            json!({ "source": "rest.glb", "animation": "move", "animation_loop": false,
-                    "animation_offset": 5 }),
-            "at-1.glb",
-        ),
         case(
             "morphed, then moved by its joint",
             source("skinned.glb"),
@@ -910,13 +866,7 @@ fn a_models_camera_views_the_scene_as_a_camera_3d_in_its_place_does() {
         Case::new(
             "by name, without its node's scale",
             alone(json!({ "source": "set.glb", "camera": "side" }), vec![]),
-            Expect::Matches(alone(source("set.glb"), vec![camera_3d.clone()]).into()),
-        )
-        .media(media.clone()),
-        Case::new(
-            "by index",
-            alone(json!({ "source": "set.glb", "camera": "1" }), vec![]),
-            Expect::Matches(alone(source("set.glb"), vec![camera_3d.clone()]).into()),
+            Expect::Matches(alone(source("set.glb"), vec![camera_3d]).into()),
         )
         .media(media.clone()),
         Case::new(

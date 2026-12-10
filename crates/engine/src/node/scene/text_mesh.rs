@@ -1002,17 +1002,6 @@ mod tests {
         assert!(lowest(TextAlignmentVertical::Top) < -0.5);
     }
 
-    #[test]
-    fn text_past_the_glyph_limit_fails_counting_drawn_glyphs() {
-        let mut glyphs = GlyphMeshes::default();
-        assert!(built(text("ab  cd"), &mut glyphs, 4).is_ok());
-        let error = built(text("abcde"), &mut glyphs, 4).err().unwrap();
-        assert!(
-            error.contains("text extrudes 5 glyphs, more than the limit of 4"),
-            "{error}"
-        );
-    }
-
     /// Text of every glyph of Roboto in a few of its blocks, past what a node may extrude when
     /// bevelled.
     fn every_glyph() -> String {

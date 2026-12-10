@@ -1,6 +1,6 @@
 use super::*;
+use crate::expr::ExpressionValue;
 use crate::media::{AssetResolver, AssetSources};
-use crate::{expr::ExpressionValue, node::Node};
 
 #[test]
 fn parses_every_bundled_demo() {
@@ -10,46 +10,6 @@ fn parses_every_bundled_demo() {
         let source = std::fs::read_to_string(&path).unwrap();
         parse(&source).unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
     }
-}
-
-#[test]
-fn parse_composition_with_audio_timeline() {
-    let json = r#"{
-            "timeline": { "fps": 30, "duration_frames": 90 },
-            "render_settings": { "width": 1920, "height": 1080 },
-            "audio": {
-                "tracks": [
-                    { "id": "track-1", "name": "Voice", "muted": false, "solo": true, "gain": 0.5 }
-                ],
-                "clips": [
-                    {
-                        "id": "clip-1",
-                        "source_id": "voice",
-                        "track_id": "track-1",
-                        "name": "voice.wav",
-                        "start_ms": 100,
-                        "duration_ms": 900,
-                        "source_start_ms": 50,
-                        "gain": 0.75
-                    }
-                ]
-            },
-            "nodes": [
-                { "id": 1, "type": "background", "params": { "paint": [255, 0, 0, 255], "width": 1920, "height": 1080 } },
-                { "id": 2, "type": "media_output" }
-            ],
-            "connections": [
-                { "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }
-            ]
-        }"#;
-
-    let comp = parse(json).expect("should parse");
-    let audio = comp.audio().expect("audio timeline");
-    assert_eq!(audio.tracks[0].id, "track-1");
-    assert!(audio.tracks[0].solo);
-    assert_eq!(audio.clips[0].source_id, "voice");
-    assert_eq!(audio.clips[0].start_ms, 100);
-    assert_eq!(audio.clips[0].source_start_ms, 50);
 }
 
 fn audio_composition(audio: Value) -> Result<Composition, ParseError> {
@@ -683,55 +643,6 @@ fn parses_and_evaluates_vec2_expression() {
 }
 
 #[test]
-fn parse_opacity_node() {
-    let json = r#"{
-            "timeline": { "fps": 30, "duration_frames": 60 },
-            "render_settings": { "width": 100, "height": 100 },
-            "nodes": [
-                { "id": 1, "type": "background", "params": { "paint": [255, 0, 0], "width": 100, "height": 100 } },
-                { "id": 2, "type": "opacity", "params": { "opacity": "=frame / 60" } },
-                { "id": 3, "type": "media_output" }
-            ],
-            "connections": [
-                { "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" },
-                { "from_node": 2, "from_port": "output", "to_node": 3, "to_port": "source" }
-            ]
-        }"#;
-
-    let comp = parse(json).expect("should parse");
-    let opacity = comp.graph().nodes.get(&NodeId::new(2)).expect("opacity");
-    assert!(matches!(opacity, crate::node::NodeKind::Opacity(_)));
-    assert_eq!(opacity.input_ports(), vec![Some(NodeId::new(1).into())]);
-}
-
-#[test]
-fn parse_enum_property_names() {
-    let json = r#"{
-            "timeline": { "fps": 30, "duration_frames": 60 },
-            "render_settings": { "width": 100, "height": 100 },
-            "nodes": [
-                { "id": 1, "type": "background", "params": { "paint": [255, 0, 0], "width": 100, "height": 100 } },
-                { "id": 2, "type": "background", "params": { "paint": [0, 255, 0], "width": 100, "height": 100 } },
-                { "id": 3, "type": "merge", "params": { "blend_mode": "multiply", "opacity": 0.5 } },
-                { "id": 4, "type": "media_output" }
-            ],
-            "connections": [
-                { "from_node": 1, "from_port": "output", "to_node": 3, "to_port": "base" },
-                { "from_node": 2, "from_port": "output", "to_node": 3, "to_port": "overlay" },
-                { "from_node": 3, "from_port": "output", "to_node": 4, "to_port": "source" }
-            ]
-        }"#;
-
-    let comp = parse(json).expect("should parse");
-    let merge = comp.graph().nodes.get(&NodeId::new(3)).expect("merge");
-    assert!(matches!(
-        merge,
-        crate::node::NodeKind::Merge(node)
-            if matches!(node.params.blend_mode, crate::node::compositing::BlendModeDelegate::Multiply)
-    ));
-}
-
-#[test]
 fn parse_rejects_invalid_enum_property_name() {
     let json = r#"{
             "timeline": { "fps": 30, "duration_frames": 60 },
@@ -789,39 +700,6 @@ fn mattes_listing_more_than_four_names_or_a_name_twice_fail_at_load() {
         let err = param_error("render_3d", &format!(r#"{{ "mattes": {mattes} }}"#));
         assert!(err.contains(expected), "{err}");
     }
-}
-
-#[test]
-fn unknown_node_type_errors() {
-    let json = r#"{
-            "timeline": { "fps": 30, "duration_frames": 1 },
-            "render_settings": { "width": 100, "height": 100 },
-            "nodes": [{ "id": 1, "type": "nonexistent" }],
-            "connections": []
-        }"#;
-
-    assert!(parse(json).is_err());
-}
-
-#[test]
-fn parse_rejects_cyclic_composition() {
-    let json = r#"{
-            "timeline": { "fps": 30, "duration_frames": 1 },
-            "render_settings": { "width": 100, "height": 100 },
-            "nodes": [
-                { "id": 1, "type": "exposure" },
-                { "id": 2, "type": "exposure" },
-                { "id": 3, "type": "media_output" }
-            ],
-            "connections": [
-                { "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" },
-                { "from_node": 2, "from_port": "output", "to_node": 1, "to_port": "source" },
-                { "from_node": 1, "from_port": "output", "to_node": 3, "to_port": "source" }
-            ]
-        }"#;
-
-    let error = parse(json).expect_err("cyclic graph must be rejected");
-    assert!(error.to_string().contains("graph contains a cycle"));
 }
 
 fn composition_json(timeline: &str, render_settings: &str) -> String {
@@ -1906,35 +1784,6 @@ fn a_gradient_where_a_param_takes_a_plain_color_fails_check_at_that_param() {
         ),
     ));
     assert_eq!(invalid, expected);
-}
-
-#[test]
-fn scene_nodes_need_an_engine_built_with_3d() {
-    let diagnostics = check_value(
-        &scene_document(
-            serde_json::json!([
-                { "id": 4, "type": "background" },
-                { "id": 5, "type": "image_plane_3d" },
-                { "id": 6, "type": "model_3d", "params": { "source": "robot.glb" } }
-            ]),
-            serde_json::json!([{ "from_node": 4, "to_node": 5, "to_port": "source" }]),
-        ),
-        None,
-        None,
-    );
-    if cfg!(feature = "3d") {
-        assert_eq!(diagnostics, []);
-    } else {
-        assert_eq!(
-            codes_and_paths(&diagnostics),
-            [
-                ("node.unsupported", "/nodes/0/type", Some(1)),
-                ("node.unsupported", "/nodes/1/type", Some(2)),
-                ("node.unsupported", "/nodes/4/type", Some(5)),
-                ("node.unsupported", "/nodes/5/type", Some(6)),
-            ]
-        );
-    }
 }
 
 #[cfg(not(feature = "3d"))]

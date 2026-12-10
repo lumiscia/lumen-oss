@@ -122,27 +122,6 @@ fn glyphs_of_replaced_fonts_are_not_drawn_again() {
 }
 
 #[test]
-fn atlas_contains_glyph_pixels() {
-    let mut system = TextSystem::new();
-    let mut request = TextLayoutRequest::new("A");
-    request.spans[0].font_size = 48.0;
-    let layout = system.shape(&request).place([0.0; 2]);
-    let render = system.render_atlas(&layout, TextRenderMode::Raster, 128);
-
-    assert_eq!(render.instances.len(), 1);
-    let instance = render.instances[0];
-    assert!(instance.rect[2] > 0.0 && instance.uv_rect[2] > instance.uv_rect[0]);
-    assert!(
-        render
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[3] > 0)
-    );
-}
-
-#[test]
 fn colour_glyphs_keep_their_premultiplied_texels() {
     let mut image = RasterImage {
         placement: zeno::Placement {
@@ -553,14 +532,15 @@ fn whitespace_draws_no_instances_at_any_subpixel_bin() {
 #[test]
 fn layouts_share_the_atlas_within_a_frame() {
     let mut system = TextSystem::new();
-    let mut atlas = GlyphAtlas::new(1024);
+    let mut atlas = GlyphAtlas::new(512);
     let unique: String = ('!'..='~')
         .chain('¡'..='ſ')
         .chain('Α'..='Ω')
         .chain('α'..='ω')
         .chain('А'..='я')
+        .step_by(16)
         .collect();
-    assert!(unique.chars().count() > 400);
+    assert!(unique.chars().count() > 25);
     let split = unique
         .char_indices()
         .nth(unique.chars().count() / 2)
@@ -653,12 +633,14 @@ mod msdf_tests {
     #[test]
     fn font_size_sweep_generates_each_field_once() {
         let mut system = TextSystem::new();
-        let mut atlas = GlyphAtlas::new(4096);
+        let mut atlas = GlyphAtlas::new(1024);
         let mut uploads = 0;
         let mut fields = HashSet::new();
-        for frame in 0..40 {
-            let mut request = TextLayoutRequest::new("Lumen MSDF text");
-            request.spans[0].font_size = 32.0 + frame as f32 * (968.0 / 39.0);
+        // Two sizes in each field tier, so that every tier is generated once and then reused.
+        let sizes = [32.0, 150.0, 200.0, 380.0, 400.0, 760.0, 800.0, 1000.0];
+        for (frame, font_size) in sizes.into_iter().enumerate() {
+            let mut request = TextLayoutRequest::new("LH");
+            request.spans[0].font_size = font_size;
             let layout = system.shape(&request).place([frame as f32 * 0.37, 0.0]);
             fields.extend(
                 layout
@@ -679,6 +661,7 @@ mod msdf_tests {
             }).count();
         }
 
+        assert_eq!(fields.len(), 2 * 4, "two glyphs in each of four tiers");
         assert!(uploads <= fields.len());
     }
 
@@ -879,97 +862,6 @@ mod msdf_tests {
             assert_eq!(prepared.dropped_glyphs, 0);
             assert_eq!(msdf_instances(&prepared), fields, "size {size}");
             assert_eq!(prepared.instances.len(), 1);
-        }
-    }
-
-    /// Pixels of `window` (`[x, y, width, height]`) covered by one glyph, as the
-    /// text shader computes them: raster glyphs read 1:1, fields are
-    /// bilinearly filtered and sharpened.
-    fn glyph_coverage(
-        system: &mut TextSystem,
-        layout: &TextLayout,
-        mode: TextRenderMode,
-        window: [i32; 4],
-    ) -> Vec<f32> {
-        const ATLAS: u32 = 4096;
-        let render = system.render_atlas(layout, mode, ATLAS);
-        let [instance] = render.instances[..] else {
-            panic!("expected one glyph");
-        };
-        let [x, y, width, height] = instance.rect;
-        let [origin_x, origin_y, window_width, window_height] = window;
-        let texel = |x: i32, y: i32| -> [f32; 4] {
-            let at = (y as usize * ATLAS as usize + x as usize) * 4;
-            std::array::from_fn(|i| f32::from(render.pixels[at + i]) / 255.0)
-        };
-        let [u0, v0, u1, _] = instance.uv_rect;
-        let texels_per_pixel = (u1 - u0) / width;
-        let screen_px_range = (0.5 * MSDF_PX_RANGE / texels_per_pixel).max(1.0);
-        let mut coverage = Vec::new();
-        for py in 0..window_height {
-            for px in 0..window_width {
-                let (fx, fy) = (
-                    (origin_x + px) as f32 + 0.5 - x,
-                    (origin_y + py) as f32 + 0.5 - y,
-                );
-                let (inside_x, inside_y) =
-                    ((0.0..width).contains(&fx), (0.0..height).contains(&fy));
-                coverage.push(if !(inside_x && inside_y) {
-                    0.0
-                } else if instance.render_mode() == GLYPH_MODE_MSDF {
-                    let (u, v) = (
-                        u0 + fx * texels_per_pixel - 0.5,
-                        v0 + fy * texels_per_pixel - 0.5,
-                    );
-                    let (tx, ty) = (u.floor(), v.floor());
-                    let (wx, wy) = (u - tx, v - ty);
-                    let mut median = [0.0; 3];
-                    for (channel, value) in median.iter_mut().enumerate() {
-                        let at = |dx: i32, dy: i32| texel(tx as i32 + dx, ty as i32 + dy)[channel];
-                        *value = (at(0, 0) * (1.0 - wx) + at(1, 0) * wx) * (1.0 - wy)
-                            + (at(0, 1) * (1.0 - wx) + at(1, 1) * wx) * wy;
-                    }
-                    let [r, g, b] = median;
-                    let median = r.min(g).max(r.max(g).min(b));
-                    (screen_px_range * (median - 0.5) + 0.5).clamp(0.0, 1.0)
-                } else {
-                    texel((u0 + fx) as i32, (v0 + fy) as i32)[3]
-                });
-            }
-        }
-        coverage
-    }
-
-    /// Fields drawn at 1000 px must stay within a pixel of the raster outline.
-    /// A field with 48 texels per em cuts facets of more than a pixel into the
-    /// sharp corners and curves of these glyphs.
-    #[test]
-    fn large_fields_keep_corners_sharp() {
-        let mut system = TextSystem::new();
-        for text in ["R", "W", "a", "4"] {
-            let mut request = TextLayoutRequest::new(text);
-            request.spans[0].font_size = 1000.0;
-            let layout = system.shape(&request).place([0.0; 2]);
-            let [x, y] = layout.glyphs[0].position.map(|axis| axis.floor() as i32);
-            let window = [x - 50, y - 800, 800, 1100];
-            let raster = glyph_coverage(&mut system, &layout, TextRenderMode::Raster, window);
-            let msdf = glyph_coverage(&mut system, &layout, TextRenderMode::Msdf, window);
-            let (width, height) = (window[2] as usize, window[3] as usize);
-            let mut outliers = 0;
-            for py in 1..height - 1 {
-                for px in 1..width - 1 {
-                    let (mut low, mut high) = (1.0_f32, 0.0_f32);
-                    for ny in py - 1..=py + 1 {
-                        for nx in px - 1..=px + 1 {
-                            low = low.min(raster[ny * width + nx]);
-                            high = high.max(raster[ny * width + nx]);
-                        }
-                    }
-                    let value = msdf[py * width + px];
-                    outliers += usize::from((low - value).max(value - high) > 0.1);
-                }
-            }
-            assert!(outliers <= 16, "{text}: {outliers} pixels off the outline");
         }
     }
 

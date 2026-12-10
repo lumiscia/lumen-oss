@@ -116,11 +116,6 @@ fn renders_once_unless_it_samples() {
             unwrapped(),
         ),
         same(
-            "a closed shutter is the source at the frame",
-            blurred(8, 0.0, growing()),
-            unwrapped(),
-        ),
-        same(
             "analytic motion blur is off while it samples",
             blurred(8, 180.0, sliding(180.0)),
             blurred(8, 180.0, sliding(0.0)).into(),

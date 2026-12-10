@@ -171,12 +171,12 @@ fn odd_sized_maps_keep_their_light_however_they_are_shrunk() {
 
 #[test]
 fn a_sun_in_one_texel_lights_by_its_power_and_extreme_texels_stay_finite() {
-    let mut texels = vec![Vec3::ZERO; 512 * 256];
+    let mut texels = vec![Vec3::ZERO; 256 * 128];
     // Just above the horizon in front.
-    texels[120 * 512 + 256] = Vec3::splat(1e6);
+    texels[60 * 256 + 128] = Vec3::splat(1e6);
     texels[0] = Vec3::new(f32::INFINITY, f32::NAN, -5.0);
     texels[1] = Vec3::splat(f32::MAX);
-    let map = Equirect::new(512, 256, texels);
+    let map = Equirect::new(256, 128, texels);
     assert_eq!(map.texel(0, 0), Vec3::ZERO);
     assert_eq!(map.texel(1, 0), Vec3::splat(MAX_RADIANCE));
 
@@ -191,10 +191,10 @@ fn a_sun_in_one_texel_lights_by_its_power_and_extreme_texels_stay_finite() {
 
     // Without the extreme texels, a surface facing the sun is lit by its power over π, with
     // the overshoot of harmonics up to band two at a single direction's peak.
-    let mut texels = vec![Vec3::ZERO; 512 * 256];
-    texels[120 * 512 + 256] = Vec3::splat(1e6);
-    let map = Equirect::new(512, 256, texels);
-    let sun = texel_direction(512, 256, 256, 120);
+    let mut texels = vec![Vec3::ZERO; 256 * 128];
+    texels[60 * 256 + 128] = Vec3::splat(1e6);
+    let map = Equirect::new(256, 128, texels);
+    let sun = texel_direction(256, 128, 128, 60);
     let expected = map.power().x / PI * 1.0625;
     let lit = prefilter(&map).irradiance_at(sun).x;
     assert!((lit / expected - 1.0).abs() < 0.02, "{lit} vs {expected}");

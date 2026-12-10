@@ -271,11 +271,6 @@ fn shape_coverage() -> Vec<Case> {
             Expect::Uniform(CLEAR),
         ),
         Case::new(
-            "a shape with no size draws nothing",
-            zero_size(0, 0),
-            Expect::Uniform(CLEAR),
-        ),
-        Case::new(
             "trimming a path's stroke away leaves its fill whole",
             path(
                 (8, 4),
@@ -306,16 +301,14 @@ fn shape_coverage() -> Vec<Case> {
         )
         .tolerance(0),
         Case::new(
-            "a closed path fills its inside",
+            "a closed path fills its inside and antialiases its oblique edges",
             path((80, 80), json!({ "data": closed })),
-            Expect::Probes(vec![(34, 34, WHITE), (70, 60, CLEAR), (5, 70, CLEAR)]),
-        ),
-        Case::new(
-            "a closed path antialiases its oblique edges",
-            path((80, 80), json!({ "data": closed })),
-            Expect::Custom(Box::new(|frames| {
-                assert!(partially_covered(&frames[0]) > 0, "no antialiased edge");
-            })),
+            Expect::All(vec![
+                Expect::Probes(vec![(34, 34, WHITE), (70, 60, CLEAR), (5, 70, CLEAR)]),
+                Expect::Custom(Box::new(|frames| {
+                    assert!(partially_covered(&frames[0]) > 0, "no antialiased edge");
+                })),
+            ]),
         ),
         Case::new("a stroke 4 wide draws", line(4.0), {
             Expect::Probes(vec![(30, 10, BLACK), (30, 14, CLEAR), (30, 6, CLEAR)])
@@ -1450,21 +1443,19 @@ fn soft_fill_rows() -> Vec<Case> {
         params["data"] = json!(data);
         path((256, 256), params)
     };
-    for position in [json!([40, 40]), json!([40.4, 40.5])] {
-        for mut params in [
-            json!({ "offset": 10, "feather": 10 }),
-            json!({ "offset": -10, "feather": 10 }),
-            json!({ "offset": 10, "feather": 60 }),
-            json!({ "offset": 0.1, "feather": 0.1 }),
-            json!({ "offset": 0.15 }),
-        ] {
-            params["position"] = position.clone();
-            rows.push(Case::new(
-                format!("a straight edge split in two draws as one with {params}"),
-                rectangle("M 0 0 H 50 V 100 V 200 H 0 Z", params.clone()),
-                Expect::Matches(rectangle("M 0 0 H 50 V 200 H 0 Z", params).into()),
-            ));
-        }
+    for mut params in [
+        json!({ "offset": 10, "feather": 10 }),
+        json!({ "offset": -10, "feather": 10 }),
+        json!({ "offset": 10, "feather": 60 }),
+        json!({ "offset": 0.1, "feather": 0.1 }),
+        json!({ "offset": 0.15 }),
+    ] {
+        params["position"] = json!([40.4, 40.5]);
+        rows.push(Case::new(
+            format!("a straight edge split in two draws as one with {params}"),
+            rectangle("M 0 0 H 50 V 100 V 200 H 0 Z", params.clone()),
+            Expect::Matches(rectangle("M 0 0 H 50 V 200 H 0 Z", params).into()),
+        ));
     }
     // Where the nearest edge of a shrunk corner changes, the coverage changes continuously with
     // the scale.

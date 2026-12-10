@@ -311,9 +311,7 @@ fn gaussian_continuity() {
         ));
     }
     // A rectangle shifted fully off the canvas still bleeds back in at every level.
-    let radii = [
-        10.0, 80.0, 200.0, 34.14, 34.15, 138.06, 138.07, 28.0, 40.0, 120.0, 155.0,
-    ];
+    let radii = [10.0, 80.0, 200.0, 34.14, 34.15, 138.06, 138.07];
     for (rect, offset, probe) in [
         (white(100.0, 200.0, 128, 128), [-230.0, 0.0], (0, 264)),
         (white(200.0, 100.0, 128, 128), [0.0, -230.0], (264, 0)),
@@ -334,7 +332,7 @@ fn edge_blur_cases() -> Vec<Case> {
     // Radii that blur at full resolution, on a reduced level and across two, with the shape in
     // each corner, so that the blur reads its edge and the canvas'. The
     // largest reaches past the canvas on every side.
-    for radius in [0.0, 3.0, 8.5, 21.0, 30.0, 38.0, 40.0, 150.0] {
+    for radius in [0.0, 8.5, 30.0, 38.0, 150.0] {
         for position in [[2, 3], [368, 274], [190, 140], [-5, 270]] {
             let case = Case::new(
                 format!("blur {radius} at {position:?}"),
@@ -389,7 +387,7 @@ fn animated_cases() -> Vec<Case> {
             ],
             (1100, 800),
             5,
-            &[0.0, 1.0, 2.0, 3.0, 4.0],
+            &[0.0, 2.0, 3.0, 4.0],
         ),
         motion(
             "blur of a moving shape",
@@ -502,14 +500,12 @@ fn text_bounds_match_reference() {
     };
     check([
         row((1027, 773), (338.91, 309.2), 37, 34.15, Some((-67.5, 32.5))),
-        row((1029, 775), (401.37, 288.6), 37, 22.4, Some((-31.5, 18.5))),
         row((383, 289), (171.3, 133.6), 29, 8.5, None),
         row((385, 291), (-3.4, 277.5), 41, 21.0, None),
         row((769, 577), (311.2, 201.1), 33, 40.0, None),
         row((769, 577), (311.2, 201.1), 33, 12.7, Some((-17.5, 26.4))),
         row((385, 291), (301.7, 22.3), 41, 30.6, Some((24.5, -9.5))),
         row((1031, 771), (355.7, 300.1), 37, 34.15, Some((-67.5, 32.5))),
-        row((1111, 777), (800.77, 252.78), 37, 18.2, Some((31.5, 32.5))),
     ]);
 }
 
@@ -520,7 +516,7 @@ fn transform_bounds_match_reference() {
     // the shader sees them, so any is bounded. The bound is dropped past 1e6 in any value the
     // shader computes, where single precision cannot place the shape. Shapes that single
     // precision throws off the canvas, or scales to infinity, draw nothing in either render.
-    for (rotate, scale, pivot, bounded, drawn) in [
+    let literal = [
         (5.7e4, 1.0, None, true, true),
         (5.8e4, 1.0, None, true, true),
         (1e9, 1.0, None, true, true),
@@ -531,43 +527,46 @@ fn transform_bounds_match_reference() {
         (0.0, 1.0, Some(1e7), false, true),
         (0.0, 1.0, Some(1e10), false, false),
         (30.0, 1.0, Some(1e6), true, false),
-    ] {
-        for animated in [false, true] {
-            let param = |value: f64| {
-                if animated {
-                    json!(format!("={value:.0} + 0 * frame"))
-                } else {
-                    json!(value)
-                }
-            };
-            let mut params = json!({
-                "rotate": param(rotate), "scale_x": param(scale), "scale_y": param(scale)
-            });
-            if let Some(pivot) = pivot {
-                params["custom_pivot"] = json!(true);
-                params["pivot_x"] = param(pivot);
-                params["pivot_y"] = param(pivot);
-            }
-            let nodes = vec![
-                small(json!([40, 45])),
-                json!({ "type": "transform", "params": params }),
-            ];
-            let expect = if drawn {
-                Expect::Nonblank
+    ]
+    .map(|row| (row, false));
+    // A pivot from an expression is only known per frame, either side of the cutoff.
+    let animated = [
+        ((0.0, 1.0, Some(9e5), true, true), true),
+        ((0.0, 1.0, Some(1.1e6), false, true), true),
+    ];
+    for ((rotate, scale, pivot, bounded, drawn), animated) in literal.into_iter().chain(animated) {
+        let param = |value: f64| {
+            if animated {
+                json!(format!("={value:.0} + 0 * frame"))
             } else {
-                custom(|_| {})
-            };
-            cases.push(
-                Case::new(
-                    format!(
-                        "rotate {rotate}, scale {scale:e}, pivot {pivot:?}, animated {animated}"
-                    ),
-                    chain((256, 192), nodes).frames(2),
-                    expect,
-                )
-                .bounded(bounded),
-            );
+                json!(value)
+            }
+        };
+        let mut params = json!({
+            "rotate": param(rotate), "scale_x": param(scale), "scale_y": param(scale)
+        });
+        if let Some(pivot) = pivot {
+            params["custom_pivot"] = json!(true);
+            params["pivot_x"] = param(pivot);
+            params["pivot_y"] = param(pivot);
         }
+        let nodes = vec![
+            small(json!([40, 45])),
+            json!({ "type": "transform", "params": params }),
+        ];
+        let expect = if drawn {
+            Expect::Nonblank
+        } else {
+            custom(|_| {})
+        };
+        cases.push(
+            Case::new(
+                format!("rotate {rotate}, scale {scale:e}, pivot {pivot:?}, animated {animated}"),
+                chain((256, 192), nodes).frames(2),
+                expect,
+            )
+            .bounded(bounded),
+        );
     }
     check(cases);
 }

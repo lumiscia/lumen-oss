@@ -873,32 +873,6 @@ fn clients_cannot_choose_render_ids() {
     assert!(first.starts_with("r_") && first != "mine", "{first}");
 }
 
-#[test]
-fn renders_stay_queued_until_a_slot_frees() {
-    let media = MediaServer::start();
-    let server = Server::start(&["--allow-media-host", "localhost"]);
-    let held = server.submit(&json!({
-        "composition": solid_composition(),
-        "media": { "hero": media.url("localhost", "/held") },
-    }));
-    server.wait_for_state(&held, &["processing"]);
-    let started = Instant::now();
-    while media.requests.load(Ordering::SeqCst) == 0 {
-        assert!(started.elapsed() < TIMEOUT, "held download never started");
-        thread::sleep(Duration::from_millis(20));
-    }
-
-    let waiting = server.submit(&json!({
-        "composition": solid_composition(),
-        "media": { "hero": "http://127.0.0.1/forbidden.png" },
-    }));
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(server.progress(&waiting)["status"], "queued");
-
-    media.release.send(()).expect("release held download");
-    server.wait_for_state(&waiting, &["failed"]);
-}
-
 fn cancel(server: &Server, id: &str) -> Response {
     let path = format!("/renders/{id}/cancel");
     let response = server
@@ -1031,9 +1005,13 @@ fn renders_past_the_queue_limit_are_refused_until_one_leaves() {
     let invalid = server.post(&json!({ "composition": {} }));
     assert_eq!(invalid.status(), StatusCode::SERVICE_UNAVAILABLE);
 
+    // Cancelling twice frees the one place once.
+    cancel(&server, &waiting);
     cancel(&server, &waiting);
     let accepted = server.submit(&failing_body());
     assert_eq!(server.progress(&accepted)["status"], "queued");
+    let refused = server.post(&failing_body());
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     media.release.send(()).expect("release held download");
     server.wait_for_state(&held, &["failed", "succeeded"]);

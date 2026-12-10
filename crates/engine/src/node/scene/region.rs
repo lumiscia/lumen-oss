@@ -102,6 +102,7 @@ mod tests {
             RegionDelegate::from_json_value(&json!([1, 2, "=frame", 4]), "region").expect("parses");
         assert!(region.has_expressions());
         assert_eq!(region.to_json_value(), Some(json!([1, 2, "=frame", 4])));
+        assert_eq!(RegionDelegate::default().to_json_value(), None);
     }
 
     #[test]
@@ -120,10 +121,5 @@ mod tests {
         assert!(RegionDelegate::from_json_value(&json!([0, 0, 1.5, 1]), "region").is_err());
         let whole = RegionDelegate::from_json_value(&json!("=vec4(0)"), "region").unwrap_err();
         assert!(whole.contains("inside its four-element array"), "{whole}");
-    }
-
-    #[test]
-    fn an_unset_region_has_no_json() {
-        assert_eq!(RegionDelegate::default().to_json_value(), None);
     }
 }

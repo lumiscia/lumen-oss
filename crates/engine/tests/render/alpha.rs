@@ -172,18 +172,30 @@ fn at(point: (u32, u32), color: [u8; 4]) -> (u32, u32, [u8; 4]) {
     (point.0, point.1, color)
 }
 
+fn row(source: &Source, name: &str, scene: Scene, probes: Vec<(u32, u32, [u8; 4])>) -> Case {
+    Case::new(
+        format!("{}: {name}", source.name),
+        scene,
+        Expect::Probes(probes),
+    )
+    .media(source.media.clone())
+    .tolerance(source.tolerance)
+}
+
+/// The source as it is stored.
+fn stored_row(source: &Source) -> Case {
+    row(
+        source,
+        "stored premultiplied",
+        scene(source.canvas, json!([source.node])),
+        vec![at(source.inside, TRANSLUCENT), at(source.outside, CLEAR)],
+    )
+}
+
 /// Every operator's output for one source.
 fn rows(source: &Source) -> Vec<Case> {
     let (inside, outside) = (source.inside, source.outside);
-    let row = |name: &str, scene: Scene, probes: Vec<(u32, u32, [u8; 4])>| {
-        Case::new(
-            format!("{}: {name}", source.name),
-            scene,
-            Expect::Probes(probes),
-        )
-        .media(source.media.clone())
-        .tolerance(source.tolerance)
-    };
+    let row = |name: &str, scene: Scene, probes| row(source, name, scene, probes);
 
     const GREY: [u8; 4] = [64, 64, 64, 255];
     let (width, height) = source.canvas;
@@ -191,11 +203,6 @@ fn rows(source: &Source) -> Vec<Case> {
         "paint": GREY, "width": width, "height": height } });
 
     vec![
-        row(
-            "stored premultiplied",
-            scene(source.canvas, json!([source.node])),
-            vec![at(inside, TRANSLUCENT), at(outside, CLEAR)],
-        ),
         // The colour's light plus that of grey times 1 - 128 / 255.
         row(
             "merge over grey",
@@ -343,15 +350,17 @@ fn translucent_sources_stay_premultiplied_through_every_operator() {
     let video = video_source(directory.path());
     let text = text_source();
 
-    let mut cases = rows(&image);
+    // Every operator reads the image. Video and text differ from it in how they are stored, which
+    // the stored row and one operator over their edges check.
+    let mut cases = vec![stored_row(&image)];
+    cases.extend(rows(&image));
     cases.extend(filtered_edge_rows(&image));
     cases.push(blur_row(&image));
     if let Some(video) = &video {
-        cases.extend(rows(video));
+        cases.push(stored_row(video));
         cases.extend(filtered_edge_rows(video));
-        cases.push(blur_row(video));
     }
-    cases.extend(rows(&text));
+    cases.push(stored_row(&text));
     cases.push(blur_row(&text));
     check(cases);
 }
