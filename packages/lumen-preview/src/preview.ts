@@ -1,9 +1,13 @@
 import type { Diagnostic, MediaFailure } from "@lumiscia/lumen-types";
 
+import { invokeCallback } from "./callback.js";
 import { previewInternals, type LumenPreviewTransport } from "./preview-internals.js";
 
 export type LumenPreviewErrorCode =
-  /** A source named in the composition's audio couldn't be decoded. The video keeps playing. */
+  /**
+   * A source named in the composition's audio couldn't be decoded, or the audio couldn't be
+   * played. The video keeps playing.
+   */
   | "audio_failed"
   /** An option has a value it can't use, such as a `rate` outside the supported range. */
   | "invalid_option"
@@ -12,7 +16,7 @@ export type LumenPreviewErrorCode =
   | "render_failed"
   /** This browser or page has no WebGPU, which the preview needs. */
   | "webgpu_unavailable"
-  /** The worker or its wasm couldn't start, or the worker later crashed. */
+  /** The worker or its wasm couldn't start, or the worker or its engine later crashed. */
   | "worker_failed";
 
 /** What `onError` receives when the preview fails. */
@@ -140,7 +144,7 @@ export class LumenPreviewContext {
   #setState(nextState: LumenPreviewState): void {
     this.#state = nextState;
     for (const listener of this.#listeners) {
-      listener();
+      invokeCallback(undefined, listener);
     }
   }
 }

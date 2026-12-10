@@ -289,7 +289,9 @@ fn shape_distance(offset: vec2<f32>) -> f32 {
     let side = 2.0 * PI / blades;
     // The first side's normal is half a side clockwise from the corner pointing up.
     let normal = params.shape.y - 0.5 * PI + 0.5 * side;
-    let angle = atan2(offset.y, offset.x) - normal;
+    // Metal's `atan2` gets the sign wrong where `x` is 0, so straight up and down are set here.
+    let along = select(atan2(offset.y, offset.x), sign(offset.y) * 0.5 * PI, offset.x == 0.0);
+    let angle = along - normal;
     let from_normal = angle - side * round(angle / side);
     return distance * cos(from_normal) / cos(0.5 * side);
 }

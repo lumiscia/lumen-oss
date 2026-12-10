@@ -3,6 +3,8 @@ import type { LumenPreviewWorkerCommand, LumenPreviewWorkerEvent } from "../../s
 /** A stand-in for the browser's `Worker` that records what the session posts and lets a test reply. */
 export class FakeWorker {
   static instances: FakeWorker[] = [];
+  /** Clones each message as a browser does, so one that can't cross to a worker throws. */
+  static clonesMessages = false;
   onerror: ((event: { message: string }) => void) | null = null;
   onmessage: ((event: { data: LumenPreviewWorkerEvent }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
@@ -13,6 +15,9 @@ export class FakeWorker {
     FakeWorker.instances.push(this);
   }
   postMessage(message: LumenPreviewWorkerCommand) {
+    if (FakeWorker.clonesMessages) {
+      structuredClone(message);
+    }
     this.posted.push(message);
   }
   terminate() {

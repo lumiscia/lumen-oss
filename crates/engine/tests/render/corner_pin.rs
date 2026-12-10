@@ -87,6 +87,36 @@ fn corners_at_the_sources_own_rect_reproduce_it() {
     ]);
 }
 
+#[test]
+fn an_edge_covers_the_pixel_it_crosses_by_its_share() {
+    // A white plate at its own size, its sides a quarter of the way into pixels 10 and 26.
+    let pinned = draw(
+        &pin(
+            32,
+            [
+                [10.25, 10.25],
+                [26.25, 10.25],
+                [26.25, 26.25],
+                [10.25, 26.25],
+            ],
+        ),
+        &grey_plate(16, |_, _| 255),
+    );
+    for (x, y, share) in [
+        (10, 18, 0.75),
+        (18, 10, 0.75),
+        (26, 18, 0.25),
+        (18, 26, 0.25),
+    ] {
+        let alpha = pinned.pixel(x, y)[3];
+        let expected = (share * 255.0_f64).round() as u8;
+        assert!(
+            alpha.abs_diff(expected) <= 1,
+            "({x}, {y}) is {alpha}, not {expected}"
+        );
+    }
+}
+
 /// The pixels of `frame` at least `margin` inside the `[left, top, right, bottom]` box.
 fn inside(frame: &Frame, [left, top, right, bottom]: [u32; 4], margin: u32) -> Vec<(u32, u32)> {
     (top + margin..bottom - margin)

@@ -91,6 +91,19 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     );
   });
 
+  test.each(["array<vec4<f32>, 2>", "array<vec4<f32>,  2>", "array< vec4<f32> , 2 >"])(
+    "rejects more elements than a `%s` holds",
+    (type) => {
+      const stops = wgslShader({
+        uniforms: { stops: type as "array<vec4<f32>, 2>" },
+        shader: body,
+      });
+      expect(() => stops.node({ stops: ["#ff0000ff", "#00ff00ff", "#0000ffff"] })).toThrow(
+        `Uniform \`stops\` is a \`${type}\`, so it takes at most 2 elements, got 3.`,
+      );
+    },
+  );
+
   test("a named shader used in a template and the root is in `shaders` once", () => {
     const ripple = wgslShader({ name: "ripple", uniforms: { strength: "f32" }, shader: body });
     const card = defineComposition({

@@ -1050,6 +1050,57 @@ fn sdr_grades_at_neutral_settings_pass_light_brighter_than_white_through() {
 }
 
 #[test]
+fn effects_at_neutral_settings_pass_translucent_pixels_through() {
+    // Translucent colours of every alpha, which an unpremultiply and premultiply round trip moves
+    // by a half-float step here and there.
+    let rgba: Vec<u8> = (0..256_u32)
+        .flat_map(|index| {
+            let (x, y) = (index % 16, index / 16);
+            [
+                (x * 16 + 8) as u8,
+                (y * 16 + 4) as u8,
+                ((x * 7 + y * 13) % 256) as u8,
+                index as u8,
+            ]
+        })
+        .collect();
+    let media = TestMedia::default().image("plate", 16, 16, rgba);
+    let mut renderer = gpu().renderer();
+    let mut moved = Vec::new();
+    for blend_space in ["linear", "srgb"] {
+        let mut texels = |effect: Option<(&str, Value)>| {
+            let mut nodes = vec![
+                json!({ "type": "media_in", "params": { "kind": "image", "source": "plate" } }),
+                json!({ "type": "exposure", "params": { "exposure": 2 } }),
+            ];
+            nodes.extend(effect.map(|(kind, params)| json!({ "type": kind, "params": params })));
+            let mut scene = chain((16, 16), nodes);
+            scene.0["blend_space"] = json!(blend_space);
+            render_working_space(&mut renderer, &scene.into(), 0.0, &media)
+        };
+        let untouched = texels(None);
+        for (kind, params) in [
+            ("color_correct", json!({})),
+            ("exposure", json!({})),
+            ("channels", json!({})),
+            (
+                "chroma_key",
+                json!({ "tolerance": 0, "softness": 0, "spill": 0 }),
+            ),
+            ("lens_distortion", json!({})),
+        ] {
+            if texels(Some((kind, params))) != untouched {
+                moved.push(format!("{kind} in {blend_space}"));
+            }
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "neutral settings changed pixels: {moved:?}"
+    );
+}
+
+#[test]
 fn a_cube_domain_maps_the_unclamped_colour() {
     // The table covers 0..1.2 and the identity maps each end of it to 0 and 1. Red at 2 in linear
     // light is 1.35 encoded, past the end of the domain, so it reads the last entry.

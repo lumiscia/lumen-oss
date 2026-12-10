@@ -24,7 +24,10 @@ export interface LumenAudioEngineOptions {
   latencyHint?: AudioContextLatencyCategory | number;
   /** Called when the position starts or stops moving, or jumps because the mix restarted. */
   onClockChange?: () => void;
-  /** Called once when audio stops arriving mid-playback. The position keeps moving without it. */
+  /**
+   * Called when the audio worklet or worker fails, or once when audio stops arriving mid-playback.
+   * The position keeps moving without it.
+   */
   onError?: (message: string) => void;
 }
 
@@ -82,6 +85,11 @@ export class LumenAudioEngine {
   // Every stop or restart bumps this, and async work or chunks from an older value are dropped.
   #generation = 0;
   #initialization: Promise<AudioWorkletNode | null> | null = null;
+  // Sources whose samples were in an audio worker that failed, or were decoded after it failed,
+  // which the next worker decodes again.
+  #lostSources = new Set<string>();
+  // Set while the last audio worker has failed, until a play starts the next one.
+  #mixerFailed = false;
   #muted = false;
   #node: AudioWorkletNode | null = null;
   #pausedMs = 0;
@@ -157,6 +165,7 @@ export class LumenAudioEngine {
     replaced: AudioSourceEntry | undefined,
   ): AudioSourceEntry {
     replaced?.abort.abort();
+    this.#lostSources.delete(id);
     const entry: AudioSourceEntry = {
       abort: new AbortController(),
       failure: Promise.resolve(null),
@@ -174,6 +183,11 @@ export class LumenAudioEngine {
       if (this.#sources.get(id) !== entry) {
         return null;
       }
+      if (this.#mixerFailed) {
+        this.#lostSources.add(id);
+        return null;
+      }
+      this.#lostSources.delete(id);
       this.#postWorker({ type: "set-source", id, samples }, [samples.buffer as ArrayBuffer]);
       entry.mixed = true;
     } catch (error) {
@@ -298,6 +312,9 @@ export class LumenAudioEngine {
         if (generation === this.#generation) {
           this.#playback = null;
           console.error("[LumenAudioEngine]", error);
+          this.#options.onError?.(
+            `the audio worklet failed to start: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
       });
   }
@@ -433,6 +450,7 @@ export class LumenAudioEngine {
   #removeSource(id: string): boolean {
     const entry = this.#sources.get(id);
     this.#sources.delete(id);
+    this.#lostSources.delete(id);
     entry?.abort.abort();
     if (!entry?.mixed) {
       return false;
@@ -446,6 +464,7 @@ export class LumenAudioEngine {
       entry.abort.abort();
     }
     this.#sources.clear();
+    this.#lostSources.clear();
   }
 
   #ensureWorklet(): Promise<AudioWorkletNode | null> {
@@ -476,6 +495,19 @@ export class LumenAudioEngine {
       );
     }
     node.connect(this.#outputGain());
+    // A processor that throws outputs silence for good, so the next play builds a new node.
+    node.onprocessorerror = () => {
+      if (this.#node !== node) {
+        return;
+      }
+      node.disconnect();
+      this.#node = null;
+      this.#initialization = null;
+      this.#pausedMs = this.currentTimeMs();
+      this.#halt();
+      this.#options.onError?.(`the audio worklet from ${workletUrl} failed while playing`);
+      this.#options.onClockChange?.();
+    };
     node.port.onmessage = (event: MessageEvent<WorkletEventMessage>) => {
       const message = event.data;
       if (message.type === "error") {
@@ -546,22 +578,34 @@ export class LumenAudioEngine {
       }
       this.#post(node, event.data, [event.data.samples.buffer as ArrayBuffer]);
     };
-    // Without a mixer no chunk ever arrives, so stop holding the video. The next sync decodes into a
-    // new worker.
+    // Without a mixer no chunk ever arrives, so stop holding the video. The next worker, which only
+    // the next play starts, is sent every source again.
     worker.onerror = (event) => {
-      console.error(
-        "[LumenAudioEngine]",
-        `the audio worker failed at ${workerUrl}: ${event.message}. ${assetHint(workerUrl)}`,
-      );
+      const message = `the audio worker failed at ${workerUrl}: ${event.message}. ${assetHint(workerUrl)}`;
+      console.error("[LumenAudioEngine]", message);
       this.#halt();
       worker.terminate();
       this.#worker = null;
-      this.#clearSources();
+      this.#mixerFailed = true;
+      for (const [id, entry] of this.#sources) {
+        if (entry.mixed) {
+          this.#lostSources.add(id);
+        }
+        entry.mixed = false;
+      }
+      this.#options.onError?.(message);
       this.#options.onClockChange?.();
     };
     worker.postMessage({ type: "set-timeline", timeline: this.#timeline });
     worker.postMessage({ type: "set-range", range: this.#range });
     this.#worker = worker;
+    this.#mixerFailed = false;
+    for (const id of this.#lostSources) {
+      const entry = this.#sources.get(id);
+      if (entry) {
+        this.#startSourceLoad(id, entry.source, entry);
+      }
+    }
     return worker;
   }
 
