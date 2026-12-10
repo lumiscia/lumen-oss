@@ -26,7 +26,7 @@ impl CompositionFixture for SimplePipeline {
         let mut graph = Graph::new();
         graph.nodes.insert(
             background,
-            NodeKind::Background(Background {
+            NodeKind::Background(Box::new(Background {
                 id: background,
                 params: BackgroundParamsDelegate {
                     paint: lumen_engine::node::vector::paint::PaintDelegate::from(
@@ -36,11 +36,11 @@ impl CompositionFixture for SimplePipeline {
                     height: Deferred::value(720),
                     paint_supersample: Deferred::value(true),
                 },
-            }),
+            })),
         );
         graph.nodes.insert(
             exposure,
-            NodeKind::Exposure(Exposure {
+            NodeKind::Exposure(Box::new(Exposure {
                 id: exposure,
                 params: ExposureParamsDelegate {
                     exposure: Deferred::value(1.05),
@@ -48,14 +48,14 @@ impl CompositionFixture for SimplePipeline {
                     offset: Deferred::value(0.0),
                 },
                 ..Exposure::default()
-            }),
+            })),
         );
         graph.nodes.insert(
             output,
-            NodeKind::MediaOutput(MediaOutput {
+            NodeKind::MediaOutput(Box::new(MediaOutput {
                 id: output,
                 ..MediaOutput::default()
-            }),
+            })),
         );
 
         connect(&mut graph, background, exposure, "source");

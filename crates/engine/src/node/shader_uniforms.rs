@@ -187,7 +187,7 @@ impl ShaderUniformValue {
             .iter()
             .map(|item| match item.as_str().and_then(classify_string) {
                 Some(StringParam::Expression(source)) => Expression::parse(source)
-                    .map(Deferred::Expr)
+                    .map(|expression| Deferred::Expr(Box::new(expression)))
                     .map_err(|error| error.to_string()),
                 _ => Ok(Deferred::Value(item.as_f64().unwrap_or_default())),
             })

@@ -570,7 +570,7 @@ mod tests {
         // A group adds no segment to where a failure is located.
         let failing = FlatDelegate {
             group: GroupDelegate {
-                size: Deferred::Expr(Expression::parse("vec2(1, vec2(2, 3))").unwrap()),
+                size: Deferred::Expr(Box::new(Expression::parse("vec2(1, vec2(2, 3))").unwrap())),
                 label: None,
             },
             ..FlatDelegate::default()

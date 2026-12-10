@@ -3,8 +3,8 @@ use std::sync::Arc;
 use axum::{
     Json,
     body::{Body, Bytes},
-    extract::{Path, State, rejection::JsonRejection, ws::WebSocketUpgrade},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{FromRequestParts, Path, State, rejection::JsonRejection, ws::WebSocketUpgrade},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use lumen_engine::render::{self, RenderPlan, check_composition};
@@ -191,17 +191,39 @@ fn load_composition(
     Ok(composition)
 }
 
+/// A place among the checks that may wait or run at once. Extracted before the body, so a check
+/// refused for it is never read or parsed.
+pub(super) struct CheckAdmission(OwnedSemaphorePermit);
+
+impl FromRequestParts<AppState> for CheckAdmission {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(_: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        Arc::clone(&state.check_admissions)
+            .try_acquire_owned()
+            .map(Self)
+            .map_err(|_| ApiError::checks_full(state.max_queued_renders()))
+    }
+}
+
 /// What is wrong with a composition, without rendering it. Fonts resolve as a render's would,
 /// counting the manifest's media, and `asset:` references resolve in the media store.
 pub(super) async fn check_render(
     State(state): State<AppState>,
+    CheckAdmission(admission): CheckAdmission,
     input: Result<Json<CheckRequest>, JsonRejection>,
 ) -> Result<Json<CheckReport>, ApiError> {
     let Json(input) = input?;
     validate_media_manifest(&input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    // Held until the check ends, even when the client leaves first.
+    let slot = Arc::clone(&state.check_slots)
+        .acquire_owned()
+        .await
+        .expect("check slots are never closed");
     let (assets, config) = (state.assets, state.render_config);
     let report = tokio::task::spawn_blocking(move || {
+        let _held = (admission, slot);
         check_composition(
             &input.composition,
             &|name| input.media.contains_key(name),

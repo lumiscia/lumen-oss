@@ -228,7 +228,7 @@ fn run_case(
     let mut graph = Graph::new();
     graph.nodes.insert(
         NodeId::new(1),
-        NodeKind::Text(Text {
+        NodeKind::Text(Box::new(Text {
             id: NodeId::new(1),
             params: TextParamsDelegate {
                 placement: DrawablePlacementDelegate {
@@ -237,7 +237,7 @@ fn run_case(
                 },
                 layout: TextLayoutParamsDelegate {
                     content: TextContentDelegate::Text(Deferred::value(content)),
-                    font_size: Deferred::Expr(Expression::parse("24 + frame % 96")?),
+                    font_size: Deferred::Expr(Box::new(Expression::parse("24 + frame % 96")?)),
                     max_width: Deferred::value(1300.0),
                     ..Default::default()
                 },
@@ -252,14 +252,14 @@ fn run_case(
                 },
                 ..Default::default()
             },
-        }),
+        })),
     );
     graph.nodes.insert(
         NodeId::new(2),
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: NodeId::new(2),
             source: Some(NodeId::new(1).into()),
-        }),
+        })),
     );
     let composition = CompositionBuilder::new(
         graph,
@@ -328,21 +328,25 @@ impl MeasurementFixture {
             BenchCase::MeasureExpression => {
                 graph.nodes.insert(
                     target_id,
-                    NodeKind::Text(Text {
+                    NodeKind::Text(Box::new(Text {
                         id: target_id,
                         params: lumen_engine::node::source::text::TextParamsDelegate {
                             layout: TextLayoutParamsDelegate {
-                                content: TextContentDelegate::Text(Deferred::Expr(
+                                content: TextContentDelegate::Text(Deferred::Expr(Box::new(
                                     Expression::parse("\"Hello from Lumen measurement.\"")?,
-                                )),
-                                font_family: Deferred::Expr(Expression::parse("\"Roboto\"")?),
-                                font_size: Deferred::Expr(Expression::parse("32 + frame")?),
-                                max_width: Deferred::Expr(Expression::parse("width")?),
+                                ))),
+                                font_family: Deferred::Expr(Box::new(Expression::parse(
+                                    "\"Roboto\"",
+                                )?)),
+                                font_size: Deferred::Expr(Box::new(Expression::parse(
+                                    "32 + frame",
+                                )?)),
+                                max_width: Deferred::Expr(Box::new(Expression::parse("width")?)),
                                 ..Default::default()
                             },
                             ..Default::default()
                         },
-                    }),
+                    })),
                 );
                 Ok(Self::for_node(graph, target_id)?)
             }
@@ -350,7 +354,7 @@ impl MeasurementFixture {
                 let source_id = NodeId::new(7);
                 graph.nodes.insert(
                     source_id,
-                    NodeKind::Text(Text {
+                    NodeKind::Text(Box::new(Text {
                         id: source_id,
                         params: lumen_engine::node::source::text::TextParamsDelegate {
                             layout: TextLayoutParamsDelegate {
@@ -364,31 +368,31 @@ impl MeasurementFixture {
                             },
                             ..Default::default()
                         },
-                    }),
+                    })),
                 );
                 graph.nodes.insert(
                     target_id,
-                    NodeKind::Text(Text {
+                    NodeKind::Text(Box::new(Text {
                         id: target_id,
                         params: lumen_engine::node::source::text::TextParamsDelegate {
                             layout: TextLayoutParamsDelegate {
-                                content: TextContentDelegate::Text(Deferred::Expr(
+                                content: TextContentDelegate::Text(Deferred::Expr(Box::new(
                                     Expression::parse("node(7, \"content\")")?,
-                                )),
-                                font_family: Deferred::Expr(Expression::parse(
+                                ))),
+                                font_family: Deferred::Expr(Box::new(Expression::parse(
                                     "node(7, \"font_family\")",
-                                )?),
-                                font_size: Deferred::Expr(Expression::parse(
+                                )?)),
+                                font_size: Deferred::Expr(Box::new(Expression::parse(
                                     "text_height(node(7))",
-                                )?),
-                                max_width: Deferred::Expr(Expression::parse(
+                                )?)),
+                                max_width: Deferred::Expr(Box::new(Expression::parse(
                                     "node(7, \"max_width\")",
-                                )?),
+                                )?)),
                                 ..Default::default()
                             },
                             ..Default::default()
                         },
-                    }),
+                    })),
                 );
                 Ok(Self::for_node(graph, target_id)?)
             }

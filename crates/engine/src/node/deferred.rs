@@ -18,7 +18,7 @@ use super::{
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
 pub enum Deferred<T> {
     Value(T),
-    Expr(Expression),
+    Expr(Box<Expression>),
 }
 
 impl<T> Deferred<T> {
@@ -126,7 +126,7 @@ where
                 let expr = Expression::parse(source)
                     .map_err(|error| format!("`{path}`: `={source}`: {error}"))?;
                 return if T::ACCEPTS_EXPRESSIONS {
-                    Ok(Self::Expr(expr))
+                    Ok(Self::Expr(Box::new(expr)))
                 } else {
                     Err(crate::json::expression_unsupported(path))
                 };
@@ -372,7 +372,6 @@ impl ParamValue for bool {
     fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
         value
             .as_bool()
-            .or_else(|| value.as_i64().map(|value| value != 0))
             .ok_or_else(|| format!("`{path}` expected bool"))
     }
 
@@ -711,7 +710,7 @@ mod tests {
     #[test]
     fn integer_targets_truncate_finite_results_and_reject_the_rest() {
         fn eval<T: ParamValue>(source: &str) -> crate::Result<T> {
-            Deferred::<T>::Expr(Expression::parse(source).unwrap()).eval(
+            Deferred::<T>::Expr(Box::new(Expression::parse(source).unwrap())).eval(
                 NodeId::new(4),
                 "count",
                 &context(),
@@ -743,13 +742,13 @@ mod tests {
         let expression = Expression::parse("vec2(frame / 2, time + 0.25)").unwrap();
 
         assert_eq!(
-            Deferred::<(f64, f64)>::Expr(expression.clone())
+            Deferred::<(f64, f64)>::Expr(Box::new(expression.clone()))
                 .eval(NodeId::new(4), "position", &context())
                 .unwrap(),
             (6.0, 0.75)
         );
         assert_eq!(
-            Deferred::<[f32; 2]>::Expr(expression)
+            Deferred::<[f32; 2]>::Expr(Box::new(expression))
                 .eval(NodeId::new(4), "position", &context())
                 .unwrap(),
             [6.0, 0.75]
@@ -778,12 +777,12 @@ mod tests {
 
         let expression = Expression::parse("vec3(frame / 2, time + 0.25, -1)").unwrap();
         assert_eq!(
-            Deferred::<[f32; 3]>::Expr(expression)
+            Deferred::<[f32; 3]>::Expr(Box::new(expression))
                 .eval(NodeId::new(4), "position", &context())
                 .unwrap(),
             [6.0, 0.75, -1.0]
         );
-        let error = Deferred::<[f64; 3]>::Expr(Expression::parse("vec2(1, 2)").unwrap())
+        let error = Deferred::<[f64; 3]>::Expr(Box::new(Expression::parse("vec2(1, 2)").unwrap()))
             .eval(NodeId::new(4), "position", &context())
             .unwrap_err();
         assert_eq!(
@@ -795,10 +794,10 @@ mod tests {
     #[test]
     fn vec2_targets_reject_scalar_results_naming_the_param() {
         for error in [
-            Deferred::<(f64, f64)>::Expr(Expression::parse("42").unwrap())
+            Deferred::<(f64, f64)>::Expr(Box::new(Expression::parse("42").unwrap()))
                 .eval(NodeId::new(4), "position", &context())
                 .unwrap_err(),
-            Deferred::<[f32; 2]>::Expr(Expression::parse("42").unwrap())
+            Deferred::<[f32; 2]>::Expr(Box::new(Expression::parse("42").unwrap()))
                 .eval(NodeId::new(4), "position", &context())
                 .unwrap_err(),
         ] {
@@ -811,9 +810,11 @@ mod tests {
 
     #[test]
     fn vec2_expression_errors_name_the_param() {
-        let error = Deferred::<(f64, f64)>::Expr(Expression::parse("vec2(1, vec2(2, 3))").unwrap())
-            .eval(NodeId::new(4), "position", &context())
-            .unwrap_err();
+        let error = Deferred::<(f64, f64)>::Expr(Box::new(
+            Expression::parse("vec2(1, vec2(2, 3))").unwrap(),
+        ))
+        .eval(NodeId::new(4), "position", &context())
+        .unwrap_err();
 
         assert_eq!(
             error.to_string(),
@@ -825,19 +826,19 @@ mod tests {
     fn color_and_paint_evaluate_colour_expressions() {
         let expression = Expression::parse("tween(#ff000000, #0000ff, 0, 24)").unwrap();
         assert_eq!(
-            Deferred::<[u8; 4]>::Expr(expression.clone())
+            Deferred::<[u8; 4]>::Expr(Box::new(expression.clone()))
                 .eval(NodeId::new(3), "color", &context())
                 .unwrap(),
             [0, 0, 255, 128]
         );
         assert_eq!(
-            Deferred::<Paint>::Expr(expression)
+            Deferred::<Paint>::Expr(Box::new(expression))
                 .eval(NodeId::new(3), "fill_paint", &context())
                 .unwrap(),
             Paint::solid([0, 0, 255, 128])
         );
 
-        let error = Deferred::<Paint>::Expr(Expression::parse("frame").unwrap())
+        let error = Deferred::<Paint>::Expr(Box::new(Expression::parse("frame").unwrap()))
             .eval(NodeId::new(3), "fill_paint", &context())
             .unwrap_err();
         assert!(

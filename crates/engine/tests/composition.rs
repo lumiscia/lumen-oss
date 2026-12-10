@@ -158,11 +158,11 @@ fn assert_cycle_rejected_at_build(graph: Graph) {
 #[test]
 fn a_cycle_error_prints_the_cycle_and_not_the_nodes_it_feeds() {
     let blur = |id, source| {
-        NodeKind::Blur(Blur {
+        NodeKind::Blur(Box::new(Blur {
             id: NodeId::new(id),
             params: Default::default(),
             source: Some(NodeId::new(source).into()),
-        })
+        }))
     };
     let mut graph = Graph::new();
     for node in [blur(1, 3), blur(3, 1), blur(4, 3)] {
@@ -183,10 +183,10 @@ fn a_missing_input_node_is_not_reported_as_a_cycle() {
     let output = NodeId::new(1);
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             source: Some(NodeId::new(999).into()),
-        }),
+        })),
     );
     assert!(matches!(
         build_errors(graph).as_slice(),
@@ -208,17 +208,17 @@ fn cycles_are_rejected_at_build() {
         to_port: "source".to_string(),
     };
     let exposure = |id, source: NodeId| {
-        NodeKind::Exposure(Exposure {
+        NodeKind::Exposure(Box::new(Exposure {
             id,
             source: Some(source.into()),
             ..Exposure::default()
-        })
+        }))
     };
     let media_output = || {
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             source: Some(first.into()),
-        })
+        }))
     };
 
     // Connections written into the inputs.
@@ -226,18 +226,18 @@ fn cycles_are_rejected_at_build() {
     for id in [first, second] {
         graph.nodes.insert(
             id,
-            NodeKind::Exposure(Exposure {
+            NodeKind::Exposure(Box::new(Exposure {
                 id,
                 ..Exposure::default()
-            }),
+            })),
         );
     }
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             ..MediaOutput::default()
-        }),
+        })),
     );
     for edge in [
         connection(first, second),
@@ -258,11 +258,11 @@ fn cycles_are_rejected_at_build() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         first,
-        NodeKind::TimeRemap(TimeRemap {
+        NodeKind::TimeRemap(Box::new(TimeRemap {
             id: first,
             source: Some(first.into()),
             ..TimeRemap::default()
-        }),
+        })),
     );
     graph.nodes.insert(output, media_output());
     assert_cycle_rejected_at_build(graph);
@@ -271,11 +271,11 @@ fn cycles_are_rejected_at_build() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         first,
-        NodeKind::TimeRemap(TimeRemap {
+        NodeKind::TimeRemap(Box::new(TimeRemap {
             id: second,
             source: Some(first.into()),
             ..TimeRemap::default()
-        }),
+        })),
     );
     graph.nodes.insert(output, media_output());
     assert!(build_errors(graph).iter().any(|error| matches!(
@@ -290,10 +290,10 @@ fn a_missing_required_input_is_named() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             ..MediaOutput::default()
-        }),
+        })),
     );
     let errors = build_errors(graph);
     assert!(
@@ -319,18 +319,18 @@ fn a_second_connection_to_a_single_input_is_rejected_and_a_variadic_input_append
     for id in [first, second] {
         graph.nodes.insert(
             id,
-            NodeKind::Background(Background {
+            NodeKind::Background(Box::new(Background {
                 id,
                 ..Background::default()
-            }),
+            })),
         );
     }
     graph.nodes.insert(
         merge,
-        NodeKind::Merge(Merge {
+        NodeKind::Merge(Box::new(Merge {
             id: merge,
             ..Merge::default()
-        }),
+        })),
     );
     connect(&mut graph, first, "base").unwrap();
     let error = connect(&mut graph, second, "base").unwrap_err();
@@ -342,10 +342,10 @@ fn a_second_connection_to_a_single_input_is_rejected_and_a_variadic_input_append
     let multi = NodeId::new(4);
     graph.nodes.insert(
         multi,
-        NodeKind::Multimerge(Multimerge {
+        NodeKind::Multimerge(Box::new(Multimerge {
             id: multi,
             ..Multimerge::default()
-        }),
+        })),
     );
     for from_node in [first, second] {
         graph
@@ -365,28 +365,28 @@ fn media_prediction_follows_direct_ports() {
     let mut graph = Graph::new();
     graph.nodes.insert(
         media,
-        NodeKind::MediaIn(MediaIn {
+        NodeKind::MediaIn(Box::new(MediaIn {
             id: media,
             params: MediaInParamsDelegate {
                 source: Deferred::value("plate".to_string()),
                 ..Default::default()
             },
-        }),
+        })),
     );
     graph.nodes.insert(
         opacity,
-        NodeKind::Opacity(Opacity {
+        NodeKind::Opacity(Box::new(Opacity {
             id: opacity,
             source: Some(NodeId::new(1).into()),
             ..Opacity::default()
-        }),
+        })),
     );
     graph.nodes.insert(
         output,
-        NodeKind::MediaOutput(MediaOutput {
+        NodeKind::MediaOutput(Box::new(MediaOutput {
             id: output,
             source: Some(NodeId::new(2).into()),
-        }),
+        })),
     );
     let composition = build(graph).unwrap_or_else(|errors| panic!("{errors:?}"));
 
