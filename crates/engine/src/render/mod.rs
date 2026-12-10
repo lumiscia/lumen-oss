@@ -192,7 +192,7 @@ pub fn check_composition(
     CheckReport::new(crate::json::check_value(
         payload,
         Some(&known_font),
-        Some(assets),
+        Some(&crate::media::AssetSources(assets)),
     ))
 }
 

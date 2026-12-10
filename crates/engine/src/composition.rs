@@ -17,7 +17,7 @@ use crate::{
 
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
 pub struct TimelineSettings {
-    pub fps: f32,
+    pub fps: f64,
     pub duration_frames: u32,
 }
 
@@ -683,7 +683,7 @@ impl CompositionBuilder {
 /// The setting at `field`, one of the pointers [`settings_problems`] reports.
 fn setting(scene: &Scene, field: &str) -> Option<f64> {
     match field {
-        "/timeline/fps" => Some(f64::from(scene.timeline.fps)),
+        "/timeline/fps" => Some(scene.timeline.fps),
         "/timeline/duration_frames" => Some(f64::from(scene.timeline.duration_frames)),
         "/render_settings/width" => Some(f64::from(scene.render_settings.width)),
         "/render_settings/height" => Some(f64::from(scene.render_settings.height)),
@@ -700,11 +700,12 @@ fn settings_problems(scene: &Scene) -> Vec<(String, String)> {
         ..
     } = scene;
     let mut problems = Vec::new();
-    if !(timeline.fps.is_finite() && timeline.fps > 0.0) {
+    // The range of a positive `f32`, so a frame's time in seconds stays finite.
+    if !(timeline.fps as f32 > 0.0 && timeline.fps <= f64::from(f32::MAX)) {
         problems.push((
             "/timeline/fps".to_string(),
             format!(
-                "`timeline.fps` must be a positive, finite number, got {}",
+                "`timeline.fps` must be a positive number from 1.4e-45 to 3.4e38, got {}",
                 timeline.fps
             ),
         ));
@@ -867,7 +868,7 @@ mod validation_tests {
         let rows: [(Edit, &str); 6] = [
             (|scene| scene.timeline.fps = 0.0, "`timeline.fps`"),
             (|scene| scene.timeline.fps = -30.0, "`timeline.fps`"),
-            (|scene| scene.timeline.fps = f32::NAN, "`timeline.fps`"),
+            (|scene| scene.timeline.fps = f64::NAN, "`timeline.fps`"),
             (
                 |scene| scene.timeline.duration_frames = 0,
                 "`timeline.duration_frames`",
@@ -1085,7 +1086,8 @@ mod fingerprint_tests {
     #[test]
     fn composition_shader_sources_change_the_fingerprint() {
         let mut value = scene();
-        value["shaders"] = json!({ "fill": "// one" });
+        value["shaders"] =
+            json!({ "fill": "@compute @workgroup_size(8, 8, 1) fn cs_main() {} // one" });
         value["nodes"]
             .as_array_mut()
             .unwrap()
@@ -1096,7 +1098,8 @@ mod fingerprint_tests {
             .push(json!({ "from_node": 2, "to_node": 9, "to_port": "source" }));
         let expected = parse(&value).fingerprint();
         // The node's `shader` is unchanged; only the entry it names differs.
-        value["shaders"]["fill"] = json!("// two");
+        value["shaders"]["fill"] =
+            json!("@compute @workgroup_size(8, 8, 1) fn cs_main() {} // two");
         assert_ne!(expected, parse(&value).fingerprint());
     }
 

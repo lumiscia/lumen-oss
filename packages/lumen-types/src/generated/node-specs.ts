@@ -1396,7 +1396,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { name: "output", kind: "raster" },
     ],
     params: [
-      { id: "shader", name: "Shader source", kind: "string", description: "WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name;\nthe prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds\n`resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`,\n`projection` and `camera_position`.", acceptsExpressions: true, defaultValue: "", constraints: { format: "wgsl", multiline: true, recommendedRows: 10 } },
+      { id: "shader", name: "Shader source", kind: "string", description: "WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name.\nIts entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude\nprovides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,\n`render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and\n`camera_position`.", acceptsExpressions: true, defaultValue: "", constraints: { format: "wgsl", multiline: true, recommendedRows: 10 } },
       { id: "uniforms", name: "Shader uniforms", kind: "shader_uniforms", description: "Uniform struct field values by name; unset fields are zero. A field of type\n`array<vec3<f32>, N>` or `array<vec4<f32>, N>` (WGSL's uniform layout has a 16-byte element\nstride, so pack scalars into a `vec4`) takes a list of at most `N` values, each anything the\nelement type takes; elements left out are zero.", acceptsExpressions: false, defaultValue: {} },
     ],
     defaultParams: { shader: "", uniforms: {} },

@@ -957,7 +957,7 @@ fn global_hold(global: GlobalVar, ctx: &ExpressionContext<'_>) -> Hold {
             EVERY_FRAME,
             Line {
                 rising: true,
-                slope: 1.0 / f64::from(ctx.fps),
+                slope: 1.0 / ctx.fps,
                 offset: 0.0,
             },
         ),

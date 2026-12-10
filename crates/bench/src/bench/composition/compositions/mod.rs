@@ -33,7 +33,7 @@ pub fn by_name(name: &str) -> Option<Box<dyn CompositionFixture>> {
     all().into_iter().find(|fixture| fixture.name() == name)
 }
 
-pub(crate) fn timeline(fps: f32, duration_frames: u32) -> TimelineSettings {
+pub(crate) fn timeline(fps: f64, duration_frames: u32) -> TimelineSettings {
     TimelineSettings {
         fps,
         duration_frames,

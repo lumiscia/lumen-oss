@@ -266,6 +266,16 @@ mod tests {
         assert_eq!(at(30.0).as_f64(), Some(1.5));
     }
 
+    #[test]
+    fn seconds_land_on_the_frame_they_name_at_an_ntsc_rate() {
+        let mut json: Value =
+            serde_json::from_str(&opacity(json!("=tween(0, 1, 0, 1001ms)"))).unwrap();
+        json["timeline"]["fps"] = json!(24_000.0 / 1001.0);
+        let json = json.to_string();
+        let at = |frame| evaluate_param(&json, &request(2, "opacity", frame)).unwrap();
+        assert_eq!(at(24.0).as_f64(), Some(1.0));
+    }
+
     #[cfg(feature = "3d")]
     #[test]
     fn an_instance_3d_param_is_evaluated_for_the_requested_copy() {
@@ -426,8 +436,8 @@ mod tests {
 
     #[test]
     fn expressions_nested_in_wgsl_shader_uniforms_are_evaluated() {
-        let shader =
-            "struct P { amount: f32, center: vec2<f32> } @group(0) @binding(1) var<uniform> p: P;";
+        let shader = "struct P { amount: f32, center: vec2<f32> } @group(0) @binding(1) var<uniform> p: P; \
+             @compute @workgroup_size(8, 8, 1) fn cs_main() {}";
         let json = |uniforms| {
             composition(
                 json!([
