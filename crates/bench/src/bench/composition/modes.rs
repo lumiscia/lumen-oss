@@ -571,7 +571,7 @@ fn video_config(composition: &Composition, encoder: &str) -> anyhow::Result<Vide
     Ok(VideoEncoderConfig::cpu_rgba(
         composition.render_settings().width,
         composition.render_settings().height,
-        Rational::from_fps(f64::from(composition.timeline().fps))?,
+        Rational::from_fps(composition.timeline().fps)?,
         encoder,
     ))
 }

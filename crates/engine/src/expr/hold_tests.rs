@@ -6,7 +6,7 @@ use crate::{
     scope::PropValues,
 };
 
-const FPS: [f32; 4] = [30.0, 60.0, 23.976, 29.97];
+const FPS: [f64; 4] = [30.0, 60.0, 23.976, 29.97];
 
 /// Frames 0 to 300 in steps of a quarter.
 fn sampled_frames() -> Vec<f64> {

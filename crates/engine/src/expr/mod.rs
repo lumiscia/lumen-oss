@@ -42,7 +42,7 @@ impl Expression {
 pub struct ExpressionContext<'a> {
     /// Composition frame being evaluated; fractional values sample between frames.
     pub frame: f64,
-    pub fps: f32,
+    pub fps: f64,
     pub width: u32,
     pub height: u32,
     pub graph: Option<&'a Graph>,
@@ -80,7 +80,7 @@ impl ExpressionContext<'_> {
         if self.fps <= 0.0 {
             0.0
         } else {
-            self.frame / self.fps as f64
+            self.frame / self.fps
         }
     }
 

@@ -978,7 +978,7 @@ fn a_byte_order_mark_before_the_document_is_skipped() {
 
 #[test]
 fn parse_rejects_invalid_fps() {
-    for fps in ["0", "-30", "\"30\"", "null", "1e300"] {
+    for fps in ["0", "-30", "\"30\"", "null", "1e300", "1e-310"] {
         let json = composition_json(
             &format!(r#"{{ "fps": {fps}, "duration_frames": 10 }}"#),
             r#"{ "width": 100, "height": 100 }"#,

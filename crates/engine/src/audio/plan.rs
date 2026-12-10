@@ -172,7 +172,7 @@ pub(super) fn preview_plan_within(
         return Ok(AudioPlan::default());
     }
     let timeline = composition.timeline();
-    let seconds = f64::from(timeline.duration_frames) / f64::from(timeline.fps);
+    let seconds = f64::from(timeline.duration_frames) / timeline.fps;
     let intervals = ((seconds * SAMPLE_RATE).ceil() as u64).div_ceil(CONTROL_FRAMES);
     if intervals > MAX_PREVIEW_INTERVALS {
         return Err(limit(format!(
@@ -507,7 +507,7 @@ impl<'a> Planner<'a> {
         Self {
             composition,
             media,
-            root_fps: f64::from(composition.timeline().fps),
+            root_fps: composition.timeline().fps,
             audible: audible_templates(composition),
             root_index: composition
                 .audio()
@@ -844,7 +844,7 @@ impl<'a> Planner<'a> {
             to = piece.map(to).min(piece.to);
             rate *= piece.rate;
         }
-        let content_fps = f64::from(instance.scope.scene.timeline.fps);
+        let content_fps = instance.scope.scene.timeline.fps;
         let samples = SAMPLE_RATE / content_fps;
         Some(Trace {
             position: frame * samples,
@@ -932,17 +932,30 @@ impl<'a> Planner<'a> {
                     from,
                     to,
                 } = run.trace;
+                let traced = position;
                 let position = position - clip_start;
                 let from = (from - clip_start).max(0.0);
                 let to = (to - clip_start).min(duration);
+                // Positions are off by a few units in the last place of their size, and a sample
+                // that close to an edge is on it.
+                let steps_to = |edge: f64| {
+                    let steps = (edge - position) / step;
+                    let size = traced.abs().max((edge + clip_start).abs()) / step;
+                    let whole = steps.round();
+                    if (steps - whole).abs() <= size * (4.0 * f64::EPSILON) {
+                        whole
+                    } else {
+                        steps.ceil()
+                    }
+                };
                 // The samples of the run whose positions are in `[from, to)`.
-                let first = ((from - position) / step).ceil().max(0.0);
-                let end = ((to - position) / step).ceil().min(run.frames as f64);
+                let first = steps_to(from).max(0.0);
+                let end = steps_to(to).min(run.frames as f64);
                 if !(from < to && first < end) {
                     continue;
                 }
                 let frames = (end - first) as u64;
-                let position = position + step * first;
+                let position = (position + step * first).max(from);
                 let start = run.start + first as u64;
                 let scope_at_start = self.scope_at(instance, start, 0)?;
                 let scope_at_end = self.scope_at(instance, start, frames)?;
@@ -1014,7 +1027,7 @@ impl<'a> Planner<'a> {
         clip: &AudioClip,
         sample: f64,
     ) -> crate::Result<f64> {
-        let frame = sample * f64::from(scope.scene.timeline.fps) / SAMPLE_RATE;
+        let frame = sample * scope.scene.timeline.fps / SAMPLE_RATE;
         let ctx = scope.expr_context(FrameTime::from(frame), self.media);
         let located = |what: String| {
             move |error: LumenError| {

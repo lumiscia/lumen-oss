@@ -39,19 +39,15 @@ impl EncoderSink {
         output: &Path,
         width: u32,
         height: u32,
-        fps: f32,
+        fps: f64,
         encoder: &Encoder,
         quality: &EncoderQuality,
         bit_depth: BitDepth,
         alpha: bool,
         include_audio: bool,
     ) -> anyhow::Result<Self> {
-        let mut config = VideoEncoderConfig::cpu_rgba(
-            width,
-            height,
-            Rational::from_fps(f64::from(fps))?,
-            encoder,
-        );
+        let mut config =
+            VideoEncoderConfig::cpu_rgba(width, height, Rational::from_fps(fps)?, encoder);
         config.quality = quality.clone();
         config.bit_depth = bit_depth;
         config.alpha = alpha;
@@ -225,7 +221,7 @@ pub(super) fn write_composited_audio(
         return Ok(());
     }
 
-    let fps = Rational::from_fps(f64::from(composition.timeline().fps))?;
+    let fps = Rational::from_fps(composition.timeline().fps)?;
     let end_sample = frame_sample(frames.end, fps);
     let mut mixer = AudioMixer::new(composition, media_store);
     let mut start_sample = frame_sample(frames.start, fps);

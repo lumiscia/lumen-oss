@@ -516,7 +516,7 @@ impl Collected {
             let expr = cx.expr();
             let ctx = DelegateEvalContext::new(node.id, &expr);
             let seconds = if expr.fps > 0.0 {
-                expr.frame / f64::from(expr.fps)
+                expr.frame / expr.fps
             } else {
                 0.0
             };

@@ -4,7 +4,7 @@ use crate::error::{MediaError, RenderError};
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
-use crate::scope::FrameTime;
+use crate::scope::{FrameTime, snap_frame};
 
 use crate::gpu::MediaTextureKey;
 
@@ -198,7 +198,7 @@ fn simple_fraction(value: f64) -> Option<(f64, f64)> {
 /// stand for, and any other by the rates as stored, to within `f64` rounding.
 pub(crate) fn map_to_source_frame(
     frame: impl Into<FrameTime>,
-    composition_fps: f32,
+    composition_fps: f64,
     source_fps: f32,
     frame_count: u32,
     range: &Range<u32>,
@@ -212,28 +212,41 @@ pub(crate) fn map_to_source_frame(
     }
     let span = end - start;
     let frame = frame.into();
-    let media_fps = if source_fps.is_finite() && source_fps > 0.0 {
-        source_fps
-    } else {
-        composition_fps
-    };
+    // A source rate equal to the composition's as an `f32` is the composition's rate.
+    let media_fps =
+        if source_fps.is_finite() && source_fps > 0.0 && source_fps != composition_fps as f32 {
+            f64::from(source_fps)
+        } else {
+            composition_fps
+        };
     let scale = speed.abs();
     // The exact rates are only for whole frames at simple speeds. Other times and speeds can come
     // from the rates as stored, such as `1s`, a clip's time or `fps / 24`, and land on whole source
     // frames only with the same rates.
     let whole = frame.den() == 1.0 && frame.num().fract() == 0.0;
     let exact = whole
-        .then(|| exact_source_frame(frame.num(), media_fps.into(), composition_fps.into(), scale))
+        .then(|| exact_source_frame(frame.num(), media_fps, composition_fps, scale))
         .flatten();
     // The time is divided once, after it is multiplied out, so whole frames convert exactly.
     // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
-    // a looped `time_remap` target) up onto the next one.
+    // a looped `time_remap` target) up onto the next one. A clip's time is instead the rates as
+    // stored times whole numbers, and dividing them back out puts it within a few rounding steps
+    // of where it lands, so it is snapped to a whole source frame. A source's rate is an `f32`
+    // of the rate it stands for.
     let relative = if let Some(exact) = exact {
         exact
-    } else if media_fps == composition_fps {
-        ((frame.num() * scale) / frame.den()).floor()
     } else {
-        ((frame.num() * media_fps as f64 * scale) / (frame.den() * composition_fps as f64)).floor()
+        let position = if media_fps == composition_fps {
+            (frame.num() * scale) / frame.den()
+        } else {
+            let media_fps = rate_fraction(media_fps).map_or(media_fps, |(num, den)| num / den);
+            (frame.num() * media_fps * scale) / (frame.den() * composition_fps)
+        };
+        if frame.den() == 1.0 {
+            position.floor()
+        } else {
+            snap_frame(position).floor()
+        }
     } as i64;
     let offset = match loop_mode {
         LoopMode::Clamp => relative.clamp(0, span - 1),
@@ -580,7 +593,7 @@ mod tests {
             for (frame, expected) in row.frames {
                 let mapped = map_to_source_frame(
                     frame,
-                    row.composition_fps,
+                    f64::from(row.composition_fps),
                     row.source_fps,
                     row.frame_count,
                     &row.range,
@@ -605,11 +618,11 @@ mod tests {
 
     #[test]
     fn times_from_stored_rates_land_on_whole_source_frames() {
-        let map = |frame: FrameTime, fps, source_fps, speed| {
+        let map = |frame: FrameTime, fps: f32, source_fps, speed| {
             let range = 0..u32::MAX;
             map_to_source_frame(
                 frame,
-                fps,
+                f64::from(fps),
                 source_fps,
                 10_000,
                 &range,
@@ -622,7 +635,7 @@ mod tests {
         assert_eq!(map(second.into(), 29.97, 30.0, 1.0), Some(30));
         assert_eq!(map(second.into(), 29.97, film, 1.001), Some(24));
         // A 24 fps template in a film-rate composition, and a 29.97 one in a 24 fps composition.
-        let clip = FrameTime::new(24.0, f64::from(film));
+        let clip = FrameTime::new(24.0, 24_000.0 / 1001.0);
         assert_eq!(map(clip, 24.0, film, 1.0), Some(1));
         let clip = FrameTime::new(1001.0 * second, 24.0);
         assert_eq!(map(clip, 29.97, film, 1.0), Some(1000));
@@ -647,7 +660,15 @@ mod tests {
         let target = remap_frame(crate::node::NodeId::new(1), &params).unwrap();
         for fps in [24.0, 30.0, 60.0] {
             assert_eq!(
-                map_to_source_frame(target, fps, fps, 10, &(0..u32::MAX), 1.0, LoopMode::Clamp),
+                map_to_source_frame(
+                    target,
+                    f64::from(fps),
+                    fps,
+                    10,
+                    &(0..u32::MAX),
+                    1.0,
+                    LoopMode::Clamp
+                ),
                 Some(1)
             );
         }

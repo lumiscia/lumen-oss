@@ -84,7 +84,7 @@ impl PreviewState {
         self.width = composition.render_settings().width as usize;
         self.height = composition.render_settings().height as usize;
         self.duration_frames = composition.timeline().duration_frames;
-        self.fps = f64::from(composition.timeline().fps);
+        self.fps = composition.timeline().fps;
         self.composition = Some(composition);
         self.invalidate_renderer();
         self.current_frame = 0;
