@@ -219,7 +219,6 @@ impl Recorder {
             self.program_keys.insert(key, program);
             return Ok(program);
         }
-        let group = self.bind_group_layout(layout);
         let device = &self.device;
         let build = || {
             let scope = if dynamic {
@@ -227,6 +226,7 @@ impl Recorder {
             } else {
                 ValidationScope::push(device)
             };
+            let group = Self::bind_group_layout(device, layout);
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -247,10 +247,10 @@ impl Recorder {
                 },
                 cache: None,
             });
-            scope.finish().map(|()| pipeline)
+            scope.finish().map(|()| (pipeline, group))
         };
         // A runtime source is a user's shader.
-        let pipeline = if dynamic {
+        let (pipeline, group) = if dynamic {
             crate::on_shader_compile_stack(build).map_err(|error| {
                 FrameError::Device(format!("could not start compiling the shader: {error}"))
             })??
@@ -337,7 +337,7 @@ impl Recorder {
             Some(_) => vec![color_target; 1 + target.extra_targets as usize],
             None => Vec::new(),
         };
-        let group = self.bind_group_layout(layout);
+        let group = Self::bind_group_layout(&self.device, layout);
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -389,7 +389,7 @@ impl Recorder {
         Ok(program)
     }
 
-    fn bind_group_layout(&self, layout: &[LayoutEntry]) -> wgpu::BindGroupLayout {
+    fn bind_group_layout(device: &wgpu::Device, layout: &[LayoutEntry]) -> wgpu::BindGroupLayout {
         let entries: Vec<_> = layout
             .iter()
             .map(|entry| wgpu::BindGroupLayoutEntry {
@@ -451,11 +451,10 @@ impl Recorder {
                 count: None,
             })
             .collect();
-        self.device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: None,
-                entries: &entries,
-            })
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        })
     }
 
     fn insert_program(
