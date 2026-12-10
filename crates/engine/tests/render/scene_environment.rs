@@ -196,6 +196,21 @@ fn the_background_shows_the_environment_opaquely_behind_the_scene() {
             .all(|c| c.abs_diff(grey) <= 2)
     );
 
+    // An orthographic camera along X sees one direction at every pixel, with no Z in it at all.
+    for (target, side) in [([1, 0, 0], [0, 0, white]), ([-1, 0, 0], [white, 0, 0])] {
+        let along = json!({ "id": 2, "type": "camera_3d", "params": { "projection": "orthographic",
+            "ortho_height": 2, "position": [0, 0, 0], "look_at": true, "target": target } });
+        let frame = frame_of(
+            background(lit_by("patches.hdr", json!({})), vec![along]),
+            &media,
+        );
+        let shown = frame.pixel(CENTER, CENTER);
+        assert!(
+            shown[..3].iter().zip(side).all(|(c, s)| c.abs_diff(s) <= 2),
+            "looking at {target:?} shows {shown:?}"
+        );
+    }
+
     let brighter = frame_of(
         background(
             lit_by("patches.hdr", json!({ "exposure": 1 })),

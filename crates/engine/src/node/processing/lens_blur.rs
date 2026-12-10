@@ -10,6 +10,7 @@ use crate::node::{
 use super::displacement_map::grown;
 
 const SHADER: &str = concat!(
+    include_str!("../../gpu/shaders/angle.wgsl"),
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("../../gpu/shaders/sampling.wgsl"),
     include_str!("../../gpu/shaders/matte.wgsl"),
