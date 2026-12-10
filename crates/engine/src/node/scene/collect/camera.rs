@@ -250,7 +250,7 @@ impl<N: JsonNode> Search<N> {
             cx.held_on(held_frames(
                 scene.clip_span(clip),
                 params,
-                f64::from(cx.expr().fps),
+                cx.expr().fps,
                 cx.frame_time().value(),
             ));
         }

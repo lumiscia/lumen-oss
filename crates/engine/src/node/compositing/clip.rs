@@ -153,7 +153,13 @@ impl ClipWindow {
             if decimal_speed && elapsed.fract() == 0.0 {
                 let frame = nearest_whole(shown / unit);
                 if frame.fract() == 0.0 {
-                    return (frame, 1.0);
+                    // Over a whole unit the time stays in it, so a video divides out the rates
+                    // as stored, as at every other frame of the clip.
+                    return if unit.fract() == 0.0 {
+                        (frame * unit, unit)
+                    } else {
+                        (frame, 1.0)
+                    };
                 }
             }
             (shown, unit)
@@ -301,8 +307,8 @@ impl Clip {
                 .map(|template| f64::from(template.scene.timeline.duration_frames)),
             offset,
             speed,
-            content_fps: f64::from(content_fps),
-            fps: f64::from(scope.scene.timeline.fps),
+            content_fps,
+            fps: scope.scene.timeline.fps,
             end: DelegateEvalContext::new(self.id, ctx).eval_field("end", &self.params.end)?,
         };
         let duration = if !plays_to_end {
@@ -457,7 +463,7 @@ mod tests {
 
     #[test]
     fn whole_frames_survive_a_template_at_another_frame_rate() {
-        let source = |clip: &ClipWindow, frame: u32, content_fps: f32, source_fps: f32| {
+        let source = |clip: &ClipWindow, frame: u32, content_fps: f64, source_fps: f32| {
             let local = clip.local_time(f64::from(frame).into()).unwrap();
             map_to_source_frame(
                 local,
@@ -485,7 +491,7 @@ mod tests {
         let clip = to_end(f64::from(23.976_f32), 24.0, 48.0, ClipEnd::Hide);
         for frame in 0..48 {
             assert_eq!(
-                source(&clip, frame, 23.976, 24.0),
+                source(&clip, frame, f64::from(23.976_f32), 24.0),
                 Some(frame),
                 "at {frame}"
             );

@@ -62,7 +62,7 @@ impl CudaTarget {
             "created CUDA primary context for Vulkan device"
         );
 
-        let frame_rate = Rational::from_fps(f64::from(composition.timeline().fps))
+        let frame_rate = Rational::from_fps(composition.timeline().fps)
             .map_err(|err| Error::new(ErrorCode::InvalidRenderProfile, err.to_string(), false))?;
         let mut config = VideoEncoderConfig::cpu_rgba(width, height, frame_rate, encoder);
         config.mode = EncodeMode::GpuTexture(GpuBackend::Cuda);

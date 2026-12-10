@@ -828,7 +828,7 @@ fn open_model(cx: &mut FrameCx<'_>, node_id: NodeId, source: &str) -> crate::Res
 /// The composition time in seconds that a model's clip plays from.
 fn model_seconds(expr: &crate::expr::ExpressionContext<'_>) -> f64 {
     if expr.fps > 0.0 {
-        expr.frame / f64::from(expr.fps)
+        expr.frame / expr.fps
     } else {
         0.0
     }
@@ -1641,7 +1641,7 @@ impl Collected {
             cx.held_on(held_frames(
                 scene.clip_span(clip),
                 &params,
-                f64::from(cx.expr().fps),
+                cx.expr().fps,
                 cx.frame_time().value(),
             ));
         }

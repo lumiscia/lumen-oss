@@ -585,6 +585,52 @@ fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
 }
 
 #[test]
+fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
+    // 11 ms is sample 528, which rounding through a film-rate template puts just before 528.
+    let card = template(
+        24_000.0 / 1001.0,
+        48,
+        Some(audio(vec![audio_clip("tone", "tone", 11, 250, json!({}))])),
+        vec![],
+    );
+    let film = document(
+        24.0,
+        48,
+        None,
+        json!({ "card": card }),
+        vec![clip_node(json!({ "composition": "card" }))],
+    );
+    let segments = plan(&composition(&film), None, 0, RATE as u64)
+        .unwrap()
+        .segments;
+    assert_eq!((segments[0].start, segments[0].position), (528, 0.0));
+    // An hour-long clip placed a ten-millionth of a sample late starts on the next sample.
+    let card = template(
+        24.0,
+        48,
+        Some(audio(vec![audio_clip(
+            "tone",
+            "tone",
+            11,
+            3_600_000,
+            json!({}),
+        )])),
+        vec![],
+    );
+    let late = document(
+        24.0,
+        48,
+        None,
+        json!({ "card": card }),
+        vec![clip_node(json!({ "composition": "card", "start": 5e-11 }))],
+    );
+    let segments = plan(&composition(&late), None, 0, RATE as u64)
+        .unwrap()
+        .segments;
+    assert_eq!(segments[0].start, 529);
+}
+
+#[test]
 fn speed_resamples_the_source_so_pitch_follows() {
     let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
     let document = document(
@@ -1320,7 +1366,7 @@ struct FixturePlan {
     #[serde(flatten)]
     plan: AudioPlan,
     duration_frames: u32,
-    fps: f32,
+    fps: f64,
 }
 
 #[derive(Serialize)]
