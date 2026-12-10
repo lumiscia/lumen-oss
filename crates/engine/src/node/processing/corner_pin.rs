@@ -345,7 +345,8 @@ struct CornerPinUniforms {
     output_origin: [i32; 2],
     /// Source pixel of the source's first texel.
     source_origin: [i32; 2],
-    _pad: [u32; 2],
+    /// The source's size in source pixels.
+    source_size: [f32; 2],
     taps: [CornerPinTap; crate::node::motion::MAX_MOTION_TAPS],
 }
 
@@ -401,6 +402,7 @@ impl crate::gpu::frame_graph::RecordNode for CornerPin {
             tap_count: quads.len() as u32,
             output_origin: [domain.data_rect.x, domain.data_rect.y],
             source_origin: source.origin(),
+            source_size: size.map(|side| side as f32),
             ..Zeroable::zeroed()
         };
         let out_size = domain.storage_size;

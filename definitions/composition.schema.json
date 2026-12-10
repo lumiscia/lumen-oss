@@ -1376,6 +1376,8 @@
         "font_weight": {
           "anyOf": [
             {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
               "type": "integer"
             },
             {
@@ -1711,6 +1713,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -1751,6 +1754,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -1781,7 +1785,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Applies a separable Gaussian blur to a raster. It averages colour in the composition's\n`blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter\nthan the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.",
+            "description": "Applies a separable Gaussian blur to a raster. It averages colour in the composition's\n`blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter\nthan the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.\n\nA blur spreads past the source's pixels but not past its size, so a source smaller than the\ncanvas, such as an image or a `background` with a `width` and `height`, is cut off at its own\nedges. Put it through a `transform` first to give it the canvas's size, and the blur spreads\nover the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at\nthe source's size the same way.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -1948,6 +1952,12 @@
                   "aperture_blades": {
                     "anyOf": [
                       {
+                        "maximum": 16.0,
+                        "minimum": 0.0,
+                        "not": {
+                          "exclusiveMaximum": 3.0,
+                          "exclusiveMinimum": 0.0
+                        },
                         "type": "integer"
                       },
                       {
@@ -2729,6 +2739,10 @@
                     "anyOf": [
                       {
                         "minimum": -1.0,
+                        "not": {
+                          "exclusiveMaximum": 0.0,
+                          "exclusiveMinimum": -1.0
+                        },
                         "type": "number"
                       },
                       {
@@ -2736,7 +2750,7 @@
                       }
                     ],
                     "default": -1.0,
-                    "description": "Frames the clip plays for; -1 plays the template to its end, or a source to the end of\nthis composition.",
+                    "description": "Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source\nto the end of this composition.",
                     "title": "Duration",
                     "x-lumen-constraints": {
                       "min": -1.0,
@@ -3329,6 +3343,8 @@
                   "height": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3347,6 +3363,8 @@
                   "width": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3365,6 +3383,8 @@
                   "x": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3382,6 +3402,8 @@
                   "y": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -3733,7 +3755,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Grows or shrinks the opaque part of a raster by `radius` pixels, for pulling a key's edge in,\nwidening a matte so a blur covers the whole object, or outlining a letter that is already\npixels.\n\nA pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes\nevery pixel within that distance of the shape opaque, in the colour of the nearest pixel of the\nshape, so the result composites without a dark fringe. A negative `radius` makes every pixel\nwithin that distance of transparency, or of an edge of the raster's area that is not an edge of\nthe canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never\nlowered by growing nor raised by shrinking, and `softness` fades the new edge over that many\npixels. Growing widens the output past the source's area by the radius; shrinking keeps the\nsource's area. With `radius` and `softness` 0, the raster is unchanged.\n\nFor example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a\n`radius` 4 result outlines a rasterized letter.",
+            "description": "Grows or shrinks the opaque part of a raster by `radius` pixels, for pulling a key's edge in,\nwidening a matte so a blur covers the whole object, or outlining a letter that is already\npixels.\n\nA pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes\nevery pixel within that distance of the shape opaque, in the colour of the nearest pixel of the\nshape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's\nown pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only\nfades outward from the edge. A negative `radius` makes every pixel within that distance of\ntransparency, or of an edge of the raster's area that is not an edge of the canvas,\ntransparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing\nnor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing\nwidens the output past the source's area by the radius, up to the source's size as `blur`\ndoes; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is\nunchanged.\n\nFor example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a\n`radius` 4 result outlines a rasterized letter.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -3752,7 +3774,7 @@
                       }
                     ],
                     "default": 2.0,
-                    "description": "How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves\nthe edge where it is.",
+                    "description": "How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves\nthe edge where it is and the shape's own pixels as they are, though a `softness` above 0\nstill fades outward from the edge, giving the transparent pixels beside it some alpha.",
                     "title": "Radius",
                     "x-lumen-constraints": {
                       "step": 0.5
@@ -3934,6 +3956,8 @@
                   "bevel_segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -4296,6 +4320,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -4422,6 +4448,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -4462,6 +4489,8 @@
                   "octaves": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -4533,6 +4562,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -4550,6 +4581,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -5530,6 +5562,8 @@
                   "segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -5618,7 +5652,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a\npolygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of\n`blur`.\n\nWithout `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp\nwithin `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red\nchannel of `depth`, read where each pixel is, and 0 where it stores nothing, so a\n`render_3d`'s `depth` output gives depth of field and any greyscale raster works, as a\ngradient that is dark in a band across the frame gives tilt-shift. `focus` is in that 0 to 1\nrange, not in world units. A blurred pixel nearer than its neighbours spreads over them even\nwhere they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a\nsharp subject keeps its edges in front of a blurred background.\n\nFor a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of field. Use\n`lens_blur` for a cheaper blur, tilt-shift, or depth from elsewhere.\n\nAn optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread\nover its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as\nabove, and in between the blur and the foreground over it shrink by that share. `mask_mode`\npicks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing\na `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it,\nsuch as its lyrics, stays crisp.\n\nThe cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies\nof the source at half, a quarter or less of its resolution, so each pixel reads about 210\ntexels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring\nwidens the output past the source's area by the radius.\n\nDefocusing a whole frame into hexagonal bokeh:\n\n```json\n{ \"id\": 2, \"type\": \"lens_blur\", \"params\": { \"radius\": 12, \"aperture_blades\": 6 } },\n{ \"from_node\": 1, \"to_node\": 2, \"to_port\": \"source\" }\n```\n\n```ts\nn.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });\n```\n\nDepth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near`\nto its `depth_far`:\n\n```json\n{ \"id\": 10, \"type\": \"lens_blur\", \"params\": { \"radius\": 16, \"focus\": 0.2 } },\n{ \"from_node\": 9, \"from_port\": \"color\", \"to_node\": 10, \"to_port\": \"source\" },\n{ \"from_node\": 9, \"from_port\": \"depth\", \"to_node\": 10, \"to_port\": \"depth\" }\n```\n\n```ts\nconst { color, depth } = render.out;\nn.lens_blur({ source: color, depth, radius: 16, focus: 0.2 });\n```\n\nTilt-shift, sharp across the middle of the frame and blurred towards the top and bottom:\n\n```json\n{ \"id\": 2, \"type\": \"background\", \"params\": { \"paint\": { \"type\": \"linear_gradient\", \"interpolation\": \"linear_srgb\", \"start\": [0, 0], \"end\": [0, 1], \"stops\": [{ \"offset\": 0, \"color\": [255, 255, 255, 255] }, { \"offset\": 0.5, \"color\": [0, 0, 0, 255] }, { \"offset\": 1, \"color\": [255, 255, 255, 255] }] } } },\n{ \"id\": 3, \"type\": \"lens_blur\", \"params\": { \"radius\": 10, \"focus\": 0, \"focus_range\": 0.1, \"aperture\": 1.5 } },\n{ \"from_node\": 1, \"to_node\": 3, \"to_port\": \"source\" },\n{ \"from_node\": 2, \"to_node\": 3, \"to_port\": \"depth\" }\n```\n\nThe same depth of field, keeping sharp the objects of a `render_3d`'s `mattes: [\"lyrics\"]`,\nwhich its `matte` output holds in its red channel:\n\n```json\n{ \"id\": 10, \"type\": \"lens_blur\", \"params\": { \"radius\": 16, \"focus\": 0.2, \"mask_mode\": \"red\" } },\n{ \"from_node\": 9, \"from_port\": \"color\", \"to_node\": 10, \"to_port\": \"source\" },\n{ \"from_node\": 9, \"from_port\": \"depth\", \"to_node\": 10, \"to_port\": \"depth\" },\n{ \"from_node\": 9, \"from_port\": \"matte\", \"to_node\": 10, \"to_port\": \"mask\" }\n```\n\n```ts\nconst { color, depth, matte } = render.out;\nn.lens_blur({ source: color, depth, mask: matte, radius: 16, focus: 0.2, mask_mode: \"red\" });\n```",
+            "description": "Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a\npolygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of\n`blur`.\n\nWithout `depth`, everything blurs by `radius`. With it, each pixel blurs by its depth: sharp\nwithin `focus_range` of `focus`, and more so further away, up to `radius`. Depth is the red\nchannel of `depth`, read where each pixel is, and 0 where it stores nothing, so a\n`render_3d`'s `depth` output gives depth of field and any greyscale raster works, as a\ngradient that is dark in a band across the frame gives tilt-shift. `focus` is in that 0 to 1\nrange, not in world units. A blurred pixel nearer than its neighbours spreads over them even\nwhere they are sharp, and one further away doesn't spread over nearer, sharper pixels, so a\nsharp subject keeps its edges in front of a blurred background.\n\nFor a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of field. Use\n`lens_blur` for a cheaper blur, tilt-shift, or depth from elsewhere.\n\nAn optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread\nover its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as\nabove, and in between the blur and the foreground over it shrink by that share. `mask_mode`\npicks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing\na `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it,\nsuch as its lyrics, stays crisp.\n\nThe cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies\nof the source at half, a quarter or less of its resolution, so each pixel reads about 210\ntexels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring\nwidens the output past the source's area by the radius, up to the source's size, as `blur`\ndoes.\n\nDefocusing a whole frame into hexagonal bokeh:\n\n```json\n{ \"id\": 2, \"type\": \"lens_blur\", \"params\": { \"radius\": 12, \"aperture_blades\": 6 } },\n{ \"from_node\": 1, \"to_node\": 2, \"to_port\": \"source\" }\n```\n\n```ts\nn.lens_blur({ source: photo, radius: 12, aperture_blades: 6 });\n```\n\nDepth of field from a `render_3d`, node 9, sharp at a fifth of the way from its `depth_near`\nto its `depth_far`:\n\n```json\n{ \"id\": 10, \"type\": \"lens_blur\", \"params\": { \"radius\": 16, \"focus\": 0.2 } },\n{ \"from_node\": 9, \"from_port\": \"color\", \"to_node\": 10, \"to_port\": \"source\" },\n{ \"from_node\": 9, \"from_port\": \"depth\", \"to_node\": 10, \"to_port\": \"depth\" }\n```\n\n```ts\nconst { color, depth } = render.out;\nn.lens_blur({ source: color, depth, radius: 16, focus: 0.2 });\n```\n\nTilt-shift, sharp across the middle of the frame and blurred towards the top and bottom:\n\n```json\n{ \"id\": 2, \"type\": \"background\", \"params\": { \"paint\": { \"type\": \"linear_gradient\", \"interpolation\": \"linear_srgb\", \"start\": [0, 0], \"end\": [0, 1], \"stops\": [{ \"offset\": 0, \"color\": [255, 255, 255, 255] }, { \"offset\": 0.5, \"color\": [0, 0, 0, 255] }, { \"offset\": 1, \"color\": [255, 255, 255, 255] }] } } },\n{ \"id\": 3, \"type\": \"lens_blur\", \"params\": { \"radius\": 10, \"focus\": 0, \"focus_range\": 0.1, \"aperture\": 1.5 } },\n{ \"from_node\": 1, \"to_node\": 3, \"to_port\": \"source\" },\n{ \"from_node\": 2, \"to_node\": 3, \"to_port\": \"depth\" }\n```\n\nThe same depth of field, keeping sharp the objects of a `render_3d`'s `mattes: [\"lyrics\"]`,\nwhich its `matte` output holds in its red channel:\n\n```json\n{ \"id\": 10, \"type\": \"lens_blur\", \"params\": { \"radius\": 16, \"focus\": 0.2, \"mask_mode\": \"red\" } },\n{ \"from_node\": 9, \"from_port\": \"color\", \"to_node\": 10, \"to_port\": \"source\" },\n{ \"from_node\": 9, \"from_port\": \"depth\", \"to_node\": 10, \"to_port\": \"depth\" },\n{ \"from_node\": 9, \"from_port\": \"matte\", \"to_node\": 10, \"to_port\": \"mask\" }\n```\n\n```ts\nconst { color, depth, matte } = render.out;\nn.lens_blur({ source: color, depth, mask: matte, radius: 16, focus: 0.2, mask_mode: \"red\" });\n```",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -5648,6 +5682,12 @@
                   "aperture_blades": {
                     "anyOf": [
                       {
+                        "maximum": 16.0,
+                        "minimum": 0.0,
+                        "not": {
+                          "exclusiveMaximum": 3.0,
+                          "exclusiveMinimum": 0.0
+                        },
                         "type": "integer"
                       },
                       {
@@ -6772,6 +6812,8 @@
                   "range_end": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -6789,6 +6831,8 @@
                   "range_start": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -7708,6 +7752,8 @@
                   "samples": {
                     "anyOf": [
                       {
+                        "maximum": 64.0,
+                        "minimum": 1.0,
                         "type": "integer"
                       },
                       {
@@ -7727,6 +7773,8 @@
                   "shutter": {
                     "anyOf": [
                       {
+                        "maximum": 360.0,
+                        "minimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -8087,6 +8135,8 @@
                   "levels": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -8253,6 +8303,7 @@
                   "count": {
                     "anyOf": [
                       {
+                        "maximum": 100000.0,
                         "minimum": 0.0,
                         "type": "integer"
                       },
@@ -8427,6 +8478,8 @@
                   "seed": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -8829,6 +8882,8 @@
                   "levels": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9102,6 +9157,7 @@
                   "dof_samples": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 1.0,
                         "type": "integer"
                       },
@@ -9262,6 +9318,7 @@
                   "height": {
                     "default": 0,
                     "description": "Output height in pixels. Use 0 to match the composition height.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Height",
                     "type": "integer",
@@ -9322,6 +9379,7 @@
                   "supersample": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 1.0,
                         "type": "integer"
                       },
@@ -9368,6 +9426,7 @@
                   "width": {
                     "default": 0,
                     "description": "Output width in pixels. Use 0 to match the composition width.",
+                    "maximum": 4294967295,
                     "minimum": 0.0,
                     "title": "Width",
                     "type": "integer",
@@ -9441,6 +9500,8 @@
                   "height": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9513,6 +9574,8 @@
                   "width": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9531,6 +9594,8 @@
                   "x": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -9548,6 +9613,8 @@
                   "y": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10443,6 +10510,8 @@
                   "selected_layer": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10498,6 +10567,8 @@
                   "selected_layer": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10760,6 +10831,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -10900,6 +10973,8 @@
                   "max_lines": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -11392,6 +11467,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -11640,6 +11717,8 @@
                   "bevel_segments": {
                     "anyOf": [
                       {
+                        "maximum": 4294967295,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       {
@@ -11791,6 +11870,8 @@
                   "font_weight": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -12042,6 +12123,8 @@
                   "loop_end": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
@@ -12060,6 +12143,8 @@
                   "loop_start": {
                     "anyOf": [
                       {
+                        "maximum": 9223372036854775807,
+                        "minimum": -9223372036854775808,
                         "type": "integer"
                       },
                       {
