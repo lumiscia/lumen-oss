@@ -56,7 +56,7 @@ use std::{
 };
 
 use crate::{
-    composition::{BlendSpace, CompositionBuilder},
+    composition::{BlendSpace, Composition, CompositionBuilder},
     error::{At, DocumentError, LumenError, RenderError},
     expr::{Expression, ExpressionContext, ExpressionValue},
     node::{
@@ -203,6 +203,21 @@ pub(crate) struct SharedShader {
 }
 
 impl SharedShader {
+    /// Why the shader doesn't compile as a node with `inputs` inputs records it. Only a native
+    /// build compiles it here; the browser's WebGPU compiles it when it renders.
+    fn compile_problem(&self, inputs: usize) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return super::wgsl_compile::problem(
+            &self.interface.assemble(&self.source, inputs),
+            &self.source,
+        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = inputs;
+            None
+        }
+    }
+
     fn new(source: Arc<str>, interface: ShaderInterface) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Arc::new(Self {
@@ -330,17 +345,7 @@ pub(crate) fn resolve_shaders(
         errors.push(shader_entry_error(name, &format!("{details}{used_by}")));
     }
     for (details, users) in broken_inline {
-        let also = match &users[1..] {
-            [] => String::new(),
-            others => format!("; the same source is in {}", node_list(others)),
-        };
-        errors.push(
-            DocumentError::InvalidParam {
-                at: users[0].clone(),
-                details: format!("shader: {details}{also}"),
-            }
-            .into(),
-        );
+        errors.push(inline_shader_error(&details, &users));
     }
     if errors.is_empty() {
         let mut sources = ShaderSources::new();
@@ -358,6 +363,105 @@ pub(crate) fn resolve_shaders(
     } else {
         Err(errors)
     }
+}
+
+/// Compiles each literal shader a frame of `composition` may record, as the renderer prepares
+/// it, so a shader that doesn't compile fails to load. A shader no frame reaches isn't compiled,
+/// as rendering doesn't compile it either.
+pub(crate) fn compile_recorded_shaders(composition: &Composition) -> Result<(), Vec<LumenError>> {
+    let mut compiles = Compiles::default();
+    let _ = composition.try_for_each_recorded_node(|template, _, node| {
+        if let NodeKind::WgslShader(node) = node
+            && let (Deferred::Value(literal), Some(shared)) = (&node.params.shader, &node.shared)
+        {
+            let at = At::param(node.id, "shader").in_template(template);
+            let name = literal.strip_prefix(SHADER_PREFIX);
+            compiles.check(shared, name, node.sources.len().max(1), at);
+        }
+        Ok::<_, std::convert::Infallible>(())
+    });
+    if compiles.broken.is_empty() {
+        return Ok(());
+    }
+    Err(compiles
+        .broken
+        .into_iter()
+        .map(|mut broken| {
+            broken
+                .users
+                .sort_by(|a, b| (&a.template, a.node).cmp(&(&b.template, b.node)));
+            broken
+        })
+        .map(|broken| match broken.name {
+            Some(name) => shader_entry_error(
+                name,
+                &format!("{}; used by {}", broken.details, node_list(&broken.users)),
+            ),
+            None => inline_shader_error(&broken.details, &broken.users),
+        })
+        .collect())
+}
+
+/// Each shader compiled once for each number of inputs a node gives it, since the engine declares
+/// an input binding per input.
+#[derive(Default)]
+struct Compiles<'a> {
+    /// Whether the shader compiled for that many inputs, or the index of its failure in `broken`.
+    done: HashMap<(u64, usize), Option<usize>>,
+    broken: Vec<BrokenCompile<'a>>,
+}
+
+/// A shader that doesn't compile, the `shaders` entry it's from if any, and the nodes it fails
+/// for.
+struct BrokenCompile<'a> {
+    shader: u64,
+    name: Option<&'a str>,
+    details: String,
+    users: Vec<At>,
+}
+
+impl<'a> Compiles<'a> {
+    fn check(&mut self, shared: &SharedShader, name: Option<&'a str>, inputs: usize, at: At) {
+        let key = (shared.id, inputs);
+        let failure = match self.done.get(&key) {
+            Some(failure) => *failure,
+            None => {
+                // The same failure for another number of inputs is one error.
+                let failure = shared.compile_problem(inputs).map(|details| {
+                    self.broken
+                        .iter()
+                        .position(|broken| broken.shader == shared.id && broken.details == details)
+                        .unwrap_or_else(|| {
+                            self.broken.push(BrokenCompile {
+                                shader: shared.id,
+                                name,
+                                details,
+                                users: Vec::new(),
+                            });
+                            self.broken.len() - 1
+                        })
+                });
+                self.done.insert(key, failure);
+                failure
+            }
+        };
+        if let Some(index) = failure {
+            self.broken[index].users.push(at);
+        }
+    }
+}
+
+/// The error of an inline shader source, at its first user's `shader`, naming the others.
+fn inline_shader_error(details: &str, users: &[At]) -> LumenError {
+    let also = match &users[1..] {
+        [] => String::new(),
+        others => format!("; the same source is in {}", node_list(others)),
+    };
+    DocumentError::InvalidParam {
+        at: users[0].clone(),
+        details: format!("shader: {details}{also}"),
+    }
+    .into()
 }
 
 /// Checks the uniform values of a node whose shader is known against the shader's struct, each

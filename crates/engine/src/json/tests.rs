@@ -2451,6 +2451,86 @@ fn shader_references_and_names_are_checked() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shader_code_that_does_not_compile_is_reported_at_its_line() {
+    let entry = "@compute @workgroup_size(8, 8, 1)\n\
+        fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {";
+    let copy = "textureStore(output, vec2<i32>(id.xy), textureLoad(input0, vec2<i32>(id.xy), 0));";
+    let valid = "@compute @workgroup_size(8, 8, 1) fn cs_main() {}";
+    for (shader, expected) in [
+        (
+            format!("{entry}\n    let x = ;\n    {copy}\n}}"),
+            "line 3, column 13: expected expression",
+        ),
+        (
+            format!("{entry}\n    let x: f32 = vec2<f32>(1.0, 2.0);\n    {copy}\n}}"),
+            "line 3, column 9: the type of `x` is expected to be `f32`",
+        ),
+        (
+            format!("{entry}\n    let x = nope * 2.0;\n    {copy}\n}}"),
+            "line 3, column 13: no definition in scope for identifier: `nope`",
+        ),
+        (
+            format!(
+                "@group(0) @binding(0) var input0: texture_2d<u32>;\n{entry}\n    \
+                 textureStore(output, vec2<i32>(id.xy), vec4<f32>(textureLoad(input0, vec2<i32>(id.xy), 0)));\n}}"
+            ),
+            "line 1, column 23: `input0` at `@binding(0)` must be declared `texture_2d<f32>`",
+        ),
+        (
+            format!(
+                "@compute\nfn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{\n    {copy}\n}}"
+            ),
+            "line 1, column 2: workgroup size is missing",
+        ),
+        (
+            "fn cs_main() {}".to_string(),
+            "line 1, column 1: `cs_main` must be a compute entry point",
+        ),
+    ] {
+        let diagnostics = check_value(
+            &shader_document(serde_json::json!({}), &[&shader], valid),
+            None,
+            None,
+        );
+        assert_eq!(
+            codes_and_paths(&diagnostics),
+            [("node.invalid_param", "/nodes/1/params/shader", Some(2))],
+            "{shader}"
+        );
+        assert!(diagnostics[0].message.contains(expected), "{diagnostics:?}");
+    }
+
+    // A shader in a template a clip plays.
+    let unknown = format!("{entry}\n    let x = nope;\n}}");
+    let mut document = shader_document(serde_json::json!({}), &[valid], &unknown);
+    document["nodes"].as_array_mut().unwrap().push(
+        serde_json::json!({ "id": 50, "type": "clip", "params": { "composition": "intro" } }),
+    );
+    document["connections"][0]["from_node"] = serde_json::json!(50);
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [(
+            "node.invalid_param",
+            "/compositions/intro/nodes/0/params/shader",
+            Some(1)
+        )]
+    );
+    assert!(
+        diagnostics[0].message.contains("line 3, column 13"),
+        "{diagnostics:?}"
+    );
+
+    let helper = format!(
+        "fn half(color: vec4<f32>) -> vec4<f32> {{ return color * 0.5; }}\n{entry}\n    \
+         textureStore(output, vec2<i32>(id.xy), half(textureLoad(input0, vec2<i32>(id.xy), 0)));\n}}"
+    );
+    let document = shader_document(serde_json::json!({}), &[&helper], valid);
+    assert!(check_value(&document, None, None).is_empty());
+}
+
 #[test]
 fn shader_uniform_values_are_checked_against_their_fields() {
     const SHADER: &str = "struct U { tint: vec4<f32>, boxes: array<vec4<f32>, 2> }\n\

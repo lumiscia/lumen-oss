@@ -472,7 +472,7 @@
         {
           "code": "render.node_evaluation",
           "foundBy": "render",
-          "meaning": "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile.",
+          "meaning": "A node failed to render, such as text with too many glyphs or a `wgsl_shader` that doesn't compile. A native check compiles each shader a frame can reach, unless an expression picks it; the browser check doesn't compile shaders.",
           "severity": "error"
         },
         {

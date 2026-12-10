@@ -32,6 +32,8 @@ pub mod shadow;
 pub mod sharpen;
 pub mod time_remap;
 pub mod transform;
+#[cfg(not(target_arch = "wasm32"))]
+mod wgsl_compile;
 pub mod wgsl_shader;
 
 /// How a raster is read between its texels.
