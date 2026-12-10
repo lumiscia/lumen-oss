@@ -3,17 +3,20 @@
 //! deeper than evaluation allows, globals read where nothing gives them a value, and expressions
 //! that read nothing and fail.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use crate::{
-    composition::Scene,
+    composition::{CompositionTemplate, PropDef, Scene},
     error::LumenError,
     expr::{
-        BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar, MAX_EVALUATION_LEVELS,
-        functions, scoped_global,
+        BinaryOp, BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar,
+        MAX_EVALUATION_LEVELS, functions, scoped_global,
     },
     graph::Graph,
-    node::{Node, NodeKind, PropertyEval, PropertyRead},
+    node::{ClipPropValue, Node, NodeKind, PropertyEval, PropertyRead},
 };
 
 /// The params a text node evaluates for each glyph, where the glyph globals have values.
@@ -24,9 +27,14 @@ const GLYPH_PARAMS: [&str; 4] = [
     "glyph_opacity",
 ];
 
-/// An error for the first problem of each param, located at it, and of each node's expressions
-/// nested inside a param, located at the node.
-pub(super) fn expression_problems(scene: &Scene, template: Option<&str>) -> Vec<LumenError> {
+/// An error for the first problem of each param and clip prop, located at it, and of each node's
+/// other expressions nested inside a param, located at the node. `templates` declare the props
+/// a clip sets.
+pub(super) fn expression_problems(
+    scene: &Scene,
+    template: Option<&str>,
+    templates: &BTreeMap<String, CompositionTemplate>,
+) -> Vec<LumenError> {
     let graph = &scene.graph;
     let ctx = ExpressionContext {
         fps: scene.timeline.fps,
@@ -61,6 +69,26 @@ pub(super) fn expression_problems(scene: &Scene, template: Option<&str>) -> Vec<
                 None => constant_failure(node, param, expression, &ctx).map(in_template),
             };
             errors.extend(problem);
+        }
+        if let NodeKind::Clip(clip) = node {
+            let declared = clip
+                .template_name()
+                .and_then(|name| templates.get(name))
+                .map(|template| &template.props);
+            for (name, value) in &clip.props().0 {
+                let ClipPropValue::Expr(expression) = value else {
+                    continue;
+                };
+                params.push(expression as *const Expression);
+                let path = format!("props.{name}");
+                let problem = match reads.problem(node, Some(&path), expression) {
+                    Some(details) => Some(details),
+                    None => declared
+                        .and_then(|props| props.get(name))
+                        .and_then(|def| constant_prop_failure(def, expression, &ctx)),
+                };
+                errors.extend(problem.map(|details| locate(details, &path)));
+            }
         }
         let mut nested = None;
         node.for_each_expression(&mut |expression| {
@@ -141,14 +169,16 @@ impl<'g> Reads<'g> {
         if problem.is_some() {
             return problem;
         }
-        let mut outcome = Outcome::Levels(0);
-        for target in self.targets(expression) {
+        for target in self.targets(expression, visit_all) {
             if let Some(read) = first_scoped_read(target.expression) {
                 return Some(format!(
                     "{} reads `{read}`, which a read from another node has no value for",
                     target.label
                 ));
             }
+        }
+        let mut outcome = Outcome::Levels(0);
+        for target in self.targets(expression, visit_unconditional) {
             outcome.join(&self.resolve(target));
         }
         match outcome.evaluating(expression) {
@@ -186,10 +216,10 @@ impl<'g> Reads<'g> {
         }
     }
 
-    /// The param expressions `expression` reads.
-    fn targets(&self, expression: &Expression) -> Vec<Target<'g>> {
+    /// The param expressions `expression` reads in the parts of it `visit` walks.
+    fn targets(&self, expression: &Expression, visit: Walk) -> Vec<Target<'g>> {
         let mut targets = Vec::new();
-        functions::visit(expression.ast(), &mut |part| {
+        visit(expression.ast(), &mut |part| {
             let ExprNode::PropertyValue(id, property) = part else {
                 return;
             };
@@ -257,9 +287,11 @@ impl<'g> Reads<'g> {
         }
     }
 
+    /// A frame following the reads `target` makes every time it is evaluated. Reads in a branch
+    /// that may not run are left to the render, which finds a loop through them as it evaluates.
     fn frame(&self, target: Target<'g>) -> Frame<'g> {
         Frame {
-            targets: self.targets(target.expression),
+            targets: self.targets(target.expression, visit_unconditional),
             target,
             next: 0,
             outcome: Outcome::Levels(0),
@@ -269,6 +301,28 @@ impl<'g> Reads<'g> {
 
 fn key(expression: &Expression) -> *const Expression {
     expression
+}
+
+/// A walk of an expression's parts, calling its visitor on each.
+type Walk = fn(&ExprNode, &mut dyn FnMut(&ExprNode));
+
+fn visit_all(node: &ExprNode, f: &mut dyn FnMut(&ExprNode)) {
+    functions::visit(node, &mut |part| f(part));
+}
+
+/// Visits `node` and the parts of it that every evaluation of it evaluates: not the arms of an
+/// `if`, nor the right of `&&` or `||`.
+fn visit_unconditional(node: &ExprNode, f: &mut dyn FnMut(&ExprNode)) {
+    f(node);
+    match node {
+        ExprNode::Conditional(condition, ..) => visit_unconditional(condition, f),
+        ExprNode::Binary(left, BinaryOp::And | BinaryOp::Or, _) => visit_unconditional(left, f),
+        _ => {
+            for child in node.children() {
+                visit_unconditional(child, f);
+            }
+        }
+    }
 }
 
 /// What is wrong with `part` reading a global or `instance_data` that `param` of `node` has no
@@ -350,6 +404,25 @@ fn constant_failure(
     node.evaluate_property(param, ctx)?.err()
 }
 
+/// Why the clip prop `expression`, declared by `def`, fails at every frame, when it reads nothing
+/// that changes.
+fn constant_prop_failure(
+    def: &PropDef,
+    expression: &Expression,
+    ctx: &ExpressionContext<'_>,
+) -> Option<String> {
+    if expression.is_frame_dependent()
+        || expression.reads_state()
+        || first_scoped_read(expression).is_some()
+    {
+        return None;
+    }
+    match expression.evaluate(ctx) {
+        Ok(value) => def.kind.check(value).err(),
+        Err(error) => Some(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -417,6 +490,14 @@ mod tests {
                  node 4 `scale_x`",
             ),
             (
+                vec![
+                    (2, "rotate", json!("=node(4, 'rotate')")),
+                    (4, "rotate", json!("=node(2, 'rotate')")),
+                ],
+                "node reads go round in a loop: node 4 `rotate` reads node 2 `rotate` reads \
+                 node 4 `rotate`",
+            ),
+            (
                 vec![(2, "rotate", json!("=instance"))],
                 "`instance` is only available in the per-copy params",
             ),
@@ -455,9 +536,19 @@ mod tests {
                 "{params:?}: {found:?}"
             );
         }
-        // Reads of another param of the same node, and expressions as deep as evaluation allows,
-        // are fine.
+        // Reads of another param of the same node, reads that loop only through branches that may
+        // not run, which the render finds as it evaluates, and expressions as deep as evaluation
+        // allows, are fine.
         assert_eq!(check(&[(2, "rotate", json!("=node(2, 'scale_x')"))]), []);
+        let branches = [
+            (2, "rotate", json!("=if(frame < 10, node(4, 'rotate'), 0)")),
+            (4, "rotate", json!("=if(frame >= 10, node(2, 'rotate'), 0)")),
+        ];
+        assert_eq!(check(&branches), []);
+        assert_eq!(
+            check(&[(2, "rotate", json!("=frame > 99 && node(2, 'rotate') > 0"))]),
+            []
+        );
         let deep = [
             (2, "pivot_x", json!(nested(46, "frame"))),
             (2, "custom_pivot", json!(true)),
@@ -465,5 +556,43 @@ mod tests {
             (4, "custom_pivot", json!(true)),
         ];
         assert_eq!(check(&deep), []);
+    }
+
+    #[test]
+    fn clip_props_are_checked_at_their_path_against_the_declared_kind() {
+        let check = |value: &str| {
+            let document = json!({
+                "timeline": { "fps": 30, "duration_frames": 3 },
+                "render_settings": { "width": 16, "height": 16 },
+                "compositions": { "card": {
+                    "props": { "alpha": { "type": "number", "default": 1 } },
+                    "nodes": [{ "id": 1, "type": "background" }, { "id": 2, "type": "media_output" }],
+                    "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+                } },
+                "nodes": [
+                    { "id": 1, "type": "clip",
+                      "params": { "composition": "card", "props": { "alpha": value } } },
+                    { "id": 2, "type": "media_output" }
+                ],
+                "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+            });
+            crate::json::check_value(&document, None, None)
+                .into_iter()
+                .map(|diagnostic| (diagnostic.path, diagnostic.message))
+                .collect::<Vec<_>>()
+        };
+        for (value, expected) in [
+            ("=1 / 0", "division by zero"),
+            ("='half'", "expected a number, got string"),
+            ("=node(9, 'rotate')", "node `9` not found"),
+        ] {
+            let found = check(value);
+            assert!(
+                matches!(found.as_slice(), [(path, message)]
+                    if path == "/nodes/0/params/props/alpha" && message.contains(expected)),
+                "{value}: {found:?}"
+            );
+        }
+        assert_eq!(check("=frame / 10"), []);
     }
 }

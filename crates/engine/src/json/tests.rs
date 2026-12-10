@@ -1357,8 +1357,10 @@ fn clip_rejects_a_composition_and_a_source_together() {
 
 #[test]
 fn prop_expressions_of_the_wrong_type_fail_when_evaluated() {
+    // Loading rejects `='two'`, which is the same on every frame.
     let comp = parse_value(&clip_composition(
-        serde_json::json!({ "composition": "card", "props": { "index": "='two'" } }),
+        serde_json::json!({ "composition": "card",
+            "props": { "index": "=if(frame >= 0, 'two', 'three')" } }),
         card_nodes("#000000"),
     ))
     .unwrap();

@@ -406,7 +406,7 @@
         {
           "code": "expression.evaluate",
           "foundBy": "check, render",
-          "meaning": "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails.",
+          "meaning": "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right of `&&` and `||` that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails.",
           "severity": "error"
         },
         {

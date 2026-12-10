@@ -421,11 +421,15 @@ rendering:
 - encoders that won't open;
 - fonts that fall back at shaping time, including families set by expressions.
 
-`check` reports an expression that fails on every frame as `expression.evaluate` at its param: a
-`node(id, 'prop')` read of a missing node or prop, reads that go round in a loop or nest past 96
-levels of evaluation, a global the param has no value for (such as `instance` outside an instance
-node's per-copy params, or `glyph` outside a text node's glyph params), and an expression that
-reads nothing that changes and fails, such as `=1/0`. A graph nested more than 48 nodes deep is
+`check` reports an expression that fails on every frame as `expression.evaluate` at its param, or
+at `props.<name>` for a clip prop: a `node(id, 'prop')` read of a missing node or prop, reads that
+go round in a loop or nest past 96 levels of evaluation, a global the param has no value for (such
+as `instance` outside an instance node's per-copy params, or `glyph` outside a text node's glyph
+params), and an expression that reads nothing that changes and fails, such as `=1/0`, or a clip
+prop of another kind than the template declares. Loops and depth count only the reads every
+evaluation makes, outside the arms of `if()` and the right of `&&` and `||`; rendering finds a loop
+through those as it evaluates. A missing node or prop, and a misplaced global, are reported
+wherever they are written. A graph nested more than 48 nodes deep is
 `render.too_deeply_nested` at the first node past the limit, as rendering reports it.
 
 Passing the host's asset store also checks each `asset:` reference a source field holds as a
@@ -515,7 +519,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `media.image_reduced`                | warning  | render        | An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit.                                                                     |
 | `property.invalid_type`              | error    | render        | An expression gave a param a value of the wrong type.                                                                                                                                                                                                                          |
 | `expression.parse`                   | error    | render        | An expression built at render time doesn't parse.                                                                                                                                                                                                                              |
-| `expression.evaluate`                | error    | check, render | An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails.                  |
+| `expression.evaluate`                | error    | check, render | An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right of `&&` and `                                                                                                          |     | ` that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. |
 | `media.not_found`                    | error    | check, render | A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.                                                                                                                                                             |
 | `media.wrong_kind`                   | error    | check, render | A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.                                                                                                                         |
 | `media.unsupported`                  | error    | render        | A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font.                                              |

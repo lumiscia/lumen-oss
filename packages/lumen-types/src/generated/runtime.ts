@@ -75,7 +75,7 @@ export type DiagnosticCode =
   | "property.invalid_type"
   /** An expression built at render time doesn't parse. */
   | "expression.parse"
-  /** An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails. */
+  /** An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right of `&&` and `||` that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. */
   | "expression.evaluate"
   /** A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have. */
   | "media.not_found"
@@ -157,7 +157,7 @@ export const diagnosticCodes = [
   { code: "media.image_reduced", severity: "warning", foundBy: "render", meaning: "An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit." },
   { code: "property.invalid_type", severity: "error", foundBy: "render", meaning: "An expression gave a param a value of the wrong type." },
   { code: "expression.parse", severity: "error", foundBy: "render", meaning: "An expression built at render time doesn't parse." },
-  { code: "expression.evaluate", severity: "error", foundBy: "check, render", meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails." },
+  { code: "expression.evaluate", severity: "error", foundBy: "check, render", meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right of `&&` and `||` that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails." },
   { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have." },
   { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read." },
   { code: "media.unsupported", severity: "error", foundBy: "render", meaning: "A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font." },

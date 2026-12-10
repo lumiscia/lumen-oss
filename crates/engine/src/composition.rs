@@ -451,6 +451,7 @@ impl CompositionBuilder {
             errors.extend(expressions::expression_problems(
                 scene,
                 template.map(String::as_str),
+                &self.compositions,
             ));
         }
         if let Some(audio) = &self.audio {
