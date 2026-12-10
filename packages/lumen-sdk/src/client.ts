@@ -91,6 +91,14 @@ export class Lumen {
 
   /** Submits a render and returns it queued. Pass it to `waitForRender`, then to `download`. */
   async render(composition: CompositionSource, options: RenderOptions = {}): Promise<Render> {
+    const { scale } = options;
+    // The server reads `scale` as a positive `f32`, and JSON writes `NaN` and `Infinity` as `null`.
+    if (scale !== undefined && !(Math.fround(scale) > 0 && scale <= 3.4028234663852886e38)) {
+      throw new LumenError(
+        "invalid_output",
+        `scale must be a number from 1.4e-45 to 3.4e38, such as 0.5 for half size, got ${scale}.`,
+      );
+    }
     const body = await this.#request(
       "createRender",
       {},
@@ -104,7 +112,7 @@ export class Lumen {
           ...(options.bitDepth !== undefined ? { bitDepth: options.bitDepth } : {}),
           ...(options.alpha !== undefined ? { alpha: options.alpha } : {}),
           ...(options.output !== undefined ? { output: options.output } : {}),
-          ...(options.scale !== undefined ? { scale: options.scale } : {}),
+          ...(scale !== undefined ? { scale } : {}),
         },
         idempotencyKey: options.idempotencyKey,
         signal: options.signal,

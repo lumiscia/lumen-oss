@@ -135,6 +135,9 @@ describe("defineComposition", () => {
     expect(() => defineComposition({ name: "x", fps: 30, build: () => 0 })).toThrow(
       "Composition `x` sets `fps` without a `duration`.",
     );
+    expect(() => defineComposition({ name: "x", duration: 0, build: () => 0 })).toThrow(
+      "Composition `x`'s `duration` must be a whole number of frames from 1 to 4294967295, got 0.",
+    );
   });
 
   test("registers nothing when a template's function clashes with the composition's", () => {

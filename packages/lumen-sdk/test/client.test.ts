@@ -200,6 +200,16 @@ describe("Lumen render and download", () => {
     expect(bodies[3]).toMatchObject({ scale: 0.5 });
   });
 
+  test("render refuses a scale the server would not read as a positive number, before sending", async () => {
+    const { requests, stub } = recordingFetch(() => ({}));
+    const lumen = new Lumen({ apiKey: "test-key", baseUrl: "https://api.test/v1", fetch: stub });
+
+    await expect(lumen.render({} as never, { scale: Number.NaN })).rejects.toThrow(
+      "scale must be a number from 1.4e-45 to 3.4e38, such as 0.5 for half size, got NaN.",
+    );
+    expect(requests).toEqual([]);
+  });
+
   test("render sends the output description in the server's shape, and only when it is set", async () => {
     const { requests, stub } = recordingFetch(() => ({
       render: { id: "render-1", status: "queued" },

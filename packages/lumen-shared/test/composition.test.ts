@@ -433,20 +433,39 @@ describe("Composition timeline defaults", () => {
     expect(composition.toJSON().timeline).toEqual(expected);
   });
 
-  test("throws on the snake_case `duration_frames` rather than defaulting to one frame", () => {
-    const old = { duration_frames: 90 } as never;
-
-    expect(() => new Composition({ timeline: old })).toThrow(
-      new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`."),
-    );
-  });
-
-  test("throws when given both durationFrames and durationSeconds", () => {
-    const both = { durationFrames: 60, durationSeconds: 2 } as never;
-
-    expect(() => new Composition({ timeline: both })).toThrow(
-      new TypeError("Pass either `durationFrames` or `durationSeconds` in `timeline`, not both."),
-    );
+  test.each([
+    [
+      "the snake_case `duration_frames` rather than defaulting to one frame",
+      { duration_frames: 90 },
+      "Pass `durationFrames` in `timeline`, not `duration_frames`.",
+    ],
+    [
+      "both durationFrames and durationSeconds",
+      { durationFrames: 60, durationSeconds: 2 },
+      "Pass either `durationFrames` or `durationSeconds` in `timeline`, not both.",
+    ],
+    [
+      "a key the engine does not take",
+      { fpss: 60 },
+      "`timeline` takes `durationFrames`, `durationSeconds` and `fps`, not `fpss`.",
+    ],
+    [
+      "an fps that is no positive f32",
+      { fps: 1e-50 },
+      "`fps` in `timeline` must be a positive number from 1.4e-45 to 3.4e38, got 1e-50.",
+    ],
+    [
+      "a fractional durationFrames",
+      { durationFrames: 1.5 },
+      "`durationFrames` in `timeline` must be a whole number of frames from 1 to 4294967295, got 1.5.",
+    ],
+    [
+      "a durationSeconds that comes to no frames",
+      { durationSeconds: 0 },
+      "`durationSeconds` in `timeline` must come to a whole number of frames from 1 to 4294967295 at 30 fps, got 0 seconds, which is 0 frames.",
+    ],
+  ])("throws on %s", (_, timeline, message) => {
+    expect(() => new Composition({ timeline: timeline as never })).toThrow(new TypeError(message));
   });
 });
 

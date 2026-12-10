@@ -595,19 +595,46 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
     throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
   }
   const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
+  const unknown = Object.entries(rest).find(([, value]) => value !== undefined)?.[0];
+  if (unknown !== undefined) {
+    throw new TypeError(
+      `\`timeline\` takes \`durationFrames\`, \`durationSeconds\` and \`fps\`, not \`${unknown}\`.`,
+    );
+  }
   if (durationFrames !== undefined && durationSeconds !== undefined) {
     throw new TypeError(
       "Pass either `durationFrames` or `durationSeconds` in `timeline`, not both.",
     );
   }
-  return {
-    ...rest,
-    duration_frames:
+  if (!isFrameRate(fps)) {
+    throw new TypeError(`\`fps\` in \`timeline\` must be ${frameRates}, got ${fps}.`);
+  }
+  const frames =
+    durationSeconds === undefined
+      ? (durationFrames ?? defaultTimeline.duration_frames)
+      : Math.ceil(durationSeconds * fps - frameSnap);
+  if (!isFrameCount(frames)) {
+    throw new TypeError(
       durationSeconds === undefined
-        ? (durationFrames ?? defaultTimeline.duration_frames)
-        : Math.ceil(durationSeconds * fps - frameSnap),
-    fps,
-  };
+        ? `\`durationFrames\` in \`timeline\` must be ${frameCounts}, got ${frames}.`
+        : `\`durationSeconds\` in \`timeline\` must come to ${frameCounts} at ${fps} fps, got ${durationSeconds} seconds, which is ${frames} frames.`,
+    );
+  }
+  return { duration_frames: frames, fps };
+}
+
+const maxFrameCount = 4_294_967_295;
+export const frameCounts = `a whole number of frames from 1 to ${maxFrameCount}`;
+export const frameRates = "a positive number from 1.4e-45 to 3.4e38";
+
+/** Whether the engine takes `frames` as a timeline's `duration_frames`. */
+export function isFrameCount(frames: unknown): boolean {
+  return Number.isInteger(frames) && (frames as number) >= 1 && (frames as number) <= maxFrameCount;
+}
+
+/** Whether the engine takes `fps` as a timeline's rate: a number that is a positive `f32`. */
+export function isFrameRate(fps: unknown): boolean {
+  return typeof fps === "number" && Math.fround(fps) > 0 && fps <= 3.4028234663852886e38;
 }
 
 function audioGain(gain: number | Expr<number>): number | ExpressionString {

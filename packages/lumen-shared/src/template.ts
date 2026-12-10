@@ -1,6 +1,15 @@
 import type { ClipProps, Color, CompositionTemplate, Vec2, Vec3 } from "@lumiscia/lumen-types";
 
-import { Composition, captureClipTemplate, clipTemplate, templateJSON } from "./composition.js";
+import {
+  Composition,
+  captureClipTemplate,
+  clipTemplate,
+  frameCounts,
+  frameRates,
+  isFrameCount,
+  isFrameRate,
+  templateJSON,
+} from "./composition.js";
 import { grouped } from "./expression-core.js";
 import { literal } from "./expression.js";
 import { quote } from "./quote.js";
@@ -60,6 +69,14 @@ export function defineComposition<
   const { name, size, fps, duration } = options;
   if (fps !== undefined && duration === undefined) {
     throw new Error(`Composition \`${name}\` sets \`fps\` without a \`duration\`.`);
+  }
+  if (duration !== undefined && !isFrameCount(duration)) {
+    throw new TypeError(
+      `Composition \`${name}\`'s \`duration\` must be ${frameCounts}, got ${duration}.`,
+    );
+  }
+  if (fps !== undefined && !isFrameRate(fps)) {
+    throw new TypeError(`Composition \`${name}\`'s \`fps\` must be ${frameRates}, got ${fps}.`);
   }
 
   const props: PropDeclarations = options.props ?? {};
