@@ -718,9 +718,6 @@ fn seeks_after_a_reopen_decode_the_right_frames_and_leave_the_source_unsettled()
     let _ = fs::remove_file(path);
 }
 
-/// The fixture is an open GOP, with CRA keyframes every 12 frames and a RASL frame before each:
-/// `ffmpeg -f lavfi -i testsrc2=s=128x72:r=30:d=3 -g 12 -c:v libx265 -preset veryfast -crf 24
-/// -tag:v hvc1 -pix_fmt yuv420p open_gop.mp4`.
 #[test]
 fn a_reopen_after_the_retries_places_an_untimed_first_sample_at_the_start() {
     let Some(path) = encode_counting_clip("untimed_reopen.ts", &[]) else {
@@ -730,15 +727,85 @@ fn a_reopen_after_the_retries_places_an_untimed_first_sample_at_the_start() {
         LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
             .expect("open clip");
     let spent = PendingSeek {
+        timestamp: decoder.start_time,
         landed: Some(decoder.start_time + 1),
         keyframe: false,
-        retries: SEEK_RETRIES,
+        retries: SEEK_BY_TIME_RETRIES,
     };
     decoder.seek_before_landing(50, spent).expect("reopen");
     assert_eq!(decoder.grid_frame(None), (0, true));
     let _ = fs::remove_file(path);
 }
 
+#[test]
+fn a_seek_by_time_steps_back_past_a_long_gop() {
+    // Keyframes at frames 0 and 40, 8 seconds apart. A seek to 39 lands by time just before 40, and
+    // only a step back of more than 7 seconds reaches frame 0.
+    let Some(path) = encode_clip(
+        "long_gop.ts",
+        "nullsrc=s=32x32:r=5:d=12,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+        &["-g", "40", "-sc_threshold", "0"],
+    ) else {
+        return;
+    };
+    let mut cache = FrameLruCache::default();
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    for frame in [50, 39, 38, 20] {
+        let decoded = decoder.decode_frame(frame, &mut cache).expect("decode");
+        assert_eq!(frame_index(&decoded), frame);
+        let landing = decoder.retried_landing.as_ref().map(|(_, frames)| frames);
+        assert_eq!(landing, (frame < 50).then_some(&(0..=39)), "frame {frame}");
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_frame_past_the_end_of_a_cut_mp4_is_out_of_range() {
+    // The sample table lists frames whose data was cut from the end of the file, so a seek to the
+    // last frame reads nothing.
+    let Some(path) = encode_clip(
+        "cut.mp4",
+        "nullsrc=s=32x32:r=30:d=8,geq=lum='16+3*mod(N\\,60)':cb=128:cr=128,format=yuv420p",
+        &["-g", "12", "-movflags", "+faststart"],
+    ) else {
+        return;
+    };
+    let packets = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v", "-show_entries"])
+        .args(["packet=pos,flags", "-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+        .expect("run ffprobe");
+    let last_keyframe = String::from_utf8_lossy(&packets.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(','))
+        .filter(|(_, flags)| flags.starts_with('K'))
+        .filter_map(|(pos, _)| pos.parse::<u64>().ok())
+        .max()
+        .expect("keyframe positions");
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_len(last_keyframe))
+        .expect("cut clip");
+    let mut cache = FrameLruCache::default();
+    let mut decoder =
+        LibavStreamDecoder::open(path.to_string_lossy().to_string(), Default::default())
+            .expect("open clip");
+    assert!(matches!(
+        decoder.decode_frame(239, &mut cache),
+        Err(MediaError::FrameOutOfRange { frame: 239, .. })
+    ));
+    let decoded = decoder.decode_frame(30, &mut cache).expect("decode");
+    assert_eq!(frame_index(&decoded), 30);
+    let _ = fs::remove_file(path);
+}
+
+/// The fixture is an open GOP, with CRA keyframes every 12 frames and a RASL frame before each:
+/// `ffmpeg -f lavfi -i testsrc2=s=128x72:r=30:d=3 -g 12 -c:v libx265 -preset veryfast -crf 24
+/// -tag:v hvc1 -pix_fmt yuv420p open_gop.mp4`.
 #[test]
 fn stepping_back_before_an_open_gop_keyframe_decodes_the_frame_asked_for() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/open_gop.mp4");
