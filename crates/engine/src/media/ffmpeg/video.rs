@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeSet, HashSet},
+    ops::RangeInclusive,
     sync::{Arc, Mutex, mpsc},
     thread,
 };
@@ -29,6 +30,9 @@ const SEEK_REOPEN_THRESHOLD: u32 = 120;
 /// Seeks to an earlier keyframe after one that landed past its target, before reopening the input
 /// at the start.
 const SEEK_RETRIES: u8 = 2;
+/// The retries of a seek by time, which steps back twice as far on each, so they reach a keyframe
+/// up to a minute earlier.
+const SEEK_BY_TIME_RETRIES: u8 = 6;
 /// How far from a grid line a sample may be and still be on it, unless a time-base tick is longer.
 /// Files are often copied between containers, so a fine time base can hold timestamps rounded to a
 /// coarser one, commonly 1/1000 or 1/600 s.
@@ -130,6 +134,8 @@ struct LibavStreamDecoder {
     fps: f64,
     time_base_seconds: f64,
     start_time: i64,
+    /// Whether seeks land by time, between keyframes, as in formats without an index.
+    seeks_by_time: bool,
     input: InputContext,
     /// `None` between releasing a failed hardware decoder and opening its CPU replacement, and after
     /// that replacement failed to open.
@@ -142,6 +148,9 @@ struct LibavStreamDecoder {
     ahead: Option<Sample>,
     /// Set by a seek until its first frame arrives.
     seek: Option<PendingSeek>,
+    /// The timestamp of the last seek that needed retries, and the frames from its first one to
+    /// the one it was for. A seek for any of them goes there at once.
+    retried_landing: Option<(i64, RangeInclusive<u32>)>,
     sent_eof: bool,
     gpu_decode_status: GpuDecodeStatus,
     /// What the stream's colour tags ask for that it is read without.
@@ -154,10 +163,18 @@ struct LibavStreamDecoder {
 
 /// A seek lands on a keyframe by the container's index, which for MP4 is by decode time. An open
 /// GOP's keyframe decodes before the frames shown just ahead of it, and a decoder starting there
-/// drops those frames, so its first frame can come after the one asked for.
+/// drops those frames, so its first frame can come after the one asked for. Formats without an
+/// index, such as MPEG-TS, land by time, between keyframes.
 struct PendingSeek {
+    /// The timestamp sought.
+    timestamp: i64,
+    /// Whether `timestamp` is the remembered landing of an earlier seek.
+    remembered: bool,
     /// The earliest timestamp of the first packet read after the seek.
     landed: Option<i64>,
+    /// Whether a keyframe has been read since a seek that landed by time. The packets before it
+    /// aren't decoded.
+    keyframe: bool,
     retries: u8,
 }
 
@@ -217,6 +234,9 @@ impl LibavStreamDecoder {
         timing: Option<(f64, u32)>,
     ) -> Result<Self, MediaError> {
         let input = open_input(&source)?;
+        if input.lacks_frame_timestamps() {
+            return Err(MediaFailure::unsupported(&source, UNTIMED_FORMAT).into());
+        }
         let stream = input
             .best_video_stream()
             .map_err(|err| open_failure(&source, AssetKind::Video, &err))?;
@@ -259,12 +279,14 @@ impl LibavStreamDecoder {
             fps,
             time_base_seconds,
             start_time: stream.start_time,
+            seeks_by_time: input.seeks_by_time(),
             input,
             decoder: Some(decoder),
             next_frame_hint: 0,
             held: None,
             ahead: None,
             seek: None,
+            retried_landing: None,
             sent_eof: false,
             gpu_decode_status,
             color_warning: unsupported_color(stream.color, stream.decodes_as_yuv),
@@ -369,6 +391,14 @@ impl LibavStreamDecoder {
                 if let Some(held) = &self.held {
                     return Ok(held.frame.clone());
                 }
+                // A seek that reached the end without a keyframe landed after the last one. One by
+                // the index that read nothing points past the end of a cut file.
+                if let Some(seek) = self.seek.take()
+                    && (self.seeks_by_time || seek.landed.is_some())
+                {
+                    self.seek_before_landing(target_frame, seek)?;
+                    continue;
+                }
                 return Err(MediaError::FrameOutOfRange {
                     media_source: self.source.clone(),
                     frame: target_frame,
@@ -379,10 +409,15 @@ impl LibavStreamDecoder {
             match self.input.read_packet() {
                 Ok(Some(packet)) => {
                     if let Some(seek) = &mut self.seek
-                        && seek.landed.is_none()
                         && packet.stream_index() == self.stream_index
                     {
-                        seek.landed = [packet.pts(), packet.dts()].into_iter().flatten().min();
+                        if seek.landed.is_none() {
+                            seek.landed = [packet.pts(), packet.dts()].into_iter().flatten().min();
+                        }
+                        seek.keyframe |= packet.is_key();
+                        if !seek.keyframe {
+                            continue;
+                        }
                     }
                     self.open_decoder()?.send_packet(&packet).map_err(|err| {
                         ffmpeg_failure(
@@ -447,7 +482,11 @@ impl LibavStreamDecoder {
                 self.ahead = Some(sample);
                 return Ok(Some(shown));
             }
-            self.seek = None;
+            if let Some(seek) = self.seek.take()
+                && seek.retries > 0
+            {
+                self.retried_landing = Some((seek.timestamp, sample.frame_index..=target_frame));
+            }
             let shown = sample.on_grid && sample.frame_index == target_frame;
             let frame = sample.frame.clone();
             self.held = Some(sample);
@@ -631,7 +670,21 @@ impl LibavStreamDecoder {
             || target_frame.saturating_sub(self.next_frame_hint) > SEEK_REOPEN_THRESHOLD
     }
 
+    /// Seeks for `target_frame`, to the remembered landing that covers it if there is one. A
+    /// remembered landing that fails is forgotten, and the seek starts again from the frame's own
+    /// timestamp.
     fn seek_to_frame(&mut self, target_frame: u32) -> Result<(), MediaError> {
+        let remembered = self
+            .retried_landing
+            .as_ref()
+            .filter(|(_, frames)| frames.contains(&target_frame))
+            .map(|(timestamp, _)| *timestamp);
+        if let Some(timestamp) = remembered {
+            if self.input.seek_stream(self.stream_index, timestamp).is_ok() {
+                return self.after_seek(target_frame, timestamp, 0, true);
+            }
+            self.retried_landing = None;
+        }
         let timestamp = self.frame_to_timestamp(target_frame);
         if self
             .input
@@ -645,33 +698,50 @@ impl LibavStreamDecoder {
                     ffmpeg_failure(&self.source, AssetKind::Video, "seek failed", &err)
                 })?;
         }
-        self.after_seek(target_frame, 0)
+        self.after_seek(target_frame, timestamp, 0, false)
     }
 
     /// Seeks to the keyframe before the one `seek` landed on, whose first frame came after
-    /// `target_frame`. Once the retries run out, or that seek fails, the input reopens at the start.
+    /// `target_frame` or that reached the end. A seek by time lands near the same place again, so
+    /// it steps back a second, then twice as far on each retry. Once the retries run out, or that
+    /// seek fails, the input reopens at the start.
     fn seek_before_landing(
         &mut self,
         target_frame: u32,
         seek: PendingSeek,
     ) -> Result<(), MediaError> {
+        if seek.remembered {
+            self.retried_landing = None;
+            return self.seek_to_frame(target_frame);
+        }
+        let (step_back, retries) = if self.seeks_by_time {
+            let second = (1.0 / self.time_base_seconds).round() as i64;
+            (
+                second.saturating_mul(1 << seek.retries),
+                SEEK_BY_TIME_RETRIES,
+            )
+        } else {
+            (0, SEEK_RETRIES)
+        };
         let earlier = seek
             .landed
-            .filter(|_| seek.retries < SEEK_RETRIES)
-            .map(|landed| landed.saturating_sub(1));
+            .filter(|_| seek.retries < retries)
+            .map(|landed| landed.saturating_sub(1).saturating_sub(step_back));
         match earlier {
             Some(timestamp) if self.input.seek_stream(self.stream_index, timestamp).is_ok() => {
-                self.after_seek(target_frame, seek.retries + 1)
+                self.after_seek(target_frame, timestamp, seek.retries + 1, false)
             }
-            _ => {
-                self.reopen()?;
-                self.next_frame_hint = target_frame;
-                Ok(())
-            }
+            _ => self.reopen(),
         }
     }
 
-    fn after_seek(&mut self, target_frame: u32, retries: u8) -> Result<(), MediaError> {
+    fn after_seek(
+        &mut self,
+        target_frame: u32,
+        timestamp: i64,
+        retries: u8,
+        remembered: bool,
+    ) -> Result<(), MediaError> {
         if let Some(decoder) = &mut self.decoder {
             decoder.flush().map_err(|err| {
                 ffmpeg_failure(
@@ -687,7 +757,10 @@ impl LibavStreamDecoder {
         self.held = None;
         self.ahead = None;
         self.seek = Some(PendingSeek {
+            timestamp,
+            remembered,
             landed: None,
+            keyframe: !self.seeks_by_time,
             retries,
         });
         Ok(())
@@ -992,6 +1065,8 @@ impl VideoFrameResolver for FfmpegVideoResolver {
         let _ = self.request_tx.send(WorkerRequest::Retain { frames });
     }
 }
+
+const UNTIMED_FORMAT: &str = "MPEG-PS files and raw H.264 and HEVC streams don't carry a timestamp for every frame; remux or re-encode the video into MP4 or MKV";
 
 const CONSTANT_LUMINANCE: &str = "BT.2020 constant-luminance YCbCr is not supported; re-encode it with BT.2020 non-constant luminance (FFmpeg `-colorspace bt2020nc`)";
 

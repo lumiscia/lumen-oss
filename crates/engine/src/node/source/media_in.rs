@@ -212,11 +212,10 @@ pub(crate) fn map_to_source_frame(
     }
     let span = end - start;
     let frame = frame.into();
-    let comp_fps = composition_fps.max(1.0);
     let media_fps = if source_fps.is_finite() && source_fps > 0.0 {
         source_fps
     } else {
-        comp_fps
+        composition_fps
     };
     let scale = speed.abs();
     // The exact rates are only for whole frames at simple speeds. Other times and speeds can come
@@ -224,17 +223,17 @@ pub(crate) fn map_to_source_frame(
     // frames only with the same rates.
     let whole = frame.den() == 1.0 && frame.num().fract() == 0.0;
     let exact = whole
-        .then(|| exact_source_frame(frame.num(), media_fps.into(), comp_fps.into(), scale))
+        .then(|| exact_source_frame(frame.num(), media_fps.into(), composition_fps.into(), scale))
         .flatten();
     // The time is divided once, after it is multiplied out, so whole frames convert exactly.
     // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
     // a looped `time_remap` target) up onto the next one.
     let relative = if let Some(exact) = exact {
         exact
-    } else if media_fps == comp_fps {
+    } else if media_fps == composition_fps {
         ((frame.num() * scale) / frame.den()).floor()
     } else {
-        ((frame.num() * media_fps as f64 * scale) / (frame.den() * comp_fps as f64)).floor()
+        ((frame.num() * media_fps as f64 * scale) / (frame.den() * composition_fps as f64)).floor()
     } as i64;
     let offset = match loop_mode {
         LoopMode::Clamp => relative.clamp(0, span - 1),
@@ -438,6 +437,14 @@ mod tests {
                 15.0,
                 vec![(0.0, 0), (1.0, 0), (2.0, 1), (3.0, 1), (4.0, 2), (5.0, 2)],
             ),
+            Row {
+                composition_fps: 0.5,
+                ..forward(
+                    "a composition slower than 1 fps skips frames",
+                    30.0,
+                    vec![(1.0, 60), (1.5, 90)],
+                )
+            },
             forward(
                 "higher fps media skips frames",
                 60.0,
