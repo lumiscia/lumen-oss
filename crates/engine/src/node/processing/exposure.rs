@@ -71,6 +71,9 @@ impl crate::gpu::frame_graph::RecordNode for Exposure {
             expr: &cx.expr(),
             pixel_scale: cx.pixel_scale(),
         })?;
+        if params.exposure == 0.0 && params.contrast == 1.0 && params.offset == 0.0 {
+            return Ok(source);
+        }
         let gpu_params = ExposureUniforms {
             exposure: params.exposure as f32,
             contrast: params.contrast as f32,

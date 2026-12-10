@@ -16,7 +16,8 @@ struct CornerPinParams {
     // Canvas pixel of the output's first texel, and source pixel of the source's.
     output_origin: vec2<i32>,
     source_origin: vec2<i32>,
-    _pad: vec2<u32>,
+    // The source's size in source pixels, which the quad's corners pin.
+    source_size: vec2<f32>,
     taps: array<CornerPinTap, 32>,
 }
 
@@ -45,7 +46,7 @@ fn sample_tap(tap: CornerPinTap, pixel: vec2<f32>) -> vec4<f32> {
     if (!(divisor > 0.0)) {
         return vec4<f32>(0.0);
     }
-    let coord = vec2<f32>(dot(tap.rows[0].xyz, at), dot(tap.rows[1].xyz, at)) / divisor;
+    var coord = vec2<f32>(dot(tap.rows[0].xyz, at), dot(tap.rows[1].xyz, at)) / divisor;
     if (params.sampling == 0u) {
         return sample_nearest(coord) * covered;
     }
@@ -54,6 +55,10 @@ fn sample_tap(tap: CornerPinTap, pixel: vec2<f32>) -> vec4<f32> {
     let along_x = (vec2<f32>(tap.rows[0].x, tap.rows[1].x) - coord * tap.rows[2].x) / divisor;
     let along_y = (vec2<f32>(tap.rows[0].y, tap.rows[1].y) - coord * tap.rows[2].y) / divisor;
     let footprint = vec2<f32>(length(vec2<f32>(along_x.x, along_y.x)), length(vec2<f32>(along_x.y, along_y.y)));
+    // The filter reads only the source's own pixels, so the quad's edge comes from `covered`
+    // alone rather than from the transparency past the source as well.
+    let inset = min(max(footprint * 0.5, vec2<f32>(0.5)), params.source_size * 0.5);
+    coord = clamp(coord, inset, params.source_size - inset);
     if (max(footprint.x, footprint.y) > 1.0) {
         return minify(coord - vec2<f32>(params.source_origin), footprint, minify_lod(footprint)) * covered;
     }

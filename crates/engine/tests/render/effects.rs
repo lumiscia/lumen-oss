@@ -576,3 +576,16 @@ fn transform_bounds_match_reference() {
     }
     check(cases);
 }
+
+#[test]
+fn a_transform_param_that_is_not_finite_is_a_render_error() {
+    let error = crate::support::render_error(chain(
+        (32, 32),
+        vec![
+            small(json!([4, 4])),
+            json!({ "type": "transform", "params": { "translate_x": "=0 * pow(10, 400)" } }),
+        ],
+    ));
+    let expected = "transform node 2 evaluation failed: `translate_x` is not a finite number";
+    assert!(error.contains(expected), "{error}");
+}
