@@ -394,6 +394,8 @@ pub(super) struct Step {
 pub(super) struct Scratch {
     memo: Vec<Option<ExpressionValue>>,
     args: Vec<ExpressionValue>,
+    /// The binary steps of open [`EvalPlan::evaluate_binaries`] walks.
+    binaries: Vec<usize>,
 }
 
 impl Scratch {
@@ -401,6 +403,7 @@ impl Scratch {
         Self {
             memo: vec![None; plan.memo_slots],
             args: Vec::new(),
+            binaries: Vec::new(),
         }
     }
 }
@@ -749,7 +752,11 @@ impl EvalPlan {
             Op::Global(global) => global_value(*global, ctx)?,
             Op::Unary(op, value) => unary(*op, self.evaluate_step(*value, ctx, scratch)?)?,
             Op::Binary(lhs, op, rhs) => {
-                let lhs = self.evaluate_step(*lhs, ctx, scratch)?;
+                let lhs = if self.is_binary(*lhs, |slot| scratch.memo[slot].is_some()) {
+                    self.evaluate_binaries(*lhs, ctx, scratch)
+                } else {
+                    self.evaluate_step(*lhs, ctx, scratch)
+                }?;
                 binary(lhs, *op, || self.evaluate_step(*rhs, ctx, scratch))?
             }
             Op::Builtin(builtin, args) => {
@@ -790,6 +797,62 @@ impl EvalPlan {
         }
         Ok(value)
     }
+
+    /// Whether step `index` is a binary one to evaluate, rather than one whose value `remembered`
+    /// says is in its memo slot.
+    pub(super) fn is_binary(&self, index: usize, remembered: impl Fn(usize) -> bool) -> bool {
+        let step = &self.steps[index];
+        matches!(step.op, Op::Binary(..)) && !step.memo.is_some_and(remembered)
+    }
+
+    /// Binary step `index`, which isn't in its memo slot. The binary steps down its left
+    /// operands, as a chain like `a + b + c` gives, are evaluated in a loop, so a chain's length
+    /// doesn't deepen the stack.
+    fn evaluate_binaries(
+        &self,
+        index: usize,
+        ctx: &ExpressionContext<'_>,
+        scratch: &mut Scratch,
+    ) -> crate::Result<ExpressionValue> {
+        let start = scratch.binaries.len();
+        let value = self.evaluate_binaries_above(start, index, ctx, scratch);
+        scratch.binaries.truncate(start);
+        value
+    }
+
+    /// [`Self::evaluate_binaries`], with the binary steps it walks pushed on `scratch.binaries`
+    /// above `start`.
+    fn evaluate_binaries_above(
+        &self,
+        start: usize,
+        index: usize,
+        ctx: &ExpressionContext<'_>,
+        scratch: &mut Scratch,
+    ) -> crate::Result<ExpressionValue> {
+        let mut step = index;
+        let first = loop {
+            scratch.binaries.push(step);
+            let Op::Binary(lhs, ..) = self.steps[step].op else {
+                unreachable!("only binary steps are walked")
+            };
+            if !self.is_binary(lhs, |slot| scratch.memo[slot].is_some()) {
+                break lhs;
+            }
+            step = lhs;
+        };
+        let mut value = self.evaluate_step(first, ctx, scratch)?;
+        for at in (start..scratch.binaries.len()).rev() {
+            let step = &self.steps[scratch.binaries[at]];
+            let Op::Binary(_, op, rhs) = step.op else {
+                unreachable!("only binary steps are walked")
+            };
+            value = binary(value, op, || self.evaluate_step(rhs, ctx, scratch))?;
+            if let Some(slot) = step.memo {
+                scratch.memo[slot] = Some(value.clone());
+            }
+        }
+        Ok(value)
+    }
 }
 
 #[derive(Default)]
@@ -814,6 +877,16 @@ impl PlanBuilder<'_> {
                 let lhs = self.add(lhs);
                 Op::Binary(lhs, *op, self.add(rhs))
             }
+            // A step for each operator, as the nested binaries the chain stands for.
+            ExprNode::Chain(op, operands) => {
+                let (last, operands) = operands.split_last().expect("a chain has operands");
+                let mut lhs = self.add(&operands[0]);
+                for operand in &operands[1..] {
+                    let rhs = self.add(operand);
+                    lhs = self.push(Op::Binary(lhs, *op, rhs));
+                }
+                Op::Binary(lhs, *op, self.add(last))
+            }
             ExprNode::Builtin(builtin, args) => match (builtin, args.as_slice()) {
                 (BuiltinFn::TextHeight | BuiltinFn::TextWidth, [ExprNode::Node(node_id)]) => {
                     Op::MeasureNode(*builtin, *node_id)
@@ -836,6 +909,11 @@ impl PlanBuilder<'_> {
             }
             ExprNode::Param(_) => unreachable!("function bodies are not evaluated"),
         };
+        self.push(op)
+    }
+
+    /// Adds `op` as a step, or finds the step that already evaluates it, returning that step.
+    fn push(&mut self, op: Op) -> usize {
         // Each read stays its own step, so `EvaluationGuard` counts every evaluation it starts.
         if matches!(op, Op::ReadProperty(..) | Op::MeasureNode(..)) {
             self.ops.push(op);

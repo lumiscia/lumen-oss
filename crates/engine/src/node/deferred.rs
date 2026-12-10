@@ -123,8 +123,11 @@ where
         let escaped;
         let literal = match value.as_str().and_then(classify_string) {
             Some(StringParam::Expression(source)) => {
-                let expr = Expression::parse(source)
-                    .map_err(|error| format!("`{path}`: `={source}`: {error}"))?;
+                let expr = Expression::parse(source).map_err(|error| {
+                    let error = error.to_string();
+                    let source = crate::expr::quoted_source(source, &error);
+                    format!("`{path}`: `={source}`: {error}")
+                })?;
                 return if T::ACCEPTS_EXPRESSIONS {
                     Ok(Self::Expr(Box::new(expr)))
                 } else {
