@@ -1072,11 +1072,18 @@ fn resolve_timing(
 ) -> Result<(InputContext, f64, u32), MediaError> {
     let mut fps = resolve_stream_fps(stream, source)?;
     if let Some(base) = above_average_rate(stream, fps) {
-        if !samples_evenly_spaced(&mut input, stream, time_base_seconds) {
+        let times = match input.indexed_presentation_times(stream.stream_index) {
+            Some(times) => times,
+            None => {
+                let times = packet_times(&mut input, stream.stream_index);
+                drop(input);
+                input = open_input(source)?;
+                times
+            }
+        };
+        if !samples_evenly_spaced(times, stream, time_base_seconds) {
             fps = base;
         }
-        drop(input);
-        input = open_input(source)?;
     }
     let frame_count = match resolve_frame_count(stream, input.presented_duration_us(), fps) {
         Some(frame_count) => Some(frame_count),
@@ -1114,21 +1121,26 @@ fn above_average_rate(stream: &VideoStreamInfo, fps: f64) -> Option<f64> {
         .filter(|base| *base > fps)
 }
 
-/// Whether the stream's samples are evenly spaced, to within the time base or 2 ms, as a constant
-/// frame rate stream's are whatever its average says. The last sample's hold to the stream's end
-/// counts when it is longer than the others. A variable frame rate stream's samples start on the
-/// grid of its base rate instead. Reads `input` to its end.
-fn samples_evenly_spaced(
-    input: &mut InputContext,
-    stream: &VideoStreamInfo,
-    time_base_seconds: f64,
-) -> bool {
+/// The presentation times of a stream's packets, read through the whole input.
+fn packet_times(input: &mut InputContext, stream_index: usize) -> Vec<i64> {
     let mut times = Vec::new();
     while let Ok(Some(packet)) = input.read_packet() {
-        if packet.stream_index() == stream.stream_index {
+        if packet.stream_index() == stream_index {
             times.extend(packet.pts());
         }
     }
+    times
+}
+
+/// Whether the stream's samples are evenly spaced, to within the time base or 2 ms, as a constant
+/// frame rate stream's are whatever its average says. The last sample's hold to the stream's end
+/// counts when it is longer than the others. A variable frame rate stream's samples start on the
+/// grid of its base rate instead. `times` are the samples' presentation times.
+fn samples_evenly_spaced(
+    mut times: Vec<i64>,
+    stream: &VideoStreamInfo,
+    time_base_seconds: f64,
+) -> bool {
     times.sort_unstable();
     times.dedup();
     let gaps = times.windows(2).map(|pair| pair[1] - pair[0]);

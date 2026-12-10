@@ -203,9 +203,17 @@ fn frame_counts_come_from_the_video_track() {
 
 /// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
 /// latest sample by its time, alone, in order and stepping back. So does a clip whose last sample is
-/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses.
+/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses. Without B-frames,
+/// an MP4's index holds the times, and its packets aren't read.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
+    let indexed = |path: &std::path::Path| {
+        let input = open_input(&path.to_string_lossy()).expect("open");
+        let stream = input.best_video_stream().expect("video stream");
+        input
+            .indexed_presentation_times(stream.stream_index)
+            .is_some()
+    };
     let Some(path) = encode_clip(
         "variable_rate.mp4",
         "nullsrc=s=32x32:r=1:d=3,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p,settb=1/1000,\
@@ -214,6 +222,7 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     ) else {
         return;
     };
+    assert!(indexed(&path));
     let source = path.to_string_lossy().to_string();
     let mut cache = FrameLruCache::default();
     let mut decode = |decoder: &mut LibavStreamDecoder, frame| {
@@ -243,6 +252,7 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     ) else {
         return;
     };
+    assert!(indexed(&held));
     let mut held_decoder =
         LibavStreamDecoder::open(held.to_string_lossy().to_string(), Default::default())
             .expect("open");
@@ -315,6 +325,7 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
         eprintln!("libx265 unavailable; skipping the HEVC clip");
         return;
     }
+    assert!(!indexed(&hevc));
     let alternating =
         LibavStreamDecoder::open(hevc.to_string_lossy().to_string(), Default::default())
             .expect("open");

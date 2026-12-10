@@ -507,6 +507,35 @@ impl InputContext {
         }
     }
 
+    /// The presentation time of every sample in a stream, from the container's index, without
+    /// reading packets. An index holds decode times, so this is `None` unless the stream doesn't
+    /// reorder frames: its codec reports no delay and its first entry is its start time. It is also
+    /// `None` unless the index lists every sample, which a fragmented MP4's doesn't at open.
+    pub fn indexed_presentation_times(&self, stream_index: usize) -> Option<Vec<i64>> {
+        unsafe {
+            if stream_index >= (*self.ptr).nb_streams as usize {
+                return None;
+            }
+            let stream = *(*self.ptr).streams.add(stream_index);
+            let count = sys::avformat_index_get_entries_count(stream);
+            if (*(*stream).codecpar).video_delay != 0
+                || count <= 0
+                || i64::from(count) != (*stream).nb_frames
+            {
+                return None;
+            }
+            let mut times = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let entry = sys::avformat_index_get_entry(stream, index);
+                if entry.is_null() || (*entry).flags() & sys::AVINDEX_DISCARD_FRAME != 0 {
+                    return None;
+                }
+                times.push((*entry).timestamp);
+            }
+            (times.first() == Some(&(*stream).start_time)).then_some(times)
+        }
+    }
+
     /// Whether the stream has a separate VP8 or VP9 alpha layer. Its pixel format doesn't show one,
     /// so this reads the tag the Matroska demuxer sets from the track header.
     pub(crate) fn has_alpha_layer(&self, stream_index: usize) -> bool {
