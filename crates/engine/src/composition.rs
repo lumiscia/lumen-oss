@@ -674,11 +674,12 @@ fn settings_problems(scene: &Scene) -> Vec<(String, String)> {
         ..
     } = scene;
     let mut problems = Vec::new();
-    if !(timeline.fps > 0.0 && timeline.fps <= f64::from(f32::MAX)) {
+    // The range of a positive `f32`, so a frame's time in seconds stays finite.
+    if !(timeline.fps as f32 > 0.0 && timeline.fps <= f64::from(f32::MAX)) {
         problems.push((
             "/timeline/fps".to_string(),
             format!(
-                "`timeline.fps` must be a positive number below 3.4e38, got {}",
+                "`timeline.fps` must be a positive number from 1.4e-45 to 3.4e38, got {}",
                 timeline.fps
             ),
         ));

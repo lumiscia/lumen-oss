@@ -518,6 +518,65 @@ fn media_prediction_follows_a_videos_range_and_loop_mode() {
     );
 }
 
+#[test]
+fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
+    #[derive(Debug)]
+    struct Store;
+    impl MediaStore for Store {
+        fn resolve(
+            &self,
+            _: &str,
+            _: AssetKind,
+        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+            Ok(clip(Video))
+        }
+    }
+    struct Video;
+    impl VideoFrameResolver for Video {
+        fn metadata(&self) -> VideoMetadata {
+            VideoMetadata {
+                width: 8,
+                height: 4,
+                frame_count: 1000,
+                fps: 24.0,
+            }
+        }
+        fn frame(&self, _: u32) -> Result<MediaFrame, lumen_engine::error::MediaError> {
+            unreachable!("prediction reads no frames")
+        }
+    }
+
+    // A 24 fps video in a film-rate template, played on a 24 fps timeline.
+    for template_fps in [24_000.0 / 1001.0, 23.976] {
+        let composition = lumen_engine::json::parse_value(&json!({
+            "timeline": { "fps": 24, "duration_frames": 1000 },
+            "render_settings": { "width": 8, "height": 4 },
+            "compositions": { "card": {
+                "timeline": { "fps": template_fps, "duration_frames": 1000 },
+                "nodes": [
+                    { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+                    { "id": 2, "type": "media_output" }
+                ],
+                "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+            }},
+            "nodes": [
+                { "id": 1, "type": "clip", "params": { "composition": "card" } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        }))
+        .unwrap();
+        for frame in 0..240 {
+            let requirements = collect_frame_requirements(&composition, &Store, frame).unwrap();
+            assert_eq!(
+                requirements.videos[0].frames,
+                [frame],
+                "{template_fps} fps template at {frame}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "3d")]
 #[test]
 fn media_prediction_sees_a_video_shown_on_an_image_plane() {

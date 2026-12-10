@@ -585,6 +585,28 @@ fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
 }
 
 #[test]
+fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
+    // 11 ms is sample 528, which rounding through a film-rate template puts just before 528.
+    let card = template(
+        24_000.0 / 1001.0,
+        48,
+        Some(audio(vec![audio_clip("tone", "tone", 11, 250, json!({}))])),
+        vec![],
+    );
+    let document = document(
+        24.0,
+        48,
+        None,
+        json!({ "card": card }),
+        vec![clip_node(json!({ "composition": "card" }))],
+    );
+    let segments = plan(&composition(&document), None, 0, RATE as u64)
+        .unwrap()
+        .segments;
+    assert_eq!((segments[0].start, segments[0].position), (528, 0.0));
+}
+
+#[test]
 fn speed_resamples_the_source_so_pitch_follows() {
     let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
     let document = document(
