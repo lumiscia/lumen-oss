@@ -1026,7 +1026,7 @@ fn tokenize(source: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     let mut chars = source.char_indices().peekable();
     while let Some((start, char)) = chars.next() {
-        if char.is_whitespace() {
+        if is_blank(char) {
             continue;
         }
         let mut end = start + char.len_utf8();
@@ -1141,7 +1141,20 @@ fn split_members<'a>(body: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]>
     .filter(|member| !member.is_empty())
 }
 
-/// Replaces `//` and (nested) `/* */` comments with whitespace.
+/// WGSL's blankspace, which separates tokens.
+fn is_blank(char: char) -> bool {
+    matches!(char, ' ' | '\t' | '\u{200E}' | '\u{200F}') || is_line_break(char)
+}
+
+/// The characters WGSL ends a line, and so a `//` comment, at.
+fn is_line_break(char: char) -> bool {
+    matches!(
+        char,
+        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Replaces `//` and (nested) `/* */` comments with a space each.
 fn strip_comments(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
@@ -1151,15 +1164,18 @@ fn strip_comments(source: &str) -> String {
         match (char, next) {
             ('/', Some('*')) => {
                 chars.next();
+                if depth == 0 {
+                    out.push(' ');
+                }
                 depth += 1;
             }
             ('*', Some('/')) if depth > 0 => {
                 chars.next();
                 depth -= 1;
-                out.push(' ');
             }
             ('/', Some('/')) if depth == 0 => {
-                while chars.next_if(|&char| char != '\n').is_some() {}
+                out.push(' ');
+                while chars.next_if(|&char| !is_line_break(char)).is_some() {}
             }
             _ if depth > 0 => {}
             _ => out.push(char),
@@ -1777,7 +1793,10 @@ mod tests {
         )
         .unwrap();
         assert!(interface.declares_input0 && interface.declares_output);
-        assert!(ShaderInterface::load("@compute @workgroup_size(8, 8) fn cs_main() {}").is_ok());
+        for separator in [" ", "// entry\r", "/* entry */", "\u{2028}", "\u{200E}"] {
+            let shader = format!("@compute @workgroup_size(8, 8) fn{separator}cs_main() {{}}");
+            assert!(ShaderInterface::load(&shader).is_ok(), "{shader:?}");
+        }
         for (shader, expected) in [
             (
                 "@compute @workgroup_size(8, 8) fn main() {}",
