@@ -65,7 +65,7 @@ fn errors_exit_1_and_warnings_alone_exit_0() {
 }
 
 #[test]
-fn asset_references_are_errors_without_an_asset_store() {
+fn missing_media_and_asset_references_are_errors() {
     let output = check(&text_composition("asset:01JCA2QX"), &["--format", "json"]);
     assert_eq!(output.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
@@ -73,6 +73,31 @@ fn asset_references_are_errors_without_an_asset_store() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert_eq!(diagnostics[0]["code"], json!("media.not_found"));
     assert_eq!(diagnostics[0]["path"], json!("/nodes/0/params/font_family"));
+
+    // A path is looked up under the media root without opening the file, so the composition
+    // itself passes as an image source.
+    let media = |source: &str| {
+        json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 16, "height": 16 },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": { "source": source } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        })
+    };
+    let output = check(&media("composition.json"), &["--format", "json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    for missing in ["nope.png", "../composition.json"] {
+        let output = check(&media(missing), &["--format", "json"]);
+        assert_eq!(output.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+        let diagnostics = report["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0]["code"], json!("media.not_found"));
+        assert_eq!(diagnostics[0]["path"], json!("/nodes/0/params/source"));
+    }
 }
 
 #[test]

@@ -19,8 +19,8 @@
 //! identity and the position is zero.
 //!
 //! A shader may declare bindings 0 and 2 itself under its own names, and the prelude then leaves
-//! them out; bindings 3 and up belong to the prelude. The entry point is `cs_main` with
-//! `@workgroup_size(8, 8, 1)`, dispatched over input0's size. A shader with no `source` is
+//! them out; bindings 3 and up belong to the prelude. The entry point must be named `cs_main`,
+//! with `@workgroup_size(8, 8, 1)`, and is dispatched over input0's size. A shader with no `source` is
 //! dispatched over the composition's canvas instead, and its `input0` is a transparent texture,
 //! so a shader can generate its picture from nothing and still declare or read `input0`.
 //!
@@ -149,10 +149,11 @@ fn source_or_default(source: &str) -> &str {
 /// Runs a custom WGSL compute shader over one or more rasters.
 #[derive(Debug, Clone, Default, lumen_macros::Delegate)]
 pub struct WgslShaderParams {
-    /// WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name;
-    /// the prelude provides inputs, `input_sampler`, `output` and `lumen`, which holds
-    /// `resolution`, `render_scale`, `time`, `frame`, and from the `camera` input `view`,
-    /// `projection` and `camera_position`.
+    /// WGSL compute shader, or `shader:<name>` for the composition's `shaders` entry of that name.
+    /// Its entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude
+    /// provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,
+    /// `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and
+    /// `camera_position`.
     #[meta(
         name = "Shader source",
         format = "wgsl",
@@ -242,7 +243,7 @@ pub(crate) fn resolve_shaders(
             ));
             continue;
         }
-        match ShaderInterface::parse(source) {
+        match ShaderInterface::load(source) {
             Ok(interface) => {
                 table.insert(
                     name.clone(),
@@ -304,7 +305,7 @@ pub(crate) fn resolve_shaders(
                     check_literal_uniforms(node, template, &mut errors);
                 }
                 Some(Err(index)) => broken_inline[*index].1.push(at),
-                None => match ShaderInterface::parse(source) {
+                None => match ShaderInterface::load(source) {
                     Ok(interface) => {
                         let shared = SharedShader::new(source.into(), interface);
                         inline.insert(shared.source.clone(), Ok(shared.clone()));
@@ -510,6 +511,34 @@ struct ShaderInterface {
 }
 
 impl ShaderInterface {
+    /// [`Self::parse`], and a check that the shader declares the entry point the engine
+    /// dispatches.
+    fn load(source: &str) -> Result<Self, String> {
+        let interface = Self::parse(source)?;
+        let stripped = strip_comments(source);
+        let tokens = tokenize(&stripped);
+        if tokens.windows(2).any(|pair| pair == ["fn", "cs_main"]) {
+            return Ok(interface);
+        }
+        let compute = tokens
+            .windows(2)
+            .position(|pair| pair == ["@", "compute"])
+            .and_then(|start| {
+                let tail = &tokens[start..];
+                let at = tail.iter().position(|&token| token == "fn")?;
+                tail.get(at + 1)
+            });
+        Err(match compute {
+            Some(name) => format!(
+                "the entry point must be named `cs_main`, not `{name}`: \
+                 `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`"
+            ),
+            None => "the shader has no entry point; declare \
+                     `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`"
+                .to_string(),
+        })
+    }
+
     fn parse(source: &str) -> Result<Self, String> {
         let source = strip_comments(source);
         let tokens = tokenize(&source);
@@ -997,7 +1026,7 @@ fn tokenize(source: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     let mut chars = source.char_indices().peekable();
     while let Some((start, char)) = chars.next() {
-        if char.is_whitespace() {
+        if is_blank(char) {
             continue;
         }
         let mut end = start + char.len_utf8();
@@ -1112,7 +1141,20 @@ fn split_members<'a>(body: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]>
     .filter(|member| !member.is_empty())
 }
 
-/// Replaces `//` and (nested) `/* */` comments with whitespace.
+/// WGSL's blankspace, which separates tokens.
+fn is_blank(char: char) -> bool {
+    matches!(char, ' ' | '\t' | '\u{200E}' | '\u{200F}') || is_line_break(char)
+}
+
+/// The characters WGSL ends a line, and so a `//` comment, at.
+fn is_line_break(char: char) -> bool {
+    matches!(
+        char,
+        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Replaces `//` and (nested) `/* */` comments with a space each.
 fn strip_comments(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
@@ -1122,15 +1164,18 @@ fn strip_comments(source: &str) -> String {
         match (char, next) {
             ('/', Some('*')) => {
                 chars.next();
+                if depth == 0 {
+                    out.push(' ');
+                }
                 depth += 1;
             }
             ('*', Some('/')) if depth > 0 => {
                 chars.next();
                 depth -= 1;
-                out.push(' ');
             }
             ('/', Some('/')) if depth == 0 => {
-                while chars.next_if(|&char| char != '\n').is_some() {}
+                out.push(' ');
+                while chars.next_if(|&char| !is_line_break(char)).is_some() {}
             }
             _ if depth > 0 => {}
             _ => out.push(char),
@@ -1224,7 +1269,7 @@ impl WgslShader {
             Picked::Source(source) => {
                 let source = source_or_default(source);
                 cx.cached_shader(ShaderKey::Source(source), inputs, || {
-                    let interface = ShaderInterface::parse(source)
+                    let interface = ShaderInterface::load(source)
                         .map_err(|details| shader_error(self.id, format!("shader: {details}")))?;
                     record_parts(self.id, interface.into(), source, inputs, max_uniform_size)
                 })
@@ -1748,6 +1793,19 @@ mod tests {
         )
         .unwrap();
         assert!(interface.declares_input0 && interface.declares_output);
-        assert!(ShaderInterface::parse("@compute @workgroup_size(8, 8) fn cs_main() {}").is_ok());
+        for separator in [" ", "// entry\r", "/* entry */", "\u{2028}", "\u{200E}"] {
+            let shader = format!("@compute @workgroup_size(8, 8) fn{separator}cs_main() {{}}");
+            assert!(ShaderInterface::load(&shader).is_ok(), "{shader:?}");
+        }
+        for (shader, expected) in [
+            (
+                "@compute @workgroup_size(8, 8) fn main() {}",
+                "must be named `cs_main`, not `main`",
+            ),
+            ("// fn cs_main() {}", "has no entry point"),
+        ] {
+            let error = ShaderInterface::load(shader).unwrap_err();
+            assert!(error.contains(expected), "{shader}: {error}");
+        }
     }
 }

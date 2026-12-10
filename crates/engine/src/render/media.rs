@@ -11,8 +11,8 @@ use crate::{
     media::{
         Asset, AssetKind, AssetResolver, FfmpegAudioResolver, FfmpegResolverOptions,
         FfmpegVideoResolver, FileResolver, ImageFileResolver, ImageResolver, MediaIdentity,
-        MediaResolver, MediaStore, NoAssets, ResolvedMedia, TextSession, VideoFrameResolver,
-        asset_id, resolve_asset,
+        MediaResolver, MediaStore, NoAssets, ResolvedMedia, SourceChecker, TextSession,
+        VideoFrameResolver, asset_id, resolve_asset, resolve_asset_of,
     },
 };
 use anyhow::{Context, anyhow};
@@ -108,7 +108,7 @@ impl LocalMediaStore {
         resolve_local_path_with_root(source, &self.root)
             .map(|path| (path.to_string_lossy().to_string(), None))
             .map_err(|error| {
-                local_path_failure(source, kind, &error, self.explain_missing_sources).into()
+                local_path_failure(source, &[kind], &error, self.explain_missing_sources).into()
             })
     }
 
@@ -316,6 +316,21 @@ pub fn is_enabled_flag(value: &str) -> bool {
     )
 }
 
+/// An `asset:` reference must be in the asset store, and a path must name a file under the root
+/// as a render finds it, which is not opened.
+impl SourceChecker for LocalMediaStore {
+    fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
+        if let Some(id) = asset_id(source) {
+            return resolve_asset_of(&*self.assets, id, kinds).map(drop);
+        }
+        resolve_local_path_with_root(source, &self.root)
+            .map(drop)
+            .map_err(|error| {
+                local_path_failure(source, kinds, &error, self.explain_missing_sources).into()
+            })
+    }
+}
+
 impl MediaStore for LocalMediaStore {
     fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
         if kind == AssetKind::Font {
@@ -435,7 +450,7 @@ impl FileResolver for SceneFile {
 /// ran short of descriptors or memory while looking, which can pass and says so.
 fn local_path_failure(
     source: &str,
-    kind: AssetKind,
+    kinds: &[AssetKind],
     error: &anyhow::Error,
     explain: bool,
 ) -> MediaFailure {
@@ -453,7 +468,7 @@ fn local_path_failure(
             };
             MediaFailure::not_found(source, reason)
         })
-        .wanting(&[kind])
+        .wanting(kinds)
 }
 
 /// `root`, or the current directory, made absolute.
@@ -599,12 +614,12 @@ mod tests {
     fn running_out_of_descriptors_while_resolving_a_path_is_not_a_missing_file() {
         let shortage = anyhow::Error::new(std::io::Error::from_raw_os_error(libc::EMFILE))
             .context("failed to canonicalize asset path `/media/a.png`");
-        let failure = local_path_failure("a.png", AssetKind::Image, &shortage, false);
+        let failure = local_path_failure("a.png", &[AssetKind::Image], &shortage, false);
         assert_eq!(failure.code(), "media.decode");
         assert!(failure.transient);
         let missing = anyhow::Error::new(std::io::Error::from_raw_os_error(libc::ENOENT))
             .context("failed to canonicalize asset path");
-        let failure = local_path_failure("a.png", AssetKind::Image, &missing, false);
+        let failure = local_path_failure("a.png", &[AssetKind::Image], &missing, false);
         assert_eq!(failure.code(), "media.not_found");
         assert!(!failure.transient);
     }
