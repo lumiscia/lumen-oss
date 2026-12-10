@@ -1284,6 +1284,13 @@ fn canvas_cast(
         shadow.spread,
         -MAX_PATH_COORDINATE,
     )?) * length;
+    if !(shadow.offset.0.is_finite() && shadow.offset.1.is_finite()) {
+        return Err(RenderError::evaluating::<Shadow2d>(
+            node_id,
+            "`shadows.offset` is not a finite number",
+        )
+        .into());
+    }
     let offset = [shadow.offset.0, shadow.offset.1]
         .map(|value| value.clamp(-MAX_PATH_COORDINATE, MAX_PATH_COORDINATE));
     Ok(Some(Cast {

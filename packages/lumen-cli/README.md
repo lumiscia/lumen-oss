@@ -17,7 +17,7 @@ It installs a prebuilt binary for Linux on x64 and arm64 (glibc 2.28 or later) a
 
 ## From a script
 
-The same package renders from a script, so running the script that builds a composition is enough. It works under Node 18 or later, Bun and Deno, and pipes the composition to the installed `lumen` binary.
+The same package renders from a script, so running the script that builds a composition is enough. It works under Node 18 or later, Bun and Deno, and pipes the composition to the installed `lumen` binary. `@lumiscia/lumen-sdk`, which builds the composition below, needs Node 22 or later.
 
 ```ts
 import { Composition } from "@lumiscia/lumen-sdk";
@@ -36,7 +36,7 @@ bun composition.ts
 deno run -A composition.ts
 ```
 
-A composition is JSON, or anything with `toJSON()`. `render` and `preview` need `output`, and the other options are the flags of the same name in camelCase: `frames`, `frame`, `mediaRoot`, `fontDir`, `maxTextGlyphs`, `codec`, `quality`, `qualityConfig`, `bitDepth`, `alpha`, `encoder`, `bitrate`, `crf`, `qp`, `preset` and `jpegQuality` for `render`, and `count`, `columns`, `width`, `frames`, `mediaRoot`, `fontDir` and `maxTextGlyphs` for `preview`. `check` takes `mediaRoot` and `fontDir`. They resolve with `{ output }`, and `check` resolves with the report whether or not the composition has errors.
+A composition is JSON, or anything with `toJSON()`. `render` and `preview` need `output`, and the other options are the flags of the same name in camelCase: `frames`, `frame`, `mediaRoot`, `fontDir`, `maxTextGlyphs`, `codec`, `quality`, `qualityConfig`, `bitDepth`, `alpha`, `encoder`, `bitrate`, `crf`, `qp`, `preset`, `jpegQuality`, `scale` and `profileNodes` for `render`, and `count`, `columns`, `width`, `frames`, `mediaRoot`, `fontDir` and `maxTextGlyphs` for `preview`. `check` takes `mediaRoot` and `fontDir`. They resolve with `{ output }`, and `check` resolves with the report whether or not the composition has errors.
 
 `render()` and `preview()` also resolve with `files`, every file written: the output itself for a video, image or contact sheet, and one path per frame for a `%d` sequence. `lumen`'s progress and warnings go to this process's stdout and stderr, as they do on the command line, and `quiet: true` hides them. `signal` stops `lumen` when it aborts. Ctrl-C in a terminal reaches `lumen` as well as the script, but a signal sent to the script alone, as a supervisor does, does not: pass a `signal` and abort it from your own handler to stop a render with the script. A render that is stopped stops before its next frame, removes the unfinished `.lumen-*.partial` file it was writing and keeps any earlier file at the output. On Windows, where `lumen` is ended at once, the partial file is left beside the output. A run that fails rejects with a `LumenCliError`, which holds `exitCode`, `signal` and the end of `stderr`:
 

@@ -153,7 +153,9 @@ export class Composition {
    * Adds a node. `inputs` connects nodes to its ports in order, as `connect` would after it; a
    * variadic port such as `layers` takes an array. An input may be a node value, added before
    * this node and after the values it reads in turn. A value read by several inputs is one node.
-   * `node` itself is always added, so adding the same object twice makes two nodes. A clip
+   * `node` itself is always added, so adding the same object twice makes two nodes. A spread copy
+   * of a node value, such as `{ ...render, params }`, is a new node description without outputs of
+   * its own: read its outputs from the node `addNode` returns for it. A clip
    * returns a reference that outputs what its template does. A reference has the `out` of a node
    * value of its kind.
    */
@@ -213,7 +215,7 @@ export class Composition {
       if (top.expanded) {
         stack.pop();
         reading.delete(node);
-        added = this.#addResolved(node);
+        added = this.#addResolved(node, node !== root);
         continue;
       }
       if (node !== root && this.#valueNode(node) !== undefined) {
@@ -233,8 +235,8 @@ export class Composition {
     return added as CompositionNode;
   }
 
-  /** Adds `node`, whose node values have all been added. */
-  #addResolved(node: NodeInput): CompositionNode {
+  /** Adds `node`, whose node values have all been added; `asInput` when another node reads it. */
+  #addResolved(node: NodeInput, asInput: boolean): CompositionNode {
     const {
       [clipTemplate]: template,
       [shaderDefinition]: shader,
@@ -256,7 +258,11 @@ export class Composition {
 
     const id = input.id ?? this.#nextFreeNodeId();
     if (this.#nodeIds.has(id)) {
-      throw new Error(`Node \`${id}\` already exists.`);
+      throw new Error(
+        asInput
+          ? `Node \`${id}\` already exists. The input ${written(node)} would add another, as an object this composition's \`addNode\` did not return is a node value, which adds a node. To read node \`${id}\`, pass the node \`addNode\` returned or the bare id \`${id}\`.`
+          : `Node \`${id}\` already exists.`,
+      );
     }
     const addTemplate = template === undefined ? undefined : this.#planTemplate(template);
     if (shader !== undefined) {
@@ -368,7 +374,9 @@ export class Composition {
   /** A node handle must come from this composition. Ids are the engine's to check. */
   #ownedNodeId(node: number | { readonly id: number }): number {
     if (typeof node !== "number" && owners.get(node) !== this) {
-      throw new Error(`Node \`${node.id}\` is not a node of this composition.`);
+      throw new Error(
+        `${written(node)} is not a node of this composition. Pass the node its \`addNode\` returned, or the bare id \`${node.id}\`.`,
+      );
     }
     return nodeId(node);
   }
@@ -499,7 +507,7 @@ export class Composition {
         );
       }
     }
-    return this.#serialize();
+    return JSON.parse(JSON.stringify(this.#serialize())) as LumenComposition;
   }
 
   #serialize(): LumenComposition {
@@ -556,6 +564,12 @@ function isPlainObject(value: unknown): value is object {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** A node reference as an error shows it, as `{ id: 0, type: "background" }`. */
+function written(node: { readonly id?: number; readonly type?: string }): string {
+  const type = node.type === undefined ? "" : `, type: "${node.type}"`;
+  return `\`{ id: ${node.id}${type} }\``;
+}
+
 function nodeId(node: number | { readonly id: number }): number {
   return typeof node === "number" ? node : node.id;
 }
@@ -577,6 +591,9 @@ function renderSettings(
 const frameSnap = 1e-9;
 
 function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
+  if ("duration_frames" in input) {
+    throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
+  }
   const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
   if (durationFrames !== undefined && durationSeconds !== undefined) {
     throw new TypeError(

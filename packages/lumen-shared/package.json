@@ -41,5 +41,8 @@
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
   }
 }
