@@ -91,11 +91,21 @@ fn mean_difference(a: &Frame, b: &Frame, radius: f64) -> f64 {
 #[test]
 fn zero_params_pass_the_source_through() {
     let source = || scene((SIZE, SIZE), Value::Array(grid()));
-    check(vec![Case::new(
-        "no distortion",
-        lensed(grid(), &[json!({})]),
-        Expect::Matches(source().into()),
-    )]);
+    // A sharp edge 4 pixels in from the left, which `fill`'s slight zoom moves.
+    let edge = || stacked(vec![background(WHITE), rect(10, [0, 0], [4, SIZE], BLACK)]);
+    check(vec![
+        Case::new(
+            "no distortion",
+            lensed(grid(), &[json!({})]),
+            Expect::Matches(source().into()),
+        ),
+        Case::new(
+            "fill with no distortion draws as a vanishing distortion does",
+            lensed(edge(), &[json!({ "fit": "fill" })]),
+            Expect::Matches(lensed(edge(), &[json!({ "fit": "fill", "k1": 1e-9 })]).into()),
+        )
+        .tolerance(1),
+    ]);
 }
 
 #[test]
