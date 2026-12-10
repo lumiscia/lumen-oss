@@ -25,6 +25,7 @@ use crate::node::{Deferred, DelegateEvalContext, DelegateEvaluable, required_inp
 use std::borrow::Cow;
 
 pub(crate) const SHADER: &str = concat!(
+    include_str!("../../gpu/shaders/angle.wgsl"),
     include_str!("../../gpu/shaders/color.wgsl"),
     include_str!("scene.wgsl")
 );
