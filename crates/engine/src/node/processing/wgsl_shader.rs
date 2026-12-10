@@ -70,6 +70,10 @@ use crate::gpu::frame_graph::{ComputeProgram, ShaderKey, Staticness, dispatch_fo
 /// What a `shader` value starts with to name an entry of the composition's `shaders`.
 pub(crate) const SHADER_PREFIX: &str = "shader:";
 
+/// The longest `wgsl_shader` source, in bytes, a composition may hold: in a `shader` param, a
+/// `shaders` entry, or a source an expression picks.
+pub(crate) const MAX_SHADER_SOURCE_BYTES: usize = 256 * 1024;
+
 /// WebGPU's default `maxSampledTexturesPerShaderStage`, guaranteed on every adapter.
 pub const MAX_INPUTS: usize = 16;
 
@@ -153,7 +157,7 @@ pub struct WgslShaderParams {
     /// Its entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`. The prelude
     /// provides inputs, `input_sampler`, `output` and `lumen`, which holds `resolution`,
     /// `render_scale`, `time`, `frame`, and from the `camera` input `view`, `projection` and
-    /// `camera_position`.
+    /// `camera_position`. A source is at most 262144 bytes (256 KiB).
     #[meta(
         name = "Shader source",
         format = "wgsl",
@@ -618,6 +622,12 @@ impl ShaderInterface {
     /// [`Self::parse`], and a check that the shader declares the entry point the engine
     /// dispatches.
     fn load(source: &str) -> Result<Self, String> {
+        if source.len() > MAX_SHADER_SOURCE_BYTES {
+            return Err(format!(
+                "the shader is {} bytes; a shader is limited to {MAX_SHADER_SOURCE_BYTES} bytes",
+                source.len()
+            ));
+        }
         let interface = Self::parse(source)?;
         let stripped = strip_comments(source);
         let tokens = tokenize(&stripped);

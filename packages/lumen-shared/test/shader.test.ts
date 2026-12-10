@@ -91,6 +91,17 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     );
   });
 
+  test("rejects a source longer than the engine loads", () => {
+    // A comment of two-byte characters, so bytes are counted rather than characters.
+    const comment = (bytes: number) =>
+      `//${"é".repeat(Math.floor((bytes - 3) / 2))}${" ".repeat((bytes - 3) % 2)}\n`;
+    const padded = (bytes: number) => `${comment(bytes - body.length)}${body}`;
+    expect(() => wgslShader({ shader: padded(262144) })).not.toThrow();
+    expect(() => wgslShader({ shader: `${padded(262144)} ` })).toThrow(
+      "Shader source is 262145 bytes; a shader is limited to 262144 bytes.",
+    );
+  });
+
   test.each(["array<vec4<f32>, 2>", "array<vec4<f32>,  2>", "array< vec4<f32> , 2 >"])(
     "rejects more elements than a `%s` holds",
     (type) => {

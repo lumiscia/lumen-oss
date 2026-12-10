@@ -219,24 +219,24 @@ impl Recorder {
             self.program_keys.insert(key, program);
             return Ok(program);
         }
-        let scope = ValidationScope::push(&self.device);
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let group = self.bind_group_layout(layout);
+        let device = &self.device;
+        let build = || {
+            let scope = if dynamic {
+                ValidationScope::push_for_user_shader(device)
+            } else {
+                ValidationScope::push(device)
+            };
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             });
-        let group = self.bind_group_layout(layout);
-        let pipeline_layout = self
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(&group)],
                 immediate_size: 0,
             });
-        let pipeline = self
-            .device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 module: &module,
@@ -247,7 +247,16 @@ impl Recorder {
                 },
                 cache: None,
             });
-        scope.finish()?;
+            scope.finish().map(|()| pipeline)
+        };
+        // A runtime source is a user's shader.
+        let pipeline = if dynamic {
+            crate::on_shader_compile_stack(build).map_err(|error| {
+                FrameError::Device(format!("could not start compiling the shader: {error}"))
+            })??
+        } else {
+            build()?
+        };
         let program = self.insert_program(key, RuntimeProgram::Compute(pipeline, group), dynamic);
         if let Some(contents) = contents {
             self.program_contents.insert(contents, program);

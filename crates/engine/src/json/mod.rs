@@ -147,7 +147,7 @@ impl DocumentJson {
                     "additionalProperties": { "type": "string" }
                 },
                 "shaders": {
-                    "description": "WGSL shader sources by name, which `wgsl_shader` nodes here and in every template use as `shader:<name>`.",
+                    "description": "WGSL shader sources by name, which `wgsl_shader` nodes here and in every template use as `shader:<name>`. Each is at most 262144 bytes (256 KiB).",
                     "type": "object",
                     "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
                     "additionalProperties": { "type": "string" }

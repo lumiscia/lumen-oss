@@ -4,6 +4,18 @@ import { shaderDefinition, type ShaderDefinition } from "./composition.js";
 import { Expr } from "./expression.js";
 import type { WgslShader, WgslShaderOptions, WgslUniforms } from "./types.js";
 
+/** The longest `wgsl_shader` source, in UTF-8 bytes, the engine loads. */
+const MAX_SHADER_SOURCE_BYTES = 256 * 1024;
+
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
 export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>>(
   options: WgslShaderOptions<TUniforms>,
 ): WgslShader<TUniforms> {
@@ -17,6 +29,12 @@ export function wgslShader<TUniforms extends WgslUniforms = Record<never, never>
   // Appended, since WGSL directives must lead the module and declarations may come in any order.
   const declarations = uniformDeclarations(uniforms);
   const source = declarations === "" ? options.shader : `${options.shader}\n\n${declarations}`;
+  const bytes = utf8Length(source);
+  if (bytes > MAX_SHADER_SOURCE_BYTES) {
+    throw new Error(
+      `Shader source is ${bytes} bytes; a shader is limited to ${MAX_SHADER_SOURCE_BYTES} bytes.`,
+    );
+  }
   const definition: ShaderDefinition | undefined =
     name === undefined ? undefined : { name, source };
   return {
