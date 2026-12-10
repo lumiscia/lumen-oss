@@ -134,6 +134,20 @@ fn saturate_frame(frame: i64) -> u32 {
     u32::try_from(frame).unwrap_or(if frame < 0 { 0 } else { u32::MAX })
 }
 
+/// The error for a `range` that holds none of the `frame_count` frames of `media_source`.
+pub(crate) fn empty_range(media_source: &str, range: &Range<u32>, frame_count: u32) -> MediaError {
+    let end = if range.end == u32::MAX {
+        String::new()
+    } else {
+        range.end.to_string()
+    };
+    MediaError::EmptyRange {
+        media_source: media_source.to_string(),
+        range: format!("{}..{end}", range.start),
+        frame_count,
+    }
+}
+
 /// The source position at the whole `frame`, by the exact rates and floored. `None` when the speed
 /// or a rate isn't a simple fraction, or the whole numbers divided are too large to be exact. A
 /// quotient of whole numbers an `f64` holds never rounds up to the next one.
@@ -363,11 +377,7 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
                     speed,
                     loop_mode,
                 )
-                .ok_or_else(|| MediaError::FrameOutOfRange {
-                    media_source: stream_id.clone(),
-                    frame: cx.frame_number(),
-                    frame_count: metadata.frame_count,
-                })?;
+                .ok_or_else(|| empty_range(&stream_id, &range, metadata.frame_count))?;
                 cx.video_texture(
                     self.id,
                     &identity,
@@ -388,6 +398,27 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
             MediaInSourceKindDelegate::Image => held(reads_frame),
             _ => Staticness::Never,
         }
+    }
+
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        use crate::node::Deferred;
+        let (MediaInSourceKindDelegate::Video, Deferred::Value(start), Some(Deferred::Value(end))) = (
+            &self.params.kind,
+            &self.params.range_start,
+            &self.params.range_end,
+        ) else {
+            return Vec::new();
+        };
+        if saturate_frame(*end) > saturate_frame(*start) {
+            return Vec::new();
+        }
+        vec![(
+            "range_end",
+            format!(
+                "must be greater than range_start ({}), got {end}; the range holds no frames",
+                (*start).max(0)
+            ),
+        )]
     }
 }
 

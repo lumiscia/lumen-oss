@@ -47,11 +47,19 @@ fn chain(kind: &str, params: Value, links: u64) -> Value {
     })
 }
 
-/// What rendering `document`'s first frame on a default stack fails with, as a diagnostic, or
-/// `None` when it renders. Media prediction runs first, and must agree.
+/// What loading `document` or rendering its first frame on a default stack fails with, as a
+/// diagnostic, or `None` when it renders. Media prediction runs first, and must agree.
 fn first_frame_error(document: Value) -> Option<Diagnostic> {
     on_default_stack(move || {
-        let composition: Composition = lumen_engine::json::parse_value(&document).expect("parses");
+        let composition: Composition = match lumen_engine::json::parse_value(&document) {
+            Ok(composition) => composition,
+            Err(error) => {
+                let [diagnostic] = error.diagnostics() else {
+                    panic!("one error: {:?}", error.diagnostics());
+                };
+                return Some(diagnostic.clone());
+            }
+        };
         let media = TestMedia::default();
         let predicted = collect_frame_requirements(&composition, &media, 0).err();
         let gpu = gpu();
@@ -70,8 +78,10 @@ fn first_frame_error(document: Value) -> Option<Diagnostic> {
 
 #[test]
 fn a_chain_too_deep_to_record_fails_with_an_error_instead_of_overflowing_the_stack() {
-    let error = first_frame_error(chain("transform", json!({ "rotate": 1 }), 500))
-        .expect("500 transforms are too deep");
+    let document = chain("transform", json!({ "rotate": 1 }), 500);
+    // Loading finds it, so a check reports it before any render.
+    assert!(lumen_engine::json::parse_value(&document).is_err());
+    let error = first_frame_error(document).expect("500 transforms are too deep");
     assert_eq!(error.code, "render.too_deeply_nested");
     // The output, node 502, is the first of the 48 nodes recorded; node 454 is the 49th.
     assert_eq!(error.node.map(|node| node.0), Some(454));
@@ -238,6 +248,7 @@ fn templates_nested_through_clips_count_towards_the_depth() {
         ],
         "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
     });
+    assert!(lumen_engine::json::parse_value(&document).is_err());
     let error = first_frame_error(document).expect("60 nested templates are too deep");
     assert_eq!(error.code, "render.too_deeply_nested");
     // The root's two nodes and the clips of `t59` to `t14` make 48; the 49th is the clip of `t13`.

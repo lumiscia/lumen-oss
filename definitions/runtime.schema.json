@@ -405,8 +405,8 @@
         },
         {
           "code": "expression.evaluate",
-          "foundBy": "render",
-          "meaning": "An expression failed to evaluate.",
+          "foundBy": "check, render",
+          "meaning": "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails.",
           "severity": "error"
         },
         {
@@ -443,6 +443,12 @@
           "code": "media.frame_out_of_range",
           "foundBy": "render",
           "meaning": "A video frame past the end of its source was asked for.",
+          "severity": "error"
+        },
+        {
+          "code": "media.empty_range",
+          "foundBy": "render",
+          "meaning": "A `media_in` range holds none of its video's frames.",
           "severity": "error"
         },
         {
@@ -519,7 +525,7 @@
         },
         {
           "code": "render.too_deeply_nested",
-          "foundBy": "render",
+          "foundBy": "check, render",
           "meaning": "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.",
           "severity": "error"
         }

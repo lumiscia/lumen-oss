@@ -414,11 +414,19 @@ TypeScript package its `nodeMediaSources` table. In the browser bindings it is
 rendering:
 
 - media that is missing or fails to decode;
+- a `media_in` range that starts past its video's last frame (`media.empty_range`);
 - expressions that fail on some frames only, such as a division that is only invalid at frame 0;
 - `wgsl_shader` code that doesn't compile, beyond the bindings, uniform struct and workgroup size
   `check` reads;
 - encoders that won't open;
 - fonts that fall back at shaping time, including families set by expressions.
+
+`check` reports an expression that fails on every frame as `expression.evaluate` at its param: a
+`node(id, 'prop')` read of a missing node or prop, reads that go round in a loop or nest past 96
+levels of evaluation, a global the param has no value for (such as `instance` outside an instance
+node's per-copy params, or `glyph` outside a text node's glyph params), and an expression that
+reads nothing that changes and fails, such as `=1/0`. A graph nested more than 48 nodes deep is
+`render.too_deeply_nested` at the first node past the limit, as rendering reports it.
 
 Passing the host's asset store also checks each `asset:` reference a source field holds as a
 literal: one the store doesn't have is `media.not_found`, and one of another kind is
@@ -507,13 +515,14 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `media.image_reduced`                | warning  | render        | An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit.                                                                     |
 | `property.invalid_type`              | error    | render        | An expression gave a param a value of the wrong type.                                                                                                                                                                                                                          |
 | `expression.parse`                   | error    | render        | An expression built at render time doesn't parse.                                                                                                                                                                                                                              |
-| `expression.evaluate`                | error    | render        | An expression failed to evaluate.                                                                                                                                                                                                                                              |
+| `expression.evaluate`                | error    | check, render | An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails.                  |
 | `media.not_found`                    | error    | check, render | A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.                                                                                                                                                             |
 | `media.wrong_kind`                   | error    | check, render | A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.                                                                                                                         |
 | `media.unsupported`                  | error    | render        | A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font.                                              |
 | `media.too_large`                    | error    | render        | A media source is over a limit, in bytes, pixels or counts, or is bigger than the device can hold. The limit and, when known, the actual value are in the failure.                                                                                                             |
 | `media.decode`                       | error    | render        | A media source is meant to be what the place reads but can't be read: it is corrupt, truncated or in no format the engine can identify.                                                                                                                                        |
 | `media.frame_out_of_range`           | error    | render        | A video frame past the end of its source was asked for.                                                                                                                                                                                                                        |
+| `media.empty_range`                  | error    | render        | A `media_in` range holds none of its video's frames.                                                                                                                                                                                                                           |
 | `audio.unknown_track`                | error    | render        | An audio clip names a track that doesn't exist.                                                                                                                                                                                                                                |
 | `audio.limit`                        | error    | render        | Audio is more than the plan can hold: too many clips playing sound at once, a loop restarting too often, too many segments in one plan, or a preview timeline too long.                                                                                                        |
 | `render.frame_out_of_range`          | error    | render        | A frame past the composition's end was asked for.                                                                                                                                                                                                                              |
@@ -526,7 +535,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `render.gpu`                         | error    | render        | The GPU failed: the device, its queue or a driver. Nothing the composition says causes it, so trying again may succeed.                                                                                                                                                        |
 | `render.limit`                       | error    | render        | The composition needs more than the device or engine allows, such as a frame whose data is too large for the device's buffers or a video frame larger than its texture limit.                                                                                                  |
 | `render.internal`                    | error    | render        | The engine, or a host's resolver or render target, broke a contract the render relies on, such as a poisoned lock or a stale recorded frame uploaded. Not the composition's fault. Trying again helps only for fonts that kept loading, which stay loaded for the next render. |
-| `render.too_deeply_nested`           | error    | render        | A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.                                                                             |
+| `render.too_deeply_nested`           | error    | check, render | A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.                                                                             |
 
 <!-- generated:diagnostic-codes:end -->
 

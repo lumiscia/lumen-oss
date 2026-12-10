@@ -322,8 +322,8 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     },
     CodeDoc {
         code: "expression.evaluate",
-        found_by: FoundBy::Render,
-        meaning: "An expression failed to evaluate.",
+        found_by: FoundBy::CheckAndRender,
+        meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads that go round in a loop or nest too deep, a global the param has no value for, and an expression that reads nothing changing and fails.",
     },
     CodeDoc {
         code: "media.not_found",
@@ -354,6 +354,11 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         code: "media.frame_out_of_range",
         found_by: FoundBy::Render,
         meaning: "A video frame past the end of its source was asked for.",
+    },
+    CodeDoc {
+        code: "media.empty_range",
+        found_by: FoundBy::Render,
+        meaning: "A `media_in` range holds none of its video's frames.",
     },
     CodeDoc {
         code: "audio.unknown_track",
@@ -417,7 +422,7 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     },
     CodeDoc {
         code: "render.too_deeply_nested",
-        found_by: FoundBy::Render,
+        found_by: FoundBy::CheckAndRender,
         meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments.",
     },
 ];

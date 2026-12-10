@@ -24,7 +24,7 @@ pub use cache::HeldValues;
 pub(crate) use cache::{HeldCache, same_value};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use eval::evaluation_count;
-pub(crate) use eval::{DataList, InstanceEvaluator};
+pub(crate) use eval::{DataList, InstanceEvaluator, MAX_EVALUATION_LEVELS, scoped_global};
 pub use functions::FunctionScope;
 pub use spec::{
     BUILTINS, BuiltinArg, BuiltinSpec, FORMS, FormSpec, GLOBALS, GlobalSpec, NamedEasing,

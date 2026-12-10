@@ -152,6 +152,12 @@ macro_rules! node_kinds {
                 }
             }
 
+            fn param_ids(&self) -> Vec<&'static str> {
+                match self {
+                    $($(#[$meta])* Self::$variant(node) => node.param_ids(),)+
+                }
+            }
+
             fn evaluate_property(
                 &self,
                 id: &str,

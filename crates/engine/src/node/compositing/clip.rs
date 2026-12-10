@@ -387,6 +387,15 @@ impl crate::gpu::frame_graph::RecordNode for Clip {
         programs.clip_crop()
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        match self.params.speed {
+            Deferred::Value(speed) if speed.is_finite() && speed <= 0.0 => {
+                vec![("speed", format!("must be greater than 0, got {speed}"))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn record(
         &self,
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,

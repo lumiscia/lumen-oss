@@ -2270,6 +2270,64 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
     );
 }
 
+#[test]
+fn literal_values_every_render_rejects_fail_check_at_the_param() {
+    let rows = [
+        (
+            serde_json::json!({ "type": "clip", "params": { "speed": 0 } }),
+            "speed",
+            "must be greater than 0, got 0",
+        ),
+        (
+            serde_json::json!({ "type": "media_in",
+              "params": { "kind": "video", "source": "a.mp4", "range_start": 10, "range_end": 4 } }),
+            "range_end",
+            "must be greater than range_start (10), got 4",
+        ),
+        (
+            serde_json::json!({ "type": "time_remap", "params": { "frame": 1e16 } }),
+            "frame",
+            "must be at most 2^53",
+        ),
+        (
+            serde_json::json!({ "type": "crop", "params": { "x": -5_000_000_000_i64 } }),
+            "x",
+            "must be between -2147483648 and 2147483647 pixels",
+        ),
+        (
+            serde_json::json!({ "type": "resize", "params": { "height": 5_000_000_000_i64 } }),
+            "height",
+            "must be at most 4294967295 pixels",
+        ),
+        (
+            serde_json::json!({ "type": "corner_pin", "params": {
+                "top_left": [0, 0], "top_right": [60, 60],
+                "bottom_right": [60, 0], "bottom_left": [0, 60] } }),
+            "top_left",
+            "the corners cross each other",
+        ),
+    ];
+    for (mut node, param, message) in rows {
+        node["id"] = serde_json::json!(2);
+        let document = serde_json::json!({
+            "timeline": { "fps": 30, "duration_frames": 10 },
+            "render_settings": { "width": 16, "height": 16 },
+            "nodes": [{ "id": 1, "type": "media_output" }, node],
+            "connections": []
+        });
+        let diagnostics = check_value(&document, None, None);
+        let path = format!("/nodes/1/params/{param}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "node.invalid_param"
+                    && diagnostic.path.as_str() == path
+                    && diagnostic.message.contains(message)),
+            "{param}: {diagnostics:?}"
+        );
+    }
+}
+
 #[cfg(feature = "3d")]
 #[test]
 fn fixed_scene_wiring_errors_fail_check_at_the_node_and_param() {

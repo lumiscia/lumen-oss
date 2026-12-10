@@ -237,7 +237,7 @@ fn images_a_failed_recording_bound_are_freed() {
         CANVAS,
         json!([
             { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
-            { "id": 2, "type": "opacity", "in": { "source": 1 }, "params": { "opacity": "=word" } },
+            { "id": 2, "type": "opacity", "in": { "source": 1 }, "params": { "opacity": "=1 / (frame - frame)" } },
         ]),
     )
     .frames(12)

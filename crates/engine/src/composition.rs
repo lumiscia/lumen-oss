@@ -1,3 +1,6 @@
+mod expressions;
+mod nesting;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
@@ -402,12 +405,13 @@ impl CompositionBuilder {
                 );
             }
         }
-        let graphs = std::iter::once((None, &self.scene.graph)).chain(
+        let scenes = std::iter::once((None, &self.scene)).chain(
             self.compositions
                 .iter()
-                .map(|(name, template)| (Some(name), &template.scene.graph)),
+                .map(|(name, template)| (Some(name), &template.scene)),
         );
-        for (template, graph) in graphs {
+        for (template, scene) in scenes {
+            let graph = &scene.graph;
             let mut clips = graph.nodes.values().filter_map(as_clip).collect::<Vec<_>>();
             clips.sort_unstable_by_key(|clip| clip.id);
             for clip in clips {
@@ -444,6 +448,10 @@ impl CompositionBuilder {
                     );
                 }
             }
+            errors.extend(expressions::expression_problems(
+                scene,
+                template.map(String::as_str),
+            ));
         }
         if let Some(audio) = &self.audio {
             errors.extend(audio.problems(None).into_iter().map(|(field, details)| {
@@ -492,6 +500,9 @@ impl CompositionBuilder {
                     .into(),
                 );
             }
+        }
+        if errors.is_empty() {
+            errors.extend(nesting::too_deep(self));
         }
 
         if errors.is_empty() {
@@ -566,16 +577,19 @@ impl CompositionBuilder {
             if done.contains(start.as_str()) {
                 continue;
             }
-            // The templates being searched, each with the templates it uses that are left to search.
+            // The templates being searched, each with the templates it uses that are left to search,
+            // and where each is on the path.
             let mut path = vec![(start.as_str(), self.used_templates(start))];
+            let mut on_path = std::collections::HashMap::from([(start.as_str(), 0)]);
             while let Some((name, used)) = path.last_mut() {
                 let name = *name;
                 let Some(next) = used.next() else {
                     done.insert(name);
+                    on_path.remove(name);
                     path.pop();
                     continue;
                 };
-                if let Some(start) = path.iter().position(|(visiting, _)| *visiting == next) {
+                if let Some(&start) = on_path.get(next) {
                     return Some(
                         path[start..]
                             .iter()
@@ -587,6 +601,7 @@ impl CompositionBuilder {
                 }
                 // An undefined template is reported by `check_clip`.
                 if !done.contains(next) && self.compositions.contains_key(next) {
+                    on_path.insert(next, path.len());
                     path.push((next, self.used_templates(next)));
                 }
             }
@@ -602,12 +617,13 @@ impl CompositionBuilder {
         for start in self.compositions.keys() {
             // The templates whose output is the next one's, until one outputs a node of its own.
             let mut chain = Vec::new();
+            let mut in_chain = std::collections::HashSet::new();
             let mut name = start.as_str();
             let kind = loop {
                 if let Some(&kind) = outputs.get(name) {
                     break kind;
                 }
-                if chain.contains(&name) {
+                if !in_chain.insert(name) {
                     break PortKind::Raster;
                 }
                 chain.push(name);

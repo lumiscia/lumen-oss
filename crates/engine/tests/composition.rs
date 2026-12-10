@@ -506,12 +506,15 @@ fn media_prediction_follows_a_videos_range_and_loop_mode() {
         );
     }
 
-    let error = predicted(json!({ "range_start": 6, "range_end": 6 }), 0).unwrap_err();
+    let error = predicted(json!({ "range_start": 12 }), 0).unwrap_err();
     assert!(
-        error.to_string().contains("out of range for clip"),
+        error
+            .to_string()
+            .contains("media_in range 12.. holds none of the 10 frames of clip"),
         "{error}"
     );
-    let error = predicted(json!({ "loop_mode": "=7" }), 0).unwrap_err();
+    // Loading rejects `=7`, which is the same on every frame.
+    let error = predicted(json!({ "loop_mode": "=if(frame >= 0, 7, 0)" }), 0).unwrap_err();
     assert!(
         error.to_string().contains("7 is not a value of LoopMode"),
         "{error}"
