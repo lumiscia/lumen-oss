@@ -312,6 +312,34 @@ fn aligned_particles_tilt_with_the_surface() {
         differing(&tilted, &upright) > 0.02,
         "posts that don't follow the normal stand the same as those that do"
     );
+    // A box's sides face exactly sideways, so their posts turn a quarter turn to stand out of
+    // them, as they do on a box turned by a hair.
+    let on_box = |tilt: f64| -> Composition {
+        render_3d(
+            vec![
+                shape(1, json!({ "size": [2, 2, 2], "rotation": [0, 0, tilt] })),
+                shape(
+                    3,
+                    json!({ "size": [0.05, 0.8, 0.05], "position": [0, 0.4, 0] }),
+                ),
+                particles(
+                    2,
+                    Some(1),
+                    3,
+                    json!({ "count": 200, "seed": 5, "align_to_normal": true }),
+                ),
+            ],
+            &[2],
+            front(),
+        )
+        .into()
+    };
+    let (square, turned) = (frame(&on_box(0.0)), frame(&on_box(0.01)));
+    assert!(
+        differing(&square, &turned) < 0.01,
+        "{:.3} of pixels differ on a box's sides",
+        differing(&square, &turned)
+    );
 }
 
 #[test]

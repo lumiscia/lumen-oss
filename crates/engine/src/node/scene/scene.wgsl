@@ -654,7 +654,7 @@ fn map_uv(d: vec3<f32>) -> vec2<f32> {
     let c = environment.turn.x;
     let s = environment.turn.y;
     let m = unit(vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z));
-    return vec2<f32>(0.5 + atan2(m.x, -m.z) / (2.0 * PI), acos(clamp(m.y, -1.0, 1.0)) / PI);
+    return vec2<f32>(0.5 + full_atan2(m.x, -m.z) / (2.0 * PI), acos(clamp(m.y, -1.0, 1.0)) / PI);
 }
 
 // The map's light reflected along `direction` by a surface of `roughness`.

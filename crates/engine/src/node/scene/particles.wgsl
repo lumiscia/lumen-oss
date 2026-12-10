@@ -133,7 +133,7 @@ fn turn_up_to(normal: vec3<f32>) -> mat3x3<f32> {
         }
         return mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, -1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0));
     }
-    return turn_about(axis / s, atan2(s, normal.y));
+    return turn_about(axis / s, full_atan2(s, normal.y));
 }
 
 // A direction picked evenly over the sphere.
