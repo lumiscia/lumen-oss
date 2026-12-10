@@ -75,7 +75,7 @@ export type DiagnosticCode =
   | "property.invalid_type"
   /** An expression built at render time doesn't parse. */
   | "expression.parse"
-  /** An expression failed to evaluate. */
+  /** An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. */
   | "expression.evaluate"
   /** A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have. */
   | "media.not_found"
@@ -89,6 +89,8 @@ export type DiagnosticCode =
   | "media.decode"
   /** A video frame past the end of its source was asked for. */
   | "media.frame_out_of_range"
+  /** A `media_in` range holds none of its video's frames. */
+  | "media.empty_range"
   /** An audio clip names a track that doesn't exist. */
   | "audio.unknown_track"
   /** Audio is more than the plan can hold: too many clips playing sound at once, a loop restarting too often, too many segments in one plan, or a preview timeline too long. */
@@ -155,13 +157,14 @@ export const diagnosticCodes = [
   { code: "media.image_reduced", severity: "warning", foundBy: "render", meaning: "An image read only by `resize`, `transform` and `image_plane_3d` nodes is larger on a side than the device's texture limit, or the host's `set_max_image_side`, so it is shown from a copy reduced to fit." },
   { code: "property.invalid_type", severity: "error", foundBy: "render", meaning: "An expression gave a param a value of the wrong type." },
   { code: "expression.parse", severity: "error", foundBy: "render", meaning: "An expression built at render time doesn't parse." },
-  { code: "expression.evaluate", severity: "error", foundBy: "render", meaning: "An expression failed to evaluate." },
+  { code: "expression.evaluate", severity: "error", foundBy: "check, render", meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails." },
   { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have." },
   { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read." },
   { code: "media.unsupported", severity: "error", foundBy: "render", meaning: "A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font." },
   { code: "media.too_large", severity: "error", foundBy: "render", meaning: "A media source is over a limit, in bytes, pixels or counts, or is bigger than the device can hold. The limit and, when known, the actual value are in the failure." },
   { code: "media.decode", severity: "error", foundBy: "render", meaning: "A media source is meant to be what the place reads but can't be read: it is corrupt, truncated or in no format the engine can identify." },
   { code: "media.frame_out_of_range", severity: "error", foundBy: "render", meaning: "A video frame past the end of its source was asked for." },
+  { code: "media.empty_range", severity: "error", foundBy: "render", meaning: "A `media_in` range holds none of its video's frames." },
   { code: "audio.unknown_track", severity: "error", foundBy: "render", meaning: "An audio clip names a track that doesn't exist." },
   { code: "audio.limit", severity: "error", foundBy: "render", meaning: "Audio is more than the plan can hold: too many clips playing sound at once, a loop restarting too often, too many segments in one plan, or a preview timeline too long." },
   { code: "render.frame_out_of_range", severity: "error", foundBy: "render", meaning: "A frame past the composition's end was asked for." },
@@ -174,7 +177,7 @@ export const diagnosticCodes = [
   { code: "render.gpu", severity: "error", foundBy: "render", meaning: "The GPU failed: the device, its queue or a driver. Nothing the composition says causes it, so trying again may succeed." },
   { code: "render.limit", severity: "error", foundBy: "render", meaning: "The composition needs more than the device or engine allows, such as a frame whose data is too large for the device's buffers or a video frame larger than its texture limit." },
   { code: "render.internal", severity: "error", foundBy: "render", meaning: "The engine, or a host's resolver or render target, broke a contract the render relies on, such as a poisoned lock or a stale recorded frame uploaded. Not the composition's fault. Trying again helps only for fonts that kept loading, which stay loaded for the next render." },
-  { code: "render.too_deeply_nested", severity: "error", foundBy: "render", meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments." },
+  { code: "render.too_deeply_nested", severity: "error", foundBy: "check, render", meaning: "A node is more than 48 nodes deep, counting through clips. Flatten the chain: put many layers in one `multimerge` instead of chaining `merge`s, and combine consecutive transforms or adjustments." },
 ] as const;
 
 /**

@@ -282,6 +282,16 @@ impl AudioGain {
                     "reads `{}`, which only text glyph params have",
                     global.name()
                 ),
+                ExprNode::Global(global @ (GlobalVar::Instance | GlobalVar::InstanceCount)) => {
+                    format!(
+                        "reads `{}`, which only the per-copy params of an instance node have",
+                        global.name()
+                    )
+                }
+                ExprNode::Builtin(BuiltinFn::InstanceData, _) => {
+                    "reads `instance_data`, which only the per-copy params of an `instance_2d` have"
+                        .to_string()
+                }
                 ExprNode::Builtin(builtin @ (BuiltinFn::TextWidth | BuiltinFn::TextHeight), _) => {
                     format!("measures text with `{}`", builtin.name())
                 }

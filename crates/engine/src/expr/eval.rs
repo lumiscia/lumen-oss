@@ -243,7 +243,7 @@ const BATCH: usize = 32;
 /// evaluation that is open. Reading another node's property or measuring its text evaluates its
 /// expression inside the reader's, so this bounds the stack that nodes reading through each other
 /// use. It is sized for the largest frames, on a 1 MiB stack.
-pub(super) const MAX_EVALUATION_LEVELS: u32 = 96;
+pub(crate) const MAX_EVALUATION_LEVELS: u32 = 96;
 /// A level of a hold walk uses up to this many times the stack of a level of plain evaluation, so
 /// it is charged this many levels.
 pub(super) const HELD_LEVEL_COST: u32 = 2;
@@ -284,6 +284,13 @@ pub(super) fn ran_out_of_levels() -> bool {
 
 pub(super) struct EvaluationGuard {
     levels: u32,
+}
+
+impl Expression {
+    /// The levels of evaluation evaluating it takes, before the reads it starts.
+    pub(crate) fn evaluation_levels(&self) -> u32 {
+        EvaluationGuard::charge(self.depth)
+    }
 }
 
 impl EvaluationGuard {
@@ -1067,31 +1074,51 @@ pub(super) fn binary(
     }
 }
 
+/// Where `global` is available, for a global only a glyph or a copy being placed gives a value.
+pub(crate) fn scoped_global(global: GlobalVar) -> Option<String> {
+    match global {
+        GlobalVar::Instance | GlobalVar::InstanceCount => Some(format!(
+            "`{}` is only available in the per-copy params of an instance_2d or instance_3d",
+            global.name()
+        )),
+        GlobalVar::Glyph
+        | GlobalVar::Word
+        | GlobalVar::Line
+        | GlobalVar::Span
+        | GlobalVar::GlyphCount
+        | GlobalVar::WordCount
+        | GlobalVar::LineCount
+        | GlobalVar::SpanCount => Some(format!(
+            "`{}` is only available in a text node's glyph_offset, glyph_scale, glyph_rotation \
+             and glyph_opacity params",
+            global.name()
+        )),
+        GlobalVar::Frame
+        | GlobalVar::Time
+        | GlobalVar::Fps
+        | GlobalVar::Width
+        | GlobalVar::Height => None,
+    }
+}
+
 pub(super) fn global_value(
     global: GlobalVar,
     ctx: &ExpressionContext<'_>,
 ) -> crate::Result<ExpressionValue> {
+    let unavailable = || LumenError::evaluate(scoped_global(global).unwrap_or_default());
     let in_glyph = |read: fn(&GlyphScope) -> u32| {
-        ctx.glyph.as_ref().map(read).map(f64::from).ok_or_else(|| {
-            LumenError::evaluate(format!(
-                "`{}` is only available in a text node's glyph_offset, glyph_scale, \
-                 glyph_rotation and glyph_opacity params",
-                global.name()
-            ))
-        })
+        ctx.glyph
+            .as_ref()
+            .map(read)
+            .map(f64::from)
+            .ok_or_else(unavailable)
     };
     let in_instance = |read: fn(&InstanceScope) -> u32| {
         ctx.instance
             .as_ref()
             .map(read)
             .map(f64::from)
-            .ok_or_else(|| {
-                LumenError::evaluate(format!(
-                    "`{}` is only available in the per-copy params of an instance_2d or \
-                     instance_3d",
-                    global.name()
-                ))
-            })
+            .ok_or_else(unavailable)
     };
     Ok(ExpressionValue::Number(match global {
         GlobalVar::Instance => in_instance(|scope| scope.index)?,

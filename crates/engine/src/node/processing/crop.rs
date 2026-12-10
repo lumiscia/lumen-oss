@@ -88,9 +88,44 @@ pub(super) fn pixel_extent(
     })
 }
 
+/// The literal rectangle params that don't fit the shaders' `i32` origin and `u32` extent.
+pub(super) fn literal_rect_errors(
+    [x, y, width, height]: [&crate::node::Deferred<i64>; 4],
+) -> Vec<(&'static str, String)> {
+    use crate::node::Deferred;
+    let origins = [("x", x), ("y", y)]
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            Deferred::Value(value) if i32::try_from(*value).is_err() => Some((
+                name,
+                format!(
+                    "must be between {} and {} pixels, got {value}",
+                    i32::MIN,
+                    i32::MAX
+                ),
+            )),
+            _ => None,
+        });
+    let extents = [("width", width), ("height", height)]
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            Deferred::Value(value) if *value > i64::from(u32::MAX) => Some((
+                name,
+                format!("must be at most {} pixels, got {value}", u32::MAX),
+            )),
+            _ => None,
+        });
+    origins.chain(extents).collect()
+}
+
 impl crate::gpu::frame_graph::RecordNode for Crop {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&CROP)
+    }
+
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        let params = &self.params;
+        literal_rect_errors([&params.x, &params.y, &params.width, &params.height])
     }
 
     fn record(

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{
     composition::Composition,
-    error::{LumenError, MediaError},
+    error::LumenError,
     expr::ExpressionContext,
     node::{NodeId, NodeKind, source::media_in},
     scope::{Depth, FrameTime, Routed, Scope},
@@ -214,11 +214,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                     speed,
                     loop_mode,
                 )
-                .ok_or_else(|| MediaError::FrameOutOfRange {
-                    media_source: stream_id.clone(),
-                    frame: self.frame.value() as u32,
-                    frame_count: metadata.frame_count,
-                })?;
+                .ok_or_else(|| media_in::empty_range(&stream_id, &range, metadata.frame_count))?;
                 tracing::trace!(
                     target: "lumen_media",
                     frame = self.frame.value(),

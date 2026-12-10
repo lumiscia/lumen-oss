@@ -1147,10 +1147,6 @@ impl<'a> FrameCx<'a> {
         self.settings.output_encoding
     }
 
-    pub(crate) fn frame_number(&self) -> u32 {
-        self.frame.value() as u32
-    }
-
     pub(crate) fn frame_time(&self) -> FrameTime {
         self.frame
     }

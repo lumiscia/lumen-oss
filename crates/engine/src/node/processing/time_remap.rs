@@ -80,6 +80,16 @@ impl crate::gpu::frame_graph::RecordNode for TimeRemap {
         Ok(())
     }
 
+    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
+        match self.params.frame {
+            crate::node::Deferred::Value(frame) if frame > MAX_FRAME => vec![(
+                "frame",
+                format!("must be at most 2^53 (9007199254740992), got {frame}"),
+            )],
+            _ => Vec::new(),
+        }
+    }
+
     fn record(
         &self,
         cx: &mut crate::gpu::frame_graph::FrameCx<'_>,

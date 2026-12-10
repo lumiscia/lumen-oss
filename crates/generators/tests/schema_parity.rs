@@ -135,7 +135,13 @@ fn expression_support_matches_engine_parsing() {
                 );
             }
 
-            let expression = composition_with_node(&node, json!({ param.id: "=1" }));
+            // `=frame` changes, so loading leaves its value to rendering and only asks whether the
+            // param takes an expression. A pivot only applies with `custom_pivot` on.
+            let mut params = json!({ param.id: "=frame" });
+            if node.kind == "transform" && param.id.starts_with("pivot_") {
+                params["custom_pivot"] = json!(true);
+            }
+            let expression = composition_with_node(&node, params);
             let engine_accepts = lumen_engine::json::parse_value(&expression).is_ok();
             assert_eq!(engine_accepts, param.accepts_expressions, "{label} engine");
             assert_eq!(

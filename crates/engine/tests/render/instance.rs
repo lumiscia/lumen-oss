@@ -577,7 +577,7 @@ fn nested_copies_past_the_object_limit_fail_before_the_inner_ones_are_placed() {
         instance(
             2,
             1,
-            json!({ "count": 1000, "position": "=vec3(if(instance >= 0, glyph, 0), 0, 0)" }),
+            json!({ "count": 1000, "position": "=vec3(1 / (instance - instance), 0, 0)" }),
         ),
         instance(3, 2, json!({ "count": 1000 })),
     ]);
@@ -597,7 +597,7 @@ fn an_empty_scene_is_not_placed() {
         instance(
             3,
             2,
-            json!({ "count": 1000, "position": "=vec3(if(instance >= 0, glyph, 0), 0, 0)" }),
+            json!({ "count": 1000, "position": "=vec3(1 / (instance - instance), 0, 0)" }),
         ),
     ])
     .into();
@@ -646,7 +646,7 @@ fn an_expression_failing_for_one_instance_names_the_node_param_and_instance() {
         instance(
             2,
             1,
-            json!({ "count": 5, "position": "=vec3(if(instance == 3, glyph, 0), 0, 0)" }),
+            json!({ "count": 5, "position": "=vec3(1 / (instance - 3), 0, 0)" }),
         ),
     ]);
     assert!(error.contains("node 2"), "{error}");
@@ -656,7 +656,7 @@ fn an_expression_failing_for_one_instance_names_the_node_param_and_instance() {
 
 #[test]
 fn the_instance_index_is_only_readable_in_an_instance_nodes_placement() {
-    let error = render_error(vec![shape(
+    let error = parse_error(vec![shape(
         1,
         json!({ "position": "=vec3(instance, 0, 0)" }),
     )]);
