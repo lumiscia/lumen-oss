@@ -375,7 +375,6 @@ impl ParamValue for bool {
     fn from_json_value(value: &Value, path: &str) -> Result<Self, String> {
         value
             .as_bool()
-            .or_else(|| value.as_i64().map(|value| value != 0))
             .ok_or_else(|| format!("`{path}` expected bool"))
     }
 

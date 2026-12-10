@@ -559,14 +559,13 @@ fn audio_clip_times_are_whole_milliseconds() {
     };
     for (key, value) in [
         ("start_ms", serde_json::json!(1.5)),
-        ("start_ms", serde_json::json!(1.0)),
         ("duration_ms", serde_json::json!(1.5)),
         ("source_start_ms", serde_json::json!(1.5)),
         ("source_start_ms", serde_json::json!(-1)),
     ] {
         let message = error(clip(serde_json::json!({ key: value })));
         assert!(
-            message.contains(&format!("audio.clips[0].{key}: invalid")),
+            message.contains(&format!("audio.clips[0].{key}: must be a whole number")),
             "{message}"
         );
     }
@@ -952,6 +951,16 @@ fn root_keys_it_does_not_name_are_ignored_but_timeline_and_render_settings_keys_
         error.contains("render_settings.scale: unknown field"),
         "{error}"
     );
+}
+
+#[test]
+fn a_byte_order_mark_before_the_document_is_skipped() {
+    let json = composition_json(
+        r#"{ "fps": 30, "duration_frames": 10 }"#,
+        r#"{ "width": 100, "height": 100 }"#,
+    );
+    parse(&format!("\u{feff}{json}")).unwrap();
+    assert!(check(&format!("\u{feff}{json}"), None, None).is_empty());
 }
 
 #[test]
@@ -2182,8 +2191,7 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
             serde_json::json!([
                 { "id": 4, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": true } },
                 { "id": 5, "type": "material_3d", "params": { "alpha_mode": "mask" } },
-                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } },
-                { "id": 7, "type": "material_3d", "params": { "alpha_mode": "mask", "shadow_catcher": 1 } }
+                { "id": 6, "type": "material_3d", "params": { "shadow_catcher": true } }
             ]),
             serde_json::json!([]),
         ),
@@ -2198,16 +2206,10 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
     let masked = "node {}: a shadow catcher's alpha sets its coverage; it can't be masked";
     assert_eq!(
         invalid,
-        [
-            (
-                "/nodes/3/params/alpha_mode",
-                masked.replace("{}", "4").as_str()
-            ),
-            (
-                "/nodes/6/params/alpha_mode",
-                masked.replace("{}", "7").as_str()
-            ),
-        ]
+        [(
+            "/nodes/3/params/alpha_mode",
+            masked.replace("{}", "4").as_str()
+        ),]
     );
 }
 

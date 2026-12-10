@@ -12,10 +12,10 @@ Category: source. Output: raster.
 
 Params:
 
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`paint`** ([paint](#type-paint); default `[0,0,0,255]`) Background paint.
 - **`paint_supersample`** (boolean; default `true`) Enables 4×4 supersampling when evaluating paint at each pixel.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `fractal_noise`
 
@@ -28,14 +28,14 @@ Params:
 - **`brightness`** (number, -1 to 1; default `0`) Added to every pixel after contrast.
 - **`contrast`** (number, at least 0; default `1`) Contrast multiplier around mid grey.
 - **`evolution`** (number; default `0`) Morphs the pattern smoothly, in turns: it repeats every whole turn, so `=time` loops once a second.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mode`** (`"smooth"` | `"turbulent"`; default `"smooth"`) How the layers are summed.
 - **`octaves`** (integer, 1 to 8; default `4`) Layers of detail, from 1 to 8. Each adds features half the size, at half the strength.
 - **`offset_x`** (number; default `0`) Moves the pattern right by this many pixels.
 - **`offset_y`** (number; default `0`) Moves the pattern down by this many pixels.
 - **`scale`** (number, at least 1; default `64`) Size of the largest features in pixels.
 - **`seed`** (integer; default `0`) Picks an unrelated pattern.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `media_in`
 
@@ -383,6 +383,8 @@ Params:
 
 Applies a separable Gaussian blur to a raster. It averages colour in the composition's `blend_space`: in the default `linear`, detailed or high-contrast content comes out lighter than the same blur in a browser, while `srgb` keeps its mean sRGB-encoded brightness.
 
+A blur spreads past the source's pixels but not past its size, so a source smaller than the canvas, such as an image or a `background` with a `width` and `height`, is cut off at its own edges. Put it through a `transform` first to give it the canvas's size, and the blur spreads over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at the source's size the same way.
+
 Category: processing. Output: raster.
 
 Inputs:
@@ -571,7 +573,7 @@ Params:
 
 Grows or shrinks the opaque part of a raster by `radius` pixels, for pulling a key's edge in, widening a matte so a blur covers the whole object, or outlining a letter that is already pixels.
 
-A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the shape, so the result composites without a dark fringe. A negative `radius` makes every pixel within that distance of transparency, or of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing widens the output past the source's area by the radius; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is unchanged.
+A pixel counts as part of the shape when its alpha is at least 0.5. A positive `radius` makes every pixel within that distance of the shape opaque, in the colour of the nearest pixel of the shape, so the result composites without a dark fringe. Under a pixel of `radius`, the shape's own pixels are raised only part of the way, and at 0 they stay as they are, so `softness` only fades outward from the edge. A negative `radius` makes every pixel within that distance of transparency, or of an edge of the raster's area that is not an edge of the canvas, transparent, and keeps the colour of the pixels that remain. Alpha is never lowered by growing nor raised by shrinking, and `softness` fades the new edge over that many pixels. Growing widens the output past the source's area by the radius, up to the source's size as `blur` does; shrinking keeps the source's area. With `radius` and `softness` 0, the raster is unchanged.
 
 For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a `radius` 4 result outlines a rasterized letter.
 
@@ -583,7 +585,7 @@ Inputs:
 
 Params:
 
-- **`radius`** (number; default `2`) How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves the edge where it is.
+- **`radius`** (number; default `2`) How far the alpha edge moves, in pixels: positive grows it, negative shrinks it. 0 leaves the edge where it is and the shape's own pixels as they are, though a `softness` above 0 still fades outward from the edge, giving the transparent pixels beside it some alpha.
 - **`shape`** (`"round"` | `"square"`; default `"round"`) Whether corners round off or stay square.
 - **`softness`** (number, at least 0; default `0`) Width in pixels of the fade that feathers the moved edge. 0 gives a hard edge, one pixel wide.
 
@@ -688,7 +690,7 @@ For a 3D scene, the `f_stop` of its `camera_3d` gives more accurate depth of fie
 
 An optional `mask` keeps pieces sharp: where it is 1 a pixel stays as it is, doesn't spread over its neighbours and isn't covered by a blurred foreground, where it is 0 the blur is as above, and in between the blur and the foreground over it shrink by that share. `mask_mode` picks the channel read, as `merge`'s does, and `mask` reads 0 where it stores nothing. Pairing a `render_3d`'s `depth` with one of its `matte` channels defocuses a scene while a piece of it, such as its lyrics, stays crisp.
 
-The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius.
+The cost stays bounded at any radius: circles of more than 6 pixels are gathered from copies of the source at half, a quarter or less of its resolution, so each pixel reads about 210 texels at most, twice that with `depth`. The widest blurs have softer bokeh edges. Blurring widens the output past the source's area by the radius, up to the source's size, as `blur` does.
 
 Defocusing a whole frame into hexagonal bokeh:
 
@@ -1061,7 +1063,7 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for; -1 plays the template to its end, or a source to the end of this composition.
+- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
@@ -1404,12 +1406,12 @@ Params:
 - **`exposure`** (number; default `0`) Exposure adjustment in stops before tone mapping.
 - **`fog_color`** ([color](#type-color); default `[255,255,255,255]`) Colour surfaces fade to with distance.
 - **`fog_density`** (number, at least 0; default `0`) How quickly surfaces fade into the fog: the fraction of their colour left after `d` world units is e^(-density * d). 0 turns fog off.
-- **`height`** (integer, at least 0; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
+- **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
 - **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
 - **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
 - **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges. Shading costs about its square, soft shadows far less: the samples of a pixel share its shadow filter.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
-- **`width`** (integer, at least 0; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
+- **`width`** (integer, 0 to 4294967295; default `0`; literal only) Output width in pixels. Use 0 to match the composition width.
 
 ## `shape_3d`
 

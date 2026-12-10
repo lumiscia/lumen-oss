@@ -357,6 +357,7 @@ impl PropDefJson {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NodeJson {
+    #[serde(deserialize_with = "whole_u64")]
     id: u64,
     #[serde(rename = "type")]
     kind: String,
@@ -367,10 +368,12 @@ struct NodeJson {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConnectionJson {
+    #[serde(deserialize_with = "whole_u64")]
     from_node: u64,
     /// `output`, the default, when omitted.
     #[serde(default, deserialize_with = "present")]
     from_port: Option<String>,
+    #[serde(deserialize_with = "whole_u64")]
     to_node: u64,
     to_port: String,
 }
@@ -469,15 +472,17 @@ struct AudioClipJson {
     _name: Option<String>,
     source_id: String,
     track_id: String,
+    #[serde(deserialize_with = "whole_u64")]
     start_ms: u64,
+    #[serde(deserialize_with = "whole_u64")]
     duration_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_u64")]
     source_start_ms: u64,
     #[serde(default)]
     gain: GainJson,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_u64")]
     fade_in_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_u64")]
     fade_out_ms: u64,
 }
 
@@ -645,18 +650,28 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 /// Reads a `u32`, accepting whole floats such as `1.0` like JSON Schema does.
 fn whole_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    whole(deserializer, u64::from(u32::MAX)).map(|whole| whole as u32)
+}
+
+/// Reads a `u64`, accepting whole floats such as `1.0` like JSON Schema does.
+pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    whole(deserializer, u64::MAX)
+}
+
+/// Reads a whole number from 0 to `max`.
+fn whole<'de, D: Deserializer<'de>>(deserializer: D, max: u64) -> Result<u64, D::Error> {
     let number = Number::deserialize(deserializer)?;
     let whole = match number.as_u64() {
-        Some(integer) => u32::try_from(integer).ok(),
+        Some(integer) => Some(integer),
+        // `u64::MAX as f64` rounds up to 2^64, which the exclusive bound leaves out.
         None => number.as_f64().and_then(|float| {
-            (float.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&float))
-                .then_some(float as u32)
+            (float.fract() == 0.0 && (0.0..u64::MAX as f64).contains(&float))
+                .then_some(float as u64)
         }),
     };
-    whole.ok_or_else(|| {
+    whole.filter(|whole| *whole <= max).ok_or_else(|| {
         D::Error::custom(format!(
-            "must be a whole number from 0 to {}, got {number}",
-            u32::MAX
+            "must be a whole number from 0 to {max}, got {number}"
         ))
     })
 }
@@ -779,8 +794,9 @@ pub fn check_composition(
     diagnostics
 }
 
+/// Reads a JSON document, skipping a UTF-8 byte-order mark at its start.
 fn read_json(json: &str) -> Result<Value, LumenError> {
-    serde_json::from_str(json).map_err(|error| {
+    serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json)).map_err(|error| {
         DocumentError::Syntax {
             details: error.to_string(),
         }

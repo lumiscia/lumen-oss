@@ -190,9 +190,12 @@ fn property_def_tokens(
     ty: &Type,
     media: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let kind = match &property.kind {
-        Some(kind) => property_kind_tokens(kind),
-        None => quote!(<#ty as ::lumen_engine::node::NodeParamType>::property_kind()),
+    let (kind, integer_range) = match &property.kind {
+        Some(kind) => (property_kind_tokens(kind), quote!(None)),
+        None => (
+            quote!(<#ty as ::lumen_engine::node::NodeParamType>::property_kind()),
+            quote!(<#ty as ::lumen_engine::node::NodeParamType>::integer_range()),
+        ),
     };
     let enum_def = match &property.enum_type {
         Some(enum_type) => quote!(Some(<#enum_type as ::lumen_engine::node::NodeEnum>::enum_def())),
@@ -212,6 +215,7 @@ fn property_def_tokens(
         id: &property.id,
         name: &property.name,
         kind,
+        integer_range,
         enum_def,
         media,
         docs: &property.docs,
