@@ -1,5 +1,269 @@
 # @lumiscia/lumen-shared
 
+## 0.7.0
+
+### Minor Changes
+
+- 6e35dd2: `lumen check` now finds two mistakes that used to pass it and then fail every render. A `wgsl_shader` whose entry point isn't named `cs_main` now fails to load, with a message saying the entry point must be `@compute @workgroup_size(8, 8, 1) fn cs_main(...)`, at the node's `shader` or the `shaders` entry; the node reference and the SDK's `wgslShader` docs now say so. Other WGSL that doesn't compile is still found only by the render. A media source that is a path to a file missing from the media root, or outside it, is now a `media.not_found` error from `lumen check` at the param that names it; the file is looked up as a render looks it up, but not opened. In the Rust `lumen-engine` crate, the `check` functions take a `SourceChecker` instead of an asset store: pass `&AssetSources(assets)` to check `asset:` references as before, or a `LocalMediaStore` to check paths too.
+- f944e24: A `wgsl_shader` source, in a `shader` param, a `shaders` entry or picked by an expression, is limited to 262144 bytes (256 KiB); a longer one fails to load, or to render when an expression picks it, with its size and the limit. `wgslShader()` throws on one. On native builds, a `wgsl_shader`'s source is compiled on a thread with a stack sized for that limit, and an error from the GPU's shader compiler for a `wgsl_shader` is reported as an ordinary render error.
+- 791d61e: A composition can define a WGSL shader once in a top-level `shaders` map and use it from any `wgsl_shader` node, in the root or any template, as `shader:<name>`; an expression may pick between names, such as `=if(frame < 120, 'shader:grain', 'shader:halftone')`. Each entry, and each distinct inline source, is checked once when the composition loads, so a broken shader is one error, at `/shaders/<name>` or at the first node holding it, listing every node that uses it. Rendering finds each node's shader by a handle instead of copying and hashing its source every frame, so existing compositions that repeat an inline source get the faster bind too. In the SDK, `wgslShader({ name, shader, uniforms })` makes nodes that emit `shader:<name>` and registers the source in `shaders` once, including through templates.
+
+  ```ts
+  const grain = wgslShader({ name: "grain", uniforms: { amount: "f32" }, shader: grainSource });
+  composition.addNode(grain.node({ amount: 0.3 })); // params.shader is "shader:grain"
+  ```
+
+- 0e272ad: `timeline: { duration_frames }` is now `timeline: { durationFrames }` in the builder: `new Composition({ timeline: { durationFrames: 90 } })` takes its length in frames under a camelCase name, beside `durationSeconds`, and `TimelineInput` says so. The composition JSON keeps `timeline.duration_frames`, so `toJSON()` and the `LumenComposition` type are unchanged.
+- 50aad09: `instance_2d` takes `data`, named lists of literal numbers, one for each copy, that its per-copy params read with the new `instance_data('name')` expression builtin. A bar chart's heights, or any per-copy value with no formula, no longer need a `keyframes(instance, …)` table: the list is read straight by index, so 146 bars with their own heights bind in about 1.4 times the time of bars all the same height, down from 3.8 times with a keyframes table. `check` fails on a `instance_data('name')` that `data` doesn't list, and on `data` set beside a `copies` list. An expression `count`, evaluated once per frame, now rounds down and clamps to 0..100000 instead of failing the render when it leaves that range, for `instance_2d` and `instance_3d` alike, so copies can enter and leave without scaling hidden ones to zero:
+
+  ```json
+  {
+    "type": "instance_2d",
+    "params": {
+      "count": "=min(floor(frame / 2), 146)",
+      "data": { "height": [200, 254.2, 163.9] },
+      "position": "=vec2(40 + instance * 12, 900)",
+      "scale": "=vec2(1, -instance_data('height'))"
+    }
+  }
+  ```
+
+- 6f4e5c0: New `instance_2d` node draws many copies of a drawing, as `instance_3d` does for scenes. Each copy's `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` are evaluated per copy and can read `instance` and `instance_count`, or a literal `copies` list places them by hand. Copies that differ only in where they sit share one flattened outline and one drawable, and each adds a small record, so a thousand moving copies of a path cost one drawable and a thousand records. Nested `instance_2d` nodes multiply their counts, up to 8 deep and 16384 drawables in all:
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 3,
+        "type": "instance_2d",
+        "params": {
+          "count": 50,
+          "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)"
+        }
+      }
+    ],
+    "connections": [{ "from_node": 2, "to_node": 3, "to_port": "drawing" }]
+  }
+  ```
+
+- ba22c38: `text_width(node(id))` and `text_height(node(id))` measure a `text_2d` node as well as a `text` node, so a box or rule can be sized to a `text_2d` by reference. The string forms take the text's `line_height` in pixels as an eighth argument, after `letter_spacing`, where 0 is 1.2 × the font size, so `=text_height('Two lines\nof text', 40, 0, 'Inter', 400, 'normal', 0, 60)` measures lines 60 pixels apart. `textWidth` and `textHeight` in `@lumiscia/lumen-shared` take the same argument.
+- 7c97d81: `text_width` and `text_height` take a string's `font_weight`, `font_style` and `letter_spacing` as optional arguments after `font_family`, and measure the face, variation axes and spacing a `text` node with the same params draws, so `=text_width('Sale', 64, 0, 'Inter', 900, 'italic')` measures bold italic Inter instead of the regular face. A `font_style` other than `'normal'`, `'italic'` or `'oblique'` is an error. `textWidth` and `textHeight` in `@lumiscia/lumen-shared` take the same arguments. `text_width(node(id))` still measures a text node with all its params, `font_features` included.
+- 8220888: `raster_multimerge` is now `multimerge`, matching `merge` and the other raster nodes, and the builder's `nodes.raster_multimerge` is `nodes.multimerge`. The old name no longer loads, so `{ "type": "raster_multimerge" }` becomes `{ "type": "multimerge" }`.
+- 9ef7811: A node kind can name outputs beside its default `output`, and a connection reads one with `from_port`. `render_3d` names `color`, `depth` and `normal`: one `render_3d` draws every output something reads in one walk of the scene, so colour and depth no longer take two nodes, and a `from_port` the source doesn't have fails with `connection.invalid_from_port`, naming the outputs it has. An omitted `from_port` reads `output` as before. Definitions list each kind's outputs under `x-lumen-outputs`, and `@lumiscia/lumen-types` exports `nodeNamedOutputs`, each kind's outputs beside `output`. In the SDK, a node value or `addNode` reference of a kind that names outputs has an `out` holding each of them, typed so a port takes only an output of the kind it reads; `out` never reaches the composition's JSON:
+
+  ```ts
+  const render = n.render_3d({ scene, depth_near: 3, depth_far: 20 });
+  n.merge({ base: render.out.color, mask: render.out.depth, mask_mode: "luma" });
+  const { normal } = composition.addNode(render).out;
+  ```
+
+- d8bd61e: The params that only ever took a solid colour now take a plain colour instead of a paint: `shadow`'s `color`, `halftone`'s and `ordered_dither`'s `ink` and `paper`, `chroma_key`'s `key_color`, `glow`'s `tint`, a `shadow_2d` shadow's `color`, `material_3d`'s and `light_3d`'s `color`, `render_3d`'s `fog_color` and `instance_3d`'s `tint`. They accept the same values as before (`[r, g, b]`, `[r, g, b, a]`, `#rrggbb`, `#rrggbbaa` and a colour expression) and render the same. A gradient there is now an invalid type that `check` reports at the param, as for any other colour, where the 2D ones used to pass `check` and fail only when the frame rendered. The schema and the TypeScript types say so: these params are `ExpressionValue<Color>`, not `ExpressionValue<Paint>`. A literal one can also be read by another node's expression with `node(id, "param")`.
+- 164699b: **Breaking:** the raster `path` and `shape` nodes are removed, with their `repeat` param and its `Repeat` type. A composition that uses them fails `check` with `node.unknown_type`. Draw outlines with the drawing nodes instead: an outline node, a style node for each fill and stroke, and a `render_2d` that rasterizes them in one pass. Every param has a counterpart:
+
+  | `path` / `shape`                                              | Drawing nodes                                                                                                                                                                                                                                                                                    |
+  | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `data`; `geometry_kind`, `width`, `height`, `border_radius`   | The same params on `path_2d`; on `shape_2d`                                                                                                                                                                                                                                                      |
+  | `position`, `scale`, `rotation`, `anchor`                     | The same params on `path_2d` or `shape_2d`, or on a `merge_2d` to place several drawings together                                                                                                                                                                                                |
+  | `fill_enabled`, `fill_paint`                                  | A `fill_2d` of the outline, with `paint`                                                                                                                                                                                                                                                         |
+  | `stroke_enabled`, `stroke_paint`, `stroke_width`              | A `stroke_2d` of the outline, with `paint` and `width`                                                                                                                                                                                                                                           |
+  | `trim_start`, `trim_end`, `stroke_dash`, `stroke_dash_offset` | `trim_start`, `trim_end`, `dash` and `dash_offset` on `stroke_2d`                                                                                                                                                                                                                                |
+  | `offset`                                                      | An `offset_2d` between the outline and its `fill_2d`                                                                                                                                                                                                                                             |
+  | `feather`, `edge_antialias`                                   | `feather` and `edge_antialias` on `fill_2d`. Strokes are always antialiased                                                                                                                                                                                                                      |
+  | `opacity`                                                     | An `opacity` node after the `render_2d`. `opacity` on each `fill_2d` and `stroke_2d` looks the same only where they don't overlap: where a fill and its stroke overlap, both fade and the overlap shows through more                                                                             |
+  | `motion_blur`                                                 | A `motion_blur` node around the `render_2d`                                                                                                                                                                                                                                                      |
+  | `repeat`                                                      | An `instance_2d` between the styles and `render_2d`, whose `position`, `scale`, `rotation` and `opacity` read `instance`. Its copies turn and scale about `anchor`, measured from the drawing's origin, so set `anchor` to the outline's `position` plus its `anchor` to turn each copy in place |
+  | The node's raster output                                      | The `render_2d`'s output, which goes wherever the node's did                                                                                                                                                                                                                                     |
+
+  A filled and stroked rectangle:
+
+  ```json
+  {
+    "id": 1,
+    "type": "shape",
+    "params": {
+      "width": 40,
+      "height": 24,
+      "position": [8, 8],
+      "fill_paint": "#ff6a00",
+      "stroke_enabled": true,
+      "stroke_width": 2,
+      "stroke_paint": "#ffffff"
+    }
+  }
+  ```
+
+  is now
+
+  ```json
+  {
+    "nodes": [
+      { "id": 10, "type": "shape_2d", "params": { "width": 40, "height": 24, "position": [8, 8] } },
+      { "id": 11, "type": "fill_2d", "params": { "paint": "#ff6a00" } },
+      { "id": 12, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 2 } },
+      { "id": 13, "type": "merge_2d" },
+      { "id": 1, "type": "render_2d" }
+    ],
+    "connections": [
+      { "from_node": 10, "to_node": 11, "to_port": "geometry" },
+      { "from_node": 10, "to_node": 12, "to_port": "geometry" },
+      { "from_node": 11, "to_node": 13, "to_port": "drawings" },
+      { "from_node": 12, "to_node": 13, "to_port": "drawings" },
+      { "from_node": 13, "to_node": 1, "to_port": "drawing" }
+    ]
+  }
+  ```
+
+- 168c761: A template in `compositions` can output a 3D scene, so one rig, such as a glyph card or a camera rig, is written once and placed many times with its own props. A template whose `media_output` reads a scene, such as a `merge_3d`, makes every `clip` playing it a scene node for a `merge_3d`'s `objects` or a `render_3d`'s `scene`. Each clip's props and timing apply as they do for an image template, instances share the meshes and textures that come out the same, `matte` names inside the template apply, and a scene capture reports each instance's objects with the template and clips they are in. Wiring a scene template's clip into a raster input, or an image template's into a scene input, fails `check` with an error naming the template and both kinds. In TypeScript, `defineComposition` makes a scene template when `build` returns a scene, and its `clip()` fits scene inputs only.
+
+  ```ts
+  const glyphCard = defineComposition({
+    name: "glyph_card",
+    props: { glyph: prop.string("A"), position: prop.vec3() },
+    build: (_, p) =>
+      n.merge_3d({
+        position: p.position,
+        objects: [n.shape_3d(), n.text_3d({ content: p.glyph })],
+      }),
+  });
+
+  n.render_3d({
+    scene: n.merge_3d({
+      objects: [
+        glyphCard.clip({ props: { glyph: "L", position: [-1.5, 0, 0] } }),
+        glyphCard.clip({ props: { glyph: "U", position: [1.5, 0, 0] } }),
+      ],
+    }),
+  });
+  ```
+
+- 65259e0: `keyframes` has a `smooth` easing: the curve passes through every key with continuous speed, taking each key's slope from its neighbours, so a path through a few keys no longer kinks at each one. It works for numbers, vec2, vec3 and colours, doesn't overshoot between keys, and mixes with other easings. The SDK's `sampledKeys` samples a function every few frames into a `smooth` track instead of one key per frame.
+
+  ```ts
+  sampledKeys((f) => [Math.sin(f / 20) * 100, Math.cos(f / 20) * 100], {
+    start: 0,
+    end: 120,
+    step: 5,
+  });
+  // =keyframes(frame, 'smooth', key(0, vec2(0, 100)), key(5, vec2(24.7404, 96.89124)), ...)
+  ```
+
+- 49e4e82: Compositions can blend in sRGB space, as browsers (CSS and canvas), After Effects' default 8- and 16-bit projects and most motion templates do. Set `"blend_space": "srgb"` on the composition and every merge, opacity, blur, shadow, motion blur and antialiased edge mixes sRGB-encoded colour instead of linear light, so a design built elsewhere comes out the same: 50% `#0b0b0b` over `#f2efe8` is code 126 as in CSS, where the default gives 178, and a blur keeps the mean brightness of what it blurs instead of lifting it. `linear` stays the default and renders exactly as before; in it, translucent layers, crossfades and blurs look lighter than in a browser. One space holds for the whole render, templates included. `exposure` and `color_correct` (before its curves) still work on linear light, and `render_3d` still lights in linear light, decoding the rasters it samples and encoding what it draws back. Float outputs are premultiplied linear light in either space. `wgsl_shader` inputs, outputs and colour uniforms are in the composition's space; the prelude's `LUMEN_SRGB_WORKING` says which, and `lumen_working_to_srgb`, `lumen_srgb_to_working`, `lumen_working_to_linear`, `lumen_linear_to_working` and the premultiplied `lumen_premultiplied_working_to_linear` and `lumen_premultiplied_linear_to_working` convert.
+
+  ```json
+  {
+    "blend_space": "srgb",
+    "timeline": { "fps": 30, "duration_frames": 90 },
+    "render_settings": { "width": 1920, "height": 1080 },
+    "nodes": [
+      { "id": 1, "type": "background", "params": { "paint": "#f2efe8" } },
+      { "id": 2, "type": "background", "params": { "paint": "#0b0b0b" } },
+      { "id": 3, "type": "merge", "params": { "opacity": 0.5 } },
+      { "id": 4, "type": "media_output" }
+    ],
+    "connections": [
+      { "from_node": 1, "to_node": 3, "to_port": "base" },
+      { "from_node": 2, "to_node": 3, "to_port": "overlay" },
+      { "from_node": 3, "to_node": 4, "to_port": "source" }
+    ]
+  }
+  ```
+
+  ```ts
+  import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+
+  const composition = new Composition({
+    blendSpace: "srgb",
+    timeline: { durationSeconds: 3 },
+  }).addOutput(
+    n.merge({
+      base: n.background({ paint: "#f2efe8" }),
+      overlay: n.background({ paint: "#0b0b0b" }),
+      opacity: 0.5,
+    }),
+  );
+  ```
+
+- e175ae8: `wgslShader(...).node()` takes the node's inputs after its uniforms, typed from the `wgsl_shader` node's ports, so a named shader keeps its registration when it reads a source. Spreading its `params` into `n.wgsl_shader` still loses the registration, so pass the inputs here instead:
+
+  ```ts
+  const tint = wgslShader({ name: "tint", uniforms: { amount: "f32" }, shader });
+  composition.addOutput(tint.node({ amount: 0.5 }, { source: n.background({ paint: "#ff0000" }) }));
+  ```
+
+- 5278620: A `wgsl_shader` uniform field can be a fixed-size array, `array<vec3<f32>, N>` or `array<vec4<f32>, N>`, so a shader can loop over a list of boxes, bars or markers instead of declaring one field per item. Its value is a list of at most `N` elements, each a list of components, a `#rrggbb` colour or an `=expression`, and elements left out are zero. WGSL's uniform layout gives array elements a 16-byte stride, so only `vec3` and `vec4` elements are accepted; an array of scalars or `vec2` fails with a message to pack them into a `vec4`. In the SDK, `WgslUniformType` takes the array form and `.node()` checks each element against its type:
+
+  ```ts
+  const boxes = wgslShader({ uniforms: { boxes: "array<vec4<f32>, 4>" }, shader });
+  boxes.node({ boxes: [[1, 0, 0, 1], "#00ff00", [frame.div(30), 0, 1, 1]] });
+  ```
+
+### Patch Changes
+
+- 4648d9d: The composition builder now throws where it used to build something the engine rejects or that does something other than you meant. A `timeline` with the old `duration_frames` key throws, naming `durationFrames`, instead of making a one-frame composition. `sampledKeys` throws when its keys would make an expression larger than the engine's limit of 10,000 nodes, before sampling a range that could never fit. A `wgsl_shader` array uniform given more elements than its declared length throws. A reference that `addNode` did not return gets an error that shows it and says to pass the node `addNode` returned or its bare id. A run of one operator, such as the sum `moves()` builds, is written without a bracket per step, and `-0` in an expression is written as `-0`, as the engine reads it. `toJSON()` returns a copy of what `JSON.stringify` writes, so changing the result no longer changes the composition. `addNode` now says that a spread copy of a node value has no outputs of its own and that its outputs come from the node `addNode` returns. The `HexColor` type now says it takes only `#rrggbb` or `#rrggbbaa`, and the `@lumiscia/lumen-cli` README lists the `scale` and `profileNodes` options and says `@lumiscia/lumen-sdk` needs Node 22 or later.
+- 6c1df44: The composition builder now throws for a timeline the engine would reject, saying what it takes, instead of building a composition that fails to load: an `fps` that is not a positive number up to 3.4e38, a `durationFrames` that is not a whole number from 1 to 4294967295, a `durationSeconds` that comes to no frames, or a key other than `durationFrames`, `durationSeconds` and `fps`. `defineComposition` checks its `duration` and `fps` the same way. `render` in `@lumiscia/lumen-sdk` throws for a `scale` that is not a positive number up to 3.4e38 before sending it, where `NaN` and `Infinity` used to reach the server as no scale and render at full size.
+- 05416ac: `new Expr("frame + 1").mul(2)` is `(frame + 1) * 2`: an expression made with the `Expr` constructor is bracketed when it is an operand, as one made with `expr` is. A preview session's awaited `seek()` settles when a subscriber disposes the session during it. `whenReady()` resolves with the retry's outcome when `onError` starts another load, and waits for the replacement worker's first frame after `attach()` is called again.
+- 8124482: Times that land on a frame boundary now land on that frame instead of a hair off it. A `tween` or `progress` timed in seconds or milliseconds ends on the frame it is timed for, a looped clip restarts on its first frame at each cycle boundary, a clip that plays its template to the end stops after the template's last frame at any frame rate, an identity `time_remap` no longer changes a nested clip's frame, and nested clips at related rates like 29.97 and 59.94 fps keep whole frames. The TypeScript builder's `durationSeconds` no longer adds a frame when seconds times fps rounds a hair past a whole frame. The node reference now says that `time_remap`'s `loop_end` is excluded from the loop, as it always was.
+- d38dccb: Bundles that use the composition builder are much smaller. `@lumiscia/lumen-shared` no longer pulls in the documentation of every expression builtin, and the four packages declare `"sideEffects": false`, so a bundler can drop the node tables nothing imports. A bundle of `Composition`, `nodes` and `frame` went from 185,135 to 14,397 bytes minified with esbuild.
+- ee44b04: A boolean param takes a comparison such as `frame.gte(108)` in the SDK, as it does `"=frame >= 108"` in JSON. `NodeOutputName` and `NodeOutputPortKind` keep the named outputs of every node kind when given a union of kinds, so `"depth"` is a `NodeOutputName`. A template whose `build` returns a bare node id is typed as fitting a raster or a scene input, where it was a raster. A template can name a shader its root registers: the missing-shader check runs when the root is serialised. When an `onError` handler calls `session.attach(host)` after a failed start or a worker crash, the new worker takes engine calls.
+- Updated dependencies [4648d9d]
+- Updated dependencies [3f60516]
+- Updated dependencies [ad2e133]
+- Updated dependencies [af5086b]
+- Updated dependencies [2df20b3]
+- Updated dependencies [d3f82d8]
+- Updated dependencies [7c3ecfa]
+- Updated dependencies [f944e24]
+- Updated dependencies [d70a8d6]
+- Updated dependencies [200c27c]
+- Updated dependencies [693de4b]
+- Updated dependencies [6c0fa5d]
+- Updated dependencies [bd3fc4a]
+- Updated dependencies [58f9222]
+- Updated dependencies [791d61e]
+- Updated dependencies [15936cc]
+- Updated dependencies [2cd2491]
+- Updated dependencies [784a824]
+- Updated dependencies [232a3b5]
+- Updated dependencies [779c891]
+- Updated dependencies [50aad09]
+- Updated dependencies [6f4e5c0]
+- Updated dependencies [571d0d7]
+- Updated dependencies [87d094e]
+- Updated dependencies [ee4c6bf]
+- Updated dependencies [ebf1532]
+- Updated dependencies [85de8f3]
+- Updated dependencies [ba22c38]
+- Updated dependencies [7c97d81]
+- Updated dependencies [be3e0b9]
+- Updated dependencies [3243c24]
+- Updated dependencies [fa4b15f]
+- Updated dependencies [3874e04]
+- Updated dependencies [8220888]
+- Updated dependencies [9ef7811]
+- Updated dependencies [aa9cdb7]
+- Updated dependencies [1a09a14]
+- Updated dependencies [d8bd61e]
+- Updated dependencies [91c6360]
+- Updated dependencies [164699b]
+- Updated dependencies [67e6620]
+- Updated dependencies [264dd8b]
+- Updated dependencies [0b72127]
+- Updated dependencies [168c761]
+- Updated dependencies [7ca3dfb]
+- Updated dependencies [d38dccb]
+- Updated dependencies [ba62889]
+- Updated dependencies [65259e0]
+- Updated dependencies [49e4e82]
+- Updated dependencies [da68259]
+- Updated dependencies [19a823a]
+- Updated dependencies [161c574]
+- Updated dependencies [cdf0fd2]
+- Updated dependencies [fbab827]
+- Updated dependencies [ee44b04]
+- Updated dependencies [925df03]
+- Updated dependencies [5278620]
+  - @lumiscia/lumen-types@0.7.0
+
 ## 0.7.0-beta.2
 
 ### Minor Changes

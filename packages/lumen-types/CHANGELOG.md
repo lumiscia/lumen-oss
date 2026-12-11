@@ -1,5 +1,512 @@
 # @lumiscia/lumen-types
 
+## 0.7.0
+
+### Minor Changes
+
+- 3f60516: Loading a composition, and so `lumen check`, now reports these mistakes that used to fail only when rendering, each at the node and param that holds it. `expression.evaluate` covers a `node(id, 'prop')` read of a node or prop that isn't there, reads that loop back to themselves or nest deeper than 96 levels of evaluation (counting only reads outside `if()` arms and the right of `&&` and `||`, which rendering still checks as it evaluates), `instance`, `instance_count`, `instance_data()` or the glyph globals read where they have no value, and an expression that reads nothing that changes and fails, such as `=1 / 0` or `=vec2(1, 2)` on a number. A clip's prop expressions are checked the same way, against the kind the template declares, and reported at `props.<name>`. `render.too_deeply_nested` covers a graph more than 48 nodes deep. `node.invalid_param` covers a transform pivot set by an expression without `custom_pivot`, a literal clip `speed` of 0 or below, a literal `media_in` `range_end` at or before `range_start`, a literal `time_remap` `frame` above 2^53, a literal `crop` or `resize` value beyond what the GPU takes, and literal `corner_pin` corners that don't form a convex quad. These are reported even in a param the render would skip, such as one of a hidden node. A `media_in` range that starts past its video's last frame now fails rendering with `media.empty_range`, naming the range, instead of saying that a media frame is out of range. Checking a composition with thousands of templates that play each other in a chain is also faster.
+- ad2e133: On native builds, loading a composition and `check` compile each `wgsl_shader` a frame can reach as the renderer does, and report code that doesn't compile, or a `cs_main` that isn't a compute entry point, at the node's `shader` param (or its `shaders` entry) with the compiler's message and its line and column in the shader. A shader no frame reaches, behind a literal `switch` or in a template no clip plays, isn't compiled at load, as rendering doesn't compile it either. Shaders picked by an expression, and every shader in the browser, still compile only when rendering.
+- af5086b: `check` and `render_2d` now agree on more 2D drawings. A `merge_2d` whose `clip` moves under `render_2d`'s `motion_blur` renders, with the clip cutting where it is at the frame, where it used to fail partway through the render. `instance_2d` `count` and `copies` now go up to 16384, the most a drawing can hold, so `check` rejects larger ones that could never render. A literal `count` larger than a `data` list that a per-copy param always reads now fails `check` instead of frame 0. A position, scale, rotation or anchor that is NaN or infinite now fails the render, naming the node, where it used to draw nothing. An open path that ends on its first point now gets caps there instead of a join, a butt-capped dash of length 0 draws nothing, and a `shape_2d` wider or taller than 10000000 draws as 10000000 instead of breaking the picture.
+- 2df20b3: Raster effects behave at their edges. A `transform` param that is NaN or infinite now fails the render, naming the node and the param, where it used to wipe the whole frame to transparent, and so does a NaN or infinite `shadow_2d` offset, which used to make the shadow vanish. `corner_pin`'s linear sampling no longer darkens its antialiased edges, which it counted twice. `erode_dilate` with a `radius` of 0 and some `softness`, or a tiny `radius`, no longer turns half-transparent pixels opaque; the softness still fades outward from the edge. `color_correct`, `exposure`, `channels` and `lens_distortion` at neutral settings now pass the raster through, leaving translucent pixels exactly as they were instead of one code off. `chroma_key` now keys and suppresses spill on the premultiplied colour, so the pixels it leaves alone keep their exact colour. A 3-blade `lens_blur` bokeh no longer grows a spike below it and a notch above it on Metal. The docs now say that blurs, shadows, glows and `erode_dilate` stop at the edges of a source smaller than the canvas, and that a `transform` first lets them spread past.
+- d3f82d8: Breaking: a boolean param no longer takes a number. `0` and `1` used to load as `false` and `true`, as did any other integer; write `false` and `true` instead. The published JSON schema and the loader now agree on more literals: the schema states the range of each integer param's type (such as 0 to 4294967295 for a width) and the limits of `motion_blur` `samples` and `shutter`, `aperture_blades`, `particles_3d` `count` and `clip` `duration`, and the loader takes a whole number written with a fraction, such as `1.0`, for colour components, node ids, connection ends and audio milliseconds. An audio error now points at the track or clip at fault rather than at `audio`, and a composition file that starts with a UTF-8 byte-order mark loads.
+- 7c3ecfa: `POST /renders` on `lumen-server` takes an optional `scale`, as `lumen render --scale` does, and the SDK's `render` passes it on. `scale: 0.5` renders a half-size draft that looks like the full render scaled down. It must be above 0 and defaults to 1. A video encoder needs an even width and height of at least 2, which an odd scale can miss.
+- f944e24: A `wgsl_shader` source, in a `shader` param, a `shaders` entry or picked by an expression, is limited to 262144 bytes (256 KiB); a longer one fails to load, or to render when an expression picks it, with its size and the limit. `wgslShader()` throws on one. On native builds, a `wgsl_shader`'s source is compiled on a thread with a stack sized for that limit, and an error from the GPU's shader compiler for a `wgsl_shader` is reported as an ordinary render error.
+- d70a8d6: The three text nodes now share one rule for out-of-range values. A literal outside a param's range fails when the composition loads, so `lumen check` reports it: a `font_weight` outside 1 to 1000, a negative `font_size`, `max_width` or `line_height`, or a size past 1000000, ranges the generated schema now states too. This is breaking for `text`, which used to accept such literals, including in spans. A value an expression produces at render time is clamped into the range on all three, where `text_2d` and `text_3d` used to fail the render. `font_size` may be as small as 0 everywhere, and `text_2d` and `text` sizes under 1 pixel now draw and measure at their size instead of at 1. A frame whose glyphs do not all fit the glyph atlas now fails with an error naming the node instead of leaving glyphs blank, and `lumen check` reports a `text_width(node(id))` or `text_height(node(id))` whose node is missing or is not a `text` or `text_2d` node.
+- 200c27c: `camera_3d` has a lens for depth of field. With an `f_stop` above 0, what is nearer or farther than `focus_distance` blurs as through a full-frame camera with the same `fov`, and `aperture_blades` and `aperture_rotation` shape the bokeh. `render_3d` draws the scene from `dof_samples` places across the lens (16 by default, up to 64) and averages them, so a blurred near edge turns see-through and shows what is behind it, and mattes blur with the colour. An `f_stop` of 0, the default, draws as before.
+
+  ```json
+  {
+    "id": 7,
+    "type": "camera_3d",
+    "params": { "fov": 16, "f_stop": 1.4, "focus_distance": 6, "aperture_blades": 6 }
+  }
+  ```
+
+- 693de4b: `material_3d` projects its `texture` from a camera: wire a scene, usually a still `camera_3d`, into its new `projector` input and each point of any object it shades takes the texel that camera sees it at, so a still or a plate lands on rough geometry (shapes, extrusions, text, lathes and `instance_3d` copies) without UVs authored for one view, and the render camera can move around it. Faces turned away from the projector and points outside its view show the material's colour alone, and with `projector_occlusion`, on by default, so do points it can't see behind shadow casters, from a depth map drawn per projector as a light's shadow map is. `model_3d` takes a `projector` too, projecting its `texture` onto the material `texture_material` names.
+
+  ```ts
+  const projected = n.material_3d({
+    unlit: true,
+    texture: n.media_in({ kind: "image", source: "street.jpg" }),
+    projector: n.camera_3d({ position: [0, 1.2, 5], look_at: true, target: [0, 1, -1], fov: 50 }),
+  });
+  n.shape_3d({ size: [1.2, 1.2, 1.2], material: projected });
+  ```
+
+- 6c0fa5d: The new `channels` node moves channels between rasters. Each of `red`, `green`, `blue` and `alpha` picks a channel of `source`, a channel of the optional `other` input, the luma of either, `zero` or `one`, and defaults to the same channel of `source`. Colour is taken unpremultiplied and the result is premultiplied by the output alpha. Nothing is encoded or decoded, so depth, normal and matte rasters keep their values. Choosing an `other_*` value with nothing connected to `other` is a check error on that param.
+
+  Connect `source` and `other` as usual:
+
+  ```json
+  {
+    "id": 3,
+    "type": "channels",
+    "params": { "alpha": "other_green" }
+  }
+  ```
+
+- bd3fc4a: New `chroma_key` node removes a green or blue screen from a raster. It measures each pixel's distance from `key_color` in chromaticity, the colour divided by its brightness, so a screen keys evenly from its shadows to its highlights. Pixels within `tolerance` are removed, `softness` feathers the edge back to fully kept, and `spill` pulls the screen's cast out of the pixels that remain. `matte_only` outputs the matte as white over transparent, to feed `merge`'s mask or `channels`.
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 2,
+        "type": "chroma_key",
+        "params": {
+          "key_color": [0, 177, 64, 255],
+          "tolerance": 0.1,
+          "softness": 0.1,
+          "spill": 0.7
+        }
+      }
+    ],
+    "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+  }
+  ```
+
+- 58f9222: The new `color_correct` node grades a raster: white balance (`temperature`, `tint`), per-channel `lift`, `gamma`, `gain` and `offset` and `contrast` around a `pivot` in linear light, and tone `curves` (a master curve and one per channel, each up to 16 points joined by a smooth monotone curve) on sRGB-encoded colour. Every param is neutral by default. Params take expressions, and so do the coordinates of a curve's points, but a curve's structure, its channels and how many points each has, is written out literally. The alpha is untouched.
+
+  ```json
+  {
+    "type": "color_correct",
+    "params": {
+      "temperature": 0.25,
+      "gain": [1.1, 1, 0.95],
+      "curves": {
+        "master": [
+          [0, 0],
+          [0.5, 0.62],
+          [1, 1]
+        ]
+      }
+    }
+  }
+  ```
+
+- 791d61e: A composition can define a WGSL shader once in a top-level `shaders` map and use it from any `wgsl_shader` node, in the root or any template, as `shader:<name>`; an expression may pick between names, such as `=if(frame < 120, 'shader:grain', 'shader:halftone')`. Each entry, and each distinct inline source, is checked once when the composition loads, so a broken shader is one error, at `/shaders/<name>` or at the first node holding it, listing every node that uses it. Rendering finds each node's shader by a handle instead of copying and hashing its source every frame, so existing compositions that repeat an inline source get the faster bind too. In the SDK, `wgslShader({ name, shader, uniforms })` makes nodes that emit `shader:<name>` and registers the source in `shaders` once, including through templates.
+
+  ```ts
+  const grain = wgslShader({ name: "grain", uniforms: { amount: "f32" }, shader: grainSource });
+  composition.addNode(grain.node({ amount: 0.3 })); // params.shader is "shader:grain"
+  ```
+
+- 15936cc: New `corner_pin` node pins a raster's four corners to four points of the canvas with perspective, the way to put footage or graphics on a screen, sign or page in a plate. `top_left`, `top_right`, `bottom_right` and `bottom_left` are canvas pixels, running clockwise from the top left. The source is filtered for how far the pin shrinks it at each pixel, so the far end of a steep pin doesn't alias, and the quad's edges are antialiased over transparency. Corners that don't make a convex quad fail the render, naming the corner at fault. `motion_blur` and `sampling` work as on `transform`, with animated corners smearing along their motion.
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 2,
+        "type": "corner_pin",
+        "params": {
+          "top_left": [412, 210],
+          "top_right": [905, 262],
+          "bottom_right": [893, 540],
+          "bottom_left": [405, 498]
+        }
+      }
+    ],
+    "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+  }
+  ```
+
+- 2cd2491: New `erode_dilate` node grows or shrinks the opaque part of a raster by `radius` pixels, so pulling a key's edge in, widening a matte before a blur, or outlining an already-rasterized letter no longer needs a custom shader. A positive radius grows alpha and a negative one shrinks it, with round or square corners (`shape`) and an optional feathered edge (`softness`). Grown pixels take the colour of the nearest opaque pixel, so the result composites without a dark fringe. The cost grows with the logarithm of the radius, not the radius.
+
+  ```ts
+  nodes.erode_dilate({ radius: 3, source: matte });
+  ```
+
+- 784a824: A new `film_grain` node adds grain to a raster, so an edit no longer needs a custom shader or baked "flecks" for it. The grain is a pattern fixed to the canvas that stays put as the source moves and looks the same at any render scale. `amount` is its strength as a standard deviation in sRGB-encoded units, `size` its grain size in composition pixels, `roughness` mixes in a coarser grain for a paper-like tooth, `response` makes the strength follow the brightness so that 1 leaves black and white clean, and `monochrome` chooses one grain for all channels or one each. A `seed` of `"=frame"` changes the grain every frame.
+
+  ```json
+  {
+    "type": "film_grain",
+    "params": { "amount": 0.12, "size": 1.5, "response": 0.7, "seed": "=frame" }
+  }
+  ```
+
+- 232a3b5: Gradient paints can move. A gradient's `start`, `end`, `center`, `focal`, `radius` and `angle`, and each stop's `offset` and `color`, now take expressions, in every param that takes a paint (`fill_2d`, `stroke_2d`, `background`, text colours and their decorations). A `radius` expression may give a number, which sets both axes, or a `vec2`. The gradient's `type`, `units`, `spread` and `interpolation` and how many stops it has stay literal, so the paint keeps its shape; offsets are still clamped to 0–1, the focal point is still kept inside the circle, and stops are drawn in order of offset after their expressions are evaluated. A gradient without expressions renders and is kept between frames as before.
+- 779c891: Two print looks are now nodes. `halftone` redraws a raster as a grid of round dots or lines in `ink` on `paper`: each cell takes the darkness at its centre and covers that fraction of its area, so a flat colour gives uniform dots, and `angle` rotates the grid. `ordered_dither` quantizes to `levels` with a `bayer2`, `bayer4` or `bayer8` threshold matrix, either as `ink` and `paper` or per colour channel. Both keep the source's alpha and anchor their pattern to the canvas origin, so it holds still when the source moves and when the render scale changes.
+
+  ```json
+  {
+    "type": "halftone",
+    "params": {
+      "pitch": 55,
+      "angle": -19,
+      "ink": [110, 28, 38, 255],
+      "paper": [120, 134, 150, 255]
+    }
+  }
+  ```
+
+- 50aad09: `instance_2d` takes `data`, named lists of literal numbers, one for each copy, that its per-copy params read with the new `instance_data('name')` expression builtin. A bar chart's heights, or any per-copy value with no formula, no longer need a `keyframes(instance, …)` table: the list is read straight by index, so 146 bars with their own heights bind in about 1.4 times the time of bars all the same height, down from 3.8 times with a keyframes table. `check` fails on a `instance_data('name')` that `data` doesn't list, and on `data` set beside a `copies` list. An expression `count`, evaluated once per frame, now rounds down and clamps to 0..100000 instead of failing the render when it leaves that range, for `instance_2d` and `instance_3d` alike, so copies can enter and leave without scaling hidden ones to zero:
+
+  ```json
+  {
+    "type": "instance_2d",
+    "params": {
+      "count": "=min(floor(frame / 2), 146)",
+      "data": { "height": [200, 254.2, 163.9] },
+      "position": "=vec2(40 + instance * 12, 900)",
+      "scale": "=vec2(1, -instance_data('height'))"
+    }
+  }
+  ```
+
+- 6f4e5c0: New `instance_2d` node draws many copies of a drawing, as `instance_3d` does for scenes. Each copy's `position`, `scale`, `rotation`, `anchor`, `opacity` and `tint` are evaluated per copy and can read `instance` and `instance_count`, or a literal `copies` list places them by hand. Copies that differ only in where they sit share one flattened outline and one drawable, and each adds a small record, so a thousand moving copies of a path cost one drawable and a thousand records. Nested `instance_2d` nodes multiply their counts, up to 8 deep and 16384 drawables in all:
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 3,
+        "type": "instance_2d",
+        "params": {
+          "count": 50,
+          "position": "=vec2((instance % 10) * 40, floor(instance / 10) * 40)"
+        }
+      }
+    ],
+    "connections": [{ "from_node": 2, "to_node": 3, "to_port": "drawing" }]
+  }
+  ```
+
+- 571d0d7: `lens_blur` takes an optional `mask` raster that keeps pieces sharp. Where the mask is 1 a pixel keeps its own colour and doesn't spread over its neighbours, where it is 0 the blur is unchanged, and in between the blur shrinks by that share. `mask_mode` picks the channel read, as `merge`'s does (`alpha`, `luma`, `red`, `green` or `blue`), so a `render_3d` `matte` channel can feed it directly. It costs nothing extra: the mask is read where depth is. This keeps lyric pieces crisp while the rest of the scene defocuses:
+
+  ```ts
+  const render = n.render_3d({ scene, mattes: ["lyrics"], depth_near: 3, depth_far: 20 });
+  n.lens_blur({
+    source: render.out.color,
+    depth: render.out.depth,
+    mask: render.out.matte,
+    mask_mode: "red",
+    radius: 16,
+    focus: 0.18,
+  });
+  ```
+
+- 87d094e: New `lens_blur` node blurs like an out-of-focus lens: every point spreads into an evenly lit disc, or a polygon with `blades`, so highlights become bokeh instead of the soft glow of `blur`. With an optional `depth` raster, such as `render_3d`'s `depth` output, it gives depth of field: pixels within `focus_range` of `focus` stay sharp and the rest blur more the further they are, up to `radius`. A blurred foreground spreads over a sharp background, but a blurred background stays behind a sharp foreground's edges, so there are no halos where near and far meet. Any greyscale raster works as depth, so a gradient gives tilt-shift. The cost stays flat as the radius grows.
+
+  ```ts
+  n.lens_blur({
+    source: render.out.color,
+    depth: render.out.depth,
+    radius: 16,
+    focus: 0.2,
+  });
+  ```
+
+- ee4c6bf: The new `lens_distortion` node bends a raster the way a lens does, with radial coefficients `k1` and `k2` (positive `k1` is barrel distortion, negative pincushion), an optical `center` as a fraction of the frame, and `chromatic_aberration` that magnifies red and shrinks blue so fringes grow toward the corners. `direction: "undistort"` is the exact inverse of `"distort"`, for matching graphics to footage, and `fit: "fill"` zooms in until no edge is exposed. Distances are measured in half-diagonals of the frame, so it looks the same at any render scale.
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 2,
+        "type": "lens_distortion",
+        "params": { "k1": 0.15, "chromatic_aberration": 0.004 }
+      }
+    ],
+    "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+  }
+  ```
+
+- ebf1532: `lens_blur`'s `blades` and `rotation` are now `aperture_blades` and `aperture_rotation`, the names `camera_3d` gives them. `lens_distortion`'s `center` is now in canvas pixels, as `radial_blur`'s and `zoom_blur`'s is, and the canvas centre when absent, so `[0.5, 0.5]` becomes `[width / 2, height / 2]`.
+- 85de8f3: `material_3d` gets an `alpha_mode` of `mask`, with an `alpha_cutoff`, so a cut-out card can be an `image_plane_3d` instead of a glTF model. A masked surface draws with the opaque objects and writes depth, so planes that cross draw in the right order, discards the texels whose alpha is below the cutoff and shows the rest at full opacity. It casts shadows shaped by the cut-out, as a glTF `MASK` material does, and works on every object that takes a material. `shadow_catcher` can't be masked, and a document that sets both fails `check`.
+
+  ```json
+  {
+    "id": 3,
+    "type": "material_3d",
+    "params": { "unlit": true, "double_sided": true, "alpha_mode": "mask" }
+  }
+  ```
+
+- ba22c38: `text_width(node(id))` and `text_height(node(id))` measure a `text_2d` node as well as a `text` node, so a box or rule can be sized to a `text_2d` by reference. The string forms take the text's `line_height` in pixels as an eighth argument, after `letter_spacing`, where 0 is 1.2 × the font size, so `=text_height('Two lines\nof text', 40, 0, 'Inter', 400, 'normal', 0, 60)` measures lines 60 pixels apart. `textWidth` and `textHeight` in `@lumiscia/lumen-shared` take the same argument.
+- 7c97d81: `text_width` and `text_height` take a string's `font_weight`, `font_style` and `letter_spacing` as optional arguments after `font_family`, and measure the face, variation axes and spacing a `text` node with the same params draws, so `=text_width('Sale', 64, 0, 'Inter', 900, 'italic')` measures bold italic Inter instead of the regular face. A `font_style` other than `'normal'`, `'italic'` or `'oblique'` is an error. `textWidth` and `textHeight` in `@lumiscia/lumen-shared` take the same arguments. `text_width(node(id))` still measures a text node with all its params, `font_features` included.
+- be3e0b9: `merge_2d` takes an optional `clip` geometry: everything it holds, strokes and shadows included, shows only where a fill of that geometry would cover, measured in the same `render_2d` pass, so a reveal wipe or a window no longer needs a second `render_2d` and a `merge` mask. `clip_invert` cuts the geometry's shape out instead. The clip is laid out in the merge's own pixels, so the merge's transform moves it with the drawings, and clips of nested merges multiply. A moving clip makes the drawing redraw each frame; a still one keeps it static.
+- 3243c24: `merge_3d` gets a `visible` param. While it is false the merge and everything wired into it is out of the scene, objects, lights and cameras alike, and nothing reached only through it is evaluated, drawn or decoded. It takes an expression, so one `render_3d` can hold several shots and show each over its own frames.
+
+  ```json
+  { "id": 4, "type": "merge_3d", "params": { "visible": "=frame >= 108 && frame < 203" } }
+  ```
+
+- fa4b15f: `model_3d` takes a `material_3d` in a new `material` input, as the other 3D objects do. Wired, it shades every primitive in place of the file's materials, so one model can draw unlit, tinted or as a shadow catcher without a second `.glb`. With `material_keep_color` on, the model keeps its own base colours, base colour textures and vertex colours, and takes everything else, such as `unlit`, `opacity` and the shadow flags, from the wired material: the way to draw a model flat without losing its colours. Unwired, the file's materials render as before.
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 3,
+        "type": "model_3d",
+        "params": { "source": "chair.glb", "material_keep_color": true }
+      }
+    ],
+    "connections": [{ "from_node": 6, "to_node": 3, "to_port": "material" }]
+  }
+  ```
+
+- 3874e04: `model_3d` renders glTF `KHR_materials_sheen` (sheen colour, roughness and their maps, with the Charlie distribution and the spec's albedo scaling), so cloth and velvet brighten toward their edges. Materials without sheen cost nothing extra. A new `variant` param picks one of the file's `KHR_materials_variants`; empty shows the default materials, and a name the file lacks shows the defaults with a `scene.model_variant_unknown` warning listing the names it has.
+
+  ```ts
+  n.model_3d({ source: "chair.glb", variant: "Peacock Velvet" });
+  ```
+
+- 8220888: `raster_multimerge` is now `multimerge`, matching `merge` and the other raster nodes, and the builder's `nodes.raster_multimerge` is `nodes.multimerge`. The old name no longer loads, so `{ "type": "raster_multimerge" }` becomes `{ "type": "multimerge" }`.
+- 9ef7811: A node kind can name outputs beside its default `output`, and a connection reads one with `from_port`. `render_3d` names `color`, `depth` and `normal`: one `render_3d` draws every output something reads in one walk of the scene, so colour and depth no longer take two nodes, and a `from_port` the source doesn't have fails with `connection.invalid_from_port`, naming the outputs it has. An omitted `from_port` reads `output` as before. Definitions list each kind's outputs under `x-lumen-outputs`, and `@lumiscia/lumen-types` exports `nodeNamedOutputs`, each kind's outputs beside `output`. In the SDK, a node value or `addNode` reference of a kind that names outputs has an `out` holding each of them, typed so a port takes only an output of the kind it reads; `out` never reaches the composition's JSON:
+
+  ```ts
+  const render = n.render_3d({ scene, depth_near: 3, depth_far: 20 });
+  n.merge({ base: render.out.color, mask: render.out.depth, mask_mode: "luma" });
+  const { normal } = composition.addNode(render).out;
+  ```
+
+- 1a09a14: `render_3d` has a `matte` output that selects objects after rendering, so keeping lettering sharp under a blur or grading one object no longer takes a second render and a difference of the two. Scene sources and `merge_3d`, `instance_3d` and `particles_3d` take a `matte` name, the innermost winning, and `render_3d`'s `mattes` lists up to four names, one for each of the output's red, green, blue and alpha channels. A channel holds the visible coverage of its objects, composited like colour: a surface covers by its alpha, and one in front hides what is behind by its own. The matte is drawn in the colour's draw and averaged down with it by `supersample`, so its edges line up with the colour's. `merge` takes `mask_mode` `red`, `green` and `blue` to read one channel:
+
+  ```ts
+  const render = n.render_3d({ scene, mattes: ["title"] });
+  const { color, matte } = render.out;
+  n.merge({
+    base: n.blur({ source: color, radius: 12 }),
+    overlay: color,
+    mask: matte,
+    mask_mode: "red",
+  });
+  ```
+
+- d8bd61e: The params that only ever took a solid colour now take a plain colour instead of a paint: `shadow`'s `color`, `halftone`'s and `ordered_dither`'s `ink` and `paper`, `chroma_key`'s `key_color`, `glow`'s `tint`, a `shadow_2d` shadow's `color`, `material_3d`'s and `light_3d`'s `color`, `render_3d`'s `fog_color` and `instance_3d`'s `tint`. They accept the same values as before (`[r, g, b]`, `[r, g, b, a]`, `#rrggbb`, `#rrggbbaa` and a colour expression) and render the same. A gradient there is now an invalid type that `check` reports at the param, as for any other colour, where the 2D ones used to pass `check` and fail only when the frame rendered. The schema and the TypeScript types say so: these params are `ExpressionValue<Color>`, not `ExpressionValue<Paint>`. A literal one can also be read by another node's expression with `node(id, "param")`.
+- 91c6360: Two looks that needed hand-written shaders are now nodes. `posterize` quantizes each channel to `levels` steps in sRGB, or with `mode: "palette"` gives each pixel the colour of a 2 to 16 colour `colors` list whose brightness band it falls in, with an optional Bayer `dither` that holds still when the source moves. `pixel_sort` sorts runs of pixels along rows or columns by `luma`, `hue` or `saturation`, within a `low` to `high` band, in segments of at most `max_length` pixels (up to 1024) so the cost stays bounded.
+
+  ```json
+  {
+    "type": "posterize",
+    "params": {
+      "mode": "palette",
+      "colors": [
+        [8, 8, 8, 255],
+        [191, 20, 20, 255],
+        [201, 209, 214, 255]
+      ]
+    }
+  }
+  ```
+
+- 164699b: **Breaking:** the raster `path` and `shape` nodes are removed, with their `repeat` param and its `Repeat` type. A composition that uses them fails `check` with `node.unknown_type`. Draw outlines with the drawing nodes instead: an outline node, a style node for each fill and stroke, and a `render_2d` that rasterizes them in one pass. Every param has a counterpart:
+
+  | `path` / `shape`                                              | Drawing nodes                                                                                                                                                                                                                                                                                    |
+  | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `data`; `geometry_kind`, `width`, `height`, `border_radius`   | The same params on `path_2d`; on `shape_2d`                                                                                                                                                                                                                                                      |
+  | `position`, `scale`, `rotation`, `anchor`                     | The same params on `path_2d` or `shape_2d`, or on a `merge_2d` to place several drawings together                                                                                                                                                                                                |
+  | `fill_enabled`, `fill_paint`                                  | A `fill_2d` of the outline, with `paint`                                                                                                                                                                                                                                                         |
+  | `stroke_enabled`, `stroke_paint`, `stroke_width`              | A `stroke_2d` of the outline, with `paint` and `width`                                                                                                                                                                                                                                           |
+  | `trim_start`, `trim_end`, `stroke_dash`, `stroke_dash_offset` | `trim_start`, `trim_end`, `dash` and `dash_offset` on `stroke_2d`                                                                                                                                                                                                                                |
+  | `offset`                                                      | An `offset_2d` between the outline and its `fill_2d`                                                                                                                                                                                                                                             |
+  | `feather`, `edge_antialias`                                   | `feather` and `edge_antialias` on `fill_2d`. Strokes are always antialiased                                                                                                                                                                                                                      |
+  | `opacity`                                                     | An `opacity` node after the `render_2d`. `opacity` on each `fill_2d` and `stroke_2d` looks the same only where they don't overlap: where a fill and its stroke overlap, both fade and the overlap shows through more                                                                             |
+  | `motion_blur`                                                 | A `motion_blur` node around the `render_2d`                                                                                                                                                                                                                                                      |
+  | `repeat`                                                      | An `instance_2d` between the styles and `render_2d`, whose `position`, `scale`, `rotation` and `opacity` read `instance`. Its copies turn and scale about `anchor`, measured from the drawing's origin, so set `anchor` to the outline's `position` plus its `anchor` to turn each copy in place |
+  | The node's raster output                                      | The `render_2d`'s output, which goes wherever the node's did                                                                                                                                                                                                                                     |
+
+  A filled and stroked rectangle:
+
+  ```json
+  {
+    "id": 1,
+    "type": "shape",
+    "params": {
+      "width": 40,
+      "height": 24,
+      "position": [8, 8],
+      "fill_paint": "#ff6a00",
+      "stroke_enabled": true,
+      "stroke_width": 2,
+      "stroke_paint": "#ffffff"
+    }
+  }
+  ```
+
+  is now
+
+  ```json
+  {
+    "nodes": [
+      { "id": 10, "type": "shape_2d", "params": { "width": 40, "height": 24, "position": [8, 8] } },
+      { "id": 11, "type": "fill_2d", "params": { "paint": "#ff6a00" } },
+      { "id": 12, "type": "stroke_2d", "params": { "paint": "#ffffff", "width": 2 } },
+      { "id": 13, "type": "merge_2d" },
+      { "id": 1, "type": "render_2d" }
+    ],
+    "connections": [
+      { "from_node": 10, "to_node": 11, "to_port": "geometry" },
+      { "from_node": 10, "to_node": 12, "to_port": "geometry" },
+      { "from_node": 11, "to_node": 13, "to_port": "drawings" },
+      { "from_node": 12, "to_node": 13, "to_port": "drawings" },
+      { "from_node": 13, "to_node": 1, "to_port": "drawing" }
+    ]
+  }
+  ```
+
+- 67e6620: `render_2d` takes a `motion_blur` shutter angle in degrees, centred on the frame, and blurs each drawable that moves within the shutter in its one pass, without rendering the drawing again per sample. Only where a drawable is placed blurs: the `position`, `scale`, `rotation` and `anchor` of its geometry node and of the `merge_2d` and `instance_2d` nodes around it. Its outline, paint and opacity are taken at the frame, so an animated path, trim, dash or text content, or a fade, stays sharp; a `motion_blur` node around the `render_2d` blurs those too, and turns the `render_2d`'s own blur off while it samples. A shape's fill and stroke blur together, and a drawing that doesn't move renders as before.
+
+  ```ts
+  n.render_2d({ drawing, motion_blur: 180 });
+  ```
+
+- 264dd8b: `render_3d` gets `light` and `albedo` outputs beside `color`, `depth`, `normal` and `matte`, and as choices of its `output` param. `light` holds the direct light reaching each surface, in linear light and not tone mapped: each light's colour times its intensity times the cosine to the surface, times what its shadows let through, summed. `albedo` holds each surface's base colour before lighting, with its textures and vertex colours. Both are drawn from the same walk of the scene as the other outputs, cost nothing when nothing reads them, and hold the nearest surface at each pixel's centre as `depth` and `normal` do. A shader can pick a colour by the material and step it by how lit the pixel is, cast shadows included, from one render:
+
+  ```ts
+  const render = n.render_3d({ scene });
+  n.wgsl_shader({ source: [render.out.albedo, render.out.light], shader: palette });
+  ```
+
+- 0b72127: `render.completed` is now `render.succeeded`: the render socket, `GET /renders/{id}/socket`, names its success event as the webhook and the render's `succeeded` status do. `lumen-server` sends `render.succeeded`, `lumen-server-api`'s `RenderEvent::Completed` is `RenderEvent::Succeeded`, `@lumiscia/lumen-types`' `RenderEvent` and `RenderEventType` say `render.succeeded`, and `waitForRender` in `@lumiscia/lumen-sdk` reads it. An SDK on this release that hears `render.completed` from an older server ignores the event and learns of the success from its next read of the render.
+- 168c761: A template in `compositions` can output a 3D scene, so one rig, such as a glyph card or a camera rig, is written once and placed many times with its own props. A template whose `media_output` reads a scene, such as a `merge_3d`, makes every `clip` playing it a scene node for a `merge_3d`'s `objects` or a `render_3d`'s `scene`. Each clip's props and timing apply as they do for an image template, instances share the meshes and textures that come out the same, `matte` names inside the template apply, and a scene capture reports each instance's objects with the template and clips they are in. Wiring a scene template's clip into a raster input, or an image template's into a scene input, fails `check` with an error naming the template and both kinds. In TypeScript, `defineComposition` makes a scene template when `build` returns a scene, and its `clip()` fits scene inputs only.
+
+  ```ts
+  const glyphCard = defineComposition({
+    name: "glyph_card",
+    props: { glyph: prop.string("A"), position: prop.vec3() },
+    build: (_, p) =>
+      n.merge_3d({
+        position: p.position,
+        objects: [n.shape_3d(), n.text_3d({ content: p.glyph })],
+      }),
+  });
+
+  n.render_3d({
+    scene: n.merge_3d({
+      objects: [
+        glyphCard.clip({ props: { glyph: "L", position: [-1.5, 0, 0] } }),
+        glyphCard.clip({ props: { glyph: "U", position: [1.5, 0, 0] } }),
+      ],
+    }),
+  });
+  ```
+
+- ba62889: New `sharpen` node: an unsharp mask. It adds back `amount` times the difference between each pixel's luminance and that of a copy blurred by `radius`, ignoring contrast under `threshold`. The result is held to the range of the pixel's 3×3 neighbours, so hard edges get no halos, and the change is added equally to red, green and blue, so there are no colour fringes.
+
+  ```ts
+  nodes.sharpen({ amount: 1.5, radius: 2, threshold: 0.02, source: photo });
+  ```
+
+- 65259e0: `keyframes` has a `smooth` easing: the curve passes through every key with continuous speed, taking each key's slope from its neighbours, so a path through a few keys no longer kinks at each one. It works for numbers, vec2, vec3 and colours, doesn't overshoot between keys, and mixes with other easings. The SDK's `sampledKeys` samples a function every few frames into a `smooth` track instead of one key per frame.
+
+  ```ts
+  sampledKeys((f) => [Math.sin(f / 20) * 100, Math.cos(f / 20) * 100], {
+    start: 0,
+    end: 120,
+    step: 5,
+  });
+  // =keyframes(frame, 'smooth', key(0, vec2(0, 100)), key(5, vec2(24.7404, 96.89124)), ...)
+  ```
+
+- 49e4e82: Compositions can blend in sRGB space, as browsers (CSS and canvas), After Effects' default 8- and 16-bit projects and most motion templates do. Set `"blend_space": "srgb"` on the composition and every merge, opacity, blur, shadow, motion blur and antialiased edge mixes sRGB-encoded colour instead of linear light, so a design built elsewhere comes out the same: 50% `#0b0b0b` over `#f2efe8` is code 126 as in CSS, where the default gives 178, and a blur keeps the mean brightness of what it blurs instead of lifting it. `linear` stays the default and renders exactly as before; in it, translucent layers, crossfades and blurs look lighter than in a browser. One space holds for the whole render, templates included. `exposure` and `color_correct` (before its curves) still work on linear light, and `render_3d` still lights in linear light, decoding the rasters it samples and encoding what it draws back. Float outputs are premultiplied linear light in either space. `wgsl_shader` inputs, outputs and colour uniforms are in the composition's space; the prelude's `LUMEN_SRGB_WORKING` says which, and `lumen_working_to_srgb`, `lumen_srgb_to_working`, `lumen_working_to_linear`, `lumen_linear_to_working` and the premultiplied `lumen_premultiplied_working_to_linear` and `lumen_premultiplied_linear_to_working` convert.
+
+  ```json
+  {
+    "blend_space": "srgb",
+    "timeline": { "fps": 30, "duration_frames": 90 },
+    "render_settings": { "width": 1920, "height": 1080 },
+    "nodes": [
+      { "id": 1, "type": "background", "params": { "paint": "#f2efe8" } },
+      { "id": 2, "type": "background", "params": { "paint": "#0b0b0b" } },
+      { "id": 3, "type": "merge", "params": { "opacity": 0.5 } },
+      { "id": 4, "type": "media_output" }
+    ],
+    "connections": [
+      { "from_node": 1, "to_node": 3, "to_port": "base" },
+      { "from_node": 2, "to_node": 3, "to_port": "overlay" },
+      { "from_node": 3, "to_node": 4, "to_port": "source" }
+    ]
+  }
+  ```
+
+  ```ts
+  import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+
+  const composition = new Composition({
+    blendSpace: "srgb",
+    timeline: { durationSeconds: 3 },
+  }).addOutput(
+    n.merge({
+      base: n.background({ paint: "#f2efe8" }),
+      overlay: n.background({ paint: "#0b0b0b" }),
+      opacity: 0.5,
+    }),
+  );
+  ```
+
+- da68259: `stroke_2d` takes a `cap` (`"round"`, `"butt"` or `"square"`), a `join` (`"round"`, `"miter"` or `"bevel"`) and a `miter_limit`, 4 by default as in SVG. They apply to a path's stroke, text's included: the cap ends open contours, the trim and both ends of every dash, so a 4 px dash with butt caps inks 4 px, and a miter join keeps a corner sharp until the miter would reach past the limit, where it bevels. Round caps and joins stay the default and draw as before. A shape's stroke keeps its round corners, and a stroke of an `offset_2d` outline keeps its round joins.
+
+  ```ts
+  n.stroke_2d({ geometry, paint: "#ffffff", width: 12, dash: [4, 36], cap: "butt", join: "miter" });
+  ```
+
+- 19a823a: `switch_2d` picks one of several drawings by its `selected_layer` index, as `switch` does for rasters, and draws nothing for an index out of range. Variants of an outline that change every few frames, such as "boiling" line work, can now be switched inside one `render_2d`, beside the fills, shadows and text around them, instead of in a `render_2d` and a raster `switch` per variant. Only the selected drawing is evaluated.
+- 161c574: Text can enter the 2D drawing nodes. A new `text_2d` node outputs its glyphs' outlines as `geometry`, shaped as a `text` node with the same font, size and layout shapes them, so one title can feed a `fill_2d`, a `stroke_2d`, an `offset_2d` ring and a `shadow_2d` at once and draw in the same `render_2d` pass as the shapes around it, and `extrude_3d` and `lathe_3d` take it like a `path_2d`. Overlapping contours, as in variable fonts, fill as one, and the text is shaped again only when its text, font or layout change.
+
+  ```json
+  {
+    "nodes": [
+      {
+        "id": 1,
+        "type": "text_2d",
+        "params": {
+          "content": "Lumen",
+          "font_size": 240,
+          "position": [960, 540],
+          "alignment_horizontal": "center",
+          "alignment_vertical": "middle"
+        }
+      },
+      { "id": 2, "type": "fill_2d", "params": { "paint": "#ffffff" } },
+      { "id": 3, "type": "stroke_2d", "params": { "paint": "#ee5b24", "width": 6 } }
+    ],
+    "connections": [
+      { "from_node": 1, "to_node": 2, "to_port": "geometry" },
+      { "from_node": 1, "to_node": 3, "to_port": "geometry" }
+    ]
+  }
+  ```
+
+- cdf0fd2: `alignment_horizontal` now aligns text without a `max_width`, and the `text` node places the point its alignment names at `position` as `text_2d` and `text_3d` do. Centered or right-aligned lines with no `max_width` used to start at the same x; they now align within the widest line. A `text` node's `position` was always its box's left edge; with `"center"` or `"right"` it is now the box's centre or right edge, the box being `max_width` wide, or as wide as the widest line when `max_width` is 0. A `text` node that centres or right-aligns within a `max_width` moves its `position` to the centre or right edge of that width to keep its place.
+- fbab827: `alignment_vertical` of `text`, `text_2d` and `text_3d` takes `baseline`, which puts the node's `position` on the first line's baseline. Texts in different fonts at the same position now stand on one baseline, where `top` puts it at a different depth for each font's metrics.
+
+  ```json
+  {
+    "type": "text_2d",
+    "params": {
+      "content": "Hello",
+      "font_family": "Inter",
+      "position": [40, 300],
+      "alignment_vertical": "baseline"
+    }
+  }
+  ```
+
+- 925df03: A `wgsl_shader` no longer needs a `source`. With none, the shader runs over the composition's canvas, `input0` reads as transparent, and `lumen.resolution` is the canvas size in device pixels, so a procedural background or pattern no longer needs a `background` wired in only to size it:
+
+  ```json
+  { "id": 0, "type": "wgsl_shader", "params": { "shader": "shader:gen", "uniforms": {} } }
+  ```
+
+- 5278620: A `wgsl_shader` uniform field can be a fixed-size array, `array<vec3<f32>, N>` or `array<vec4<f32>, N>`, so a shader can loop over a list of boxes, bars or markers instead of declaring one field per item. Its value is a list of at most `N` elements, each a list of components, a `#rrggbb` colour or an `=expression`, and elements left out are zero. WGSL's uniform layout gives array elements a 16-byte stride, so only `vec3` and `vec4` elements are accepted; an array of scalars or `vec2` fails with a message to pack them into a `vec4`. In the SDK, `WgslUniformType` takes the array form and `.node()` checks each element against its type:
+
+  ```ts
+  const boxes = wgslShader({ uniforms: { boxes: "array<vec4<f32>, 4>" }, shader });
+  boxes.node({ boxes: [[1, 0, 0, 1], "#00ff00", [frame.div(30), 0, 1, 1]] });
+  ```
+
+### Patch Changes
+
+- 4648d9d: The composition builder now throws where it used to build something the engine rejects or that does something other than you meant. A `timeline` with the old `duration_frames` key throws, naming `durationFrames`, instead of making a one-frame composition. `sampledKeys` throws when its keys would make an expression larger than the engine's limit of 10,000 nodes, before sampling a range that could never fit. A `wgsl_shader` array uniform given more elements than its declared length throws. A reference that `addNode` did not return gets an error that shows it and says to pass the node `addNode` returned or its bare id. A run of one operator, such as the sum `moves()` builds, is written without a bracket per step, and `-0` in an expression is written as `-0`, as the engine reads it. `toJSON()` returns a copy of what `JSON.stringify` writes, so changing the result no longer changes the composition. `addNode` now says that a spread copy of a node value has no outputs of its own and that its outputs come from the node `addNode` returns. The `HexColor` type now says it takes only `#rrggbb` or `#rrggbbaa`, and the `@lumiscia/lumen-cli` README lists the `scale` and `profileNodes` options and says `@lumiscia/lumen-sdk` needs Node 22 or later.
+- aa9cdb7: `color_grade` with the identity LUT or a `strength` of 0, `levels` at its defaults, and `hue_saturation` at its defaults now pass the raster through unchanged instead of clipping colour brighter than white. A `.cube` file's `DOMAIN_MIN` and `DOMAIN_MAX` now map the colour before it is clamped, so a table covering a range past 1 reads its last entry at the top of it. An inline `lut` is sampled at its own stops, so `nearest` reads a stop rather than a point on a ramp, and `linear` reaches a stop's colour exactly. `channels` has an `other_is_matte` param, which reads `other` as a packed matte such as `render_3d`'s `matte` output: `{ "type": "channels", "params": { "alpha": "other_red", "other_is_matte": true } }`, or `channels({ alpha: "other_red", other_is_matte: true })` in the TypeScript SDK. `boolean`'s `union` and `xor` cover both inputs' areas, `intersect` the area they share and `subtract` the area of `a`, so swapping the inputs of a union no longer changes the result.
+- 7ca3dfb: Some wiring and values that failed only at render now fail when the composition loads: a `wgsl_shader` with more than 16 `source` inputs, a `material_3d` or `model_3d` with a `projector` but no `texture`, a `render_3d` with a literal `supersample` or `dof_samples` of 0 (an expression that evaluates to 0 still counts as 1), an `instance_2d` or `instance_3d` whose `count` reads `instance` or `instance_count`, and a `material_3d` with `alpha_mode` `mask` and `shadow_catcher` written as `1`. The schema and generated types now match what the loader accepts: `count` on `instance_2d` and `instance_3d` has a maximum of 100000, array elements of a shader uniform that are themselves arrays have 3 or 4 components, and a radial gradient's `focal` may be `null`. Each `nodeSpecs` param has an `acceptsExpressions` flag, and `ordered_dither`'s `levels` has a maximum of 65535, above which it saturates.
+- d38dccb: Bundles that use the composition builder are much smaller. `@lumiscia/lumen-shared` no longer pulls in the documentation of every expression builtin, and the four packages declare `"sideEffects": false`, so a bundler can drop the node tables nothing imports. A bundle of `Composition`, `nodes` and `frame` went from 185,135 to 14,397 bytes minified with esbuild.
+- ee44b04: A boolean param takes a comparison such as `frame.gte(108)` in the SDK, as it does `"=frame >= 108"` in JSON. `NodeOutputName` and `NodeOutputPortKind` keep the named outputs of every node kind when given a union of kinds, so `"depth"` is a `NodeOutputName`. A template whose `build` returns a bare node id is typed as fitting a raster or a scene input, where it was a raster. A template can name a shader its root registers: the missing-shader check runs when the root is serialised. When an `onError` handler calls `session.attach(host)` after a failed start or a worker crash, the new worker takes engine calls.
+
 ## 0.7.0-beta.2
 
 ### Minor Changes
