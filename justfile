@@ -19,6 +19,26 @@ wasm-bindings-debug:
 wasm-bindings-release:
     pnpm --filter @lumiscia/generate-bindings generate -- release --out-dir {{ wasm_bindings_out }}
 
+# Writes the licenses of what the lumen-preview WebAssembly contains into its package. Needs
+# cargo-about. The default features are a superset of the 2D build's.
+wasm-licenses:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=packages/lumen-preview/licenses
+    rm -rf "$out"
+    mkdir -p "$out"
+    cp LICENSE "$out/lumen.txt"
+    cp crates/text/assets/roboto/LICENSE.txt "$out/roboto-font.txt"
+    cp crates/text/assets/inter/OFL.txt "$out/inter-font.txt"
+    cargo about generate \
+      --config crates/cli/release/about.toml \
+      --manifest-path crates/wasm/Cargo.toml \
+      --target wasm32-unknown-unknown \
+      --locked \
+      --fail \
+      --output-file "$out/rust-crates.txt" \
+      crates/cli/release/about.hbs
+
 # Also writes docs/node-reference.md and the table of diagnostic codes in crates/engine/README.md
 # from the definitions.
 generate-types: generate-definitions

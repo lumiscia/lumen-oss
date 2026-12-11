@@ -41,5 +41,8 @@ packages/lumen-cli-*/bin
 packages/lumen-cli-*/licenses
 packages/lumen-cli-*/LICENSE
 
+# Written by just wasm-licenses
+packages/lumen-preview/licenses
+
 # Copied from the root NOTICE when packing
 packages/*/NOTICE

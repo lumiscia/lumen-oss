@@ -2,6 +2,8 @@
 
 The framework-independent browser preview for Lumen: playback state, a transport, media decoding and audio. Use it to preview in plain JavaScript, or through `@lumiscia/lumen-react` or `@lumiscia/lumen-svelte`. It ships the renderer compiled to WebAssembly and the worker that runs it, and needs a browser with WebGPU.
 
+The WebAssembly contains third-party Rust crates and the Roboto and Inter fonts. Their licenses are in `licenses/`.
+
 ```bash
 pnpm add @lumiscia/lumen-preview @lumiscia/lumen-shared
 ```

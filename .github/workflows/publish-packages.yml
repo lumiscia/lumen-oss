@@ -54,6 +54,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
       - uses: ./.github/actions/setup
         with:
           native: "true"
