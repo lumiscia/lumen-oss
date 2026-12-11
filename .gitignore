@@ -40,3 +40,6 @@ examples/3d/compositions
 packages/lumen-cli-*/bin
 packages/lumen-cli-*/licenses
 packages/lumen-cli-*/LICENSE
+
+# Copied from the root NOTICE when packing
+packages/*/NOTICE

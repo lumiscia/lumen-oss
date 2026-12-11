@@ -22,7 +22,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "NOTICE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -38,7 +39,8 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "test:integration": "LUMEN_SDK_INTEGRATION=1 vitest run test/integration.test.ts"
+    "test:integration": "LUMEN_SDK_INTEGRATION=1 vitest run test/integration.test.ts",
+    "prepack": "cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-shared": "workspace:*",

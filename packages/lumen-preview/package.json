@@ -29,7 +29,8 @@
     "urls-2d.js",
     "urls.d.ts",
     "urls.js",
-    "wasm"
+    "wasm",
+    "NOTICE"
   ],
   "type": "module",
   "sideEffects": [
@@ -80,7 +81,8 @@
     "check": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "clean": "rm -rf dist wasm wasm.tmp-* *.tsbuildinfo",
     "test": "vitest run",
-    "test:node": "node test/node-load.mjs && node test/init-overlap.mjs && node test/wasm-2d.mjs && node test/urls.mjs"
+    "test:node": "node test/node-load.mjs && node test/init-overlap.mjs && node test/wasm-2d.mjs && node test/urls.mjs",
+    "prepack": "cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*",

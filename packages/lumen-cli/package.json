@@ -27,7 +27,8 @@
   "files": [
     "bin",
     "dist",
-    "src"
+    "src",
+    "NOTICE"
   ],
   "type": "module",
   "main": "./dist/index.js",
@@ -42,7 +43,7 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "prepack": "test -f dist/index.js"
+    "prepack": "test -f dist/index.js && cp ../../NOTICE NOTICE"
   },
   "dependencies": {
     "@lumiscia/lumen-types": "workspace:*"

@@ -201,4 +201,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## License
 
-[Apache 2.0](LICENSE)
+Copyright 2026 Lumiscia LLC. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attributions.
