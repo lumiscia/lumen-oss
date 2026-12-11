@@ -154,10 +154,11 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         })?;
         let display = first.domain.display_size();
         let program = cx.program(&MULTIMERGE)?;
-        // Each layer is recorded just before the pass that composites it, so that its texture is
-        // free again once that pass has read it. Compositing transparent over a pixel leaves it as
-        // it was, so the stack is written only where the layers so far have texels, and a pass
-        // changes its base only within its overlays' texels.
+        // Layers are recorded in batches of up to `MAX_PASS_OVERLAYS` just before the passes that
+        // composite them, so those passes are recorded back-to-back and share a compute pass, and
+        // each batch's textures are free again once its last pass has read them. Compositing
+        // transparent over a pixel leaves it as it was, so the stack is written only where the
+        // layers so far have texels, and a pass changes its base only within its overlays' texels.
         let mut ready = Vec::with_capacity(MAX_PASS_OVERLAYS);
         let mut bounds = first.domain.data_rect;
         // The passes before the last write a domain that grows ahead of the layers so far; the
@@ -173,10 +174,10 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         let mut current = first;
         let mut last_rect = lumen_gpu::RectI::new(0, 0, 0, 0);
         loop {
-            while ready.len() < MAX_PASS_OVERLAYS
-                && let Some(&layer) = layers.next()
-            {
-                ready.push(cx.input(layer)?);
+            if ready.is_empty() {
+                for &layer in layers.by_ref().take(MAX_PASS_OVERLAYS) {
+                    ready.push(cx.input(layer)?);
+                }
             }
             if ready.is_empty() {
                 break;
