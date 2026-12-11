@@ -1,5 +1,0 @@
----
-"@lumiscia/lumen-preview": patch
----
-
-The browser preview now settles its promises and reports its errors in a few cases where it used to hang or stay silent, so re-attaching from `onError` after a crash works. A callback that throws no longer leaves `whenReady()` pending or makes `attach()` reject; its error is thrown again on a task of its own. A panic in the engine is reported as a `worker_failed` crash instead of a failed load or frame, after which every call said the controller was busy. An audio worklet or worker that fails is reported as `audio_failed`, and the next play sends the audio to a new worker instead of playing silent. Audio decoded for a replaced worker is no longer answered to the new one, an `onError` that disposes the session while it attaches leaves `whenReady()` resolved, an engine call whose arguments can't be copied to the worker rejects without breaking later attaches, a seek made before a load fails resolves `false`, and the doc comment of `range` names `start` and `end`.

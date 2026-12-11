@@ -1,5 +1,89 @@
 # @lumiscia/lumen-sdk
 
+## 0.7.0
+
+### Minor Changes
+
+- 7c3ecfa: `POST /renders` on `lumen-server` takes an optional `scale`, as `lumen render --scale` does, and the SDK's `render` passes it on. `scale: 0.5` renders a half-size draft that looks like the full render scaled down. It must be above 0 and defaults to 1. A video encoder needs an even width and height of at least 2, which an odd scale can miss.
+- 0e272ad: `timeline: { duration_frames }` is now `timeline: { durationFrames }` in the builder: `new Composition({ timeline: { durationFrames: 90 } })` takes its length in frames under a camelCase name, beside `durationSeconds`, and `TimelineInput` says so. The composition JSON keeps `timeline.duration_frames`, so `toJSON()` and the `LumenComposition` type are unchanged.
+- 0b72127: `render.completed` is now `render.succeeded`: the render socket, `GET /renders/{id}/socket`, names its success event as the webhook and the render's `succeeded` status do. `lumen-server` sends `render.succeeded`, `lumen-server-api`'s `RenderEvent::Completed` is `RenderEvent::Succeeded`, `@lumiscia/lumen-types`' `RenderEvent` and `RenderEventType` say `render.succeeded`, and `waitForRender` in `@lumiscia/lumen-sdk` reads it. An SDK on this release that hears `render.completed` from an older server ignores the event and learns of the success from its next read of the render.
+- e175ae8: `wgslShader(...).node()` takes the node's inputs after its uniforms, typed from the `wgsl_shader` node's ports, so a named shader keeps its registration when it reads a source. Spreading its `params` into `n.wgsl_shader` still loses the registration, so pass the inputs here instead:
+
+  ```ts
+  const tint = wgslShader({ name: "tint", uniforms: { amount: "f32" }, shader });
+  composition.addOutput(tint.node({ amount: 0.5 }, { source: n.background({ paint: "#ff0000" }) }));
+  ```
+
+### Patch Changes
+
+- 6c1df44: The composition builder now throws for a timeline the engine would reject, saying what it takes, instead of building a composition that fails to load: an `fps` that is not a positive number up to 3.4e38, a `durationFrames` that is not a whole number from 1 to 4294967295, a `durationSeconds` that comes to no frames, or a key other than `durationFrames`, `durationSeconds` and `fps`. `defineComposition` checks its `duration` and `fps` the same way. `render` in `@lumiscia/lumen-sdk` throws for a `scale` that is not a positive number up to 3.4e38 before sending it, where `NaN` and `Infinity` used to reach the server as no scale and render at full size.
+- d38dccb: Bundles that use the composition builder are much smaller. `@lumiscia/lumen-shared` no longer pulls in the documentation of every expression builtin, and the four packages declare `"sideEffects": false`, so a bundler can drop the node tables nothing imports. A bundle of `Composition`, `nodes` and `frame` went from 185,135 to 14,397 bytes minified with esbuild.
+- Updated dependencies [4648d9d]
+- Updated dependencies [6c1df44]
+- Updated dependencies [3f60516]
+- Updated dependencies [6e35dd2]
+- Updated dependencies [ad2e133]
+- Updated dependencies [af5086b]
+- Updated dependencies [2df20b3]
+- Updated dependencies [d3f82d8]
+- Updated dependencies [7c3ecfa]
+- Updated dependencies [f944e24]
+- Updated dependencies [d70a8d6]
+- Updated dependencies [200c27c]
+- Updated dependencies [693de4b]
+- Updated dependencies [6c0fa5d]
+- Updated dependencies [bd3fc4a]
+- Updated dependencies [58f9222]
+- Updated dependencies [791d61e]
+- Updated dependencies [15936cc]
+- Updated dependencies [0e272ad]
+- Updated dependencies [2cd2491]
+- Updated dependencies [05416ac]
+- Updated dependencies [784a824]
+- Updated dependencies [8124482]
+- Updated dependencies [232a3b5]
+- Updated dependencies [779c891]
+- Updated dependencies [50aad09]
+- Updated dependencies [6f4e5c0]
+- Updated dependencies [571d0d7]
+- Updated dependencies [87d094e]
+- Updated dependencies [ee4c6bf]
+- Updated dependencies [ebf1532]
+- Updated dependencies [85de8f3]
+- Updated dependencies [ba22c38]
+- Updated dependencies [7c97d81]
+- Updated dependencies [be3e0b9]
+- Updated dependencies [3243c24]
+- Updated dependencies [fa4b15f]
+- Updated dependencies [3874e04]
+- Updated dependencies [8220888]
+- Updated dependencies [9ef7811]
+- Updated dependencies [aa9cdb7]
+- Updated dependencies [1a09a14]
+- Updated dependencies [d8bd61e]
+- Updated dependencies [91c6360]
+- Updated dependencies [164699b]
+- Updated dependencies [67e6620]
+- Updated dependencies [264dd8b]
+- Updated dependencies [0b72127]
+- Updated dependencies [168c761]
+- Updated dependencies [7ca3dfb]
+- Updated dependencies [d38dccb]
+- Updated dependencies [ba62889]
+- Updated dependencies [65259e0]
+- Updated dependencies [49e4e82]
+- Updated dependencies [da68259]
+- Updated dependencies [19a823a]
+- Updated dependencies [161c574]
+- Updated dependencies [cdf0fd2]
+- Updated dependencies [fbab827]
+- Updated dependencies [ee44b04]
+- Updated dependencies [925df03]
+- Updated dependencies [e175ae8]
+- Updated dependencies [5278620]
+  - @lumiscia/lumen-shared@0.7.0
+  - @lumiscia/lumen-types@0.7.0
+
 ## 0.7.0-beta.2
 
 ### Patch Changes

@@ -1,5 +1,77 @@
 # @lumiscia/lumen-cli
 
+## 0.7.0
+
+### Minor Changes
+
+- 175f5bf: `render()` takes `scale` and `profileNodes`, the last two `lumen render` flags it couldn't pass. A test now checks that every render flag is reachable from `RenderOptions`.
+
+### Patch Changes
+
+- 4648d9d: The composition builder now throws where it used to build something the engine rejects or that does something other than you meant. A `timeline` with the old `duration_frames` key throws, naming `durationFrames`, instead of making a one-frame composition. `sampledKeys` throws when its keys would make an expression larger than the engine's limit of 10,000 nodes, before sampling a range that could never fit. A `wgsl_shader` array uniform given more elements than its declared length throws. A reference that `addNode` did not return gets an error that shows it and says to pass the node `addNode` returned or its bare id. A run of one operator, such as the sum `moves()` builds, is written without a bracket per step, and `-0` in an expression is written as `-0`, as the engine reads it. `toJSON()` returns a copy of what `JSON.stringify` writes, so changing the result no longer changes the composition. `addNode` now says that a spread copy of a node value has no outputs of its own and that its outputs come from the node `addNode` returns. The `HexColor` type now says it takes only `#rrggbb` or `#rrggbbaa`, and the `@lumiscia/lumen-cli` README lists the `scale` and `profileNodes` options and says `@lumiscia/lumen-sdk` needs Node 22 or later.
+- 9d879e4: The `lumen` command now names a sequence's frames the same way whatever range is rendered: `%d` pads to the digits of the composition's last frame, at least four, so `--frames 28..30` of a 12,000-frame composition writes `a_00028.png` where it used to write `a_0028.png`. The server's zipped `png_sequence` and `jpeg_sequence` name their `frame_` files by the same rule. `%0Nd` pads to `N` digits as written, where it used to widen for long ranges. `render()` and `preview()` in `@lumiscia/lumen-cli` now also return `files`, the paths of every file written, one per frame for a sequence. Stills and sequence frames are written under a temporary name and moved into place once whole, as videos were, and Ctrl-C or SIGTERM stops a render and removes its temporary file instead of leaving a hidden `.lumen-*.partial` file behind. A composition larger than the GPU can draw now says so with its size, and the size after `--scale`, instead of blaming its first node. A zipped sequence of tens of thousands of frames no longer slows down as it grows.
+- d0e1c57: Packages and crates now ship a NOTICE file with Lumiscia LLC's copyright and the bundled Roboto and Inter font attributions. The `lumen` binary packages also include Inter's font license.
+- d17eeb0: A literal `pivot_x` or `pivot_y` on a `transform` without `custom_pivot`, a literal `samples` or `shutter` out of range on a `motion_blur`, and malformed literal `path_2d` data now fail when the composition loads, so `lumen check` reports them with their path instead of a render failing partway. `lumen render` and `lumen preview` print a composition's load errors as `lumen check` does, with the code and JSON pointer. A motion-blurred model whose animation starts or ends within the shutter is the same rendered alone as after other frames. Images tagged with an EXIF orientation, such as phone photos, are shown upright. An image a composition already rotates to make up for its tag is now turned twice, so remove that rotation.
+- e456423: Image renders (`-o dir/%d.png` or `.jpg`, stills and server zips included) now read frames back through the same ring of buffers as video renders and encode them on several threads while later frames render, so the GPU keeps working and runs at a higher clock. A 360-frame 2D PNG sequence renders about 2.3× faster, a 300-frame 3D one about 3×, and a JPEG sequence about 5.8×. Output files are byte-identical. `lumen render` now prints the same timing summary for image renders as for video.
+- Updated dependencies [4648d9d]
+- Updated dependencies [3f60516]
+- Updated dependencies [ad2e133]
+- Updated dependencies [af5086b]
+- Updated dependencies [2df20b3]
+- Updated dependencies [d3f82d8]
+- Updated dependencies [7c3ecfa]
+- Updated dependencies [f944e24]
+- Updated dependencies [d70a8d6]
+- Updated dependencies [200c27c]
+- Updated dependencies [693de4b]
+- Updated dependencies [6c0fa5d]
+- Updated dependencies [bd3fc4a]
+- Updated dependencies [58f9222]
+- Updated dependencies [791d61e]
+- Updated dependencies [15936cc]
+- Updated dependencies [2cd2491]
+- Updated dependencies [784a824]
+- Updated dependencies [232a3b5]
+- Updated dependencies [779c891]
+- Updated dependencies [50aad09]
+- Updated dependencies [6f4e5c0]
+- Updated dependencies [571d0d7]
+- Updated dependencies [87d094e]
+- Updated dependencies [ee4c6bf]
+- Updated dependencies [ebf1532]
+- Updated dependencies [85de8f3]
+- Updated dependencies [ba22c38]
+- Updated dependencies [7c97d81]
+- Updated dependencies [be3e0b9]
+- Updated dependencies [3243c24]
+- Updated dependencies [fa4b15f]
+- Updated dependencies [3874e04]
+- Updated dependencies [8220888]
+- Updated dependencies [9ef7811]
+- Updated dependencies [aa9cdb7]
+- Updated dependencies [1a09a14]
+- Updated dependencies [d8bd61e]
+- Updated dependencies [91c6360]
+- Updated dependencies [164699b]
+- Updated dependencies [67e6620]
+- Updated dependencies [264dd8b]
+- Updated dependencies [0b72127]
+- Updated dependencies [168c761]
+- Updated dependencies [7ca3dfb]
+- Updated dependencies [d38dccb]
+- Updated dependencies [ba62889]
+- Updated dependencies [65259e0]
+- Updated dependencies [49e4e82]
+- Updated dependencies [da68259]
+- Updated dependencies [19a823a]
+- Updated dependencies [161c574]
+- Updated dependencies [cdf0fd2]
+- Updated dependencies [fbab827]
+- Updated dependencies [ee44b04]
+- Updated dependencies [925df03]
+- Updated dependencies [5278620]
+  - @lumiscia/lumen-types@0.7.0
+
 ## 0.7.0-beta.2
 
 ### Patch Changes
