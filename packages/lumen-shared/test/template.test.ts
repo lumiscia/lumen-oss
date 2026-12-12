@@ -186,6 +186,12 @@ describe("defineComposition", () => {
     const other = defineComposition({ name: "hit", build: () => n.text() });
     const root = new Composition({ compositions: [hit] });
     expect(() => root.addAudio(other.place().audio)).toThrow("other than the one");
+    expect(() => root.addAudio({ ...other.place().audio, gain: 0.5 })).toThrow(
+      "other than the one",
+    );
+    const retimed = { ...hit.place().audio, speed: 2 };
+    // @ts-expect-error a placed composition takes no media clip options
+    expect(() => root.addAudio(retimed)).toThrow("takes no `speed`");
     expect(() => new Composition().addAudio(hit.place().audio)).toThrow("does not list");
     expect(() => root.addAudio({ composition: "" })).toThrow("needs its name");
     root.addAudio({ composition: "hit", start_frame: 3 });
@@ -287,6 +293,9 @@ describe("defineComposition", () => {
     const raster = defineComposition({ name: "card", root: n.background() });
     expect(() => composition({ compositions: [scene], root: raster.clip() })).toThrow(
       "A clip in the root places a composition `card` other than the one the root lists under that name; list the definition the clip comes from instead.",
+    );
+    expect(() => composition({ compositions: [scene], root: { ...raster.clip(), id: 4 } })).toThrow(
+      "other than the one",
     );
     const film = composition({ compositions: [raster], root: raster.clip() });
     expect(Object.getOwnPropertySymbols(film.toJSON().nodes[0])).toEqual([]);

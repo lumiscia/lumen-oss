@@ -75,6 +75,11 @@ const filmRefs: {
   readonly sting: AssetRef<"sting", "audio">;
 } = film.assets;
 void [titledRefs, filmRefs];
+const inherited = composition({ compositions: [badge], root: badge.clip() });
+const inheritedRefs: { readonly badge: AssetRef<"badge", "image"> } = inherited.assets;
+void inheritedRefs;
+// @ts-expect-error a root without `assets` holds only what its definitions declare
+void inherited.assets.sting;
 // @ts-expect-error a definition declares only its own assets and those of what it lists
 void badge.assets.sting;
 // @ts-expect-error root options use the document's key names

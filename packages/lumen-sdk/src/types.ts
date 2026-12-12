@@ -22,7 +22,7 @@ export interface LumenOptions {
  * `media` and `assets` for a composition whose declared asset names are `Name`: each declared name
  * is bound in at most one of them, and each but the fonts `Font` in one. `Remote` is the names
  * `media` binds. The host looks an unbound font up and fails the render when it finds none. When
- * `Name` is `string`, as for a composition that declared no assets, any names in either.
+ * `Name` is `string`, as for composition JSON, any names in either.
  */
 export type AssetBindingOptions<
   Name extends string = string,

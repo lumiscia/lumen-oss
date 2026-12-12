@@ -632,6 +632,13 @@ export type CompositionAudioOptions = Omit<
   AudioMixOptions & {
     readonly composition: string;
     readonly source?: never;
+    readonly start_seconds?: never;
+    readonly duration_seconds?: never;
+    readonly range_start_seconds?: never;
+    readonly range_end_seconds?: never;
+    readonly speed?: never;
+    readonly reverse?: never;
+    readonly pan?: never;
     /** Silence once the range runs out, `hide` or `hold`, or the range again, `loop`. */
     readonly on_end?: "hide" | "hold" | "loop";
     readonly id?: string;
