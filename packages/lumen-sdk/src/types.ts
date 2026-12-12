@@ -1,4 +1,5 @@
 import type {
+  AssetNameRecord,
   AssetRef,
   Media,
   MediaKind,
@@ -19,19 +20,52 @@ export interface LumenOptions {
 }
 
 /**
- * A render's options: the settings every host takes alike ({@link RenderConfig}), and what only a
- * render through an API takes. A host that can't write the `bitDepth`, or `alpha` in the format
- * or encoder, rejects the render rather than rendering it otherwise. A video encoder needs an even
- * width and height of at least 2, which an odd `scale` can miss.
+ * `media` and `assets` for a composition whose declared asset names are `Name`: each declared name
+ * is bound in exactly one of them. `Remote` is the names `media` binds. When `Name` is `string`, as
+ * for a composition that declared no assets, any names in either.
  */
-export interface RenderOptions extends RenderConfig {
+export type AssetBindingOptions<
+  Name extends string = string,
+  Remote extends string = never,
+> = string extends Name
+  ? {
+      /** Remote media by the alias the composition uses, as an `http` or `https` URL. */
+      readonly media?: RenderMediaManifest;
+      /** Names bound to uploaded media independently of the composition. */
+      readonly assets?: RenderAssetBindings;
+    }
+  : {
+      /** Remote media by alias, as an `http` or `https` URL. A declared name here needs no asset. */
+      readonly media?: { readonly [Key in Remote]: string };
+    } & ([Exclude<Name, NoInfer<Remote>>] extends [never]
+      ? { readonly assets?: Readonly<Record<never, AssetBindingValue>> }
+      : {
+          /** Uploaded media for each declared name `media` doesn't bind. */
+          readonly assets: AssetNameRecord<Exclude<Name, NoInfer<Remote>>, AssetBindingValue>;
+        });
+
+export type RenderOptions<
+  Name extends string = string,
+  Remote extends string = never,
+> = RenderSettings & AssetBindingOptions<Name, Remote>;
+
+/** `check`'s options: `render`'s asset bindings and signal. */
+export type CheckOptions<Name extends string = string, Remote extends string = never> = Pick<
+  RenderSettings,
+  "signal"
+> &
+  AssetBindingOptions<Name, Remote>;
+
+/** The options argument, which may be left out unless a declared asset needs a binding. */
+export type OptionsArgument<Options> = {} extends Options
+  ? [options?: Options]
+  : [options: Options];
+
+/** `render`'s options other than its asset bindings. */
+export interface RenderSettings extends RenderConfig {
   readonly signal?: AbortSignal;
   /** Only the hosted API honours it; `lumen-server` ignores the header and runs every request. */
   readonly idempotencyKey?: string;
-  /** Remote media by the alias the composition uses, as an `http` or `https` URL. */
-  readonly media?: RenderMediaManifest;
-  /** Names bound to uploaded media independently of the composition. */
-  readonly assets?: RenderAssetBindings;
   readonly webhookUrl?: string;
   /**
    * The format and frames to render. Unset, an MP4 of the whole timeline. `quality`, `codec`,
@@ -80,7 +114,10 @@ export type RenderStatus = Render["status"];
 export type RenderMediaManifest = Record<string, string>;
 
 /** Either the media returned by an upload or a stored media ID under its wire key. */
-export type RenderAssetBindings = Readonly<Record<string, AssetBinding | { readonly id: string }>>;
+export type AssetBindingValue = AssetBinding | { readonly id: string };
+
+/** Uploaded media by the name the composition uses. */
+export type RenderAssetBindings = Readonly<Record<string, AssetBindingValue>>;
 
 /** What a node's source says to use an uploaded file: `asset:<id>`. */
 export type AssetSource = `asset:${string}`;
@@ -132,11 +169,29 @@ export type UploadAssetFiles<Refs extends AssetRefSet> = {
   readonly [Key in keyof Refs]: UploadAssetFile;
 };
 
-export interface UploadAssetsOptions {
+export interface UploadAssetsOptions<Key extends string = string> {
   /** How many files upload at once. Defaults to 4. */
   readonly concurrency?: number;
+  /**
+   * Called as each asset starts uploading, waits for the host to validate it, and succeeds or
+   * fails. What it throws is thrown again on a task of its own, so it never stops the batch.
+   */
+  readonly onProgress?: (progress: UploadAssetsProgress<Key>) => void;
   /** Cancels uploads and polling. The promise rejects with the abort reason. */
   readonly signal?: AbortSignal;
+}
+
+/** Where one asset of an `uploadAssets` batch has got to. */
+export interface UploadAssetsProgress<Key extends string = string> {
+  readonly key: Key;
+  /**
+   * `uploading` while its file goes up, `validating` while the host checks it, then `validated` or
+   * `failed`. A failed asset is in the `AssetUploadError`'s `failed`, unless the batch was aborted.
+   */
+  readonly status: "uploading" | "validating" | "validated" | "failed";
+  /** How many assets of the batch are `validated` or `failed`, this one included. */
+  readonly settled: number;
+  readonly total: number;
 }
 
 /** Media validated by the host as the declared kind, ready to bind by name. */

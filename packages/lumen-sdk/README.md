@@ -106,6 +106,10 @@ The picture refers to `interview` in the composition. The result holds media rec
 
 Pass the result to `await lumen.check(film, { assets: uploaded })` and `await lumen.render(film, { assets: uploaded })`. Both send only the validated media ID for each name. You can also bind an existing upload with `{ assets: { interview: { media: id } } }`.
 
+Pass `onProgress` in the third argument to hear as each asset starts uploading, waits for validation, and is `validated` or `failed`, with how many of the batch have settled.
+
+Declare the assets on the composition with `composition({ assets, root })` and `render` and `check` require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. The declarations stay out of the JSON. A composition without `assets`, or plain JSON, takes any names.
+
 ```ts
 import { assetSource } from "@lumiscia/lumen-sdk";
 
