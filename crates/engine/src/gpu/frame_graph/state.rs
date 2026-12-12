@@ -1,7 +1,7 @@
 //! What recording keeps from frame to frame, split by what it serves: the walk of the graph,
 //! retained outputs, text, media, runtime shaders and 3D.
 
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
 use foldhash::{HashMap, HashSet};
 use lumen_gpu::{Recorder, Size, TexRef};
@@ -14,6 +14,8 @@ use crate::{
     node::{NodeId, source::text::TextInstance},
 };
 
+#[cfg(feature = "3d")]
+use super::retention::Shared;
 use super::{
     CachedShader, GraphNodeKey, InstanceKey, MemoKey, PathId, Raster, ShaderKey, ShaderParts,
     SlotKey, Staticness, VideoFrameKey,
@@ -41,9 +43,9 @@ pub(super) struct RecordState {
     pub(super) font_generation: Option<u64>,
     pub(super) tick: u64,
     pub(super) paths: HashMap<(PathId, NodeId), PathId>,
-    /// The rasters this frame recorded, by the output of the node they are, with the run of
-    /// [`Retained::reads`] recording each added.
-    pub(super) memo: HashMap<(MemoKey, crate::node::OutputPort), (Raster, Range<usize>)>,
+    /// The rasters this frame recorded, by the output of the node they are, with the sources
+    /// recording each read.
+    pub(super) memo: HashMap<(MemoKey, crate::node::OutputPort), (Raster, SourceIds)>,
     pub(super) full_frames: HashMap<(TexRef, u32, u32), Raster>,
     pub(super) statics: HashMap<GraphNodeKey, Staticness>,
     /// Whether evaluating a kept node's frame values has no effect beyond them, by
@@ -171,6 +173,9 @@ pub(super) struct Slot {
 /// A source, as the kind it was read as.
 pub(super) type SourceKey = (AssetKind, String);
 
+/// Sources read this frame, by their places in [`Retained::reads`], each once and in order.
+pub(super) type SourceIds = Vec<u32>;
+
 /// A source kept slots read.
 pub(super) struct KeptSource {
     /// Its identity when it was read, or `None` if it didn't resolve.
@@ -191,10 +196,14 @@ pub(super) struct Retained {
     /// The sources the kept slots read. Kept outputs don't read their sources again, so these are
     /// what notices a source changing under them.
     pub(super) sources: HashMap<SourceKey, KeptSource>,
-    /// The sources read this frame while something kept records, in order, with the identity each
-    /// had. Reading a kept output or one recorded earlier in the frame reads its sources again, so
-    /// the run an output's recording added is all it read.
-    pub(super) reads: Vec<(SourceKey, Option<MediaIdentity>)>,
+    /// The sources read this frame while something kept records, each once, with the identity it
+    /// had when first read.
+    reads: Vec<(SourceKey, Option<MediaIdentity>)>,
+    /// The place of each source in `reads`.
+    read_ids: HashMap<SourceKey, u32>,
+    /// The sources each output being recorded has read so far, innermost last. Reading a kept
+    /// output or one recorded earlier in the frame reads its sources again.
+    recording: Vec<SourceIds>,
     /// The identity each font family text named had, or `None` if it didn't resolve. Text
     /// instances are kept across frames whatever reads them, so these stay until all is dropped.
     pub(super) fonts: HashMap<String, Option<MediaIdentity>>,
@@ -215,34 +224,79 @@ impl Retained {
         self.static_models.clear();
         self.held_memo.clear();
         self.reads.clear();
+        self.read_ids.clear();
+        self.recording.clear();
     }
 
-    /// Notes that what is recorded now reads the slot `key`, and so the sources it read.
-    pub(super) fn read_slot(&mut self, key: SlotKey) {
-        if let Some(slot) = self.slots.get(&key) {
-            for source in &slot.sources {
-                let seen = self.sources.get(source).and_then(|kept| kept.seen.clone());
-                self.reads.push((source.clone(), seen));
+    /// Notes that the output being recorded read `source`, which had `seen`.
+    pub(super) fn read(&mut self, source: SourceKey, seen: Option<MediaIdentity>) {
+        let id = match self.read_ids.get(&source) {
+            Some(&id) => id,
+            None => {
+                let id = self.reads.len() as u32;
+                self.read_ids.insert(source.clone(), id);
+                self.reads.push((source, seen));
+                id
             }
+        };
+        self.read_again(&[id]);
+    }
+
+    /// Notes that the output being recorded read the sources `ids`, as when it reads an output
+    /// recorded earlier in the frame.
+    pub(super) fn read_again(&mut self, ids: &[u32]) {
+        if let Some(read) = self.recording.last_mut()
+            && !ids.is_empty()
+        {
+            read.extend_from_slice(ids);
+            read.sort_unstable();
+            read.dedup();
         }
     }
 
-    /// Gives the slot `key`, just kept, the sources in `read`, the run of this frame's reads its
-    /// recording added, which are then checked each frame while it is kept.
-    pub(super) fn keep_sources(&mut self, key: SlotKey, read: Range<usize>) {
+    /// Notes that the output being recorded read the slot `key`, and so the sources it read.
+    pub(super) fn read_slot(&mut self, key: SlotKey) {
+        let Some(slot) = self.slots.get(&key) else {
+            return;
+        };
+        let sources: Vec<_> = (slot.sources.iter())
+            .map(|source| {
+                let seen = self.sources.get(source).and_then(|kept| kept.seen.clone());
+                (source.clone(), seen)
+            })
+            .collect();
+        for (source, seen) in sources {
+            self.read(source, seen);
+        }
+    }
+
+    /// Starts noting the sources an output reads as it records.
+    pub(super) fn start_recording(&mut self) {
+        self.recording.push(SourceIds::new());
+    }
+
+    /// The sources the output [`Self::start_recording`] started read, which the output recording
+    /// it reads too.
+    pub(super) fn finish_recording(&mut self) -> SourceIds {
+        let read = self.recording.pop().unwrap_or_default();
+        self.read_again(&read);
+        read
+    }
+
+    /// Gives the slot `key`, just kept, the sources `read`, which are then checked each frame while
+    /// it is kept.
+    pub(super) fn keep_sources(&mut self, key: SlotKey, read: &[u32]) {
         let Some(slot) = self.slots.get_mut(&key) else {
             return;
         };
-        let mut taken = HashSet::default();
-        for (source, seen) in &self.reads[read] {
-            if taken.insert(source) {
-                let kept = (self.sources.entry(source.clone())).or_insert_with(|| KeptSource {
-                    seen: seen.clone(),
-                    slots: 0,
-                });
-                kept.slots += 1;
-                slot.sources.push(source.clone());
-            }
+        for &id in read {
+            let (source, seen) = &self.reads[id as usize];
+            let kept = (self.sources.entry(source.clone())).or_insert_with(|| KeptSource {
+                seen: seen.clone(),
+                slots: 0,
+            });
+            kept.slots += 1;
+            slot.sources.push(source.clone());
         }
     }
 
@@ -573,17 +627,11 @@ pub(super) struct SceneState {
     /// What `particles_3d` nodes sample their surfaces from and place their particles into.
     pub(super) particles: crate::node::scene::collect::ParticleCache,
     /// The scenes walked this frame for nodes recording more than one output from a walk, with
-    /// what each walk found out for retention and the run of [`Retained::reads`] it added.
-    pub(super) walks: HashMap<
-        MemoKey,
-        (
-            Arc<crate::node::scene::collect::Collected>,
-            HoldTrack,
-            Range<usize>,
-        ),
-    >,
-    /// The colour and mattes drawn this frame for nodes recording both from one draw.
-    pub(super) draws: HashMap<MemoKey, (Raster, Raster)>,
+    /// what each walk found out for retention.
+    pub(super) walks: HashMap<MemoKey, (Arc<crate::node::scene::collect::Collected>, Shared)>,
+    /// The colour and mattes drawn this frame for nodes recording both from one draw, with what
+    /// each draw found out for retention.
+    pub(super) draws: HashMap<MemoKey, ((Raster, Raster), Shared)>,
 }
 
 /// An `instance_3d` in a graph, and which of the lists of copies it draws from.

@@ -596,6 +596,49 @@ fn only_sources_a_kept_output_read_drop_what_is_kept_when_they_change() {
     }
 }
 
+#[test]
+fn an_image_read_through_doubled_merges_is_noted_once_by_each_output() {
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    // Each merge reads the one before it twice.
+    let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "logo" } })];
+    for id in 2..18 {
+        nodes.push(
+            json!({ "id": id, "type": "merge", "in": { "base": id - 1, "overlay": id - 1 } }),
+        );
+    }
+    nodes.push(square(
+        30,
+        json!("=vec2(frame * 2, 10)"),
+        4,
+        [30, 220, 60, 255],
+    ));
+    nodes.push(merge(31, &[17, 30]));
+    let composition: Composition = canvas(nodes).into();
+    let (red, blue) = (image("logo", "logo#1", RED), image("logo", "logo#2", BLUE));
+    for (frame, media, color, kept) in [
+        (0, &red, RED, false),
+        (1, &red, RED, true),
+        (2, &blue, BLUE, false),
+    ] {
+        let skipped = renderer.skipped_pass_count();
+        let pixels = render(&mut renderer, &composition, f64::from(frame), media).rgba;
+        reference.release_resources();
+        let expected = render(&mut reference, &composition, f64::from(frame), media).rgba;
+        assert!(pixels == expected, "frame {frame}");
+        assert_eq!(pixel(&pixels, 2, 2), color, "frame {frame}");
+        assert_eq!(
+            renderer.skipped_pass_count() > skipped,
+            kept,
+            "frame {frame}"
+        );
+        if !kept {
+            // The image, the 16 merges, the multimerge and the output each note it once.
+            assert_eq!(renderer.recorded_source_reads(), 19, "frame {frame}");
+        }
+    }
+}
+
 /// `static_under_animated` with the static square placed by `position`.
 fn static_square_at(position: Value) -> Composition {
     canvas(vec![

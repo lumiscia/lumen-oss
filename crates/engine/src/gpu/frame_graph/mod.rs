@@ -792,6 +792,12 @@ impl FrameGraph {
         self.state.scene_walks
     }
 
+    /// The sources the outputs recorded in the last frame read, counted once for each output.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn recorded_source_reads(&self) -> usize {
+        self.state.memo.values().map(|(_, read)| read.len()).sum()
+    }
+
     /// The instance buffers kept on the GPU for placements frames draw again.
     #[cfg(all(feature = "test-hooks", feature = "3d"))]
     pub(crate) fn kept_instance_buffers(&self) -> usize {

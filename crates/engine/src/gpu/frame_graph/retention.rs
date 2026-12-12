@@ -9,7 +9,7 @@ use lumen_gpu::TextureDomain;
 
 use super::{
     FrameCx, MemoKey, Raster, RecordNode, SlotKey, Staticness,
-    state::{Retained, Slot},
+    state::{Retained, Slot, SourceIds},
 };
 use crate::{
     error::RenderError,
@@ -55,6 +55,15 @@ impl HoldTrack {
             && self.contains(frame)
             && neighbouring_frames(frame).any(|other| self.contains(other) && same_at(other))
     }
+}
+
+/// What recording a part of a node that its other outputs reuse in the same frame found out for
+/// retention, which each reuse notes again.
+#[cfg(feature = "3d")]
+#[derive(Clone)]
+pub(super) struct Shared {
+    track: HoldTrack,
+    read: SourceIds,
 }
 
 /// What the walk is inside that keeps outputs, as it records.
@@ -207,8 +216,8 @@ pub(super) fn source_changed(
     let Some(media) = media else {
         return seen.is_some();
     };
-    match media.identity(source, kind) {
-        Ok(identity) => Some(&identity) != seen,
+    match media.resolve(source, kind) {
+        Ok(resolved) => Some(&resolved.identity) != seen,
         Err(error) => {
             let missing = error.failure().is_some_and(|failure| {
                 matches!(failure.reason, crate::error::MediaReason::NotFound { .. })
@@ -416,12 +425,12 @@ impl FrameCx<'_> {
         let key = ((graph, self.path, node_id), self.sample);
         let raster = match self.st.memo.get(&(key, port)) {
             Some((raster, read)) => {
-                let (raster, read) = (*raster, read.clone());
+                let raster = *raster;
                 if let Some(track) = self.st.retained.held_memo.get(&(key, port)) {
                     self.retention.absorb(track);
                 }
                 if self.retention.keeping() {
-                    self.st.retained.reads.extend_from_within(read);
+                    self.st.retained.read_again(read);
                 }
                 raster
             }
@@ -429,14 +438,13 @@ impl FrameCx<'_> {
                 let outer = self.depth;
                 self.depth = outer.record(&self.scope, node_id)?;
                 let passes = self.rec.pass_count();
-                let reads = self.st.retained.reads.len();
+                self.st.retained.start_recording();
                 self.retention.enter(is_static, tracked);
                 let raster = super::record_node(node, port, self);
                 self.depth = outer;
                 let track = self.retention.leave(is_static, tracked);
+                let read = self.st.retained.finish_recording();
                 let raster = raster?;
-                let read = reads..self.st.retained.reads.len();
-                self.st.memo.insert((key, port), (raster, read.clone()));
                 let passes = (self.rec.pass_count() - passes) as u64;
                 let mut kept = false;
                 if is_static && self.retention.at_root() {
@@ -449,8 +457,9 @@ impl FrameCx<'_> {
                     kept |= self.finish_hold(key, slot_key, raster, passes, track, values);
                 }
                 if kept {
-                    self.st.retained.keep_sources(slot_key, read);
+                    self.st.retained.keep_sources(slot_key, &read);
                 }
+                self.st.memo.insert((key, port), (raster, read));
                 raster
             }
         };
@@ -544,41 +553,22 @@ impl FrameCx<'_> {
         walk: impl FnOnce(&mut Self) -> crate::Result<crate::node::scene::collect::Collected>,
     ) -> crate::Result<std::sync::Arc<crate::node::scene::collect::Collected>> {
         let key = ((self.scope.id, self.path, node_id), self.sample);
-        if let Some((collected, track, read)) = self.st.scene.walks.get(&key) {
-            let (collected, read) = (collected.clone(), read.clone());
-            self.retention.absorb(track);
-            if !self.retention.at_root() {
-                let models = track.models.iter().cloned();
-                self.st.retained.static_models.extend(models);
-            }
-            if self.retention.keeping() {
-                self.st.retained.reads.extend_from_within(read);
-            }
+        if let Some((collected, shared)) = self.st.scene.walks.get(&key) {
+            let collected = collected.clone();
+            let shared = shared.clone();
+            self.reuse_shared(&shared);
             return Ok(collected);
         }
-        // What is read while nothing kept records needs no note.
-        let keeping = self.retention.keeping();
-        if keeping {
-            self.retention.holds.push(HoldTrack::new());
-        }
-        let reads = self.st.retained.reads.len();
-        let collected = walk(self);
-        let track = match keeping {
-            true => self.retention.holds.pop().unwrap_or_else(HoldTrack::new),
-            false => HoldTrack::new(),
-        };
-        self.retention.absorb(&track);
+        let (collected, shared) = self.record_shared(walk);
         let collected = std::sync::Arc::new(collected?);
-        let read = reads..self.st.retained.reads.len();
-        self.st
-            .scene
-            .walks
-            .insert(key, (collected.clone(), track, read));
+        let walks = &mut self.st.scene.walks;
+        walks.insert(key, (collected.clone(), shared));
         Ok(collected)
     }
 
     /// The colour and mattes `draw` records for `node_id`, drawn once per path and sample of a
-    /// frame for both outputs. What the draw reads of the scene is noted by the walk it draws.
+    /// frame for both outputs. A recording after the first notes what the draw read, as the one
+    /// that drew did.
     #[cfg(feature = "3d")]
     pub(crate) fn shared_scene_draw(
         &mut self,
@@ -586,12 +576,53 @@ impl FrameCx<'_> {
         draw: impl FnOnce(&mut Self) -> crate::Result<(Raster, Raster)>,
     ) -> crate::Result<(Raster, Raster)> {
         let key = ((self.scope.id, self.path, node_id), self.sample);
-        if let Some(&drawn) = self.st.scene.draws.get(&key) {
+        if let Some((drawn, shared)) = self.st.scene.draws.get(&key) {
+            let drawn = *drawn;
+            let shared = shared.clone();
+            self.reuse_shared(&shared);
             return Ok(drawn);
         }
-        let drawn = draw(self)?;
-        self.st.scene.draws.insert(key, drawn);
+        let (drawn, shared) = self.record_shared(draw);
+        let drawn = drawn?;
+        self.st.scene.draws.insert(key, (drawn, shared));
         Ok(drawn)
+    }
+
+    /// Records with `record` a part of a node that its other outputs reuse, noting what it holds
+    /// on, drew and read for the output recording it, and returning that for the reuses.
+    #[cfg(feature = "3d")]
+    fn record_shared<T>(
+        &mut self,
+        record: impl FnOnce(&mut Self) -> crate::Result<T>,
+    ) -> (crate::Result<T>, Shared) {
+        // What is read while nothing kept records needs no note.
+        let keeping = self.retention.keeping();
+        if keeping {
+            self.retention.holds.push(HoldTrack::new());
+        }
+        self.st.retained.start_recording();
+        let recorded = record(self);
+        let read = self.st.retained.finish_recording();
+        let track = match keeping {
+            true => self.retention.holds.pop().unwrap_or_else(HoldTrack::new),
+            false => HoldTrack::new(),
+        };
+        self.retention.absorb(&track);
+        (recorded, Shared { track, read })
+    }
+
+    /// Notes in the output being recorded what a part of its node recorded earlier in the frame
+    /// found out, as reusing it reads what recording it did.
+    #[cfg(feature = "3d")]
+    fn reuse_shared(&mut self, shared: &Shared) {
+        self.retention.absorb(&shared.track);
+        if !self.retention.at_root() {
+            let models = shared.track.models.iter().cloned();
+            self.st.retained.static_models.extend(models);
+        }
+        if self.retention.keeping() {
+            self.st.retained.read_again(&shared.read);
+        }
     }
 
     /// The values that the params reading the frame take at `frame`: those of `node` and of each
@@ -880,7 +911,7 @@ impl FrameCx<'_> {
                 retained.fonts.insert(source.to_string(), identity.cloned());
             }
         } else if self.retention.keeping() {
-            (retained.reads).push(((kind, source.to_string()), identity.cloned()));
+            retained.read((kind, source.to_string()), identity.cloned());
         }
     }
 
