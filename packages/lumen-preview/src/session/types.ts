@@ -44,7 +44,7 @@ export type WithDeclaredAssets<
 type DeclaredAssetsInput<Name extends string> = string extends Name
   ? { assets?: LumenPreviewAssets | undefined }
   : [Name] extends [never]
-    ? { assets?: LumenPreviewAssets<never> | undefined }
+    ? { assets?: Readonly<Record<string, never>> | undefined }
     : { assets: LumenPreviewAssets<Name> };
 
 export interface LumenPreviewSessionInputs {

@@ -15,7 +15,9 @@ type Titled = {
   readonly assets: { readonly logo: Ref<"logo">; readonly serif: Ref<"serif", "font"> };
 };
 
+type Bare = { toJSON(): LumenComposition; readonly assets: {} };
 declare const film: Film;
+declare const bareFilm: Bare;
 declare const titled: Titled;
 declare const preview: LumenPreviewContext;
 
@@ -23,6 +25,9 @@ const bound: PlayerProps<Film> = { preview, composition: film, assets: { logo: "
 const loose: PlayerProps = { preview, assets: { anything: "a.png" } };
 // @ts-expect-error `logo` is unbound
 const unbound: PlayerProps<Film> = { preview, composition: film, assets: {} };
+const bare: PlayerProps<Bare> = { preview, composition: bareFilm };
+// @ts-expect-error a composition that declares no assets binds none
+const typo: PlayerProps<Bare> = { preview, composition: bareFilm, assets: { typo: "/other.png" } };
 // @ts-expect-error a declared composition needs its assets
 const missing: PlayerProps<Film> = { preview, composition: film };
 const unboundFont: PlayerProps<Titled> = {
@@ -41,4 +46,4 @@ const removed: PlayerProps = {
   // @ts-expect-error `assets` binds every file
   media: { logo: "logo.png" },
 };
-void [bound, loose, unbound, missing, unboundFont, boundFont, removed];
+void [bound, loose, unbound, bare, typo, missing, unboundFont, boundFont, removed];

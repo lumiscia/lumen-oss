@@ -18,6 +18,7 @@ declare const titled: {
   toJSON(): LumenComposition;
   readonly assets: { readonly logo: Ref<"logo">; readonly serif: Ref<"serif", "font"> };
 };
+declare const bare: { toJSON(): LumenComposition; readonly assets: {} };
 declare const json: LumenComposition;
 const preview = createLumenPreview();
 
@@ -25,6 +26,9 @@ void [
   <Player preview={preview} composition={film} assets={{ logo: "logo.png", badge: "badge.png" }} />,
   <Player preview={preview} composition={json} assets={{ anything: "a.png" }} />,
   <Player preview={preview} />,
+  <Player preview={preview} composition={bare} />,
+  // @ts-expect-error a composition that declares no assets binds none
+  <Player preview={preview} composition={bare} assets={{ typo: "/other.png" }} />,
   // @ts-expect-error `badge` is unbound
   <Player preview={preview} composition={film} assets={{ logo: "logo.png" }} />,
   <Player

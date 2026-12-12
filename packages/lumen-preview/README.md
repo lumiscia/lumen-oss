@@ -36,9 +36,23 @@ document.querySelector("button")?.addEventListener("click", () => {
 Pass `assets` when the composition declares assets. It binds each name the composition declares in its `assets` to a URL, a `Blob` or bytes, read as the declared kind: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps, `.cube` 3D LUTs and fonts. An entry can also be an object with the `source` and, for a video, `fps`, `formats` and `track`.
 
 ```ts
+import { Composition, defineAssets } from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({
+  intro: "video",
+  outro: "video",
+  logo: "image",
+  fox: "model",
+  studio: "environment",
+  warm: "lut",
+  Inter: "font",
+});
+// Nodes read these as `assets.intro`, `assets.logo` and so on, and text as `font_family: "Inter"`.
+const film = new Composition({ assets, timeline: { duration_seconds: 10 } });
+
 mountPreview(document.body, {
   preview,
-  composition,
+  composition: film,
   runtime,
   assets: {
     intro: "/media/intro.mp4",
