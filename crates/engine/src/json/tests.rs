@@ -2073,6 +2073,18 @@ fn check_rejects_text_literals_out_of_range() {
             .contains("`content[0].font_size` must be from 0 to 1000000, got -2")),
         "{diagnostics:?}"
     );
+
+    let mut later_span = document;
+    later_span["nodes"][0]["params"] = serde_json::json!({
+        "content": [{ "text": "a" }, { "text": "b", "font_weight": 0 }]
+    });
+    let diagnostics = check_value(&later_span, None, None);
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("`content[1].font_weight` must be from 1 to 1000, got 0")),
+        "{diagnostics:?}"
+    );
 }
 
 #[cfg(feature = "3d")]

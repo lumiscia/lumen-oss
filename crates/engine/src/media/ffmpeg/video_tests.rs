@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, process::Command};
 
 use super::*;
-use crate::media::YuvChroma;
+use crate::media::{YuvChroma, test_ffmpeg::ffmpeg};
 
 const NTSC_RATE: &str = "30000/1001";
 
@@ -338,23 +338,23 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
         "lumen_engine_{}_alternating.mp4",
         std::process::id()
     ));
-    let encoded = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-        .args(["-i", "nullsrc=s=32x32:r=30:d=2,format=yuv420p"])
-        .args([
-            "-enc_time_base:v",
-            "1/15360",
-            "-video_track_timescale",
-            "15360",
-        ])
-        .args(["-c:v", "libx265", "-x265-params"])
-        .args(["log-level=error:bframes=3:vui-timing-info=0"])
-        .args(["-bsf:v", "setts=dts='DTS-mod(N,2)/(60*TB)'"])
-        .arg(&hevc)
-        .output()
-        .expect("run ffmpeg");
-    if !encoded.status.success() {
-        eprintln!("libx265 unavailable; skipping the HEVC clip");
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=32x32:r=30:d=2,format=yuv420p",
+        "-enc_time_base:v",
+        "1/15360",
+        "-video_track_timescale",
+        "15360",
+        "-c:v",
+        "libx265",
+        "-x265-params",
+        "log-level=error:bframes=3:vui-timing-info=0",
+        "-bsf:v",
+        "setts=dts='DTS-mod(N,2)/(60*TB)'",
+    ];
+    if !ffmpeg(&args, &hevc) {
         return;
     }
     assert!(!indexed(&hevc));
@@ -1356,22 +1356,17 @@ fn constant_luminance_sources_are_rejected_when_opened() {
 fn unusual_yuv_sources_reshape_without_changing_luma_and_rgb_sources_stay_rgba() {
     let encode = |name: &str, pixel_format: &str| {
         let path = std::env::temp_dir().join(format!("lumen_engine_{}_{name}", std::process::id()));
-        let output = Command::new("ffmpeg")
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-            .args([
-                "-i",
-                "nullsrc=s=32x32:r=30:d=0.5,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
-            ])
-            .args(["-pix_fmt", pixel_format, "-c:v", "ffv1"])
-            .arg(&path)
-            .output();
-        match output {
-            Ok(output) if output.status.success() => Some(path),
-            _ => {
-                eprintln!("ffmpeg CLI with ffv1 unavailable; skipping {name}");
-                None
-            }
-        }
+        let args = [
+            "-f",
+            "lavfi",
+            "-i",
+            "nullsrc=s=32x32:r=30:d=0.5,geq=lum='16+3*N':cb=128:cr=128,format=yuv420p",
+            "-pix_fmt",
+            pixel_format,
+            "-c:v",
+            "ffv1",
+        ];
+        ffmpeg(&args, &path).then_some(path)
     };
     let (Some(yuv411), Some(rgb)) = (encode("yuv411.mkv", "yuv411p"), encode("rgb.mkv", "bgr0"))
     else {

@@ -207,9 +207,11 @@ mod tests {
     #[test]
     fn frames_come_back_in_order_from_a_reused_source() {
         let _gpu = crate::render::gpu_test_guard();
-        let Ok(renderer) = pollster::block_on(lumen_gpu::Renderer::new()) else {
-            eprintln!("skipping readback ring test: no GPU adapter");
-            return;
+        let renderer = match pollster::block_on(lumen_gpu::Renderer::new()) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                return crate::gpu::test_device::skip_without_gpu("readback ring test", error);
+            }
         };
         let size = 37 * 4 * 5;
         let source = renderer.device.create_buffer(&wgpu::BufferDescriptor {
@@ -251,9 +253,11 @@ mod tests {
     #[test]
     fn texture_rows_come_back_unpadded_and_in_order() {
         let _gpu = crate::render::gpu_test_guard();
-        let Ok(renderer) = pollster::block_on(lumen_gpu::Renderer::new()) else {
-            eprintln!("skipping readback ring test: no GPU adapter");
-            return;
+        let renderer = match pollster::block_on(lumen_gpu::Renderer::new()) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                return crate::gpu::test_device::skip_without_gpu("readback ring test", error);
+            }
         };
         let size = Size::new(37, 5);
         let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {

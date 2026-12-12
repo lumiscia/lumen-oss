@@ -90,12 +90,12 @@ fn decode_error(source: &str, err: lumen_ffmpeg::FfmpegError) -> MediaError {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        process::Command,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::audio::{AudioMixer, AudioResolver};
+    use crate::media::test_ffmpeg::ffmpeg;
+
+    const CHIRP: &str = "aevalsrc=0.4*sin(2*PI*(300+200*t)*t):d=6:s=48000";
 
     use lumen_ffmpeg::AudioRangeReader;
 
@@ -112,13 +112,15 @@ mod tests {
         let wav = dir.join("tone.wav");
         let segment = dir.join("tone.ts");
         for (path, codec) in [(&wav, "pcm_s16le"), (&segment, "aac")] {
-            let generated = Command::new("ffmpeg")
-                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-                .args(["-i", "sine=frequency=440:duration=0.5", "-c:a", codec])
-                .arg(path)
-                .status();
-            if !matches!(generated, Ok(status) if status.success()) {
-                eprintln!("ffmpeg CLI unavailable; skipping audio input allowlist test");
+            let args = [
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.5",
+                "-c:a",
+                codec,
+            ];
+            if !ffmpeg(&args, path) {
                 return;
             }
         }
@@ -153,14 +155,7 @@ mod tests {
             .expect("clock")
             .as_nanos();
         let path = std::env::temp_dir().join(format!("lumen_audio_pool_{unique}.mkv"));
-        let generated = Command::new("ffmpeg")
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-            .args(["-i", "aevalsrc=0.4*sin(2*PI*(300+200*t)*t):d=6:s=48000"])
-            .args(["-c:a", "pcm_s16le"])
-            .arg(&path)
-            .status();
-        if !matches!(generated, Ok(status) if status.success()) {
-            eprintln!("ffmpeg CLI unavailable; skipping audio reader pool test");
+        if !ffmpeg(&["-f", "lavfi", "-i", CHIRP, "-c:a", "pcm_s16le"], &path) {
             return;
         }
         let source = path.to_str().expect("path");
@@ -216,15 +211,19 @@ mod tests {
             .expect("clock")
             .as_nanos();
         let path = std::env::temp_dir().join(format!("lumen_audio_reverse_{unique}.mkv"));
-        let generated = Command::new("ffmpeg")
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-            .args(["-i", "aevalsrc=0.4*sin(2*PI*(300+200*t)*t):d=6:s=48000"])
-            .args(["-af", "asetnsamples=n=1000", "-c:a", "pcm_s16le"])
-            .args(["-cluster_time_limit", "100"])
-            .arg(&path)
-            .status();
-        if !matches!(generated, Ok(status) if status.success()) {
-            eprintln!("ffmpeg CLI unavailable; skipping reversed clip test");
+        let args = [
+            "-f",
+            "lavfi",
+            "-i",
+            CHIRP,
+            "-af",
+            "asetnsamples=n=1000",
+            "-c:a",
+            "pcm_s16le",
+            "-cluster_time_limit",
+            "100",
+        ];
+        if !ffmpeg(&args, &path) {
             return;
         }
         let source = path.to_str().expect("path");

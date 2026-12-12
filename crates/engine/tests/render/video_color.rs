@@ -367,7 +367,7 @@ mod files {
         }
         raw.extend(512_u16.to_le_bytes().repeat(WIDTH * HEIGHT / 2));
         let path = directory.join(name);
-        let mut child = Command::new("ffmpeg")
+        let child = Command::new("ffmpeg")
             .args(["-y", "-hide_banner", "-loglevel", "error"])
             .args(["-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s"])
             .arg(format!("{WIDTH}x{HEIGHT}"))
@@ -377,10 +377,18 @@ mod files {
             .arg(&path)
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .ok()?;
-        let _ = child.stdin.take()?.write_all(&raw);
-        let output = child.wait_with_output().ok()?;
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("ffmpeg CLI not installed; skipping");
+                return None;
+            }
+            Err(error) => panic!("failed to run ffmpeg: {error}"),
+        };
+        // A failure to start encoding shows up as the exit status.
+        let _ = child.stdin.take().expect("ffmpeg stdin").write_all(&raw);
+        let output = child.wait_with_output().expect("wait for ffmpeg");
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains("Unknown encoder"), "{stderr}");

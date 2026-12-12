@@ -1,15 +1,15 @@
-//! Compares the demuxers with ffprobe on encoded files. Run `tests/fixtures/generate.sh` first.
+//! Compares the demuxers with the packets ffprobe read from the committed fixtures. Rerun
+//! `tests/fixtures/generate.sh` to regenerate both.
 #![cfg(feature = "demux")]
-use lumen_media::demux::{Movie, Track, mp4, webm};
-use std::{fs, path::PathBuf, process::Command};
+use lumen_media::demux::{ColorTags, Movie, Track, mp4, webm};
+use std::{fs, path::PathBuf};
 
-fn fixture(name: &str) -> (PathBuf, Vec<u8>) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/generated")
-        .join(name);
-    let data =
-        fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}; run tests/fixtures/generate.sh"));
-    (path, data)
+fn fixture(name: &str) -> Vec<u8> {
+    fs::read(fixtures().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
 fn open(name: &str, data: &[u8]) -> Movie {
@@ -21,96 +21,142 @@ fn open(name: &str, data: &[u8]) -> Movie {
     movie.unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// pts, size, pos and key flag per packet, in file order.
-fn probe(path: &PathBuf, stream: &str) -> Vec<(f64, u64, u64, bool)> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            stream,
-            "-show_entries",
-            "packet=pts_time,size,pos,flags",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .expect("ffprobe on PATH");
-    assert!(output.status.success());
-    String::from_utf8(output.stdout)
-        .unwrap()
+/// One packet as ffprobe read it.
+struct Row {
+    seconds: f64,
+    size: u64,
+    pos: u64,
+    key: bool,
+    discard: bool,
+}
+
+/// The packets of one stream in file order.
+fn probed(name: &str, stream: char) -> Vec<Row> {
+    let path = fixtures().join(format!("{name}.{stream}.csv"));
+    fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
         .lines()
-        .filter(|line| !line.is_empty())
         .map(|line| {
             let c: Vec<_> = line.split(',').collect();
-            (
-                c[0].parse().unwrap(),
-                c[1].parse().unwrap(),
-                c[2].parse().unwrap(),
-                c[3].starts_with('K'),
-            )
+            Row {
+                seconds: c[0].parse().unwrap(),
+                size: c[1].parse().unwrap(),
+                pos: c[2].parse().unwrap(),
+                key: c[3].starts_with('K'),
+                discard: c[3].get(1..2) == Some("D"),
+            }
         })
         .collect()
 }
 
-fn check_packets(name: &str, path: &PathBuf, track: &Track, stream: &str) {
-    let rows = probe(path, stream);
+/// Compares every packet's byte range, key flag and time. `origin` is the picture start in
+/// ffprobe's seconds, and `lead` the ticks the index puts before it that FFmpeg does not.
+fn check_packets(name: &str, track: &Track, stream: char, origin: f64, lead: i64) {
+    let rows = probed(name, stream);
     assert_eq!(rows.len(), track.packets.len(), "{name} {stream}");
-    // WebM tracks start at the first video block; FFmpeg keeps the raw block time.
-    let origin = if name.ends_with(".webm") && stream == "v:0" {
-        rows[0].0
-    } else {
-        0.0
-    };
     let block_header = if name.ends_with(".webm") { 4 } else { 0 };
-    for (i, ((pts, size, pos, key), p)) in rows.into_iter().zip(&track.packets).enumerate() {
+    let scale = f64::from(track.timescale);
+    // ffprobe prints whole microseconds, which snap back to the track's ticks.
+    let ticks = |seconds: f64| (seconds * scale).round() as i64;
+    for (i, (row, p)) in rows.into_iter().zip(&track.packets).enumerate() {
         assert_eq!(
-            p.bytes.end - p.bytes.start,
-            size,
-            "{name} {stream} size {i}"
+            (p.bytes.start, p.bytes.end - p.bytes.start),
+            (row.pos + block_header, row.size),
+            "{name} {stream} range {i}"
         );
-        assert_eq!(
-            pos + block_header,
-            p.bytes.start,
-            "{name} {stream} offset {i}"
-        );
-        if stream == "v:0" {
+        assert_eq!(row.key, p.key, "{name} {stream} key {i}");
+        let micros = track.micros(p.pts);
+        if name.ends_with(".webm") && stream == 'a' {
+            // WebM keeps whole milliseconds, and FFmpeg rounded each Opus time (20k - 6.5 ms)
+            // half away from zero.
             assert_eq!(
-                ((pts - origin) * 1e6).round() as i64,
-                track.micros(p.pts),
-                "{name} pts {i}"
+                (micros as f64 / 1000.0).round() as i64 * 1000,
+                ((row.seconds - origin) * 1e6).round() as i64,
+                "{name} {stream} pts {i}: {micros} µs"
             );
-            assert_eq!(key, p.key, "{name} key {i}");
+        } else {
+            let exact = (ticks(row.seconds) - ticks(origin) + lead) as f64 * 1e6 / scale;
+            assert_eq!(micros, exact.round() as i64, "{name} {stream} pts {i}");
         }
     }
 }
 
+/// Every committed CSV is compared with the index, and a fixture has an audio CSV exactly when
+/// it has sound.
 #[test]
-#[ignore = "needs tests/fixtures/generate.sh and ffprobe"]
-fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
+fn every_packet_matches_ffprobe() {
+    let mut compared = Vec::new();
     for name in [
         "avc.mp4",
+        "noedit.mp4",
+        "late.mp4",
+        "open.mp4",
         "vfr.mp4",
+        "rounded.mp4",
+        "short.mp4",
         "rotated.mp4",
+        "ntsc.mp4",
         "vp9.webm",
         "alpha.webm",
         "long.webm",
     ] {
-        let (path, data) = fixture(name);
+        let movie = open(name, &fixture(name));
+        // The index starts both tracks at the first picture shown; FFmpeg keeps the container's
+        // times.
+        let origin = probed(name, 'v')
+            .iter()
+            .filter(|row| !row.discard)
+            .map(|row| row.seconds)
+            .fold(f64::INFINITY, f64::min);
+        // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps.
+        // FFmpeg moves that picture to zero and leaves the sound where the edit puts it.
+        let lead = if name == "short.mp4" { 138 } else { 0 };
+        check_packets(name, &movie.video, 'v', origin, lead);
+        compared.push(format!("{name}.v.csv"));
+        if let Some(audio) = &movie.audio {
+            check_packets(name, audio, 'a', origin, 0);
+            compared.push(format!("{name}.a.csv"));
+        }
+    }
+    let mut committed: Vec<_> = fs::read_dir(fixtures())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|file| file.ends_with(".csv"))
+        .collect();
+    committed.sort();
+    compared.sort();
+    assert_eq!(committed, compared);
+}
+
+#[test]
+fn tracks_and_seeks_match_the_fixtures() {
+    for name in [
+        "avc.mp4",
+        "vfr.mp4",
+        "rotated.mp4",
+        "ntsc.mp4",
+        "vp9.webm",
+        "alpha.webm",
+        "long.webm",
+    ] {
+        let data = fixture(name);
         let movie = open(name, &data);
         assert!(
             mp4::open(&data[..data.len() / 2]).is_err()
                 && webm::open(&data[..data.len() / 2]).is_err()
         );
         let video = &movie.video;
-        check_packets(name, &path, video, "v:0");
         assert_eq!(video.alpha, name == "alpha.webm");
         assert_eq!(video.rotation, if name == "rotated.mp4" { 270 } else { 0 });
-        let frames = if name == "long.webm" { 1800 } else { 120 };
+        // (numerator, denominator) of the frame rate, and the frame count.
+        let ((rate, scale), frames) = match name {
+            "long.webm" => ((30, 1), 1800),
+            "ntsc.mp4" => ((30_000, 1001), 60),
+            _ => ((30, 1), 120),
+        };
         assert_eq!(
             video.micros(video.duration),
-            frames * 1_000_000 / 30,
+            frames * 1_000_000 * scale / rate,
             "{name}"
         );
         for p in &video.packets {
@@ -121,34 +167,75 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
             );
         }
         assert_eq!(i64::from(movie.frames()), frames, "{name}");
-        assert!((movie.fps() - 30.0).abs() < 1e-5, "{name}");
+        assert!(
+            (movie.fps() - rate as f64 / scale as f64).abs() < 1e-5,
+            "{name}"
+        );
         assert_eq!(movie.seek_frame(movie.frames()), None);
         for frame in 0..frames {
-            let time = (video.timescale as f64 * frame as f64 / 30.0).round() as i64;
+            let ticks = i128::from(video.timescale) * i128::from(frame * scale);
+            let time = ((2 * ticks + i128::from(rate)) / (2 * i128::from(rate))) as i64;
             let seek = video.seek(time).unwrap();
             assert_eq!(movie.seek_frame(frame as u32), Some(seek), "{name} {frame}");
             assert!(seek.first <= seek.target && video.packets[seek.first].key);
             let dropped = name == "vfr.mp4" && frame % 20 == 10;
-            let expected = (frame - i64::from(dropped)) * 1_000_000 / 30;
+            let expected = (frame - i64::from(dropped)) * 1_000_000 * scale / rate;
             assert!(
                 (video.micros(video.packets[seek.target].pts) - expected).abs() <= 1000,
                 "{name} frame {frame}"
             );
         }
         assert!(video.seek(video.duration).is_none());
-        if name == "rotated.mp4" || name == "long.webm" {
+
+        let tagged = ColorTags {
+            primaries: Some(1),
+            transfer: Some(1),
+            matrix: Some(1),
+            full_range: Some(false),
+        };
+        let color = match name {
+            "ntsc.mp4" | "vp9.webm" | "long.webm" => tagged,
+            "alpha.webm" => ColorTags {
+                full_range: Some(false),
+                ..ColorTags::default()
+            },
+            _ => ColorTags::default(),
+        };
+        assert_eq!(video.color, color, "{name}");
+        let coded = if name == "alpha.webm" {
+            (32, 18)
+        } else {
+            (64, 36)
+        };
+        assert_eq!((video.width, video.height), coded, "{name}");
+        // 4:3 pixels widen the picture.
+        let display = if name == "ntsc.mp4" { (85, 36) } else { coded };
+        assert_eq!(
+            (video.display_width, video.display_height),
+            display,
+            "{name}"
+        );
+
+        if matches!(name, "rotated.mp4" | "long.webm" | "ntsc.mp4") {
             assert!(movie.audio.is_none());
             continue;
         }
         let audio = movie.audio.as_ref().unwrap();
-        check_packets(name, &path, audio, "a:0");
+        assert_eq!((audio.channels, audio.sample_rate), (1, 48_000), "{name}");
         assert_eq!(audio.micros(audio.duration), 4_000_000, "{name}");
+        // AAC priming and Opus pre-skip come before the first sample.
         let first = audio.packets[0].pts;
         assert_eq!(
             first,
             if name.ends_with(".mp4") { -1024 } else { -312 },
             "{name}"
         );
+        if name.ends_with(".webm") {
+            // The final DiscardPadding drops 648 of the last packet's 960 samples.
+            let last = audio.packets.last().unwrap();
+            assert_eq!(last.duration, 960, "{name}");
+            assert_eq!(last.pts + 960 - audio.duration, 648, "{name}");
+        }
         let seek = audio.seek(48_000).unwrap();
         assert!(
             audio.packets[seek.target].pts <= 48_000
@@ -158,10 +245,9 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
 }
 
 #[test]
-#[ignore = "needs tests/fixtures/generate.sh"]
 fn streamed_webm_matches_the_full_index() {
     for name in ["vp9.webm", "alpha.webm", "long.webm"] {
-        let (_, data) = fixture(name);
+        let data = fixture(name);
         let full = open(name, &data);
 
         let mut reader = webm::Reader::new(&data[..4096], data.len() as u64).unwrap();
@@ -182,11 +268,35 @@ fn streamed_webm_matches_the_full_index() {
     }
 }
 
+/// A host reads only top-level box headers and then the `moov` box.
 #[test]
-#[ignore = "needs tests/fixtures/generate.sh"]
+fn mp4_range_reads_match_the_full_index() {
+    for name in ["avc.mp4", "noedit.mp4", "late.mp4"] {
+        let data = fixture(name);
+        let full = open(name, &data);
+        let len = data.len() as u64;
+        let mut pos = 0;
+        let moov = loop {
+            let header = &data[pos as usize..(pos + 16).min(len) as usize];
+            let found = mp4::top_level(header, pos, len).unwrap();
+            if &found.kind == b"moov" {
+                break pos as usize..found.end as usize;
+            }
+            pos = found.end;
+        };
+        let ranged = mp4::open_movie(&data[moov], len).unwrap();
+        assert_eq!(ranged.video.packets, full.video.packets, "{name}");
+        assert_eq!(
+            ranged.audio.map(|a| a.packets),
+            full.audio.map(|a| a.packets),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
-    let (_, bytes) = fixture("rounded.mp4");
-    let movie = mp4::open(&bytes).unwrap();
+    let movie = mp4::open(&fixture("rounded.mp4")).unwrap();
     assert_eq!(movie.frames(), 120);
     for frame in 0..movie.frames() {
         let seek = movie.seek_frame(frame).unwrap();
@@ -197,10 +307,11 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
             "frame {frame}"
         );
     }
-    let (_, bytes) = fixture("short.mp4");
-    let movie = mp4::open(&bytes).unwrap();
+    let movie = mp4::open(&fixture("short.mp4")).unwrap();
+    // The cut leaves pictures at 9, 76 and 142 ms; a frame between them holds the earlier one.
     let retained: Vec<_> = movie.video.presentation().collect();
-    for (frame, target) in [0, 1, 1, 1, 2].into_iter().enumerate() {
+    assert_eq!(retained.len(), 3);
+    for (frame, target) in [0, 0, 1, 1, 2].into_iter().enumerate() {
         assert_eq!(
             movie.seek_frame(frame as u32).unwrap().target,
             retained[target]
@@ -213,12 +324,10 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
 }
 
 #[test]
-#[ignore = "needs tests/fixtures/generate.sh"]
 fn picture_start_is_the_origin_for_both_tracks() {
     for name in ["late.mp4", "noedit.mp4", "open.mp4"] {
-        let (path, data) = fixture(name);
-        let movie = open(name, &data);
-        let mut times: Vec<_> = probe(&path, "v:0").into_iter().map(|p| p.0).collect();
+        let movie = open(name, &fixture(name));
+        let mut times: Vec<_> = probed(name, 'v').iter().map(|row| row.seconds).collect();
         times.sort_by(f64::total_cmp);
         assert_eq!(movie.frames() as usize, times.len(), "{name}");
         for (frame, time) in times.iter().enumerate() {
@@ -232,7 +341,7 @@ fn picture_start_is_the_origin_for_both_tracks() {
         if name != "open.mp4" {
             let audio = movie.audio.unwrap();
             let pts = audio.micros(audio.packets[0].pts);
-            let first = probe(&path, "a:0")[0].0;
+            let first = probed(name, 'a')[0].seconds;
             assert!(
                 (pts as f64 - (first - times[0]) * 1e6).abs() <= 1.5,
                 "{name}"

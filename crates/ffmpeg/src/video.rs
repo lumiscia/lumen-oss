@@ -1647,9 +1647,12 @@ mod hardware_tests {
             .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
             .arg(&path)
             .status();
-        if !encoded.is_ok_and(|status| status.success()) {
-            eprintln!("no ffmpeg CLI with libx264; skipping");
-            return;
+        match encoded {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("ffmpeg CLI not installed; skipping");
+                return;
+            }
+            encoded => assert!(encoded.expect("run ffmpeg").success(), "encode the clip"),
         }
         let mut input = InputContext::open(path.to_string_lossy().to_string()).expect("open clip");
         let config = VideoDecoderConfig {
