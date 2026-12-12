@@ -702,6 +702,130 @@ fn mattes_listing_more_than_four_names_or_a_name_twice_fail_at_load() {
     }
 }
 
+/// A `render_3d`, node 2, listing `mattes` `["a", "b", "c", "d"]`, with `merge` 3 and
+/// `lens_blur` 4 reading it, then `connections` and the edges the graph needs to load.
+#[cfg(feature = "3d")]
+fn named_matte_document(merge_params: Value, connections: Vec<Value>) -> Value {
+    let mut edges = vec![
+        serde_json::json!({ "from_node": 1, "to_node": 2, "to_port": "scene" }),
+        serde_json::json!({ "from_node": 2, "to_node": 3, "to_port": "base" }),
+        serde_json::json!({ "from_node": 2, "to_node": 3, "to_port": "overlay" }),
+        serde_json::json!({ "from_node": 3, "to_node": 4, "to_port": "source" }),
+        serde_json::json!({ "from_node": 4, "to_node": 5, "to_port": "source" }),
+    ];
+    edges.extend(connections);
+    serde_json::json!({
+        "timeline": { "fps": 30, "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "shape_3d" },
+            { "id": 2, "type": "render_3d", "params": { "mattes": ["a", "b", "c", "d"] } },
+            { "id": 3, "type": "merge", "params": merge_params },
+            { "id": 4, "type": "lens_blur" },
+            { "id": 5, "type": "media_output" }
+        ],
+        "connections": edges
+    })
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn a_matte_read_by_name_sets_the_mask_mode_of_its_channel() {
+    use crate::node::compositing::merge::MaskModeDelegate;
+    let read = |name: &str, to_node: u64| {
+        serde_json::json!({
+            "from_node": 2, "from_port": "matte", "matte": name, "to_node": to_node, "to_port": "mask"
+        })
+    };
+    for (merge_params, merge_matte) in [
+        (serde_json::json!({}), "b"),
+        (serde_json::json!({ "mask_mode": "blue" }), "c"),
+    ] {
+        let document = named_matte_document(merge_params, vec![read(merge_matte, 3), read("d", 4)]);
+        let composition = parse_value(&document).unwrap();
+        let nodes = &composition.graph().nodes;
+        let NodeKind::Merge(merge) = &nodes[&NodeId::new(3)] else {
+            panic!("node 3 is a merge")
+        };
+        let NodeKind::LensBlur(blur) = &nodes[&NodeId::new(4)] else {
+            panic!("node 4 is a lens_blur")
+        };
+        assert!(matches!(
+            (merge_matte, &merge.params.mask_mode, &blur.params.mask_mode),
+            ("b", MaskModeDelegate::Green, MaskModeDelegate::Alpha)
+                | ("c", MaskModeDelegate::Blue, MaskModeDelegate::Alpha)
+        ));
+        assert_eq!(
+            merge.mask,
+            Some(crate::node::OutputRef::new(
+                NodeId::new(2),
+                composition.graph().nodes[&NodeId::new(2)]
+                    .output_port("matte")
+                    .unwrap()
+            ))
+        );
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn a_matte_read_by_name_must_be_listed_and_fit_its_target() {
+    let read = |connection: Value| {
+        let mut base = serde_json::json!({
+            "from_node": 2, "from_port": "matte", "to_node": 3, "to_port": "mask"
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(connection.as_object().unwrap().clone());
+        base
+    };
+    let cases = [
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "floor" })),
+            "node 2 has no matte `floor`; its `mattes` are `a`, `b`, `c`, `d`",
+        ),
+        (
+            serde_json::json!({ "mask_mode": "red" }),
+            read(serde_json::json!({ "matte": "b" })),
+            "matte `b` is the green channel of node 2's `matte` output, and node 3 sets \
+             `mask_mode` to \"red\"",
+        ),
+        (
+            serde_json::json!({ "mask_mode": "alpha" }),
+            read(serde_json::json!({ "matte": "a" })),
+            "node 3 sets `mask_mode` to \"alpha\"",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "from_port": "color" })),
+            "so `from_port` must be `matte`",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "from_node": 1 })),
+            "node 1 is a `shape_3d`",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "to_node": 5, "to_port": "source" })),
+            "not `source` of a `media_output`",
+        ),
+    ];
+    for (merge_params, connection, expected) in cases {
+        let document = named_matte_document(merge_params, vec![connection]);
+        let error = parse_value(&document).unwrap_err();
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        let diagnostics = check_value(&document, None, None);
+        let (code, path, _) = codes_and_paths(&diagnostics)[0];
+        assert_eq!(
+            (code, path),
+            ("connection.invalid_matte", "/connections/5/matte"),
+            "{expected}"
+        );
+    }
+}
+
 fn composition_json(timeline: &str, render_settings: &str) -> String {
     format!(
         r#"{{

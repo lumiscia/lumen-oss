@@ -21,6 +21,10 @@ import type { NodeInput, NodeSource, NodeValue } from "../src/types.js";
 const composition = new Composition();
 const title = composition.addNode({ type: "text", params: { content: "Title" } });
 const box = composition.addNode({ type: "shape_3d" });
+n.instance_3d({ scene: box, copies: [], count: 2 });
+n.instance_3d({ scene: box, copies: [{}] });
+// @ts-expect-error nonempty copies replace the instance count
+n.instance_3d({ scene: box, copies: [{}], count: 2 });
 
 const lit = n.multimerge({ layers: [n.text({ content: "on" }), title] });
 const glow = n.glow({ glow_only: true, radius: 46, source: lit });

@@ -42,6 +42,7 @@ const annotationKeywords = new Set([
   "description",
   "default",
   "x-lumen-kind",
+  "x-lumen-readType",
   "x-lumen-constraints",
   "x-lumen-enumOptions",
   "x-lumen-type",
