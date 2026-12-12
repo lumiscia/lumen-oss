@@ -413,6 +413,158 @@ fn fades_longer_than_a_short_clip_multiply_without_a_click() {
     assert!(mixed[length / 2] > 0.0);
 }
 
+#[test]
+fn speed_reverse_and_loop_map_clip_time_onto_the_source() {
+    let provider = TestProvider::with(&[("ramp", ramp(4.0))]);
+    // The source sample each root sample of a 1 s clip reads, from 0.5 s into the source, at a
+    // quarter gain so the ramp stays under the mix's clamp.
+    let played = |mut extra: Value| {
+        extra["source_start_ms"] = json!(500);
+        extra["gain"] = json!(0.25);
+        let document = document(
+            30.0,
+            30,
+            Some(audio(vec![audio_clip("c", "ramp", 0, 1_000, extra)])),
+            json!({}),
+            vec![],
+        );
+        let composition = composition(&document);
+        let whole = mix(&composition, &provider, 0, RATE, RATE);
+        assert_eq!(mix(&composition, &provider, 0, RATE, 777), whole);
+        move |offset: usize| f64::from(whole[offset]) * 4.0 * RATE as f64
+    };
+    let start = 24_000.0;
+    let check = |extra: Value, expected: &dyn Fn(f64) -> f64| {
+        let read = played(extra.clone());
+        for offset in [1_000, 9_599, 12_345, 30_000, 47_000] {
+            let expected = start + expected(offset as f64);
+            assert!(
+                (read(offset) - expected).abs() < 0.05,
+                "{extra} at {offset}: read {} instead of {expected}",
+                read(offset)
+            );
+        }
+    };
+    check(json!({ "speed": 2 }), &|offset| 2.0 * offset);
+    check(json!({ "speed": 0.75 }), &|offset| 0.75 * offset);
+    check(json!({ "reverse": true }), &|offset| 47_999.0 - offset);
+    check(json!({ "reverse": true, "speed": 2 }), &|offset| {
+        95_999.0 - 2.0 * offset
+    });
+    check(json!({ "loop_ms": 100 }), &|offset| offset % 4_800.0);
+    check(json!({ "loop_ms": 100, "reverse": true }), &|offset| {
+        4_799.0 - offset % 4_800.0
+    });
+    check(json!({ "loop_ms": 100, "speed": 1.5 }), &|offset| {
+        (1.5 * offset) % 4_800.0
+    });
+    // Between the last sample of a loop and the next, it reads on into the loop's start.
+    let read = played(json!({ "loop_ms": 100, "speed": 0.5 }));
+    assert!((read(9_599) - (start + 4_799.0 / 2.0)).abs() < 0.05);
+}
+
+/// A reversed clip longer than the spool keeps in memory reads each block of its range once and
+/// plays it backwards, from memory and the spool file alike.
+#[test]
+fn a_long_reversed_clip_reads_each_block_once() {
+    const SECONDS: usize = 30;
+    let provider = TestProvider::with(&[("ramp", ramp(SECONDS as f64))]);
+    let document = document(
+        30.0,
+        30 * SECONDS as u32,
+        Some(audio(vec![audio_clip(
+            "c",
+            "ramp",
+            0,
+            SECONDS as u64 * 1_000,
+            json!({ "reverse": true, "gain": 1.0 / 32.0 }),
+        )])),
+        json!({}),
+        vec![],
+    );
+    let composition = composition(&document);
+    let length = SECONDS * RATE;
+    let played = mix(&composition, &provider, 0, length, RATE);
+    let blocks = length.div_ceil(4_096);
+    assert!(provider.reads.load(Ordering::Relaxed) <= blocks + 1);
+    for offset in [1_000, 100_000, 700_000, 1_400_000] {
+        let read = f64::from(played[offset]) * 32.0 * RATE as f64;
+        let expected = (length - 1 - offset) as f64;
+        assert!(
+            (read - expected).abs() < 0.5,
+            "at {offset}: read {read} instead of {expected}"
+        );
+    }
+}
+
+#[test]
+fn pan_is_equal_power_and_leaves_a_centred_clip_alone() {
+    let provider = TestProvider::with(&[(
+        "tone",
+        AudioBuffer::from_channels(vec![vec![0.5; RATE], vec![0.25; RATE]]),
+    )]);
+    let panned = |pan: f64| {
+        let document = document(
+            30.0,
+            30,
+            Some(audio(vec![audio_clip(
+                "c",
+                "tone",
+                0,
+                1_000,
+                json!({ "pan": pan }),
+            )])),
+            json!({}),
+            vec![],
+        );
+        let mixed = AudioMixer::new(&composition(&document), &provider)
+            .mix_range(10_000, 1)
+            .unwrap();
+        [mixed.channels()[0][0], mixed.channels()[1][0]].map(f64::from)
+    };
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for (pan, expected) in [
+        (0.0, [0.5, 0.25]),
+        (-1.0, [0.75, 0.0]),
+        (1.0, [0.0, 0.75]),
+        (-0.5, [0.5 + 0.25 * half, 0.25 * half]),
+        (0.5, [0.5 * half, 0.25 + 0.5 * half]),
+    ] {
+        let mixed = panned(pan);
+        assert!(
+            (0..2).all(|channel| (mixed[channel] - expected[channel]).abs() < 1e-6),
+            "pan {pan}: {mixed:?} instead of {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn clip_speed_loop_and_pan_out_of_range_are_rejected() {
+    for (extra, field) in [
+        (json!({ "speed": 0 }), "speed"),
+        (json!({ "speed": -1 }), "speed"),
+        (json!({ "loop_ms": 0 }), "loop_ms"),
+        (json!({ "pan": 1.5 }), "pan"),
+        (json!({ "pan": -2 }), "pan"),
+    ] {
+        let document = document(
+            30.0,
+            30,
+            Some(audio(vec![audio_clip("c", "tone", 0, 100, extra.clone())])),
+            json!({}),
+            vec![],
+        );
+        let error = crate::json::parse_value(&document).unwrap_err();
+        let diagnostic = &error.diagnostics()[0];
+        assert_eq!(diagnostic.code, "audio.invalid", "{extra}");
+        assert_eq!(
+            diagnostic.path,
+            format!("/audio/clips/0/{field}"),
+            "{extra}"
+        );
+    }
+}
+
 /// A template that sounds `source` from 0.5 s to 0.75 s of its own time, 2 s long at `fps`.
 fn burst_template(fps: f64, source: &str, extra: Value) -> Value {
     template(
@@ -1640,6 +1792,83 @@ fn mix_fixtures() -> Vec<MixFixture> {
             tone(),
             0,
             4_800,
+        ),
+        mix_fixture(
+            "a faster clip resamples its source",
+            root(
+                main(),
+                vec![audio_clip(
+                    "clip",
+                    "tone",
+                    100,
+                    1_000,
+                    json!({ "speed": 1.5, "source_start_ms": 2 }),
+                )],
+            ),
+            tone(),
+            6_000,
+            16,
+        ),
+        mix_fixture(
+            "a reversed clip plays its range backwards",
+            root(
+                main(),
+                vec![audio_clip(
+                    "clip",
+                    "tone",
+                    100,
+                    1_000,
+                    json!({ "reverse": true, "speed": 0.75 }),
+                )],
+            ),
+            tone(),
+            6_000,
+            16,
+        ),
+        mix_fixture(
+            "a looped source range wraps into its start",
+            root(
+                main(),
+                vec![audio_clip(
+                    "clip",
+                    "tone",
+                    0,
+                    1_000,
+                    json!({ "loop_ms": 1, "speed": 0.75, "source_start_ms": 1 }),
+                )],
+            ),
+            tone(),
+            1_000,
+            200,
+        ),
+        mix_fixture(
+            "a reversed loop",
+            root(
+                main(),
+                vec![audio_clip(
+                    "clip",
+                    "tone",
+                    0,
+                    1_000,
+                    json!({ "loop_ms": 1, "reverse": true, "speed": 1.25 }),
+                )],
+            ),
+            tone(),
+            1_000,
+            200,
+        ),
+        mix_fixture(
+            "pans by equal power",
+            root(
+                main(),
+                vec![
+                    audio_clip("left", "tone", 0, 1_000, json!({ "pan": -0.5 })),
+                    audio_clip("right", "tone", 0, 1_000, json!({ "pan": 1, "gain": 0.5 })),
+                ],
+            ),
+            tone(),
+            1_000,
+            16,
         ),
         mix_fixture(
             "a template plays at its clip's placement",

@@ -89,7 +89,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use crate::audio::AudioResolver;
+    use crate::audio::{AudioMixer, AudioResolver};
 
     use lumen_ffmpeg::AudioRangeReader;
 
@@ -180,5 +180,93 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    #[derive(Debug)]
+    struct OneFile(String);
+
+    impl crate::media::MediaStore for OneFile {
+        fn resolve(
+            &self,
+            _: &str,
+            _: crate::media::AssetKind,
+        ) -> Result<crate::media::ResolvedMedia, crate::error::MediaError> {
+            Ok(crate::media::ResolvedMedia::new(
+                crate::media::MediaIdentity::of_key("chirp"),
+                crate::media::MediaResolver::Audio(Box::new(FfmpegAudioResolver::open(
+                    self.0.as_str(),
+                )?)),
+            ))
+        }
+    }
+
+    /// A reversed clip reads its range forwards in one pass, so a render gives the samples a
+    /// continuous read does wherever it starts, even in Matroska, whose seeks land a millisecond
+    /// or so off.
+    #[test]
+    fn a_reversed_clip_plays_a_continuous_read_backwards_wherever_a_render_starts() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("lumen_audio_reverse_{unique}.mkv"));
+        let generated = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+            .args(["-i", "aevalsrc=0.4*sin(2*PI*(300+200*t)*t):d=6:s=48000"])
+            .args(["-af", "asetnsamples=n=1000", "-c:a", "pcm_s16le"])
+            .args(["-cluster_time_limit", "100"])
+            .arg(&path)
+            .status();
+        if !matches!(generated, Ok(status) if status.success()) {
+            eprintln!("ffmpeg CLI unavailable; skipping reversed clip test");
+            return;
+        }
+        let source = path.to_str().expect("path");
+        const LENGTH: usize = 6 * 48_000;
+        let continuous = AudioRangeReader::open(source)
+            .expect("open reader")
+            .read(0, LENGTH)
+            .expect("read");
+        let document = serde_json::json!({
+            "timeline": { "fps": 30, "duration_frames": 180 },
+            "render_settings": { "width": 4, "height": 4 },
+            "nodes": [{ "id": 1, "type": "background" }, { "id": 2, "type": "media_output" }],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
+            "audio": {
+                "tracks": [{ "id": "main" }],
+                "clips": [{
+                    "id": "c", "source_id": "chirp", "track_id": "main",
+                    "start_ms": 0, "duration_ms": 6000, "reverse": true
+                }]
+            }
+        });
+        let composition = crate::json::parse_value(&document).expect("composition");
+        let render = |start: u64| {
+            let store = OneFile(source.to_string());
+            AudioMixer::new(&composition, &store)
+                .mix_range(start, LENGTH - start as usize)
+                .expect("mix")
+        };
+        let full = render(0);
+        // Frame 133 of 30 fps.
+        let partial = render(212_800);
+        let _ = std::fs::remove_file(&path);
+
+        let left = |n: usize| continuous.interleaved_f32[n * 2];
+        // Past the clip's edge fades, root sample `i` plays source sample `LENGTH - 1 - i`.
+        for source_sample in [73_728, 4_096, 40_000, 70_000] {
+            let at = LENGTH - 1 - source_sample;
+            assert_eq!(
+                full.channels()[0][at],
+                left(source_sample),
+                "full at {source_sample}"
+            );
+            assert_eq!(
+                partial.channels()[0][at - 212_800],
+                left(source_sample),
+                "partial at {source_sample}"
+            );
+        }
+        assert_eq!(full.channels()[0][212_800..], partial.channels()[0][..]);
     }
 }

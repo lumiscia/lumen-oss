@@ -227,9 +227,17 @@ export interface AudioVoice {
   readonly duration: number;
   readonly fadeIn: number;
   readonly fadeOut: number;
+  /** Source samples from `source_start` that repeat, when the clip loops its source. */
+  readonly loopLength?: number;
+  /** Equal-power stereo pan, from -1, left, to 1, right. */
+  readonly pan: number;
+  /** Whether the clip plays its source range, or its loop, backwards. */
+  readonly reverse: boolean;
   readonly sourceId: string;
   /** The source sample at the clip's start. */
   readonly sourceStart: number;
+  /** Source samples the clip moves through per sample of its own. */
+  readonly speed: number;
 }
 
 /**

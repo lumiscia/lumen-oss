@@ -91,7 +91,18 @@ describe("mixTimelineChunk looping", () => {
   const timeline = {
     durationFrames: 10,
     fps: 10,
-    voices: [{ duration: 96_000, fadeIn: 0, fadeOut: 0, sourceId: "a", sourceStart: 0 }],
+    voices: [
+      {
+        duration: 96_000,
+        fadeIn: 0,
+        fadeOut: 0,
+        pan: 0,
+        reverse: false,
+        speed: 1,
+        sourceId: "a",
+        sourceStart: 0,
+      },
+    ],
     segments: [
       {
         frames: 48_000,
@@ -135,7 +146,18 @@ describe("mixTimelineChunk below one frame per second", () => {
     const timeline = {
       durationFrames: 5,
       fps: 0.5,
-      voices: [{ duration: 480_000, fadeIn: 0, fadeOut: 0, sourceId: "a", sourceStart: 0 }],
+      voices: [
+        {
+          duration: 480_000,
+          fadeIn: 0,
+          fadeOut: 0,
+          pan: 0,
+          reverse: false,
+          speed: 1,
+          sourceId: "a",
+          sourceStart: 0,
+        },
+      ],
       segments: [
         {
           frames: 480_000,
@@ -178,7 +200,18 @@ describe("mixTimelineChunk over a range", () => {
         voice: 0,
       },
     ],
-    voices: [{ duration: 48_000, fadeIn: 0, fadeOut: 0, sourceId: "ramp", sourceStart: 0 }],
+    voices: [
+      {
+        duration: 48_000,
+        fadeIn: 0,
+        fadeOut: 0,
+        pan: 0,
+        reverse: false,
+        speed: 1,
+        sourceId: "ramp",
+        sourceStart: 0,
+      },
+    ],
   };
   const sources = new Map([
     [

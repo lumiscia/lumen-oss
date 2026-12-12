@@ -114,7 +114,18 @@ async function createAudio() {
           voice: 0,
         },
       ],
-      voices: [{ duration: 28_800_000, fadeIn: 0, fadeOut: 0, sourceId: "voice", sourceStart: 0 }],
+      voices: [
+        {
+          duration: 28_800_000,
+          fadeIn: 0,
+          fadeOut: 0,
+          pan: 0,
+          reverse: false,
+          speed: 1,
+          sourceId: "voice",
+          sourceStart: 0,
+        },
+      ],
     }),
     { durationFrames: 18_000, fps: 30 },
   );
