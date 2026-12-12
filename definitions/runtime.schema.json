@@ -127,6 +127,20 @@
           "format": "double",
           "type": "number"
         },
+        "loopLength": {
+          "description": "Source samples from `source_start` that repeat, when the clip loops its source.",
+          "format": "double",
+          "type": "number"
+        },
+        "pan": {
+          "description": "Equal-power stereo pan, from -1, left, to 1, right.",
+          "format": "double",
+          "type": "number"
+        },
+        "reverse": {
+          "description": "Whether the clip plays its source range, or its loop, backwards.",
+          "type": "boolean"
+        },
         "sourceId": {
           "type": "string"
         },
@@ -134,9 +148,23 @@
           "description": "The source sample at the clip's start.",
           "format": "double",
           "type": "number"
+        },
+        "speed": {
+          "description": "Source samples the clip moves through per sample of its own.",
+          "format": "double",
+          "type": "number"
         }
       },
-      "required": ["sourceId", "sourceStart", "duration", "fadeIn", "fadeOut"],
+      "required": [
+        "sourceId",
+        "sourceStart",
+        "duration",
+        "fadeIn",
+        "fadeOut",
+        "speed",
+        "reverse",
+        "pan"
+      ],
       "type": "object"
     },
     "CameraInfo": {
@@ -532,7 +560,7 @@
       ]
     },
     "DynamicMediaUse": {
-      "description": "A media param set by an expression, whose source is known only when a frame evaluates it.",
+      "description": "A media param set by an expression, whose source would be known only when a frame evaluates\nit. Validation rejects such params, so none is listed; the type stays for the inventory's\nwire format.",
       "properties": {
         "kinds": {
           "items": {
@@ -723,6 +751,7 @@
       "description": "Everything a composition needs before it renders, found without rendering it.",
       "properties": {
         "dynamic": {
+          "description": "Always empty: every media source is named before rendering.",
           "items": {
             "$ref": "#/$defs/DynamicMediaUse"
           },

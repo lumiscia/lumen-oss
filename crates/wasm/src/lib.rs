@@ -1,3 +1,5 @@
+#[cfg(feature = "demux")]
+mod demux;
 mod log;
 mod media;
 mod preview;
@@ -8,6 +10,8 @@ use std::sync::Once;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen::JsValue;
 
+#[cfg(feature = "demux")]
+pub use demux::{MediaIndex, MediaIndexer};
 pub use preview::LumenPreviewController;
 
 /// What is wrong with a composition, without loading or rendering it: an array of diagnostics,

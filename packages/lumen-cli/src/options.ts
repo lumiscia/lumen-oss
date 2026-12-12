@@ -2,15 +2,20 @@ import type {
   CheckReport,
   CompositionSource,
   FrameRange,
-  VideoBitDepth,
-  VideoCodec,
+  QualityPreset,
+  RenderConfig,
 } from "@lumiscia/lumen-types";
 
-export type { CheckReport, CompositionSource, FrameRange };
+export type { CheckReport, CompositionSource, FrameRange, QualityPreset, RenderConfig };
 
 export interface CommandOptions {
   /** Directory media sources must stay inside. Defaults to the current directory. */
   readonly mediaRoot?: string;
+  /**
+   * Path of a JSON file binding names the composition uses as sources or font families to files
+   * under the media root, as `{ "interview": { "file": "clips/a.mp4" } }`.
+   */
+  readonly assets?: string;
   /** Directory of fonts, which must exist. */
   readonly fontDir?: string;
   /** Hides what `lumen` prints, which is otherwise passed through to this process. */
@@ -19,7 +24,11 @@ export interface CommandOptions {
   readonly signal?: AbortSignal;
 }
 
-export interface RenderOptions extends CommandOptions {
+/**
+ * The flags of `lumen render`: the settings every host takes alike ({@link RenderConfig}), and
+ * those only the CLI has, such as `encoder` and the rate control flags.
+ */
+export interface RenderOptions extends CommandOptions, RenderConfig {
   /** `.mp4`, `.mov`, `.webm`, `.png`, `.jpg`, or a `%d` name for an image per frame. */
   readonly output: string;
   /** The frames to render. Defaults to the whole timeline. */
@@ -28,16 +37,8 @@ export interface RenderOptions extends CommandOptions {
   readonly frame?: number;
   /** Most glyph, stroke and decoration instances one text node may draw. */
   readonly maxTextGlyphs?: number;
-  /** `h264`, `hevc` or `av1` in an `.mp4`, `prores` in a `.mov`, `vp9` in a `.webm`. */
-  readonly codec?: VideoCodec;
-  /** A preset: `draft`, `standard`, `high`, `lossless`, or one the quality config defines. */
-  readonly quality?: string;
-  /** Path of a quality config JSON file. */
+  /** Path of a quality config JSON file, which can define more `quality` presets. */
   readonly qualityConfig?: string;
-  /** 10 for `hevc` and `av1`; ProRes is always 10-bit. */
-  readonly bitDepth?: VideoBitDepth;
-  /** Keeps transparency as an alpha channel in a `.mov` or `.webm`. */
-  readonly alpha?: boolean;
   /** Pins one encoder, with no fallback. */
   readonly encoder?: string;
   /** Bits per second, as `14000000`, `"14000k"` or `"14M"`. */
@@ -48,8 +49,6 @@ export interface RenderOptions extends CommandOptions {
   readonly preset?: string | number;
   /** 1 to 100, for a `.jpg` output. */
   readonly jpegQuality?: number;
-  /** Renders at this fraction of the composition's size, such as 0.5 for half. */
-  readonly scale?: number;
   /** Prints each node's own bind time per frame, slowest first, after the summary. */
   readonly profileNodes?: boolean;
 }

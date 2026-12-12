@@ -1,13 +1,14 @@
 # @lumiscia/lumen-sdk
 
-TypeScript client for the hosted [Lumiscia](https://lumiscia.com) API. Build a composition, upload media, render it, wait for the result and download it. It re-exports the `Composition` builder.
+TypeScript client for the hosted [Lumiscia](https://lumiscia.com) API. Upload media, render a composition, wait for the result and download it. Build the composition with [`@lumiscia/lumen-shared`](https://www.npmjs.com/package/@lumiscia/lumen-shared).
 
 ```bash
-pnpm add @lumiscia/lumen-sdk
+pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 ```
 
 ```ts
-import { Composition, Lumen } from "@lumiscia/lumen-sdk";
+import { Composition } from "@lumiscia/lumen-shared";
+import { Lumen } from "@lumiscia/lumen-sdk";
 
 const composition = new Composition({ timeline: { durationSeconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
@@ -26,7 +27,7 @@ console.log((await lumen.waitForRender(render)).url);
 The graph can also be written as nested node values, with the same node names and ports and the same JSON. `nodes` has one function per node kind; `addOutput` adds the tree and its `media_output`:
 
 ```ts
-import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
 const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
   n.merge({
@@ -41,6 +42,16 @@ const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOut
 ```ts
 await lumen.render(composition, { quality: "lossless", codec: "h264" });
 await lumen.render(composition, { codec: "hevc", bitDepth: 10 });
+```
+
+These settings and `scale` are a `RenderConfig`, which `@lumiscia/lumen-cli`'s `render` takes too, so one config renders alike through the API and on a local GPU:
+
+```ts
+import type { RenderConfig } from "@lumiscia/lumen-sdk";
+
+const master = { quality: "high", codec: "hevc", bitDepth: 10 } satisfies RenderConfig;
+await lumen.render(composition, master);
+// await render(composition, { ...master, output: "master.mp4" }); // @lumiscia/lumen-cli
 ```
 
 A video with an alpha channel is a `mov` in ProRes 4444 or a `webm` in VP9 (with Opus audio), asked for with `alpha: true`. The colour is straight (not premultiplied) and alpha is full range. An MP4, or an encoder that can't write alpha, is rejected rather than rendered opaque:
@@ -80,7 +91,20 @@ try {
 }
 ```
 
-Upload a file with `lumen.uploadMedia` and write `assetSource(upload)`, which is `asset:<id>`, in the source of the node or audio clip that uses it. The `media` option of `render` only maps an alias used in the composition to a remote `http` or `https` URL. `examples/node` uploads a clip this way.
+To upload several files independently of rendering, declare their names and kinds once.
+
+```ts
+import { defineAssets, nodes as n } from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({ interview: "video", logo: "image" });
+const picture = n.media_in({ source: assets.interview });
+const uploaded = await lumen.uploadAssets(assets, { interview: clipFile, logo: logoFile });
+console.log(uploaded.interview.id);
+```
+
+The picture refers to `interview` in the composition. The result holds media records under the same names. Each must finish validation as the declared kind. The batch runs up to four uploads concurrently by default. Pass `{ concurrency: 2, signal: AbortSignal.timeout(60_000) }` as the third argument to limit concurrency and waiting time. An `AssetUploadError` retains `uploaded` and `failed` so you can retry a subset. Cancelling rejects with the signal's reason. The upload endpoint accepts images, video, audio, fonts, models and environments.
+
+The existing render API still needs direct references for uploaded files. Upload a file with `lumen.uploadMedia` and write `assetSource(upload)`, which is `asset:<id>`, in the source of the node or audio clip that uses it. The `media` option of `render` only maps an alias used in the composition to a remote `http` or `https` URL. `examples/node` uploads a clip this way.
 
 ```ts
 import { assetSource } from "@lumiscia/lumen-sdk";

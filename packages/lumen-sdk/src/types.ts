@@ -1,10 +1,15 @@
 import type {
+  AssetRef,
+  Media,
+  MediaKind,
   Render as WireRender,
+  RenderConfig,
   RenderFailure,
+  AssetBinding,
   RenderOutput,
-  VideoBitDepth,
-  VideoCodec,
 } from "@lumiscia/lumen-types";
+
+export type { QualityPreset, RenderConfig } from "@lumiscia/lumen-types";
 
 export interface LumenOptions {
   readonly apiKey: string;
@@ -14,43 +19,25 @@ export interface LumenOptions {
 }
 
 /**
- * A quality preset name. Every host defines `draft`, `standard`, `high` and `lossless`; operators
- * can define others.
+ * A render's options: the settings every host takes alike ({@link RenderConfig}), and what only a
+ * render through an API takes. A host that can't write the `bitDepth`, or `alpha` in the format
+ * or encoder, rejects the render rather than rendering it otherwise. A video encoder needs an even
+ * width and height of at least 2, which an odd `scale` can miss.
  */
-export type QualityPreset = "draft" | "standard" | "high" | "lossless" | (string & {});
-
-export interface RenderOptions {
+export interface RenderOptions extends RenderConfig {
   readonly signal?: AbortSignal;
   /** Only the hosted API honours it; `lumen-server` ignores the header and runs every request. */
   readonly idempotencyKey?: string;
   /** Remote media by the alias the composition uses, as an `http` or `https` URL. */
   readonly media?: RenderMediaManifest;
+  /** Names bound to uploaded media independently of the composition. */
+  readonly assets?: RenderAssetBindings;
   readonly webhookUrl?: string;
-  /** Unset, the host's default applies. */
-  readonly quality?: QualityPreset;
-  /** Unset, a `mov` or `webm` gets its own codec and an `mp4` the host's default. */
-  readonly codec?: VideoCodec;
-  /**
-   * 10 encodes `hevc` or `av1` at 10 bits per sample. Unset, 8, or 10 for `prores`. A host that
-   * can't write the depth rejects the render.
-   */
-  readonly bitDepth?: VideoBitDepth;
-  /**
-   * Keeps the frame's transparency as an alpha channel, in a `mov` (ProRes 4444) or `webm` (VP9).
-   * Unset, the video is opaque. A host rejects alpha in a format or encoder that can't hold it
-   * rather than rendering opaque.
-   */
-  readonly alpha?: boolean;
   /**
    * The format and frames to render. Unset, an MP4 of the whole timeline. `quality`, `codec`,
    * `bitDepth` and `alpha` apply to videos only, and a host rejects them with another format.
    */
   readonly output?: RenderOutput;
-  /**
-   * Renders at this fraction of the composition's size, such as 0.5 for half. Above 0; unset, 1.
-   * A video encoder needs an even width and height of at least 2, which an odd scale can miss.
-   */
-  readonly scale?: number;
 }
 
 /** What every render has, whatever its status. */
@@ -92,6 +79,9 @@ export type RenderStatus = Render["status"];
 /** Remote media by alias: the alias is what a node's source says, the value an `http` or `https` URL. */
 export type RenderMediaManifest = Record<string, string>;
 
+/** Either the media returned by an upload or a stored media ID under its wire key. */
+export type RenderAssetBindings = Readonly<Record<string, AssetBinding | { readonly id: string }>>;
+
 /** What a node's source says to use an uploaded file: `asset:<id>`. */
 export type AssetSource = `asset:${string}`;
 
@@ -130,3 +120,43 @@ export interface CreateUrlMediaOptions {
   readonly signal?: AbortSignal;
   readonly url: string | URL;
 }
+
+/** Asset references by key, such as what `defineAssets` returns. */
+export type AssetRefSet = { readonly [key: string]: AssetRef<string, MediaKind> };
+
+/** A file for an asset: its body, or the body with `uploadMedia`'s other options. */
+export type UploadAssetFile = UploadMediaBody | Omit<UploadMediaOptions, "signal">;
+
+/** A file for each reference, under the same key. */
+export type UploadAssetFiles<Refs extends AssetRefSet> = {
+  readonly [Key in keyof Refs]: UploadAssetFile;
+};
+
+export interface UploadAssetsOptions {
+  /** How many files upload at once. Defaults to 4. */
+  readonly concurrency?: number;
+  /** Cancels uploads and polling. The promise rejects with the abort reason. */
+  readonly signal?: AbortSignal;
+}
+
+/** Media validated by the host as the declared kind, ready to bind by name. */
+export type UploadedAsset<Ref extends AssetRef = AssetRef> = Media & {
+  readonly kind: Ref["kind"];
+  readonly status: "validated";
+};
+
+export interface FailedAssetUpload<Ref extends AssetRef = AssetRef> {
+  readonly ref: Ref;
+  /**
+   * A `LumenError`, the signal's abort reason, or what reading the body threw. The host rejecting
+   * the file is `media_rejected`, and validating it as another kind `asset_kind_mismatch`.
+   */
+  readonly error: unknown;
+  /** The media, when the host created it before the failure. Delete it if it won't be reused. */
+  readonly media?: Media;
+}
+
+/** Validated media keyed by declaration name. */
+export type UploadAssetsResult<Refs extends AssetRefSet> = {
+  readonly [Key in keyof Refs]: UploadedAsset<Refs[Key]>;
+};

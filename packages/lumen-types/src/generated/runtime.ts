@@ -227,9 +227,17 @@ export interface AudioVoice {
   readonly duration: number;
   readonly fadeIn: number;
   readonly fadeOut: number;
+  /** Source samples from `source_start` that repeat, when the clip loops its source. */
+  readonly loopLength?: number;
+  /** Equal-power stereo pan, from -1, left, to 1, right. */
+  readonly pan: number;
+  /** Whether the clip plays its source range, or its loop, backwards. */
+  readonly reverse: boolean;
   readonly sourceId: string;
   /** The source sample at the clip's start. */
   readonly sourceStart: number;
+  /** Source samples the clip moves through per sample of its own. */
+  readonly speed: number;
 }
 
 /**
@@ -264,7 +272,11 @@ export interface Diagnostic {
   readonly severity: Severity;
 }
 
-/** A media param set by an expression, whose source is known only when a frame evaluates it. */
+/**
+ * A media param set by an expression, whose source would be known only when a frame evaluates
+ * it. Validation rejects such params, so none is listed; the type stays for the inventory's
+ * wire format.
+ */
 export interface DynamicMediaUse {
   readonly kinds: readonly AssetKind[];
   readonly node: number;
@@ -364,6 +376,7 @@ export interface MediaFailure {
 
 /** Everything a composition needs before it renders, found without rendering it. */
 export interface MediaInventory {
+  /** Always empty: every media source is named before rendering. */
   readonly dynamic: readonly DynamicMediaUse[];
   readonly fonts: readonly FontDependency[];
   /**

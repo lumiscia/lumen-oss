@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { LumenComposition } from "@lumiscia/lumen-types";
+import type { LumenComposition, RenderConfig } from "@lumiscia/lumen-types";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { checkArgs, previewArgs, renderArgs } from "../src/args.js";
@@ -34,6 +34,7 @@ describe("argument mapping", () => {
       frames: { start: 30, end: 90 },
       frame: 0,
       mediaRoot: "media",
+      assets: "assets.json",
       fontDir: "fonts",
       maxTextGlyphs: 1000,
       codec: "hevc",
@@ -57,6 +58,7 @@ describe("argument mapping", () => {
       "--frames=30..90",
       "--frame=0",
       "--media-root=media",
+      "--assets=assets.json",
       "--font-dir=fonts",
       "--max-text-glyphs=1000",
       "--codec=hevc",
@@ -94,12 +96,31 @@ describe("argument mapping", () => {
     expect(renderArgs({ output: "a.png", frames: {} })).toEqual(["render", "-", "--output=a.png"]);
   });
 
+  test("render takes a shared render config as the flags of the same name", () => {
+    const config = {
+      quality: "high",
+      codec: "hevc",
+      bitDepth: 10,
+      scale: 0.5,
+    } satisfies RenderConfig;
+    expect(renderArgs({ output: "a.mp4", ...config })).toEqual([
+      "render",
+      "-",
+      "--output=a.mp4",
+      "--codec=hevc",
+      "--quality=high",
+      "--bit-depth=10",
+      "--scale=0.5",
+    ]);
+  });
+
   test("check asks for the JSON report", () => {
-    expect(checkArgs({ mediaRoot: "media" })).toEqual([
+    expect(checkArgs({ mediaRoot: "media", assets: "assets.json" })).toEqual([
       "check",
       "-",
       "--format=json",
       "--media-root=media",
+      "--assets=assets.json",
     ]);
   });
 
@@ -111,6 +132,7 @@ describe("argument mapping", () => {
         columns: 5,
         width: 1600,
         frames: { start: 10 },
+        assets: "assets.json",
       }),
     ).toEqual([
       "preview",
@@ -120,6 +142,7 @@ describe("argument mapping", () => {
       "--columns=5",
       "--width=1600",
       "--frames=10..",
+      "--assets=assets.json",
     ]);
   });
 });

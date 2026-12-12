@@ -25,7 +25,8 @@ use crate::{
     composition::{CompositionTemplate, PropDef, Scene},
     error::MediaError,
     expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar},
-    node::NodeKind,
+    media::AssetKind,
+    node::{Deferred, NodeKind},
 };
 
 pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -107,7 +108,8 @@ pub struct AudioTimeline {
 impl AudioTimeline {
     /// What stops the timeline from playing as written: repeated ids, clips on tracks it doesn't
     /// declare, fixed gains that aren't finite and at least 0, gain expressions that read what
-    /// audio has no value for, and clips without a duration. `props` are the props of the
+    /// audio has no value for, clips without a duration or loop length, speeds that aren't
+    /// finite and positive, and pans outside -1 to 1. `props` are the props of the
     /// template the timeline is in, or `None` at the root. Each problem comes with a JSON pointer,
     /// from the timeline, to the entry at fault.
     pub(crate) fn problems(
@@ -179,10 +181,48 @@ impl AudioTimeline {
                     format!("clip `{}` gain {problem}", clip.id),
                 ));
             }
+            if let Deferred::Expr(expression) = &clip.source_id {
+                let problem = crate::composition::media_expression_problem(
+                    expression,
+                    &[AssetKind::Audio],
+                    props,
+                )
+                .or_else(|| crate::composition::prop_problem(expression, props));
+                if let Some(problem) = problem {
+                    problems.push((
+                        format!("/clips/{index}/source_id"),
+                        format!("clip `{}` source: {problem}", clip.id),
+                    ));
+                }
+            }
             if clip.duration_ms == 0 {
                 problems.push((
                     format!("/clips/{index}/duration_ms"),
                     format!("clip `{}` duration must be greater than zero", clip.id),
+                ));
+            }
+            if !(clip.speed.is_finite() && clip.speed > 0.0) {
+                problems.push((
+                    format!("/clips/{index}/speed"),
+                    format!(
+                        "clip `{}` speed must be a finite number greater than 0, got {}",
+                        clip.id, clip.speed
+                    ),
+                ));
+            }
+            if clip.loop_ms == Some(0) {
+                problems.push((
+                    format!("/clips/{index}/loop_ms"),
+                    format!("clip `{}` loop must be greater than zero", clip.id),
+                ));
+            }
+            if !(-1.0..=1.0).contains(&clip.pan) {
+                problems.push((
+                    format!("/clips/{index}/pan"),
+                    format!(
+                        "clip `{}` pan must be from -1 to 1, got {}",
+                        clip.id, clip.pan
+                    ),
                 ));
             }
         }
@@ -202,8 +242,10 @@ pub struct AudioTrack {
 #[derive(Debug, Clone, PartialEq, lumen_macros::MediaSources)]
 pub struct AudioClip {
     pub id: String,
+    /// The media's name, or in a template a bare `prop('name')` of an asset prop that holds
+    /// audio or a video, whose sound plays.
     #[media(audio)]
-    pub source_id: String,
+    pub source_id: Deferred<String>,
     pub track_id: String,
     pub start_ms: u64,
     pub duration_ms: u64,
@@ -214,6 +256,17 @@ pub struct AudioClip {
     /// overlap their gains multiply.
     pub fade_in_ms: u64,
     pub fade_out_ms: u64,
+    /// Source time played per second of the clip, resampling so pitch follows. Finite and
+    /// greater than 0.
+    pub speed: f64,
+    /// Plays the source range backwards: the range the clip covers, or the loop.
+    pub reverse: bool,
+    /// Milliseconds of source, from `source_start_ms`, that repeat until the clip ends.
+    pub loop_ms: Option<u64>,
+    /// Equal-power stereo pan from -1, left, to 1, right, as the Web Audio stereo panner places
+    /// a stereo source: 0 leaves both channels as they are, and panning one way folds the other
+    /// channel in.
+    pub pan: f64,
 }
 
 /// A gain: a fixed number, or an expression evaluated at the frame of the composition the

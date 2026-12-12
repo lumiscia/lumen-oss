@@ -14,17 +14,17 @@ pub struct Extrude3dParams {
     /// World units that one pixel of the geometry spans, so that at the default of 0.01 a
     /// 100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply
     /// before it. 0 draws nothing. At most 1000000.
-    #[meta(min = 0, enforced_min, step = 0.001)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.001)]
     pub units_per_pixel: f64,
     /// Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces
     /// +Z at half of it. 0 is flat.
-    #[meta(min = 0, enforced_min, step = 0.05)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.05)]
     pub depth: f64,
     /// How far the bevel rounds off the outline's edges in world units, in from the outline and in
     /// from the front and back, up to half of `depth`; 0 is none. The outline keeps its size
     /// where the sides meet the bevel. Where the outline is too thin or too tightly curved for
     /// the bevel it gets the widest one that fits.
-    #[meta(min = 0, enforced_min, step = 0.005)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.005)]
     pub bevel_size: f64,
     /// Steps of the bevel's quarter-round profile, up to 16: 1 is a flat 45° chamfer, and 0 is no
     /// bevel.

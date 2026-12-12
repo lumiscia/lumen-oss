@@ -20,9 +20,10 @@ use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, ms_to_sampl
 use crate::{
     composition::{Composition, TemplateRef},
     error::{LumenError, MediaError},
+    expr::ExpressionValue,
     media::{MediaLocation, MediaStore},
     node::{
-        ClipPropValue, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
+        ClipPropValue, Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
         compositing::clip::{Clip, ClipEnd, ClipWindow},
         processing::time_remap::{TimeRemap, remap_frame},
         required_input,
@@ -79,6 +80,15 @@ pub struct AudioVoice {
     pub duration: f64,
     pub fade_in: f64,
     pub fade_out: f64,
+    /// Source samples the clip moves through per sample of its own.
+    pub speed: f64,
+    /// Whether the clip plays its source range, or its loop, backwards.
+    pub reverse: bool,
+    /// Source samples from `source_start` that repeat, when the clip loops its source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_length: Option<f64>,
+    /// Equal-power stereo pan, from -1, left, to 1, right.
+    pub pan: f64,
     /// Where the composition has the clip, for the failure of a source that can't be read.
     #[serde(skip)]
     pub at: MediaLocation,
@@ -1059,11 +1069,17 @@ impl<'a> Planner<'a> {
             .or_insert_with(|| {
                 let duration = ms_to_sample(clip.duration_ms).max(1) as f64;
                 voices.push(AudioVoice {
-                    source_id: clip.source_id.clone(),
+                    source_id: clip_source(&instance.scope, &clip.source_id),
                     source_start: ms_to_sample(clip.source_start_ms) as f64,
                     duration,
                     fade_in: (ms_to_sample(clip.fade_in_ms) as f64).min(duration),
                     fade_out: (ms_to_sample(clip.fade_out_ms) as f64).min(duration),
+                    speed: clip.speed,
+                    reverse: clip.reverse,
+                    loop_length: clip
+                        .loop_ms
+                        .map(|loop_ms| ms_to_sample(loop_ms).max(1) as f64),
+                    pan: clip.pan,
                     at: MediaLocation::AudioClip {
                         template: instance.scope.template_name().map(str::to_string),
                         track: clip.track_id.clone(),
@@ -1106,6 +1122,18 @@ impl<'a> Planner<'a> {
             .insert(segment.voice, self.plan.segments.len());
         self.plan.segments.push(segment);
         Ok(())
+    }
+}
+
+/// The name of the media a clip plays in `scope`: its own, or the asset prop of the template
+/// instance it reads, which validation leaves as the only expression a source can be.
+fn clip_source(scope: &Scope<'_>, source: &Deferred<String>) -> String {
+    match source {
+        Deferred::Value(name) => name.clone(),
+        Deferred::Expr(expression) => crate::composition::bare_prop_read(expression)
+            .and_then(|name| scope.props.as_deref()?.get(name))
+            .map(ExpressionValue::as_string)
+            .unwrap_or_default(),
     }
 }
 

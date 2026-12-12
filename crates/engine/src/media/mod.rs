@@ -7,6 +7,7 @@ pub(crate) mod ffmpeg;
 pub(crate) mod image;
 
 mod asset;
+mod bindings;
 #[cfg(all(test, feature = "image", feature = "ffmpeg"))]
 mod failures;
 #[cfg(feature = "image")]
@@ -26,6 +27,9 @@ pub use asset::{
     ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, NoAssets, SourceChecker, asset_id,
     resolve_asset, resolve_asset_of,
 };
+#[cfg(feature = "render")]
+pub(crate) use bindings::resolve_bound_asset;
+pub use bindings::{BoundSources, InvalidBindings, MediaBinding, MediaBindings};
 pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
 pub use image::ImageFileResolver;

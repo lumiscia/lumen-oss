@@ -5,6 +5,7 @@ import { LumenError } from "../src/errors.js";
 import { parseMedia } from "../src/media.js";
 import { outputFile } from "../src/output.js";
 import { parseRender, renderError } from "../src/render.js";
+import type { RenderConfig } from "../src/index.js";
 
 /** Media as lumen-server sends it. */
 function mediaBody(fields: Record<string, unknown> = {}) {
@@ -198,6 +199,26 @@ describe("Lumen render and download", () => {
     expect(bodies[1]).toMatchObject({ codec: "hevc", quality: "high", bitDepth: 10 });
     expect(bodies[2]).toMatchObject({ alpha: true, output: { format: "webm" } });
     expect(bodies[3]).toMatchObject({ scale: 0.5 });
+  });
+
+  test("render sends a shared render config as the request's own fields", async () => {
+    const { requests, stub } = recordingFetch(() => ({
+      render: { id: "render-1", status: "queued" },
+    }));
+    const lumen = new Lumen({ apiKey: "test-key", baseUrl: "https://api.test/v1", fetch: stub });
+    const config = {
+      quality: "high",
+      codec: "hevc",
+      bitDepth: 10,
+      scale: 0.5,
+    } satisfies RenderConfig;
+
+    await lumen.render({} as never, { ...config, output: { frames: { end: 30 } } });
+
+    expect(JSON.parse(String(requests[0]?.init.body))).toMatchObject({
+      ...config,
+      output: { frames: { end: 30 } },
+    });
   });
 
   test("render refuses a scale the server would not read as a positive number, before sending", async () => {
@@ -665,6 +686,27 @@ describe("Lumen check and media routes", () => {
 
     for (const request of requests) {
       expect(JSON.parse(String(request.init.body)).composition).toEqual(composition);
+    }
+  });
+
+  test("check and render send only the selected media IDs outside the document", async () => {
+    const { requests, stub } = recordingFetch((request) =>
+      request.url.endsWith("/check")
+        ? { ok: true, diagnostics: [] }
+        : { render: { id: "r", status: "queued" } },
+    );
+    const lumen = lumenWith(stub);
+    const source = { toJSON: () => ({ nodes: [] }) as never };
+    const assets = { interview: mediaBody({ id: "m_1" }), logo: { media: "m_2" } };
+    await lumen.check(source, { assets });
+    await lumen.render(source, { assets });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(JSON.parse(String(request.init.body))).toEqual({
+        composition: { nodes: [] },
+        media: {},
+        assets: { interview: { media: "m_1" }, logo: { media: "m_2" } },
+      });
     }
   });
 

@@ -283,6 +283,13 @@ on an equal-power curve, `sin(π/2 · t)`, so a fade-out overlapping a fade-in k
 the two clips steady; on a clip shorter than both, the two multiply. Every clip also ramps over its
 first and last 384 samples, and where a window cuts it, so it never clicks.
 
+A clip's `speed` (1 by default) is the source time it plays per second, resampling so pitch
+follows. `loop_ms` repeats that many milliseconds of source from `source_start_ms` until the clip
+ends, reading from the loop's end on into its start. `reverse` plays the source range backwards:
+the loop, or else the `duration_ms × speed` the clip covers. Fades stay in the clip's own time.
+`pan`, from -1 to 1, pans as the Web Audio stereo panner pans a stereo source: towards one side,
+that side's channel takes in the other on an equal-power curve, so a centred clip is unchanged.
+
 `audio::plan` evaluates gains and clip timing every 512 samples, with gains moving linearly in
 between, into segments that `audio::AudioMixer` plays. The browser preview plays the same plan, so
 both mix alike. A prop a clip sets by expression is evaluated at each of those points, in the time
@@ -395,8 +402,17 @@ a render raises at most 32 warnings per composition.
 `Composition::media_dependencies()` lists what a parsed composition needs from its host before it
 renders, without rendering it: every distinct source its nodes and audio clips name as written (a
 path, a URL, an alias or `asset:<id>`), the kinds of media each use reads, and where it is used,
-in the root or in a template. A source an expression computes is listed under `dynamic` instead,
-and the font families text nodes name as literals under `fonts`.
+in the root or in a template, and the font families text nodes name as literals under `fonts`.
+
+Every source is named before the render starts: a media param or audio clip `source_id` holds a
+name, or, in a template, a bare `=prop('name')` of an asset prop the template declares as
+`{ "type": "asset", "kind": "image" }`. An expression that would pick media per frame is
+rejected; a `switch` between nodes that each name one source does that instead. Asset props have
+no default, so every clip that plays the template binds each one to a name or forwards an asset
+prop of the same kind. The inventory lists a bound name at the clip, at `props.<name>`, read as
+the kinds the template's uses read it, and lists each clip once however often it plays. A
+`video` prop can also be an audio clip's source, read as audio. `dynamic` stays in the inventory
+for compatibility and is always empty.
 
 ```rust
 let composition = lumen_engine::json::parse(&json)?;

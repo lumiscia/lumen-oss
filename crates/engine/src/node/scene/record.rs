@@ -8,7 +8,6 @@ use super::Render3d;
 use super::collect::particles_programs;
 #[cfg(feature = "3d")]
 use super::render::{catcher_programs, lens_programs, light_programs};
-use super::text_3d::check_length;
 use super::{
     Camera3d, Extrude3d, ImagePlane3d, Instance3d, Lathe3d, Light3d, MASKED_CATCHER, Material3d,
     MaterialAlphaModeDelegate, Merge3d, Model3d, PROJECTOR_WITHOUT_TEXTURE, Particles3d, Shape3d,
@@ -17,7 +16,7 @@ use super::{
 use crate::{
     error::{LumenError, RenderError},
     gpu::frame_graph::{FrameCx, Programs, Raster, RecordNode, Staticness, held},
-    node::{Deferred, NodeId, OutputRef, vector::drawing::literal_text_errors},
+    node::{Deferred, NodeId, OutputRef},
 };
 
 fn not_a_raster<N: crate::node::JsonNode>(node_id: NodeId) -> LumenError {
@@ -124,27 +123,24 @@ impl RecordNode for Text3d {
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
         let params = &self.params;
-        let lengths = [
-            ("font_size", &params.font_size, false),
-            ("max_width", &params.max_width, false),
-            ("letter_spacing", &params.letter_spacing, true),
-            ("line_height", &params.line_height, false),
-            ("depth", &params.depth, false),
-            ("bevel_size", &params.bevel_size, false),
-        ];
-        let mut errors = literal_text_errors(Some(&params.font_weight), &lengths, "world units");
-        if errors.is_empty()
-            && let Deferred::Value(font_size) = params.font_size
-        {
-            for &(param, value, _) in &lengths[1..] {
-                if let Deferred::Value(value) = value
-                    && let Some(details) = Text3dParams::ems_error(param, *value, font_size)
-                {
-                    errors.push((param, details));
-                }
+        let Deferred::Value(font_size) = params.font_size else {
+            return Vec::new();
+        };
+        [
+            ("max_width", &params.max_width),
+            ("letter_spacing", &params.letter_spacing),
+            ("line_height", &params.line_height),
+            ("depth", &params.depth),
+            ("bevel_size", &params.bevel_size),
+        ]
+        .into_iter()
+        .filter_map(|(param, value)| match value {
+            Deferred::Value(value) => {
+                Text3dParams::ems_error(param, *value, font_size).map(|details| (param, details))
             }
-        }
-        errors
+            Deferred::Expr(_) => None,
+        })
+        .collect()
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {
@@ -163,15 +159,6 @@ impl RecordNode for Extrude3d {
     fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
         Err(not_a_raster::<Extrude3d>(self.id))
     }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        let params = &self.params;
-        length_errors(&[
-            ("units_per_pixel", &params.units_per_pixel),
-            ("depth", &params.depth),
-            ("bevel_size", &params.bevel_size),
-        ])
-    }
 }
 
 impl RecordNode for Lathe3d {
@@ -185,30 +172,14 @@ impl RecordNode for Lathe3d {
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
         let params = &self.params;
-        let mut errors = length_errors(&[("units_per_pixel", &params.units_per_pixel)]);
-        if let Deferred::Value(sweep) = &params.sweep
-            && !sweep.is_finite()
-        {
-            errors.push((
+        match &params.sweep {
+            Deferred::Value(sweep) if !sweep.is_finite() => vec![(
                 "sweep",
                 format!("`sweep` must be a finite number, got {sweep}"),
-            ));
+            )],
+            _ => Vec::new(),
         }
-        errors
     }
-}
-
-/// What is wrong with each of the literal lengths `lengths`, which are not signed.
-fn length_errors(lengths: &[(&'static str, &Deferred<f64>)]) -> Vec<(&'static str, String)> {
-    lengths
-        .iter()
-        .filter_map(|&(param, value)| match value {
-            Deferred::Value(value) => check_length(param, *value, false)
-                .err()
-                .map(|details| (param, details)),
-            Deferred::Expr(_) => None,
-        })
-        .collect()
 }
 
 impl RecordNode for Light3d {
@@ -260,18 +231,6 @@ impl RecordNode for Camera3d {
 
     fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
         Err(not_a_raster::<Camera3d>(self.id))
-    }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        match self.params.aperture_blades {
-            Deferred::Value(blades) => {
-                crate::node::processing::lens_blur::blades_error("aperture_blades", blades)
-                    .map(|details| ("aperture_blades", details))
-                    .into_iter()
-                    .collect()
-            }
-            Deferred::Expr(_) => Vec::new(),
-        }
     }
 }
 
