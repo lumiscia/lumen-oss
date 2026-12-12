@@ -1163,8 +1163,8 @@ fn build_template(
     }
 }
 
-/// An error for each media source, and each `asset:` font family, held as a literal that `sources`
-/// finds missing or of another kind than the place using it reads.
+/// An error for each media source, and each font family `sources` checks, held as a literal that
+/// `sources` finds missing or of another kind than the place using it reads.
 fn source_errors(
     composition: &Composition,
     root: &Value,
@@ -1174,7 +1174,7 @@ fn source_errors(
     crate::media::walk_media(composition, &mut |found| {
         let (source, kinds, at) = match found {
             Found::Media { source, kinds, at } => (source, kinds, at),
-            Found::Font { family, at } if asset_id(family).is_some() => {
+            Found::Font { family, at } if sources.checks_font(family) => {
                 (family, vec![AssetKind::Font], MediaLocation::Node(at))
             }
             Found::Font { .. } | Found::Dynamic { .. } => return,

@@ -19,6 +19,10 @@ pub struct RenderRequest {
     /// Remote media by the alias the composition uses, each an `http` or `https` URL.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub media: HashMap<String, String>,
+    /// Uploaded media by the name the composition uses for it as a source or font family, such as
+    /// `{ "interview": { "media": "m_…" } }`. A name can't also be a `media` alias.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub assets: HashMap<String, AssetBinding>,
     /// A URL to notify when the render ends. `lumen-server` delivers no webhooks and refuses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_url: Option<String>,
@@ -58,6 +62,19 @@ pub struct CheckRequest {
     /// The media manifest a render would stage, whose aliases count as present.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub media: HashMap<String, String>,
+    /// The uploaded media a render would bind names to, checked as the render would read it.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub assets: HashMap<String, AssetBinding>,
+}
+
+/// What a name in a request's `assets` stands for. The composition reads the name as it would
+/// read `asset:<id>`, except that a video with sound can also be read as audio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssetBinding {
+    /// The id of uploaded media, `m_` and 32 hex digits on `lumen-server`.
+    pub media: String,
 }
 
 /// The answer to `POST /renders/check`.
