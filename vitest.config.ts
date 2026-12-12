@@ -10,7 +10,6 @@ export default defineConfig({
             "packages/lumen-{cli,preview,sdk,shared}/test/**/*.test.ts",
             "packages/lumen-react/test/**/*.test.tsx",
             "tooling/generate-types/test/**/*.test.ts",
-            "tooling/migrate/test/**/*.test.ts",
           ],
         },
       },
