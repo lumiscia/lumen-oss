@@ -18,10 +18,10 @@ use super::{Text2d, Text2dParams};
 use crate::error::{LumenError, RenderError, WarningKind};
 use crate::gpu::frame_graph::FrameCx;
 use crate::media::MediaStore;
+use crate::node::NodeId;
 use crate::node::source::text::{TextAlignmentVertical, TextLayoutParams};
 use crate::node::source::text_content::TextContent;
 use crate::node::source::text_fonts::{load_font_families, text_system, used_font_families};
-use crate::node::{Deferred, NodeId};
 
 /// Greatest length param, in pixels for a 2D node and world units for a 3D one.
 const MAX_LENGTH: f64 = 1e6;
@@ -43,6 +43,7 @@ fn text_error(node: NodeId, details: impl Into<String>) -> LumenError {
 
 /// Fails unless `value`, the length param `param` in `unit`s, is a finite number of at most
 /// [`MAX_LENGTH`] in size that is not negative unless `signed`.
+#[cfg(feature = "3d")]
 pub(crate) fn check_length(
     param: &str,
     value: f64,
@@ -62,16 +63,6 @@ pub(crate) fn check_length(
     }
 }
 
-pub(crate) fn check_weight(weight: i64) -> Result<(), String> {
-    if (1..=1000).contains(&weight) {
-        Ok(())
-    } else {
-        Err(format!(
-            "`font_weight` must be from 1 to 1000, got {weight}"
-        ))
-    }
-}
-
 /// `value`, the value of a length param, in the range `check_length` accepts, or 0 for NaN.
 pub(crate) fn clamp_length(value: f64, signed: bool) -> f64 {
     if value.is_nan() {
@@ -83,29 +74,6 @@ pub(crate) fn clamp_length(value: f64, signed: bool) -> f64 {
 
 pub(crate) fn clamp_weight(weight: i64) -> i64 {
     weight.clamp(1, 1000)
-}
-
-/// What is wrong with the literal values of a text node's `font_weight` and its `lengths` in
-/// `unit`s, by param: each length's name, value and whether it may be negative.
-pub(crate) fn literal_text_errors(
-    font_weight: Option<&Deferred<i64>>,
-    lengths: &[(&'static str, &Deferred<f64>, bool)],
-    unit: &str,
-) -> Vec<(&'static str, String)> {
-    let mut errors = Vec::new();
-    for &(param, value, signed) in lengths {
-        if let Deferred::Value(value) = value
-            && let Err(details) = check_length(param, *value, signed, unit)
-        {
-            errors.push((param, details));
-        }
-    }
-    if let Some(Deferred::Value(weight)) = font_weight
-        && let Err(details) = check_weight(*weight)
-    {
-        errors.push(("font_weight", details));
-    }
-    errors
 }
 
 impl Text2dParams {

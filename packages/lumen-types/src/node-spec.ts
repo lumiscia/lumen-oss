@@ -54,11 +54,17 @@ export interface NodeParamSpec {
   readonly defaultValue?: NodeLiteralValue;
   readonly enumOptions?: readonly NodeEnumOptionSpec[];
   readonly constraints?: ParamConstraintsSpec;
+  /** The params a non-empty list in this one replaces, which can't be set beside it. */
+  readonly replaces?: readonly string[];
 }
 
 export interface ParamConstraintsSpec {
   readonly min?: number;
+  /** Whether `min` itself is refused: the value must be greater than it. */
+  readonly exclusiveMin?: boolean;
   readonly max?: number;
+  /** Values strictly between these two are refused. */
+  readonly gap?: readonly [number, number];
   readonly step?: number;
   readonly format?: string;
   readonly multiline?: boolean;
