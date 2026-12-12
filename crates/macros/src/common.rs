@@ -7,6 +7,7 @@ use syn::{Attribute, Ident, LitBool, LitFloat, LitInt, LitStr, Result, Token};
 pub(crate) struct PropertyConstraintsAttr {
     min: Option<f64>,
     enforced_min: bool,
+    exclusive_min: bool,
     max: Option<f64>,
     enforced_max: bool,
     gap_from: Option<f64>,
@@ -25,6 +26,8 @@ impl PropertyConstraintsAttr {
             self.min = Some(float_value(meta)?);
         } else if meta.path.is_ident("enforced_min") {
             self.enforced_min = optional_bool(meta)?;
+        } else if meta.path.is_ident("exclusive_min") {
+            self.exclusive_min = optional_bool(meta)?;
         } else if meta.path.is_ident("max") {
             self.max = Some(float_value(meta)?);
         } else if meta.path.is_ident("enforced_max") {
@@ -49,16 +52,52 @@ impl PropertyConstraintsAttr {
         Ok(true)
     }
 
-    fn tokens(&self) -> proc_macro2::TokenStream {
-        let min = option_f64_tokens(self.min);
-        let enforced_min = self.enforced_min;
-        let max = option_f64_tokens(self.max);
-        let enforced_max = self.enforced_max;
+    /// Fails when the keys don't make bounds: an enforced or exclusive bound with no value, or
+    /// half a gap.
+    pub(crate) fn validate(&self, attr: &Attribute) -> Result<()> {
+        let error = |message| Err(syn::Error::new_spanned(attr, message));
+        if (self.enforced_min || self.exclusive_min) && self.min.is_none() {
+            return error("`enforced_min` and `exclusive_min` need a `min`");
+        }
+        if self.enforced_max && self.max.is_none() {
+            return error("`enforced_max` needs a `max`");
+        }
+        if self.gap_from.is_some() != self.gap_to.is_some() {
+            return error("`gap_from` and `gap_to` go together");
+        }
+        Ok(())
+    }
+
+    /// The `LiteralBounds` the engine holds the param's literals to, or `None` for a param it
+    /// doesn't bound. An exclusive `min` is enforced.
+    pub(crate) fn bounds_tokens(&self) -> Option<proc_macro2::TokenStream> {
+        let enforced_min = self.enforced_min || self.exclusive_min;
+        if !enforced_min && !self.enforced_max && self.gap_from.is_none() {
+            return None;
+        }
+        let min = option_f64_tokens(self.min.filter(|_| enforced_min));
+        let exclusive_min = self.exclusive_min;
+        let max = option_f64_tokens(self.max.filter(|_| self.enforced_max));
         let gap = match (self.gap_from, self.gap_to) {
             (Some(from), Some(to)) => quote!(Some((#from, #to))),
-            (None, None) => quote!(None),
-            _ => quote!(compile_error!("`gap_from` and `gap_to` go together")),
+            _ => quote!(None),
         };
+        Some(quote! {
+            ::lumen_engine::node::LiteralBounds {
+                min: #min,
+                exclusive_min: #exclusive_min,
+                max: #max,
+                gap: #gap,
+            }
+        })
+    }
+
+    fn tokens(&self) -> proc_macro2::TokenStream {
+        let min = option_f64_tokens(self.min);
+        let max = option_f64_tokens(self.max);
+        let bounds = self
+            .bounds_tokens()
+            .unwrap_or_else(|| quote!(::lumen_engine::node::LiteralBounds::default()));
         let step = option_f64_tokens(self.step);
         let format = option_lit_str_tokens(&self.format);
         let multiline = self.multiline;
@@ -70,10 +109,8 @@ impl PropertyConstraintsAttr {
         quote! {
             ::lumen_engine::node::PropertyConstraints {
                 min: #min,
-                enforced_min: #enforced_min,
                 max: #max,
-                enforced_max: #enforced_max,
-                gap: #gap,
+                bounds: #bounds,
                 step: #step,
                 format: #format,
                 multiline: #multiline,
@@ -184,6 +221,7 @@ pub(crate) struct PropertyDefTokens<'a> {
     pub accepts_expressions: proc_macro2::TokenStream,
     pub nullable: proc_macro2::TokenStream,
     pub required: bool,
+    pub replaces: &'a [LitStr],
 }
 
 impl PropertyDefTokens<'_> {
@@ -198,6 +236,7 @@ impl PropertyDefTokens<'_> {
             accepts_expressions,
             nullable,
             required,
+            replaces,
             ..
         } = self;
         let description = doc_string(self.docs);
@@ -222,6 +261,8 @@ impl PropertyDefTokens<'_> {
                 nullable: #nullable,
                 #[cfg(feature = "metadata")]
                 required: #required,
+                #[cfg(feature = "metadata")]
+                replaces: &[#(#replaces),*],
             }
         }
     }

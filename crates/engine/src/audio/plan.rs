@@ -20,9 +20,10 @@ use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, ms_to_sampl
 use crate::{
     composition::{Composition, TemplateRef},
     error::{LumenError, MediaError},
+    expr::ExpressionValue,
     media::{MediaLocation, MediaStore},
     node::{
-        ClipPropValue, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
+        ClipPropValue, Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
         compositing::clip::{Clip, ClipEnd, ClipWindow},
         processing::time_remap::{TimeRemap, remap_frame},
         required_input,
@@ -1059,7 +1060,7 @@ impl<'a> Planner<'a> {
             .or_insert_with(|| {
                 let duration = ms_to_sample(clip.duration_ms).max(1) as f64;
                 voices.push(AudioVoice {
-                    source_id: clip.source_id.clone(),
+                    source_id: clip_source(&instance.scope, &clip.source_id),
                     source_start: ms_to_sample(clip.source_start_ms) as f64,
                     duration,
                     fade_in: (ms_to_sample(clip.fade_in_ms) as f64).min(duration),
@@ -1106,6 +1107,18 @@ impl<'a> Planner<'a> {
             .insert(segment.voice, self.plan.segments.len());
         self.plan.segments.push(segment);
         Ok(())
+    }
+}
+
+/// The name of the media a clip plays in `scope`: its own, or the asset prop of the template
+/// instance it reads, which validation leaves as the only expression a source can be.
+fn clip_source(scope: &Scope<'_>, source: &Deferred<String>) -> String {
+    match source {
+        Deferred::Value(name) => name.clone(),
+        Deferred::Expr(expression) => crate::composition::bare_prop_read(expression)
+            .and_then(|name| scope.props.as_deref()?.get(name))
+            .map(ExpressionValue::as_string)
+            .unwrap_or_default(),
     }
 }
 

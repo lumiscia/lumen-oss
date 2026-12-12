@@ -8,7 +8,7 @@ use crate::expr::{ExpressionContext, GlyphScope};
 use crate::gpu::BoundFrame;
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::MediaStore;
-use crate::node::vector::drawing::{clamp_length, clamp_weight, literal_text_errors};
+use crate::node::vector::drawing::{clamp_length, clamp_weight};
 use crate::node::vector::{
     drawable::{DrawableMotion, DrawablePlacement, DrawablePlacementDelegate, DrawableTransform},
     paint::Paint,
@@ -462,37 +462,6 @@ impl crate::gpu::frame_graph::RecordNode for Text {
 
     fn analytic_shutter(&self) -> Option<&Deferred<f64>> {
         Some(&self.params.placement.motion_blur)
-    }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        let layout = &self.params.layout;
-        let lengths = [
-            ("font_size", &layout.font_size, false),
-            ("max_width", &layout.max_width, false),
-            ("letter_spacing", &layout.letter_spacing, true),
-            ("line_height", &layout.line_height, false),
-        ];
-        let mut errors = literal_text_errors(Some(&layout.font_weight), &lengths, "pixels");
-        if let TextContentDelegate::Spans(spans) = &layout.content {
-            for (index, span) in spans.iter().enumerate() {
-                let span = &span.layout;
-                let lengths: Vec<_> = [
-                    ("font_size", &span.font_size, false),
-                    ("letter_spacing", &span.letter_spacing, true),
-                ]
-                .into_iter()
-                .filter_map(|(param, value, signed)| Some((param, value.as_ref()?, signed)))
-                .collect();
-                errors.extend(
-                    literal_text_errors(span.font_weight.as_ref(), &lengths, "pixels")
-                        .into_iter()
-                        .map(|(_, details)| {
-                            ("content", format!("in `content[{index}]`, {details}"))
-                        }),
-                );
-            }
-        }
-        errors
     }
 
     /// The node's own family is left out when every span names its own.

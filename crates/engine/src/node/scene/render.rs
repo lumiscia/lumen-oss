@@ -1373,21 +1373,6 @@ impl RecordNode for Render3d {
         self.record_output(cx, OutputPort::DEFAULT)
     }
 
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        [
-            ("supersample", &self.params.supersample),
-            ("dof_samples", &self.params.dof_samples),
-        ]
-        .into_iter()
-        .filter_map(|(param, samples)| match samples {
-            Deferred::Value(value) if *value < 1 => {
-                Some((param, format!("`{param}` must be at least 1, got {value}")))
-            }
-            _ => None,
-        })
-        .collect()
-    }
-
     /// Draws `port`, from a walk of the scene the other outputs the graph reads share.
     fn record_output(&self, cx: &mut FrameCx<'_>, port: OutputPort) -> crate::Result<Raster> {
         let params = self.params.eval(&DelegateEvalContext {

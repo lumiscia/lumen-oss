@@ -39,6 +39,7 @@ const ignoredKeywords = new Set([
   "minimum",
   "maximum",
   "exclusiveMinimum",
+  "uniqueItems",
   "minLength",
   "maxLength",
   "propertyNames",

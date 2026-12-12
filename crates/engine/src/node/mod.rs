@@ -45,7 +45,9 @@ pub use ports::{
 };
 pub use schema::JsonNode;
 pub use schema::{EnumDef, EnumOptionDef, NodeEnum};
-pub use schema::{NodeCategory, NodeSchemaDef, ParamTypeDef, PropertyDef, PropertyKind};
+pub use schema::{
+    LiteralBounds, NodeCategory, NodeSchemaDef, ParamTypeDef, PropertyDef, PropertyKind,
+};
 #[cfg(feature = "metadata")]
 pub use schema::{NodeSchema, PropertyConstraints};
 pub use shader_uniforms::{ShaderUniformValue, ShaderUniforms};
@@ -57,6 +59,8 @@ pub use deferred::enum_value;
 pub use delegate::{assert_unique_params, field_path, nested_fields};
 #[doc(hidden)]
 pub use media_source::{MediaSourceField, selected_media_kind};
+#[doc(hidden)]
+pub use schema::{check_literal_bounds, replaced_params_error};
 
 pub trait Node: Send + Sync {
     fn id(&self) -> NodeId;

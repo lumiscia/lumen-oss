@@ -12,7 +12,7 @@ use crate::expr::{
     InstanceEvaluator, InstanceScope,
 };
 use crate::json::{StringParam, classify_string, try_parse_color};
-use crate::node::instance_count::{at_instance, copies_conflict};
+use crate::node::instance_count::at_instance;
 use crate::node::processing::wgsl_shader::is_identifier;
 use crate::node::vector::drawable::DrawableTransform;
 use crate::node::{
@@ -58,7 +58,7 @@ pub struct Instance2dParams {
     /// can't hold expressions and holds at most 16384 copies. An empty list places none of its
     /// own. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,
     /// `tint` and `data` must not be set, and `check` fails if they are.
-    #[meta()]
+    #[meta(replaces(count, position, scale, rotation, anchor, opacity, tint, data))]
     pub copies: Instance2dCopies,
     /// Numbers for each copy, as named lists that the per-copy params read with
     /// `instance_data('name')`: `{ "height": [200, 254.2, 163.9] }` gives copy 1 an
@@ -150,18 +150,7 @@ pub struct Instance2d {
     pub drawing: Option<OutputRef>,
 }
 
-/// Params that can't be set beside a non-empty `copies` list.
-const PER_COPY: [&str; 8] = [
-    "count", "position", "scale", "rotation", "anchor", "opacity", "tint", "data",
-];
-
 impl Instance2d {
-    /// What is wrong with a node whose JSON `params` set `copies` beside params that it replaces,
-    /// if anything is.
-    pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
-        copies_conflict(params, &PER_COPY)
-    }
-
     /// The per-copy param that reads `data` wrongly and what is wrong, if one does: a name that
     /// isn't a string literal or that `data` doesn't list, or a list that a literal `count` runs
     /// past and that the param reads for every copy. `count` can't read `data` at all.

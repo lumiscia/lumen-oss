@@ -309,16 +309,6 @@ impl crate::gpu::frame_graph::RecordNode for LensBlur {
         programs.compute(&RESOLVE)
     }
 
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        match self.params.aperture_blades {
-            crate::node::Deferred::Value(blades) => blades_error("aperture_blades", blades)
-                .map(|details| ("aperture_blades", details))
-                .into_iter()
-                .collect(),
-            crate::node::Deferred::Expr(_) => Vec::new(),
-        }
-    }
-
     fn record(&self, cx: &mut crate::gpu::frame_graph::FrameCx<'_>) -> crate::Result<Raster> {
         let source = cx.required(self.id, "source", self.source)?;
         let params = self.params.eval(&DelegateEvalContext {

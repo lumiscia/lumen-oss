@@ -51,6 +51,8 @@ struct PropertyAttr {
     media: Option<MediaAttr>,
     /// The param is a length in canvas pixels, scaled by the render scale once evaluated.
     pixels: bool,
+    /// The params a non-empty list in this one replaces, which can't be set beside it.
+    replaces: Vec<LitStr>,
 }
 
 struct DelegateAttr {
@@ -106,6 +108,7 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
     let mut doc_overrides = Vec::new();
     let mut param_keys = false;
     let mut pixels = false;
+    let mut replaces = Vec::new();
 
     attr.parse_nested_meta(|meta| {
         if meta.path.is_ident("flatten") {
@@ -124,6 +127,16 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
             });
         }
         param_keys = true;
+        if meta.path.is_ident("replaces") {
+            return meta.parse_nested_meta(|param| {
+                let id = param
+                    .path
+                    .get_ident()
+                    .ok_or_else(|| param.error("expected a param id"))?;
+                replaces.push(LitStr::new(&id.to_string(), id.span()));
+                Ok(())
+            });
+        }
         if meta.path.is_ident("id") {
             id = Some(meta.value()?.parse()?);
         } else if meta.path.is_ident("name") {
@@ -145,6 +158,7 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
         }
         Ok(())
     })?;
+    constraints.validate(attr)?;
     if flatten && param_keys {
         return Err(syn::Error::new_spanned(
             attr,
@@ -181,6 +195,7 @@ fn parse_meta_attr(attrs: &[Attribute], field: &Ident) -> Result<PropertyAttr> {
         doc_overrides,
         media,
         pixels,
+        replaces,
     })
 }
 
@@ -223,6 +238,7 @@ fn property_def_tokens(
         accepts_expressions,
         nullable,
         required: property.required,
+        replaces: &property.replaces,
     }
     .tokens()
 }

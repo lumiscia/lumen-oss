@@ -395,8 +395,17 @@ a render raises at most 32 warnings per composition.
 `Composition::media_dependencies()` lists what a parsed composition needs from its host before it
 renders, without rendering it: every distinct source its nodes and audio clips name as written (a
 path, a URL, an alias or `asset:<id>`), the kinds of media each use reads, and where it is used,
-in the root or in a template. A source an expression computes is listed under `dynamic` instead,
-and the font families text nodes name as literals under `fonts`.
+in the root or in a template, and the font families text nodes name as literals under `fonts`.
+
+Every source is named before the render starts: a media param or audio clip `source_id` holds a
+name, or, in a template, a bare `=prop('name')` of an asset prop the template declares as
+`{ "type": "asset", "kind": "image" }`. An expression that would pick media per frame is
+rejected; a `switch` between nodes that each name one source does that instead. Asset props have
+no default, so every clip that plays the template binds each one to a name or forwards an asset
+prop of the same kind. The inventory lists a bound name at the clip, at `props.<name>`, read as
+the kinds the template's uses read it, and lists each clip once however often it plays. A
+`video` prop can also be an audio clip's source, read as audio. `dynamic` stays in the inventory
+for compatibility and is always empty.
 
 ```rust
 let composition = lumen_engine::json::parse(&json)?;

@@ -525,13 +525,23 @@ fn a_static_image_is_redrawn_when_replaced_by_one_of_another_size() {
 }
 
 #[test]
-fn an_image_picked_by_frame_is_never_kept() {
+fn an_image_a_switch_picks_by_frame_shows_its_pick() {
     let gpu = gpu();
     let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
     let media = TestMedia::default()
         .image("red", 8, 8, [255, 0, 0, 255].repeat(64))
         .image("blue", 8, 8, [0, 0, 255, 255].repeat(64));
-    let composition = image_under_animated("=if(frame % 2 < 1, 'red', 'blue')", true);
+    let composition: Composition = canvas(vec![
+        json!({ "id": 5, "type": "media_in", "params": { "source": "red" } }),
+        json!({ "id": 6, "type": "media_in", "params": { "source": "blue" } }),
+        json!({ "id": 1, "type": "switch", "params": { "selected_layer": "=if(frame % 2 < 1, 0, 1)" },
+            "in": { "layers": [5, 6] } }),
+        json!({ "id": 2, "type": "transform", "in": { "source": 1 },
+            "params": { "translate_x": 8 } }),
+        square(3, json!("=vec2(frame * 2, 10)"), 4, [30, 220, 60, 255]),
+        merge(4, &[2, 3]),
+    ])
+    .into();
     for frame in 0..4 {
         let pixels = render(&mut renderer, &composition, f64::from(frame), &media).rgba;
         reference.release_resources();
@@ -544,16 +554,18 @@ fn an_image_picked_by_frame_is_never_kept() {
         };
         assert_eq!(pixel(&pixels, 12, 4), color, "frame {frame}");
     }
-    assert_eq!(renderer.skipped_pass_count(), 0);
 }
 
 #[test]
 fn only_sources_a_kept_output_read_drop_what_is_kept_when_they_change() {
     let gpu = gpu();
     let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
-    // The image is kept while its source stays the same, and the text all along.
+    // The image is kept while the switch picks the same one, and the text all along.
     let composition: Composition = canvas(vec![
-        json!({ "id": 1, "type": "media_in", "params": { "source": "=if(frame < 3, 'a', 'b')" } }),
+        json!({ "id": 5, "type": "media_in", "params": { "source": "a" } }),
+        json!({ "id": 6, "type": "media_in", "params": { "source": "b" } }),
+        json!({ "id": 1, "type": "switch", "params": { "selected_layer": "=if(frame < 3, 0, 1)" },
+            "in": { "layers": [5, 6] } }),
         json!({ "id": 2, "type": "text", "params": {
             "content": "Kept", "font_family": "Inter", "font_size": 8, "position": [12, 2]
         } }),
@@ -578,9 +590,10 @@ fn only_sources_a_kept_output_read_drop_what_is_kept_when_they_change() {
     for (frame, media, color, dropped) in [
         (0, &first, RED, true),
         (1, &first, RED, false),
-        // The image of `b` replaces the one of `a`, so nothing kept reads `a` any more.
+        // The image of `b` replaces the one of `a`, but the switch can pick `a` again, so what is
+        // kept still depends on it.
         (3, &first, BLUE, false),
-        (4, &a_changed, BLUE, false),
+        (4, &a_changed, BLUE, true),
         (5, &b_changed, GREEN, true),
         (6, &b_changed, GREEN, false),
         (7, &font_changed, GREEN, true),

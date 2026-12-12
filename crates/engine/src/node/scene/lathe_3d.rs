@@ -25,7 +25,7 @@ pub struct Lathe3dParams {
     /// World units that one pixel of the geometry spans, so that at the default of 0.01 a
     /// 100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply
     /// before it. 0 draws nothing. At most 1000000.
-    #[meta(min = 0, enforced_min, step = 0.001)]
+    #[meta(min = 0, enforced_min, max = 1000000, enforced_max, step = 0.001)]
     pub units_per_pixel: f64,
     /// The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that
     /// render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or
