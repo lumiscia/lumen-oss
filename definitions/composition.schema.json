@@ -482,6 +482,11 @@
           "description": "The output of `from_node` to read: `output`, every node's default and what an omitted `from_port` reads, or one of the outputs its kind names beside it, which the node kind's `x-lumen-outputs` lists.",
           "type": "string"
         },
+        "matte": {
+          "description": "Reads one matte of a `render_3d`'s `matte` output by a name its `mattes` lists, with `from_port` `matte`, into the `mask` of a `merge` or `lens_blur`. It sets the target's `mask_mode` to the name's channel, `red`, `green`, `blue` or `alpha` by its place in `mattes`; a target that sets `mask_mode` to another channel, or a name `mattes` doesn't list, fails the composition when it loads.",
+          "minLength": 1,
+          "type": "string"
+        },
         "to_node": {
           "minimum": 0,
           "type": "integer"
@@ -1772,7 +1777,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "paint": {
                     "anyOf": [
@@ -1800,7 +1806,8 @@
                     "default": true,
                     "description": "Enables 4×4 supersampling when evaluating paint at each pixel.",
                     "title": "Paint Supersample",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "width": {
                     "default": 0,
@@ -1813,7 +1820,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -1830,7 +1838,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -1861,7 +1870,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -1885,7 +1895,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -1955,7 +1966,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -1985,7 +1997,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -2024,7 +2037,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "aperture_rotation": {
                     "anyOf": [
@@ -2041,7 +2055,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "f_stop": {
                     "anyOf": [
@@ -2059,7 +2074,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "far": {
                     "anyOf": [
@@ -2077,7 +2093,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "focus_distance": {
                     "anyOf": [
@@ -2095,7 +2112,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "fov": {
                     "anyOf": [
@@ -2114,7 +2132,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "look_at": {
                     "anyOf": [
@@ -2128,7 +2147,8 @@
                     "default": false,
                     "description": "Aims the camera at `target`, ignoring its rotation.",
                     "title": "Look At",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "near": {
                     "anyOf": [
@@ -2146,7 +2166,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "ortho_height": {
                     "anyOf": [
@@ -2164,7 +2185,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -2181,7 +2203,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "projection": {
                     "default": "perspective",
@@ -2219,7 +2242,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "target": {
                     "anyOf": [
@@ -2236,7 +2260,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   }
                 },
                 "type": "object"
@@ -2525,7 +2550,8 @@
                     "description": "Reads `other` as a packed matte, such as `render_3d`'s `matte` output, whose channels are\ncoverage values rather than colour, so they're taken as stored.",
                     "title": "Other Is Matte",
                     "type": "boolean",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "red": {
                     "default": "source_red",
@@ -2639,7 +2665,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -2669,7 +2696,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "matte_only": {
                     "anyOf": [
@@ -2683,7 +2711,8 @@
                     "default": false,
                     "description": "Outputs the matte as white over transparent instead of the keyed image.",
                     "title": "Matte Only",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "softness": {
                     "anyOf": [
@@ -2701,7 +2730,8 @@
                       "min": 0.0,
                       "step": 0.005
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "spill": {
                     "anyOf": [
@@ -2720,7 +2750,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "tolerance": {
                     "anyOf": [
@@ -2738,7 +2769,8 @@
                       "min": 0.0,
                       "step": 0.005
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -2762,7 +2794,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -2785,7 +2818,8 @@
                     },
                     "title": "Composition",
                     "type": "string",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "duration": {
                     "anyOf": [
@@ -2809,7 +2843,8 @@
                       "min": -1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "end": {
                     "default": "hide",
@@ -2852,7 +2887,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "props": {
                     "$ref": "#/$defs/clipProps",
@@ -2879,7 +2915,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "start": {
                     "anyOf": [
@@ -2896,7 +2933,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -2920,7 +2958,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -2951,7 +2990,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "curves": {
                     "$ref": "#/$defs/colorCurves",
@@ -2975,7 +3015,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "gamma": {
                     "anyOf": [
@@ -2992,7 +3033,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "lift": {
                     "anyOf": [
@@ -3009,7 +3051,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "offset": {
                     "anyOf": [
@@ -3026,7 +3069,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "pivot": {
                     "anyOf": [
@@ -3044,7 +3088,8 @@
                       "min": 0.001,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "temperature": {
                     "anyOf": [
@@ -3063,7 +3108,8 @@
                       "min": -1.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "tint": {
                     "anyOf": [
@@ -3082,7 +3128,8 @@
                       "min": -1.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -3106,7 +3153,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3166,7 +3214,8 @@
                       "recommendedRows": 4,
                       "role": "lut"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "lut_source": {
                     "anyOf": [
@@ -3186,7 +3235,8 @@
                     "x-lumen-kind": "string",
                     "x-lumen-media": {
                       "kinds": ["lut"]
-                    }
+                    },
+                    "x-lumen-readType": "string"
                   },
                   "strength": {
                     "anyOf": [
@@ -3205,7 +3255,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -3229,7 +3280,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3259,7 +3311,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "bottom_right": {
                     "anyOf": [
@@ -3276,7 +3329,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "motion_blur": {
                     "anyOf": [
@@ -3295,7 +3349,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "sampling": {
                     "anyOf": [
@@ -3340,7 +3395,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "top_right": {
                     "anyOf": [
@@ -3357,7 +3413,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   }
                 },
                 "type": "object"
@@ -3381,7 +3438,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3414,7 +3472,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "width": {
                     "anyOf": [
@@ -3434,7 +3493,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "x": {
                     "anyOf": [
@@ -3453,7 +3513,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "y": {
                     "anyOf": [
@@ -3472,7 +3533,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -3496,7 +3558,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3526,7 +3589,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "distance": {
                     "anyOf": [
@@ -3544,7 +3608,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "edge": {
                     "anyOf": [
@@ -3596,7 +3661,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3626,7 +3692,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "amount_y": {
                     "anyOf": [
@@ -3643,7 +3710,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "channel_x": {
                     "anyOf": [
@@ -3805,7 +3873,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3835,7 +3904,8 @@
                     "x-lumen-constraints": {
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "shape": {
                     "anyOf": [
@@ -3881,7 +3951,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -3905,7 +3976,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -3936,7 +4008,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "exposure": {
                     "anyOf": [
@@ -3953,7 +4026,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "offset": {
                     "anyOf": [
@@ -3970,7 +4044,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -3994,7 +4069,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -4028,7 +4104,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "bevel_size": {
                     "anyOf": [
@@ -4049,7 +4126,8 @@
                       "min": 0.0,
                       "step": 0.005
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "depth": {
                     "anyOf": [
@@ -4070,7 +4148,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "matte": {
                     "anyOf": [
@@ -4084,7 +4163,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -4101,7 +4181,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -4118,7 +4199,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -4135,7 +4217,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "units_per_pixel": {
                     "anyOf": [
@@ -4156,7 +4239,8 @@
                       "min": 0.0,
                       "step": 0.001
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -4219,7 +4303,8 @@
                     "default": true,
                     "description": "Antialiases the fill's edge from its distance. Off, every pixel is covered or not.",
                     "title": "Edge Antialias",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "feather": {
                     "anyOf": [
@@ -4237,7 +4322,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "opacity": {
                     "anyOf": [
@@ -4256,7 +4342,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "paint": {
                     "anyOf": [
@@ -4325,7 +4412,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "monochrome": {
                     "anyOf": [
@@ -4339,7 +4427,8 @@
                     "default": true,
                     "description": "Uses one grain for all channels, which adds no colour noise, rather than one per channel.",
                     "title": "Monochrome",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "response": {
                     "anyOf": [
@@ -4358,7 +4447,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "roughness": {
                     "anyOf": [
@@ -4377,7 +4467,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "seed": {
                     "anyOf": [
@@ -4396,7 +4487,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "size": {
                     "anyOf": [
@@ -4414,7 +4506,8 @@
                       "min": 0.5,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -4438,7 +4531,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -4470,7 +4564,8 @@
                       "min": -1.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "contrast": {
                     "anyOf": [
@@ -4488,7 +4583,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "evolution": {
                     "anyOf": [
@@ -4505,7 +4601,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "height": {
                     "default": 0,
@@ -4518,7 +4615,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "mode": {
                     "anyOf": [
@@ -4567,7 +4665,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "offset_x": {
                     "anyOf": [
@@ -4584,7 +4683,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "offset_y": {
                     "anyOf": [
@@ -4601,7 +4701,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -4619,7 +4720,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "seed": {
                     "anyOf": [
@@ -4638,7 +4740,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "width": {
                     "default": 0,
@@ -4651,7 +4754,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -4668,7 +4772,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -4723,7 +4828,8 @@
                     "default": false,
                     "description": "Outputs only the glow instead of adding it to the source.",
                     "title": "Glow Only",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "intensity": {
                     "anyOf": [
@@ -4742,7 +4848,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "radius": {
                     "anyOf": [
@@ -4760,7 +4867,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "threshold": {
                     "anyOf": [
@@ -4779,7 +4887,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "tint": {
                     "anyOf": [
@@ -4796,7 +4905,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "tint_enabled": {
                     "anyOf": [
@@ -4810,7 +4920,8 @@
                     "default": false,
                     "description": "Colours the glow with `tint` instead of the colours that cast it.",
                     "title": "Tint Enabled",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   }
                 },
                 "type": "object"
@@ -4834,7 +4945,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -4864,7 +4976,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "ink": {
                     "anyOf": [
@@ -4881,7 +4994,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "paper": {
                     "anyOf": [
@@ -4898,7 +5012,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "pitch": {
                     "anyOf": [
@@ -4916,7 +5031,8 @@
                       "min": 1.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "shape": {
                     "anyOf": [
@@ -4968,7 +5084,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -4998,7 +5115,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "lightness": {
                     "anyOf": [
@@ -5015,7 +5133,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "saturation": {
                     "anyOf": [
@@ -5032,7 +5151,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -5056,7 +5176,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -5083,7 +5204,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "opaque": {
                     "anyOf": [
@@ -5097,7 +5219,8 @@
                     "default": false,
                     "description": "Draws the plane with the opaque objects, writing depth, rather than blended. For a source\nwith no transparent pixels, this orders the plane correctly against any geometry it\nintersects or crosses in depth. Alpha is then ignored: the colour's alpha, `opacity` and the\nsource's alpha. A source pixel that is transparent shows its colour at full opacity, which\nis black for a fully transparent one, and a half-transparent one shows its colour\nundimmed. It casts a shadow over its whole rectangle. A shadow catcher is always drawn as\none, so this has no effect on it.",
                     "title": "Opaque",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "position": {
                     "anyOf": [
@@ -5114,7 +5237,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "region": {
                     "$ref": "#/$defs/region",
@@ -5137,7 +5261,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "sampling": {
                     "anyOf": [
@@ -5182,7 +5307,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "width": {
                     "anyOf": [
@@ -5200,7 +5326,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -5295,7 +5422,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for each copy's scale and rotation, in pixels relative to its `position`. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "copies": {
                     "$ref": "#/$defs/instance2dCopies",
@@ -5333,7 +5461,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "data": {
                     "$ref": "#/$defs/instance2dData",
@@ -5359,7 +5488,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -5373,7 +5503,8 @@
                     "default": [0.0, 0.0],
                     "description": "Origin in pixels of each copy, in the drawing's own pixels. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "rotation": {
                     "anyOf": [
@@ -5390,7 +5521,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -5404,7 +5536,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis of each copy, about its anchor. Evaluated for every copy, and can read `instance`, `instance_count` and `data`.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "tint": {
                     "anyOf": [
@@ -5418,7 +5551,8 @@
                     "default": [255, 255, 255, 255],
                     "description": "Colour that multiplies the paint of every fill and stroke in each copy, gradients\nincluded. White leaves a copy as it is. Evaluated for every copy, and can read `instance`,\n`instance_count` and `data`. Its alpha is ignored, and shadows keep their own colour. Tints of\nnested `instance_2d` nodes multiply.",
                     "title": "Tint",
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   }
                 },
                 "type": "object"
@@ -5513,7 +5647,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "matte": {
                     "anyOf": [
@@ -5527,7 +5662,8 @@
                     "default": "",
                     "description": "The matte, by a name `render_3d`'s `mattes` lists, of every object inside it that names\nnone of its own, for that render's `matte` output. Empty passes on the matte of the\nnearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -5544,7 +5680,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -5561,7 +5698,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -5578,7 +5716,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "tint": {
                     "anyOf": [
@@ -5595,7 +5734,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   }
                 },
                 "type": "object"
@@ -5646,7 +5786,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -5663,7 +5804,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -5680,7 +5822,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -5697,7 +5840,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "segments": {
                     "anyOf": [
@@ -5718,7 +5862,8 @@
                       "min": 3.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "sweep": {
                     "anyOf": [
@@ -5737,7 +5882,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "units_per_pixel": {
                     "anyOf": [
@@ -5758,7 +5904,8 @@
                       "min": 0.0,
                       "step": 0.001
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -5819,7 +5966,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "aperture_blades": {
                     "anyOf": [
@@ -5845,7 +5993,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "aperture_rotation": {
                     "anyOf": [
@@ -5862,7 +6011,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "focus": {
                     "anyOf": [
@@ -5881,7 +6031,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "focus_range": {
                     "anyOf": [
@@ -5900,7 +6051,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "mask_mode": {
                     "default": "alpha",
@@ -5954,7 +6106,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -5990,7 +6143,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -6016,7 +6170,8 @@
                     ],
                     "description": "The optical centre in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when\nabsent.",
                     "title": "Center",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "chromatic_aberration": {
                     "anyOf": [
@@ -6033,7 +6188,8 @@
                     "x-lumen-constraints": {
                       "step": 0.001
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "direction": {
                     "anyOf": [
@@ -6134,7 +6290,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "k2": {
                     "anyOf": [
@@ -6151,7 +6308,8 @@
                     "x-lumen-constraints": {
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -6175,7 +6333,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -6207,7 +6366,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "gamma": {
                     "anyOf": [
@@ -6225,7 +6385,8 @@
                       "min": 0.01,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "output_black": {
                     "anyOf": [
@@ -6244,7 +6405,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "output_white": {
                     "anyOf": [
@@ -6263,7 +6425,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "white_point": {
                     "anyOf": [
@@ -6282,7 +6445,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -6306,7 +6470,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -6333,7 +6498,8 @@
                     "default": false,
                     "description": "Casts shadows from objects that block it onto those behind them. A scene draws shadows for\nits first 8 lights that cast them, in the order its scene inputs are wired, and warns\nabout the rest. A spot light's shadows reach 170° across at most.",
                     "title": "Cast Shadows",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "color": {
                     "anyOf": [
@@ -6350,7 +6516,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "intensity": {
                     "anyOf": [
@@ -6368,7 +6535,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "light": {
                     "default": "directional",
@@ -6416,7 +6584,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "range": {
                     "anyOf": [
@@ -6434,7 +6603,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "rotation": {
                     "anyOf": [
@@ -6451,7 +6621,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "shadow_distance": {
                     "anyOf": [
@@ -6469,7 +6640,8 @@
                       "min": 0.01,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "shadow_softness": {
                     "anyOf": [
@@ -6487,7 +6659,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "spot_angle": {
                     "anyOf": [
@@ -6506,7 +6679,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "spot_softness": {
                     "anyOf": [
@@ -6525,7 +6699,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -6574,7 +6749,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "alpha_mode": {
                     "default": "blend",
@@ -6609,7 +6785,8 @@
                     "default": true,
                     "description": "Blocks light from lights that cast shadows. A blended surface blocks it where its alpha is\nat least half. Unlit and glowing surfaces block it too, so a shape standing in for a light,\nsuch as a bulb around a point light, needs this off.",
                     "title": "Cast Shadows",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "color": {
                     "anyOf": [
@@ -6626,7 +6803,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "double_sided": {
                     "anyOf": [
@@ -6640,7 +6818,8 @@
                     "default": false,
                     "description": "Draws the back of each face too.",
                     "title": "Double Sided",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "emissive": {
                     "anyOf": [
@@ -6658,7 +6837,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "metallic": {
                     "anyOf": [
@@ -6677,7 +6857,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "opacity": {
                     "anyOf": [
@@ -6696,7 +6877,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "projector_occlusion": {
                     "anyOf": [
@@ -6710,7 +6892,8 @@
                     "default": true,
                     "description": "With a `projector` wired, surfaces the projector can't see, behind surfaces that cast\nshadows, show the colour alone.",
                     "title": "Projector Occlusion",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "receive_shadows": {
                     "anyOf": [
@@ -6724,7 +6907,8 @@
                     "default": true,
                     "description": "Darkens where shadows fall on it. An unlit surface shows them as `unlit_shadows` says.",
                     "title": "Receive Shadows",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "roughness": {
                     "anyOf": [
@@ -6743,7 +6927,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "sampling": {
                     "anyOf": [
@@ -6785,7 +6970,8 @@
                     "default": false,
                     "description": "Shows nothing but the shadows falling on it, as transparent black that darkens what the\nrender is composited over by as much light as the shadows take away, times the colour's\nalpha, the opacity and, on an image plane, its raster's alpha, whatever `unlit` says. It\nshows none of its colours, hides what is behind it wherever that alpha isn't 0, and casts\nno shadows, so a ground plane catching a model's shadow can stand in for the floor of 2D\nfootage behind it.",
                     "title": "Shadow Catcher",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "unlit": {
                     "anyOf": [
@@ -6799,7 +6985,8 @@
                     "default": false,
                     "description": "Shows the base colour as is, ignoring lights.",
                     "title": "Unlit",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "unlit_shadows": {
                     "anyOf": [
@@ -6818,7 +7005,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -6969,7 +7157,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "range_start": {
                     "anyOf": [
@@ -6989,7 +7178,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "source": {
                     "anyOf": [
@@ -7010,7 +7200,8 @@
                     "x-lumen-media": {
                       "kinds": ["image", "video"],
                       "selectedBy": "kind"
-                    }
+                    },
+                    "x-lumen-readType": "string"
                   },
                   "speed": {
                     "anyOf": [
@@ -7027,7 +7218,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -7044,7 +7236,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -7080,7 +7273,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -7232,7 +7426,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "invert": {
                     "anyOf": [
@@ -7246,7 +7441,8 @@
                     "default": false,
                     "description": "Swaps the masked and unmasked areas.",
                     "title": "Invert",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "mask_mode": {
                     "default": "alpha",
@@ -7301,7 +7497,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -7337,7 +7534,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -7364,7 +7562,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for scale and rotation, in pixels relative to `position`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "clip_invert": {
                     "anyOf": [
@@ -7378,7 +7577,8 @@
                     "default": false,
                     "description": "Shows the drawings only where a fill of the `clip` geometry would not cover, cutting\nits shape out of them.",
                     "title": "Clip Invert",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "position": {
                     "anyOf": [
@@ -7392,7 +7592,8 @@
                     "default": [0.0, 0.0],
                     "description": "Origin in pixels.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "rotation": {
                     "anyOf": [
@@ -7409,7 +7610,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -7423,7 +7625,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis, about the anchor.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   }
                 },
                 "type": "object"
@@ -7480,7 +7683,8 @@
                     "default": "",
                     "description": "The matte, by a name `render_3d`'s `mattes` lists, of every object inside it that names\nnone of its own, for that render's `matte` output. Empty passes on the matte of the\nnearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -7497,7 +7701,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -7514,7 +7719,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -7531,7 +7737,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "visible": {
                     "anyOf": [
@@ -7545,7 +7752,8 @@
                     "default": true,
                     "description": "Whether the merge and everything wired into it is in the scene. While false, nothing\nreached only through it is evaluated, drawn or decoded: objects, lights and cameras\nalike.",
                     "title": "Visible",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   }
                 },
                 "type": "object"
@@ -7596,7 +7804,8 @@
                     "default": "",
                     "description": "The animation clip to play, by its name or else its index; empty plays none. A model's\nclips are listed in the `animations` of its upload's `metadata` on a host that takes\nuploads, and by `modelInfo` in the browser bindings.",
                     "title": "Animation",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "animation_loop": {
                     "anyOf": [
@@ -7610,7 +7819,8 @@
                     "default": true,
                     "description": "Plays the clip again from its start once it ends, rather than holding its last pose.",
                     "title": "Animation Loop",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "animation_offset": {
                     "anyOf": [
@@ -7627,7 +7837,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "animation_speed": {
                     "anyOf": [
@@ -7644,7 +7855,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "camera": {
                     "anyOf": [
@@ -7658,7 +7870,8 @@
                     "default": "",
                     "description": "The model's camera to view the scene from, by its name or else its index, placed by the\nfirst node that places it, without that node's scale; empty uses none. It counts as a\n`camera_3d` at this node, so the first camera in the scene still wins. Its aspect ratio is\nthe output's. A model's cameras are listed in the `cameras` of its upload's `metadata` on\na host that takes uploads, and by `modelInfo` in the browser bindings.",
                     "title": "Camera",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "cast_shadows": {
                     "anyOf": [
@@ -7672,7 +7885,8 @@
                     "default": true,
                     "description": "Blocks light from lights that cast shadows, in the posed shape and where masked or blended\nmaterials' alpha reaches their cutoff, or half for blended ones. Unlit and glowing\nmaterials block it too, so a model of a lamp around a light needs this off.",
                     "title": "Cast Shadows",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "lights": {
                     "anyOf": [
@@ -7686,7 +7900,8 @@
                     "default": false,
                     "description": "Adds the model's own `KHR_lights_punctual` lights to the scene, where its nodes place\nthem, as `light_3d` nodes there would light it: a directional light's intensity, in lux, and\na point or spot light's, in candela, are `light_3d` intensities as they are, so a point\nlight of intensity `I` lights a surface `d` metres away as a directional one of `I / d²`\ndoes. A spot light's cone fades from its inner angle out to its outer one. They cast no\nshadows, and a scene they light gets no default lights.",
                     "title": "Lights",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "material_keep_color": {
                     "anyOf": [
@@ -7700,7 +7915,8 @@
                     "default": false,
                     "description": "With a `material` wired, keeps the model's own colours: each material's base colour, its\nbase colour texture and its vertex colours, multiplied by the wired material's `opacity`\nand `texture`, and its alpha mode unless the wired material blends or masks. The rest\ncomes from the wired material, such as `unlit` and the shadow flags, and its `emissive` is\na multiple of each base colour. Off, the wired material's colour replaces them.",
                     "title": "Material Keep Color",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "matte": {
                     "anyOf": [
@@ -7714,7 +7930,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -7731,7 +7948,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "projector_occlusion": {
                     "anyOf": [
@@ -7745,7 +7963,8 @@
                     "default": true,
                     "description": "With a `projector` wired, the surfaces showing `texture` that the projector can't see,\nbehind surfaces that cast shadows, show white.",
                     "title": "Projector Occlusion",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "receive_shadows": {
                     "anyOf": [
@@ -7759,7 +7978,8 @@
                     "default": true,
                     "description": "Darkens where shadows fall on its lit surfaces.",
                     "title": "Receive Shadows",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "rotation": {
                     "anyOf": [
@@ -7776,7 +7996,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -7793,7 +8014,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "source": {
                     "anyOf": [
@@ -7813,7 +8035,8 @@
                     "x-lumen-kind": "string",
                     "x-lumen-media": {
                       "kinds": ["model"]
-                    }
+                    },
+                    "x-lumen-readType": "string"
                   },
                   "texture_material": {
                     "anyOf": [
@@ -7827,7 +8050,8 @@
                     "default": "",
                     "description": "The material, by name, whose surfaces show the `texture` input instead, unlit. A model's\nmaterials are listed in the `materials` of its upload's `metadata` on a host that takes\nuploads, and by `modelInfo` in the browser bindings.",
                     "title": "Texture Material",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "variant": {
                     "anyOf": [
@@ -7841,7 +8065,8 @@
                     "default": "",
                     "description": "The `KHR_materials_variants` variant, by name, whose materials its primitives take, such\nas another fabric for the same chair; empty takes the file's default materials. A name the\nmodel lacks draws those too, with a `scene.model_variant_unknown` warning listing the\nvariants it has.",
                     "title": "Variant",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   }
                 },
                 "type": "object"
@@ -7911,7 +8136,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "shutter": {
                     "anyOf": [
@@ -7932,7 +8158,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -7956,7 +8183,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -8109,7 +8337,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -8133,7 +8362,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -8163,7 +8393,8 @@
                     "x-lumen-constraints": {
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -8219,7 +8450,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -8243,7 +8475,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -8273,7 +8506,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "levels": {
                     "anyOf": [
@@ -8294,7 +8528,8 @@
                       "min": 2.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "matrix": {
                     "anyOf": [
@@ -8372,7 +8607,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "pitch": {
                     "anyOf": [
@@ -8390,7 +8626,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -8414,7 +8651,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -8441,7 +8679,8 @@
                     "default": false,
                     "description": "Turns each particle so that its +Y follows the normal of the surface where it was emitted.\nOff, particles keep the node's axes.",
                     "title": "Align To Normal",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "count": {
                     "anyOf": [
@@ -8462,7 +8701,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "gravity": {
                     "anyOf": [
@@ -8479,7 +8719,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "lifetime": {
                     "anyOf": [
@@ -8497,7 +8738,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "matte": {
                     "anyOf": [
@@ -8511,7 +8753,8 @@
                     "default": "",
                     "description": "The matte, by a name `render_3d`'s `mattes` lists, of every object inside it that names\nnone of its own, for that render's `matte` output. Empty passes on the matte of the\nnearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -8528,7 +8771,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rate": {
                     "anyOf": [
@@ -8546,7 +8790,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "rotation": {
                     "anyOf": [
@@ -8563,7 +8808,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation_jitter": {
                     "anyOf": [
@@ -8582,7 +8828,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -8599,7 +8846,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "scale_over_life": {
                     "anyOf": [
@@ -8616,7 +8864,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "seed": {
                     "anyOf": [
@@ -8635,7 +8884,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "speed": {
                     "anyOf": [
@@ -8653,7 +8903,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "spread": {
                     "anyOf": [
@@ -8672,7 +8923,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -8729,7 +8981,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for scale and rotation, in pixels relative to `position`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "data": {
                     "anyOf": [
@@ -8748,7 +9001,8 @@
                       "multiline": true,
                       "recommendedRows": 5
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -8762,7 +9016,8 @@
                     "default": [0.0, 0.0],
                     "description": "Path origin in pixels.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "rotation": {
                     "anyOf": [
@@ -8779,7 +9034,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -8793,7 +9049,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis, about the anchor.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   }
                 },
                 "type": "object"
@@ -8870,7 +9127,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "key": {
                     "anyOf": [
@@ -8922,7 +9180,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "max_length": {
                     "anyOf": [
@@ -8940,7 +9199,8 @@
                       "min": 2.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "reverse": {
                     "anyOf": [
@@ -8954,7 +9214,8 @@
                     "default": false,
                     "description": "Sorts from the highest `key` to the lowest instead.",
                     "title": "Reverse",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   }
                 },
                 "type": "object"
@@ -8978,7 +9239,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9020,7 +9282,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "levels": {
                     "anyOf": [
@@ -9041,7 +9304,8 @@
                       "min": 2.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "mode": {
                     "anyOf": [
@@ -9093,7 +9357,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9125,7 +9390,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "center": {
                     "anyOf": [
@@ -9138,7 +9404,8 @@
                     ],
                     "description": "Centre of the spin in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when\nabsent.",
                     "title": "Center",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "edge": {
                     "anyOf": [
@@ -9190,7 +9457,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9222,7 +9490,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -9246,7 +9515,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9277,7 +9547,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "depth_near": {
                     "anyOf": [
@@ -9295,7 +9566,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "dof_samples": {
                     "anyOf": [
@@ -9316,7 +9588,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "environment": {
                     "anyOf": [
@@ -9334,7 +9607,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "environment_background": {
                     "anyOf": [
@@ -9348,7 +9622,8 @@
                     "default": false,
                     "description": "Shows the environment map behind the scene, through the exposure and tone mapping but not\nthe fog, which makes the output opaque. Shadow catchers darken it.",
                     "title": "Environment Background",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "environment_background_blur": {
                     "anyOf": [
@@ -9367,7 +9642,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "environment_map": {
                     "anyOf": [
@@ -9387,7 +9663,8 @@
                     "x-lumen-kind": "string",
                     "x-lumen-media": {
                       "kinds": ["environment"]
-                    }
+                    },
+                    "x-lumen-readType": "string"
                   },
                   "environment_rotation": {
                     "anyOf": [
@@ -9404,7 +9681,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "exposure": {
                     "anyOf": [
@@ -9421,7 +9699,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "fog_color": {
                     "anyOf": [
@@ -9438,7 +9717,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "fog_density": {
                     "anyOf": [
@@ -9456,7 +9736,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "height": {
                     "default": 0,
@@ -9469,12 +9750,13 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "mattes": {
                     "$ref": "#/$defs/matteNames",
                     "default": [],
-                    "description": "The matte names whose objects' coverage the `matte` output holds, in its red, green, blue\nand alpha channels in turn: at most 4, each listed once, or the render fails. Objects take\na name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`\nholding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`\nwarning when the `matte` output is drawn.",
+                    "description": "The matte names whose objects' coverage the `matte` output holds, in its red, green, blue\nand alpha channels in turn: at most 4, each listed once, or the render fails. Objects take\na name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`\nholding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`\nwarning when the `matte` output is drawn. A connection with `matte` reads one by name into\nthe `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as\n`render.mattes.title` does in TypeScript.",
                     "title": "Mattes",
                     "x-lumen-kind": "matte_names"
                   },
@@ -9538,7 +9820,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "tone_mapping": {
                     "default": "none",
@@ -9577,7 +9860,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -9601,31 +9885,38 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               },
               {
                 "kind": "raster",
-                "name": "color"
+                "name": "color",
+                "semantic": "color"
               },
               {
                 "kind": "raster",
-                "name": "depth"
+                "name": "depth",
+                "semantic": "depth"
               },
               {
                 "kind": "raster",
-                "name": "normal"
+                "name": "normal",
+                "semantic": "normal"
               },
               {
                 "kind": "raster",
-                "name": "matte"
+                "name": "matte",
+                "semantic": "packed_mattes"
               },
               {
                 "kind": "raster",
-                "name": "light"
+                "name": "light",
+                "semantic": "light"
               },
               {
                 "kind": "raster",
-                "name": "albedo"
+                "name": "albedo",
+                "semantic": "albedo"
               }
             ]
           },
@@ -9658,7 +9949,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "mode": {
                     "default": "stretch",
@@ -9732,7 +10024,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "x": {
                     "anyOf": [
@@ -9751,7 +10044,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "y": {
                     "anyOf": [
@@ -9770,7 +10064,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -9794,7 +10089,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9824,7 +10120,8 @@
                     "x-lumen-constraints": {
                       "role": "color"
                     },
-                    "x-lumen-kind": "color"
+                    "x-lumen-kind": "color",
+                    "x-lumen-readType": "color"
                   },
                   "offset_x": {
                     "anyOf": [
@@ -9841,7 +10138,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "offset_y": {
                     "anyOf": [
@@ -9858,7 +10156,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "opacity": {
                     "anyOf": [
@@ -9877,7 +10176,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "radius": {
                     "anyOf": [
@@ -9895,7 +10195,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -9919,7 +10220,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -9990,7 +10292,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for scale and rotation, in pixels relative to `position`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "border_radius": {
                     "anyOf": [
@@ -10008,7 +10311,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "geometry_kind": {
                     "default": "rectangle",
@@ -10047,7 +10351,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -10061,7 +10366,8 @@
                     "default": [0.0, 0.0],
                     "description": "Shape origin in pixels: its top left corner.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "rotation": {
                     "anyOf": [
@@ -10078,7 +10384,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -10092,7 +10399,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis, about the anchor.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "width": {
                     "anyOf": [
@@ -10110,7 +10418,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -10154,7 +10463,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "position": {
                     "anyOf": [
@@ -10171,7 +10481,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -10188,7 +10499,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -10205,7 +10517,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "shape": {
                     "default": "box",
@@ -10263,7 +10576,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   }
                 },
                 "type": "object"
@@ -10354,7 +10668,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "radius": {
                     "anyOf": [
@@ -10372,7 +10687,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "threshold": {
                     "anyOf": [
@@ -10391,7 +10707,8 @@
                       "min": 0.0,
                       "step": 0.005
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -10415,7 +10732,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -10478,7 +10796,8 @@
                     "x-lumen-constraints": {
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "join": {
                     "default": "round",
@@ -10522,7 +10841,8 @@
                       "min": 1.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "opacity": {
                     "anyOf": [
@@ -10541,7 +10861,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "paint": {
                     "anyOf": [
@@ -10574,7 +10895,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "trim_start": {
                     "anyOf": [
@@ -10593,7 +10915,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "width": {
                     "anyOf": [
@@ -10611,7 +10934,8 @@
                       "min": 0.0,
                       "step": 0.5
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -10668,7 +10992,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -10692,7 +11017,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -10725,7 +11051,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -10838,7 +11165,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for scale and rotation, in pixels relative to `position`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "color": {
                     "anyOf": [
@@ -10911,7 +11239,8 @@
                     "x-lumen-constraints": {
                       "format": "font_family"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "font_features": {
                     "$ref": "#/$defs/fontFeatures",
@@ -10939,7 +11268,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "font_style": {
                     "anyOf": [
@@ -10992,7 +11322,8 @@
                       "max": 1000.0,
                       "min": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "glyph_offset": {
                     "anyOf": [
@@ -11006,7 +11337,8 @@
                     "default": [0.0, 0.0],
                     "description": "Offset of each glyph in pixels. The `glyph_*` params are evaluated for every glyph,\nand can read its `glyph`, `word`, `line` and `span` index and their counts.",
                     "title": "Glyph Offset",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "glyph_opacity": {
                     "anyOf": [
@@ -11025,7 +11357,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "glyph_rotation": {
                     "anyOf": [
@@ -11042,7 +11375,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "glyph_scale": {
                     "anyOf": [
@@ -11056,7 +11390,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier of each glyph per axis, about the middle of its advance and line.",
                     "title": "Glyph Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "highlight": {
                     "$ref": "#/$defs/textHighlight",
@@ -11083,7 +11418,8 @@
                       "min": -1000000.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "line_height": {
                     "anyOf": [
@@ -11104,7 +11440,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "max_height": {
                     "anyOf": [
@@ -11121,7 +11458,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "max_lines": {
                     "anyOf": [
@@ -11140,7 +11478,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "max_width": {
                     "anyOf": [
@@ -11161,7 +11500,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "min_font_size": {
                     "anyOf": [
@@ -11179,7 +11519,8 @@
                       "min": 1.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "motion_blur": {
                     "anyOf": [
@@ -11198,7 +11539,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "opacity": {
                     "anyOf": [
@@ -11217,7 +11559,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "overflow": {
                     "default": "clip",
@@ -11273,7 +11616,8 @@
                     "default": true,
                     "description": "Enables 4×4 supersampling when evaluating paint at each glyph pixel.",
                     "title": "Paint Supersample",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "paragraph_spacing": {
                     "anyOf": [
@@ -11291,7 +11635,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -11305,7 +11650,8 @@
                     "default": [0.0, 0.0],
                     "description": "Text origin in pixels.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "render_mode": {
                     "default": "raster",
@@ -11348,7 +11694,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -11362,7 +11709,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis, about the anchor. Raster glyphs are resampled, so\nuse MSDF rendering to keep scaled text sharp.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "strikethrough": {
                     "$ref": "#/$defs/textLine",
@@ -11435,7 +11783,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -11524,7 +11873,8 @@
                     "default": [0.0, 0.0],
                     "description": "Pivot for scale and rotation, in pixels relative to `position`.",
                     "title": "Anchor",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "content": {
                     "anyOf": [
@@ -11543,7 +11893,8 @@
                       "recommendedRows": 4,
                       "role": "text"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "font_family": {
                     "anyOf": [
@@ -11560,7 +11911,8 @@
                     "x-lumen-constraints": {
                       "format": "font_family"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "font_features": {
                     "$ref": "#/$defs/fontFeatures",
@@ -11588,7 +11940,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "font_style": {
                     "anyOf": [
@@ -11641,7 +11994,8 @@
                       "max": 1000.0,
                       "min": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "letter_spacing": {
                     "anyOf": [
@@ -11662,7 +12016,8 @@
                       "min": -1000000.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "line_height": {
                     "anyOf": [
@@ -11683,7 +12038,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "max_width": {
                     "anyOf": [
@@ -11704,7 +12060,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -11718,7 +12075,8 @@
                     "default": [0.0, 0.0],
                     "description": "Where the point of the text's box that the alignments pick sits, in pixels.",
                     "title": "Position",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "rotation": {
                     "anyOf": [
@@ -11735,7 +12093,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale": {
                     "anyOf": [
@@ -11749,7 +12108,8 @@
                     "default": [1.0, 1.0],
                     "description": "Scale multiplier per axis, about the anchor.",
                     "title": "Scale",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "text_transform": {
                     "anyOf": [
@@ -11900,7 +12260,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "bevel_size": {
                     "anyOf": [
@@ -11921,7 +12282,8 @@
                       "min": 0.0,
                       "step": 0.005
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "content": {
                     "anyOf": [
@@ -11940,7 +12302,8 @@
                       "recommendedRows": 4,
                       "role": "text"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "depth": {
                     "anyOf": [
@@ -11961,7 +12324,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "font_family": {
                     "anyOf": [
@@ -11978,7 +12342,8 @@
                     "x-lumen-constraints": {
                       "format": "font_family"
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "font_features": {
                     "$ref": "#/$defs/fontFeatures",
@@ -12006,7 +12371,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "font_style": {
                     "anyOf": [
@@ -12059,7 +12425,8 @@
                       "max": 1000.0,
                       "min": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "letter_spacing": {
                     "anyOf": [
@@ -12080,7 +12447,8 @@
                       "min": -1000000.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "line_height": {
                     "anyOf": [
@@ -12101,7 +12469,8 @@
                       "min": 0.0,
                       "step": 0.05
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "matte": {
                     "anyOf": [
@@ -12115,7 +12484,8 @@
                     "default": "",
                     "description": "The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that\nrender's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or\n`particles_3d` holding it that names one, or none.",
                     "title": "Matte",
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "max_width": {
                     "anyOf": [
@@ -12136,7 +12506,8 @@
                       "min": 0.0,
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "position": {
                     "anyOf": [
@@ -12153,7 +12524,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "rotation": {
                     "anyOf": [
@@ -12170,7 +12542,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "scale": {
                     "anyOf": [
@@ -12187,7 +12560,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "vec3"
+                    "x-lumen-kind": "vec3",
+                    "x-lumen-readType": "vec3"
                   },
                   "text_transform": {
                     "anyOf": [
@@ -12286,7 +12660,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "loop_enabled": {
                     "anyOf": [
@@ -12300,7 +12675,8 @@
                     "default": false,
                     "description": "Enables looping between the configured loop bounds.",
                     "title": "Loop Enabled",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "loop_end": {
                     "anyOf": [
@@ -12320,7 +12696,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   },
                   "loop_start": {
                     "anyOf": [
@@ -12340,7 +12717,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "int"
+                    "x-lumen-kind": "int",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -12364,7 +12742,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -12391,7 +12770,8 @@
                     "default": false,
                     "description": "Uses the pivot as given; when off, the pivot is the source centre.",
                     "title": "Custom pivot",
-                    "x-lumen-kind": "bool"
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "motion_blur": {
                     "anyOf": [
@@ -12410,7 +12790,8 @@
                       "min": 0.0,
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "pivot_x": {
                     "anyOf": [
@@ -12427,7 +12808,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "pivot_y": {
                     "anyOf": [
@@ -12444,7 +12826,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "rotate": {
                     "anyOf": [
@@ -12461,7 +12844,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "sampling": {
                     "anyOf": [
@@ -12506,7 +12890,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "scale_y": {
                     "anyOf": [
@@ -12523,7 +12908,8 @@
                     "x-lumen-constraints": {
                       "step": 0.1
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "translate_x": {
                     "anyOf": [
@@ -12540,7 +12926,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "translate_y": {
                     "anyOf": [
@@ -12557,7 +12944,8 @@
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -12581,7 +12969,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -12613,7 +13002,8 @@
                       "multiline": true,
                       "recommendedRows": 10
                     },
-                    "x-lumen-kind": "string"
+                    "x-lumen-kind": "string",
+                    "x-lumen-readType": "string"
                   },
                   "uniforms": {
                     "$ref": "#/$defs/shaderUniforms",
@@ -12650,7 +13040,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           },
@@ -12681,7 +13072,8 @@
                       "min": 0.0,
                       "step": 0.01
                     },
-                    "x-lumen-kind": "float"
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
                   },
                   "center": {
                     "anyOf": [
@@ -12694,7 +13086,8 @@
                     ],
                     "description": "Centre of the zoom in canvas pixels. The canvas centre, `[width / 2, height / 2]`, when\nabsent.",
                     "title": "Center",
-                    "x-lumen-kind": "vec2"
+                    "x-lumen-kind": "vec2",
+                    "x-lumen-readType": "vec2"
                   },
                   "edge": {
                     "anyOf": [
@@ -12746,7 +13139,8 @@
             "x-lumen-outputs": [
               {
                 "kind": "raster",
-                "name": "output"
+                "name": "output",
+                "semantic": "color"
               }
             ]
           }

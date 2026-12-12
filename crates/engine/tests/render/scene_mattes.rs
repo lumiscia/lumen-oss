@@ -1,5 +1,6 @@
 //! `render_3d`'s `matte` output: which objects' coverage each channel holds, how surfaces in front
-//! hide it, its antialiasing, that it draws with the colour, and `merge` reading one channel.
+//! hide it, its antialiasing, that it draws with the colour, and `merge` reading one channel, by
+//! its `mask_mode` or by name.
 
 use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
@@ -172,15 +173,43 @@ fn a_mattes_edges_are_antialiased_as_the_colours_alpha_is() {
 /// The boxes drawn by node 100, under white through a `merge` masked by its `mask` output read
 /// as `mask_mode`.
 fn masked_by(mask: &str, mask_mode: &str) -> Scene {
+    masked(
+        json!({ "mask_mode": mask_mode }),
+        json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
+    )
+}
+
+/// The boxes drawn by node 100, under white through `merge` 10 of `merge_params`, whose `mask`
+/// the connection `mask` feeds.
+fn masked(merge_params: Value, mask: Value) -> Scene {
     let mut nodes = rendered(json!({ "mattes": ["a", "b"] }), three_cubes());
     nodes.extend([
         json!({ "id": 9, "type": "background", "params": { "paint": [255, 255, 255, 255] } }),
-        json!({ "id": 10, "type": "merge", "params": { "mask_mode": mask_mode }, "in": { "overlay": 9 } }),
+        json!({ "id": 10, "type": "merge", "params": merge_params, "in": { "overlay": 9 } }),
     ]);
     scene(SIZE, json!(nodes)).connect([
         json!({ "from_node": 100, "from_port": "color", "to_node": 10, "to_port": "base" }),
-        json!({ "from_node": 100, "from_port": mask, "to_node": 10, "to_port": "mask" }),
+        mask,
     ])
+}
+
+#[test]
+fn a_matte_read_by_name_masks_as_its_channel_of_the_packed_matte_does() {
+    let gpu = gpu();
+    let draw = |composition: Scene| {
+        render(
+            &mut gpu.renderer(),
+            &composition.into(),
+            0.0,
+            &TestMedia::default(),
+        )
+        .rgba
+    };
+    let named = masked(
+        json!({}),
+        json!({ "from_node": 100, "from_port": "matte", "matte": "b", "to_node": 10, "to_port": "mask" }),
+    );
+    assert_eq!(draw(named), draw(masked_by("matte", "green")));
 }
 
 #[test]

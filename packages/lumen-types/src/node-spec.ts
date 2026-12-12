@@ -39,6 +39,8 @@ export interface NodeInputPortSpec {
 }
 
 export interface NodeOutputPortSpec {
+  /** How to interpret a raster output's channels. */
+  readonly semantic?: "color" | "depth" | "normal" | "packed_mattes" | "light" | "albedo";
   readonly name: string;
   readonly kind: NodePortKind;
 }
@@ -50,6 +52,10 @@ export interface NodeParamSpec {
   readonly description: string;
   /** Whether an `=expression` may stand for the whole value. */
   readonly acceptsExpressions?: boolean;
+  /** Only a name or a bare read of a template asset prop is valid. */
+  readonly bindingOnly?: boolean;
+  /** Result of a typed node.props read, absent for params without a matching expression type. */
+  readonly readType?: "number" | "boolean" | "string" | "vec2" | "vec3" | "color";
   /** Absent for params that are unset unless given. */
   readonly defaultValue?: NodeLiteralValue;
   readonly enumOptions?: readonly NodeEnumOptionSpec[];
