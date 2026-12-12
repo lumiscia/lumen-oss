@@ -23,7 +23,7 @@ export interface PreviewRunnerHost<TTimer> {
   onEnded(seekId: number): void;
   onFailure(error: unknown): void;
   /** `renderMs` is null when the frame was already on screen. */
-  onFrame(frame: number, seekId: number, renderMs: number | null): void;
+  onFrame(frame: number, seekId: number, renderMs: number | null, prepareMs: number | null): void;
   /**
    * True once the frame playback is on has spent `WAIT_AFTER_MS` loading its media, so playback
    * should wait; false once a render after that has finished.
@@ -155,6 +155,7 @@ export class PreviewRunner<TTimer> {
     const seekId = this.#seekId;
     const isStale = () => generation !== this.#generation || seekId !== this.#seekId;
     const startedAt = this.#host.now();
+    let prepareMs: number;
     this.#dirty = false;
     let waitTimer =
       this.#clock.rate > 0
@@ -168,6 +169,7 @@ export class PreviewRunner<TTimer> {
     try {
       this.#renderer.setFrame(frame);
       await this.#renderer.prepareFrame();
+      prepareMs = this.#host.now() - startedAt;
       if (waitTimer !== null) {
         this.#host.clearTimer(waitTimer);
       }
@@ -189,7 +191,7 @@ export class PreviewRunner<TTimer> {
     if (generation === this.#generation) {
       this.#rendered = frame;
       this.#acknowledgedSeekId = seekId;
-      this.#host.onFrame(frame, seekId, this.#host.now() - startedAt);
+      this.#host.onFrame(frame, seekId, this.#host.now() - startedAt, prepareMs);
       // A frame a newer seek overtook isn't the one playback waits for.
       if (seekId === this.#seekId) {
         this.#setWaiting(false);
@@ -207,7 +209,7 @@ export class PreviewRunner<TTimer> {
   #answerSeek(frame: number): void {
     if (this.#acknowledgedSeekId !== this.#seekId) {
       this.#acknowledgedSeekId = this.#seekId;
-      this.#host.onFrame(frame, this.#seekId, null);
+      this.#host.onFrame(frame, this.#seekId, null, null);
     }
   }
 

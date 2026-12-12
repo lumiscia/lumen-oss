@@ -10,28 +10,12 @@ export type MediaSourceInput =
   | BufferMediaSourceInput
   | UrlMediaSourceInput;
 
-/**
- * A container format a video can be read as. A video's `formats` lists the ones to try, in order;
- * without it, every one is tried.
- */
-export type MediaInputFormat =
-  | "adts"
-  | "flac"
-  | "hls"
-  | "matroska"
-  | "mp3"
-  | "mp4"
-  | "mpeg-ts"
-  | "ogg"
-  | "quicktime"
-  | "wave"
-  | "webm";
+/** Optional allowlist for browser video. The indexer detects the container from the bytes. */
+export type MediaInputFormat = "mp4" | "webm";
 
 export interface BlobMediaSourceOptions {
   /** The most bytes of the blob kept in memory while reading it. Defaults to 8 MiB. */
   maxCacheSize?: number;
-  /** Reads the blob with a stream reader. Defaults to true; false reads it slower but steadier. */
-  useStreamReader?: boolean;
 }
 
 /** The fields of a `RequestInit` that can be copied to the preview's worker. */
@@ -51,8 +35,6 @@ export interface MediaRequestInit {
 export interface UrlMediaSourceOptions {
   /** The most bytes of the file kept in memory while reading it. Defaults to 64 MiB. */
   maxCacheSize?: number;
-  /** How many requests read the file at once. Defaults to 2. */
-  parallelism?: number;
   requestInit?: MediaRequestInit;
 }
 
@@ -131,7 +113,6 @@ export interface LumenMediaTarget {
   clear(): void;
   hasFile(kind: FileMediaKind, source: string): boolean;
   hasImage(imageId: string): boolean;
-  hasVideoFrame(streamId: string, frame: number): boolean;
   removeFile(kind: FileMediaKind, source: string): void;
   removeFontFamily(fontFamily: string): void;
   removeImageSource(imageId: string): void;

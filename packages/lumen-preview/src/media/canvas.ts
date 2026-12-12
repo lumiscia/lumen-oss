@@ -1,5 +1,3 @@
-import type { VideoSample } from "mediabunny";
-
 import type {
   DecodedImageFrame,
   NativeVideoFrameTarget,
@@ -120,19 +118,22 @@ export function isYuvVideoFrame(videoFrame: VideoFrame): boolean {
 }
 
 /**
- * Bakes a sample's rotation into a new frame, because `VideoFrame.copyTo` returns coded pixels.
- * The canvas stores colour premultiplied, so colour at partial alpha comes back rounded rather
- * than as the file's own values, and a source with premultiplied alpha can differ slightly from
- * a render.
+ * Bakes a rotation clockwise into a new frame `width` by `height`, its size once turned, because
+ * `VideoFrame.copyTo` returns coded pixels. The canvas stores colour premultiplied, so colour at
+ * partial alpha comes back rounded rather than as the file's own values.
  */
 export function createUprightVideoFrame(
-  sample: VideoSample,
+  videoFrame: VideoFrame,
+  rotation: 0 | 90 | 180 | 270,
   width: number,
   height: number,
 ): VideoFrame {
   const { canvas, context } = createCanvas(width, height);
-  sample.draw(context, 0, 0, width, height);
-  return new VideoFrame(canvas, { timestamp: sample.microsecondTimestamp });
+  const [drawWidth, drawHeight] = rotation % 180 === 0 ? [width, height] : [height, width];
+  context.translate(width / 2, height / 2);
+  context.rotate((rotation * Math.PI) / 180);
+  context.drawImage(videoFrame, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+  return new VideoFrame(canvas, { timestamp: videoFrame.timestamp });
 }
 
 export async function syncVideoFrameToTarget(

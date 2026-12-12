@@ -1,3 +1,4 @@
+import { probeAudio } from "./media/indexed-media.js";
 import type {
   Diagnostic,
   DiagnosticCode,
@@ -39,8 +40,9 @@ export interface LumenPreviewWorkerHostOptions {
   previewBindings: LumenPreviewBindings;
 }
 
-/** A call to one of the engine's functions that reads a composition without loading it. */
+/** A read-only call to the worker. */
 export type LumenPreviewEngineCall =
+  | { blob: Blob; kind: "audio-index" }
   | { compositionJson: string; fonts: string[] | null; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
@@ -53,6 +55,7 @@ export interface LumenPreviewEngineCallError {
 }
 
 export type LumenPreviewWorkerCommand =
+  | { type: "cancel-audio-index"; requestId: number }
   | {
       logLevel: LumenLogLevel;
       lookaheadCount: number;
@@ -133,6 +136,7 @@ export type LumenPreviewWorkerEvent =
     }
   | {
       audioTimelineJson: string | null;
+      bindMs?: number;
       fps: number;
       height: number;
       loadId: number;
@@ -150,6 +154,8 @@ export type LumenPreviewWorkerEvent =
     }
   | {
       actualFps: number;
+      bindMs?: number;
+      prepareMs?: number;
       frame: number;
       loadId: number;
       renderMs: number;
@@ -229,6 +235,7 @@ export function createLumenPreviewWorkerHost({
   previewBindings,
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
+  const probes = new Map<number, AbortController>();
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
   const fonts = new Map<string, MediaSourceInput>();
   const media = new Map<string, PreviewMediaEntry>();
@@ -263,9 +270,18 @@ export function createLumenPreviewWorkerHost({
     // resizing clears the canvas, which would drop the frame held while that frame loads.
     canvasSize: { height: number; width: number } | null;
     durationFrames: number;
+    bindMs: number;
+    lastPrepareMs: number;
     lastRenderMs: number;
     loadId: number;
-  } = { canvasSize: null, durationFrames: 0, lastRenderMs: 0, loadId: 0 };
+  } = {
+    canvasSize: null,
+    durationFrames: 0,
+    bindMs: 0,
+    lastPrepareMs: 0,
+    lastRenderMs: 0,
+    loadId: 0,
+  };
 
   const runner = new PreviewRunner<ReturnType<typeof setTimeout>>(
     {
@@ -312,12 +328,15 @@ export function createLumenPreviewWorkerHost({
           type: "render-failed",
         });
       },
-      onFrame: (frame, seekId, renderMs) => {
+      onFrame: (frame, seekId, renderMs, prepareMs) => {
+        composition.lastPrepareMs = prepareMs ?? composition.lastPrepareMs;
         composition.lastRenderMs = renderMs ?? composition.lastRenderMs;
         scope.postMessage({
           actualFps: playbackFps.sample(frame, host.clock.rate > 0),
           frame,
           loadId: composition.loadId,
+          bindMs: composition.bindMs,
+          prepareMs: composition.lastPrepareMs,
           renderMs: composition.lastRenderMs,
           seekId,
           type: "frame",
@@ -373,9 +392,12 @@ export function createLumenPreviewWorkerHost({
         fonts.clear();
         media.clear();
         break;
+      case "cancel-audio-index":
+        probes.get(message.requestId)?.abort();
+        break;
       case "engine-call":
         scope.postMessage({
-          ...callEngine(message.call),
+          ...(await callEngine(message.call, message.requestId)),
           requestId: message.requestId,
           type: "engine-call-settled",
         });
@@ -548,10 +570,25 @@ export function createLumenPreviewWorkerHost({
     scope.postMessage({ type: "ready" });
   }
 
-  function callEngine(
+  async function callEngine(
     call: LumenPreviewEngineCall,
-  ): Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result"> {
+    requestId: number,
+  ): Promise<
+    Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result">
+  > {
     try {
+      if (call.kind === "audio-index") {
+        const abort = new AbortController();
+        probes.set(requestId, abort);
+        try {
+          return {
+            error: null,
+            result: await probeAudio(call.blob, previewBindings.MediaIndexer, abort.signal),
+          };
+        } finally {
+          probes.delete(requestId);
+        }
+      }
       return { error: null, result: engineResult(call) };
     } catch (error) {
       if (isEngineTrap(error)) {
@@ -565,7 +602,7 @@ export function createLumenPreviewWorkerHost({
     }
   }
 
-  function engineResult(call: LumenPreviewEngineCall): unknown {
+  function engineResult(call: Exclude<LumenPreviewEngineCall, { kind: "audio-index" }>): unknown {
     switch (call.kind) {
       case "check":
         return previewBindings.check(call.compositionJson, call.fonts);
@@ -586,6 +623,8 @@ export function createLumenPreviewWorkerHost({
     runner.unload();
     followClock(message.clock);
     composition.lastRenderMs = 0;
+    composition.lastPrepareMs = 0;
+    const bindStart = performance.now();
     playbackFps.reset();
     replaceEntries(fonts, message.keepFonts, message.fonts);
     replaceEntries(media, message.keepMedia, message.media);
@@ -606,8 +645,10 @@ export function createLumenPreviewWorkerHost({
       }
       activeController.loadComposition(message.compositionJson);
       composition.canvasSize = outputSize(activeController);
+      composition.bindMs = performance.now() - bindStart;
       scope.postMessage({
         audioTimelineJson: activeController.audioTimeline() ?? null,
+        bindMs: composition.bindMs,
         fps: activeController.fps(),
         height: activeController.height(),
         loadId: composition.loadId,

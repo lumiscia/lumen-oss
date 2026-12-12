@@ -7,9 +7,11 @@
 use foldhash::HashSet;
 use lumen_gpu::TextureDomain;
 
+#[cfg(feature = "3d")]
+use super::state::SourceIds;
 use super::{
     FrameCx, MemoKey, Raster, RecordNode, SlotKey, Staticness,
-    state::{Retained, Slot, SourceIds},
+    state::{Retained, Slot},
 };
 use crate::{
     error::RenderError,
