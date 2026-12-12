@@ -2850,7 +2850,7 @@
                     "x-lumen-kind": "string",
                     "x-lumen-readType": "string"
                   },
-                  "duration": {
+                  "duration_frames": {
                     "anyOf": [
                       {
                         "minimum": -1.0,
@@ -2865,7 +2865,7 @@
                       }
                     ],
                     "default": -1.0,
-                    "description": "Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source\nto the end of this composition.",
+                    "description": "Frames the clip shows for, -1 or at least 0; -1 shows it to the end of this composition.",
                     "title": "Duration",
                     "x-lumen-constraints": {
                       "gap": [-1.0, 0.0],
@@ -2875,11 +2875,11 @@
                     "x-lumen-kind": "float",
                     "x-lumen-readType": "number"
                   },
-                  "end": {
+                  "on_end": {
                     "default": "hide",
-                    "description": "What the clip shows after its window: nothing, its last frame, or the window again.",
-                    "enum": ["hide", "hold", "loop"],
-                    "title": "End",
+                    "description": "What fills the clip's duration once the range runs out: nothing, its last frame, the\nrange again, or the range back and forth, showing its first and last frames once a turn.\nA literal.",
+                    "enum": ["hide", "hold", "loop", "ping_pong"],
+                    "title": "On end",
                     "type": "string",
                     "x-lumen-enumOptions": [
                       {
@@ -2896,12 +2896,41 @@
                         "label": "Loop",
                         "name": "loop",
                         "value": 2
+                      },
+                      {
+                        "label": "Ping Pong",
+                        "name": "ping_pong",
+                        "value": 3
                       }
                     ],
                     "x-lumen-kind": "enum",
-                    "x-lumen-type": "ClipEnd"
+                    "x-lumen-type": "PlaybackEnd"
                   },
-                  "offset": {
+                  "props": {
+                    "$ref": "#/$defs/clipProps",
+                    "default": {},
+                    "description": "Values for the template's props by name; expressions run in this composition's time.",
+                    "title": "Props",
+                    "x-lumen-kind": "clip_props"
+                  },
+                  "range_end_frame": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/expression"
+                      }
+                    ],
+                    "description": "Content frame the range ends before; the template's end when unset.",
+                    "title": "Range end",
+                    "x-lumen-constraints": {
+                      "step": 1.0
+                    },
+                    "x-lumen-kind": "float",
+                    "x-lumen-readType": "number"
+                  },
+                  "range_start_frame": {
                     "anyOf": [
                       {
                         "type": "number"
@@ -2911,43 +2940,23 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Frames of the content skipped at the start, in the content's frames.",
-                    "title": "Offset",
+                    "description": "First frame of the content to play, in the content's frames.",
+                    "title": "Range start",
                     "x-lumen-constraints": {
                       "step": 1.0
                     },
                     "x-lumen-kind": "float",
                     "x-lumen-readType": "number"
                   },
-                  "props": {
-                    "$ref": "#/$defs/clipProps",
-                    "default": {},
-                    "description": "Values for the template's props by name; expressions run in this composition's time.",
-                    "title": "Props",
-                    "x-lumen-kind": "clip_props"
+                  "reverse": {
+                    "default": false,
+                    "description": "Plays the frames forward play shows in reverse order, from the range's last to\n`range_start_frame`. A literal.",
+                    "title": "Reverse",
+                    "type": "boolean",
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
-                  "speed": {
-                    "anyOf": [
-                      {
-                        "exclusiveMinimum": 0.0,
-                        "type": "number"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": 1.0,
-                    "description": "Playback rate of the content; must be greater than 0.",
-                    "title": "Speed",
-                    "x-lumen-constraints": {
-                      "exclusiveMin": true,
-                      "min": 0.0,
-                      "step": 0.1
-                    },
-                    "x-lumen-kind": "float",
-                    "x-lumen-readType": "number"
-                  },
-                  "start": {
+                  "start_frame": {
                     "anyOf": [
                       {
                         "type": "number"
@@ -7136,40 +7145,38 @@
                     ],
                     "x-lumen-kind": "enum"
                   },
-                  "loop_mode": {
-                    "anyOf": [
-                      {
-                        "enum": ["clamp", "repeat", "ping_pong"],
-                        "type": "string",
-                        "x-lumen-type": "LoopMode"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": "clamp",
-                    "description": "Behavior when playback leaves the source range.",
-                    "title": "Loop Mode",
+                  "on_end": {
+                    "default": "hold",
+                    "description": "What shows once playback is past the range: nothing, its last frame, the range again, or\nthe range back and forth, showing its first and last frames once a turn. A literal.",
+                    "enum": ["hide", "hold", "loop", "ping_pong"],
+                    "title": "On End",
+                    "type": "string",
                     "x-lumen-enumOptions": [
                       {
-                        "label": "Clamp",
-                        "name": "clamp",
+                        "label": "Hide",
+                        "name": "hide",
                         "value": 0
                       },
                       {
-                        "label": "Repeat",
-                        "name": "repeat",
+                        "label": "Hold",
+                        "name": "hold",
                         "value": 1
+                      },
+                      {
+                        "label": "Loop",
+                        "name": "loop",
+                        "value": 2
                       },
                       {
                         "label": "Ping Pong",
                         "name": "ping_pong",
-                        "value": 2
+                        "value": 3
                       }
                     ],
-                    "x-lumen-kind": "enum"
+                    "x-lumen-kind": "enum",
+                    "x-lumen-type": "PlaybackEnd"
                   },
-                  "range_end": {
+                  "range_end_frame": {
                     "anyOf": [
                       {
                         "maximum": 9223372036854775807,
@@ -7180,8 +7187,8 @@
                         "$ref": "#/$defs/expression"
                       }
                     ],
-                    "description": "First source frame past the range; the source's end when unset.",
-                    "title": "Range End",
+                    "description": "Source frame the range ends before; the source's end when unset.",
+                    "title": "Range End Frame",
                     "x-lumen-constraints": {
                       "min": 0.0,
                       "step": 1.0
@@ -7189,7 +7196,7 @@
                     "x-lumen-kind": "int",
                     "x-lumen-readType": "number"
                   },
-                  "range_start": {
+                  "range_start_frame": {
                     "anyOf": [
                       {
                         "maximum": 9223372036854775807,
@@ -7201,14 +7208,22 @@
                       }
                     ],
                     "default": 0,
-                    "description": "First source frame to include.",
-                    "title": "Range Start",
+                    "description": "First source frame of the range.",
+                    "title": "Range Start Frame",
                     "x-lumen-constraints": {
                       "min": 0.0,
                       "step": 1.0
                     },
                     "x-lumen-kind": "int",
                     "x-lumen-readType": "number"
+                  },
+                  "reverse": {
+                    "default": false,
+                    "description": "Plays the frames forward play shows in reverse order, from the range's last to\n`range_start_frame`. A literal.",
+                    "title": "Reverse",
+                    "type": "boolean",
+                    "x-lumen-kind": "bool",
+                    "x-lumen-readType": "boolean"
                   },
                   "source": {
                     "anyOf": [
@@ -7231,24 +7246,6 @@
                       "selectedBy": "kind"
                     },
                     "x-lumen-readType": "string"
-                  },
-                  "speed": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": 1.0,
-                    "description": "Playback speed multiplier.",
-                    "title": "Speed",
-                    "x-lumen-constraints": {
-                      "step": 0.1
-                    },
-                    "x-lumen-kind": "float",
-                    "x-lumen-readType": "number"
                   }
                 },
                 "type": "object"
@@ -12664,7 +12661,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Evaluates a raster input at another frame.",
+            "description": "Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given.",
             "properties": {
               "id": {
                 "minimum": 0,
@@ -12683,70 +12680,13 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Source frame to sample.",
+                    "description": "Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a\nframe within 1e-9 of a whole one is that frame.",
                     "title": "Frame",
                     "x-lumen-constraints": {
                       "min": 0.0,
                       "step": 1.0
                     },
                     "x-lumen-kind": "float",
-                    "x-lumen-readType": "number"
-                  },
-                  "loop_enabled": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": false,
-                    "description": "Enables looping between the configured loop bounds.",
-                    "title": "Loop Enabled",
-                    "x-lumen-kind": "bool",
-                    "x-lumen-readType": "boolean"
-                  },
-                  "loop_end": {
-                    "anyOf": [
-                      {
-                        "maximum": 9223372036854775807,
-                        "minimum": -9223372036854775808,
-                        "type": "integer"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": 0,
-                    "description": "Frame the loop range ends before; the loop plays `loop_start` up to but not including it.",
-                    "title": "Loop End",
-                    "x-lumen-constraints": {
-                      "min": 0.0,
-                      "step": 1.0
-                    },
-                    "x-lumen-kind": "int",
-                    "x-lumen-readType": "number"
-                  },
-                  "loop_start": {
-                    "anyOf": [
-                      {
-                        "maximum": 9223372036854775807,
-                        "minimum": -9223372036854775808,
-                        "type": "integer"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": 0,
-                    "description": "First frame in the loop range.",
-                    "title": "Loop Start",
-                    "x-lumen-constraints": {
-                      "min": 0.0,
-                      "step": 1.0
-                    },
-                    "x-lumen-kind": "int",
                     "x-lumen-readType": "number"
                   }
                 },

@@ -1,5 +1,5 @@
 import { Composition } from "../src/composition.js";
-import { frame, hex, progress, rgb, uppercase, vec2, vec3 } from "../src/expression.js";
+import { frame, hex, progress, rgb, sec, uppercase, vec2, vec3 } from "../src/expression.js";
 import { defineComposition, prop } from "../src/template.js";
 
 const titleCard = defineComposition({
@@ -25,10 +25,17 @@ const titleCard = defineComposition({
   },
 });
 
-titleCard.clip({ start: 30, props: { title: "Shapes", accent: [255, 0, 0], index: 2 } });
-titleCard.clip({ start: frame.mul(2), props: { title: uppercase("x"), accent: hex("#22d3ee") } });
+titleCard.clip({ start_frame: 30, props: { title: "Shapes", accent: [255, 0, 0], index: 2 } });
+titleCard.clip({ start_frame: sec(2), props: { title: uppercase("x"), accent: hex("#22d3ee") } });
 titleCard.clip({ props: { accent: rgb(1, 2, 3), index: progress(0, 10), offset: vec2(1, 2) } });
-titleCard.clip({ end: "hold", speed: 1.5, offset: 10, duration: 60 });
+titleCard.clip({
+  on_end: "ping_pong",
+  range_start_frame: 10,
+  range_end_frame: 40,
+  duration_frames: 60,
+});
+// @ts-expect-error `on_end` takes its listed values
+titleCard.clip({ on_end: "bounce" });
 titleCard.clip({ props: { spot: [1, 2, 3] } });
 titleCard.clip({ props: { spot: vec3(frame, 0, 1) } });
 
@@ -66,7 +73,7 @@ const card = defineComposition({
     return c.addNode({ type: "media_in", params: { source: p.photo } });
   },
 });
-card.clip({ start: 10, props: { photo: "a.png", reel: "b.mp4" } });
+card.clip({ start_frame: 10, props: { photo: "a.png", reel: "b.mp4" } });
 card.clip({ props: { photo: "a.png", reel: "b.mp4", title: "x" } });
 // @ts-expect-error asset props are bound by every clip
 card.clip();

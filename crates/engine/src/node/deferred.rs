@@ -206,12 +206,12 @@ fn number(value: ExpressionValue) -> crate::Result<f64> {
     value.as_f64().ok_or_else(|| wrong_type("a number", &value))
 }
 
-/// An expression's number as an integer param takes it: truncated toward zero, or an error when
-/// it is NaN or infinite.
+/// An expression's number as an integer param takes it: snapped to the whole number it is within
+/// 1e-9 of, as a frame is, then truncated toward zero, or an error when it is NaN or infinite.
 pub fn truncated_int(value: ExpressionValue) -> crate::Result<i64> {
     let value = number(value)?;
     if value.is_finite() {
-        Ok(value as i64)
+        Ok(crate::scope::snap_frame(value) as i64)
     } else {
         Err(LumenError::evaluate(format!(
             "{value} can't be used as an integer"

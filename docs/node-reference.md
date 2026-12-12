@@ -47,11 +47,11 @@ Params:
 
 - **`alpha`** (`"straight"` | `"premultiplied"`; default `"straight"`) Whether a video's colour is already multiplied by its alpha. Images ignore it.
 - **`kind`** (`"image"` | `"video"`; default `"image"`) Type of external media source.
-- **`loop_mode`** (`"clamp"` | `"repeat"` | `"ping_pong"`; default `"clamp"`) Behavior when playback leaves the source range.
-- **`range_end`** (integer, at least 0) First source frame past the range; the source's end when unset.
-- **`range_start`** (integer, at least 0; default `0`) First source frame to include.
+- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hold"`; literal only) What shows once playback is past the range: nothing, its last frame, the range again, or the range back and forth, showing its first and last frames once a turn. A literal.
+- **`range_end_frame`** (integer, at least 0) Source frame the range ends before; the source's end when unset.
+- **`range_start_frame`** (integer, at least 0; default `0`) First source frame of the range.
+- **`reverse`** (boolean; default `false`; literal only) Plays the frames forward play shows in reverse order, from the range's last to `range_start_frame`. A literal.
 - **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path, or a name the host binds to media.
-- **`speed`** (number; default `1`) Playback speed multiplier.
 
 ## `text`
 
@@ -964,7 +964,7 @@ Params:
 
 ## `time_remap`
 
-Evaluates a raster input at another frame.
+Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given.
 
 Category: processing. Output: raster.
 
@@ -974,10 +974,7 @@ Inputs:
 
 Params:
 
-- **`frame`** (number, at least 0; default `0`) Source frame to sample.
-- **`loop_enabled`** (boolean; default `false`) Enables looping between the configured loop bounds.
-- **`loop_end`** (integer, at least 0; default `0`) Frame the loop range ends before; the loop plays `loop_start` up to but not including it.
-- **`loop_start`** (integer, at least 0; default `0`) First frame in the loop range.
+- **`frame`** (number, at least 0; default `0`) Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a frame within 1e-9 of a whole one is that frame.
 
 ## `transform`
 
@@ -1063,12 +1060,13 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, -1 or at least 0; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
-- **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
-- **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
+- **`duration_frames`** (number, -1 or at least 0; default `-1`) Frames the clip shows for, -1 or at least 0; -1 shows it to the end of this composition.
+- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hide"`; literal only) What fills the clip's duration once the range runs out: nothing, its last frame, the range again, or the range back and forth, showing its first and last frames once a turn. A literal.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
-- **`speed`** (number, above 0; default `1`) Playback rate of the content; must be greater than 0.
-- **`start`** (number; default `0`) Frame the clip starts at, in this composition's frames.
+- **`range_end_frame`** (number) Content frame the range ends before; the template's end when unset.
+- **`range_start_frame`** (number; default `0`) First frame of the content to play, in the content's frames.
+- **`reverse`** (boolean; default `false`; literal only) Plays the frames forward play shows in reverse order, from the range's last to `range_start_frame`. A literal.
+- **`start_frame`** (number; default `0`) Frame the clip starts at, in this composition's frames.
 
 ## `merge`
 

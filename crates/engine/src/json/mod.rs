@@ -12,7 +12,7 @@
 
 mod evaluate;
 mod property;
-mod timing;
+pub(crate) mod timing;
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
@@ -213,10 +213,10 @@ impl TimelineJson {
         let duration_frames =
             self.duration_frames
                 .whole("/timeline/duration_frames", scene, errors);
-        TimelineSettings {
-            fps: self.fps.unwrap_or(default_fps),
-            duration_frames: u32::try_from(duration_frames).expect("read as a u32"),
-        }
+        TimelineSettings::new(
+            self.fps.unwrap_or(default_fps),
+            u32::try_from(duration_frames).expect("read as a u32"),
+        )
     }
 }
 
@@ -1521,7 +1521,7 @@ fn build_template(
 ) -> CompositionTemplate {
     let timeline = template.timeline.as_ref().map_or_else(
         || root_timeline.clone(),
-        |timeline| timeline.settings(root_timeline.fps, SceneKind::Template, errors),
+        |timeline| timeline.settings(root_timeline.fps(), SceneKind::Template, errors),
     );
     let render_settings = template
         .render_settings
@@ -1558,6 +1558,7 @@ fn build_template(
         props.insert(name.clone(), PropDef { kind, default });
     }
     CompositionTemplate {
+        has_duration: template.timeline.is_some(),
         scene: Scene {
             graph: build_nodes(&template.nodes, errors),
             timeline,

@@ -98,7 +98,7 @@
       "type": "clip",
       "params": {
         "composition": "title_card",
-        "start": 0,
+        "start_frame": 0,
         "props": { "title": "Shapes", "subtitle": "Rectangles and ellipses", "index": 1 }
       }
     },
@@ -107,7 +107,7 @@
       "type": "clip",
       "params": {
         "composition": "title_card",
-        "start": 100,
+        "start_frame": 100,
         "props": {
           "title": "Text",
           "subtitle": "Per glyph, word and line",
@@ -121,13 +121,12 @@
       "type": "clip",
       "params": {
         "composition": "title_card",
-        "start": 200,
-        "speed": 1.5,
-        "end": "hold",
-        "duration": 60,
+        "start_frame": 200,
+        "range_end_frame": 60,
+        "on_end": "hold",
         "props": {
           "title": "Shaders",
-          "subtitle": "Played at 1.5x, then held",
+          "subtitle": "Its first 60 frames, then held",
           "accent": "=lerp(rgb(244, 114, 182), rgb(250, 204, 21), progress(200, 260))",
           "index": 3
         }
@@ -147,7 +146,7 @@
     },
     { "id": 33, "type": "fill_2d", "params": { "paint": "#334155" } },
     { "id": 20, "type": "render_2d" },
-    { "id": 21, "type": "clip", "params": { "start": 15 } },
+    { "id": 21, "type": "clip", "params": { "start_frame": 15 } },
     { "id": 30, "type": "multimerge" },
     { "id": 31, "type": "media_output" }
   ],

@@ -292,9 +292,7 @@ fn animated_values_update_each_frame() {
                 solid(1, color),
                 fading,
                 half(3, 2, 0),
-                { "id": 4, "type": "time_remap", "in": { "source": 2 }, "params": {
-                    "frame": 8.0, "loop_enabled": false, "loop_start": 0, "loop_end": 0
-                } },
+                { "id": 4, "type": "time_remap", "in": { "source": 2 }, "params": { "frame": 8.0 } },
                 half(5, 4, 4),
                 { "id": 6, "type": "merge", "in": { "base": 3, "overlay": 5 } },
             ]),
@@ -346,9 +344,7 @@ fn routing_records_one_branch() {
             "time remap",
             json!([
                 solid(1, RED),
-                { "id": 2, "type": "time_remap", "params": {
-                    "frame": 8.0, "loop_enabled": true, "loop_start": 4, "loop_end": 12
-                }, "in": { "source": 1 } },
+                { "id": 2, "type": "time_remap", "params": { "frame": 8.0 }, "in": { "source": 1 } },
             ]),
             0.0,
             RED,
@@ -361,9 +357,7 @@ fn routing_records_one_branch() {
                 solid(2, GREEN),
                 { "id": 3, "type": "switch", "params": { "selected_layer": "=if(frame < 6, 0, 1)" },
                   "in": { "layers": [1, 2] } },
-                { "id": 4, "type": "time_remap", "params": {
-                    "frame": 0.0, "loop_enabled": false, "loop_start": 0, "loop_end": 0
-                }, "in": { "source": 3 } },
+                { "id": 4, "type": "time_remap", "params": { "frame": 0.0 }, "in": { "source": 3 } },
             ]),
             10.0,
             RED,

@@ -2,17 +2,19 @@
 //!
 //! A clip of the root's timeline plays at its own time. A template's clip plays wherever a `clip`
 //! node reaching the root's output plays the template, at the template time that node shows, so
-//! its start, duration, offset, speed, `hold` and `loop` place the sound as they place the
-//! frames, through any depth of nested clips. Speed resamples, so pitch follows it. A `switch`
-//! plays only the selected layer's audio, and a `time_remap` plays its source's audio at the
-//! remapped time; where the remapped time holds or runs backwards it is silent, as a `hold` past
-//! a clip's window is.
+//! its start, duration, range and `loop` place the sound as they place the frames, through any
+//! depth of nested clips. A `switch` plays only the selected layer's audio, and a `time_remap`
+//! plays its source's audio at the remapped time, resampled so pitch follows its rate; where the
+//! remapped time holds or runs backwards it is silent, as a `hold` past a clip's content, and a
+//! clip that reverses or ping-pongs its content, are.
 
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+
+use lumen_media::frames::RangeEnd;
 
 use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, FadeCurve, ms_to_sample};
 use crate::{
@@ -22,7 +24,7 @@ use crate::{
     media::{MediaLocation, MediaStore},
     node::{
         ClipPropValue, Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
-        compositing::clip::{Clip, ClipEnd, ClipWindow},
+        compositing::clip::{Clip, ClipWindow},
         processing::time_remap::{TimeRemap, remap_frame},
         required_input,
     },
@@ -41,7 +43,7 @@ pub const MAX_ACTIVE_CLIPS: usize = 1024;
 /// Most clips of an audio timeline one control interval may sound.
 pub const MAX_ACTIVE_VOICES: usize = 1024;
 
-/// Most times a looping clip or time remap may restart within one control interval.
+/// Most times a looping clip may restart within one control interval.
 pub const MAX_LOOP_RESTARTS: u64 = 32;
 
 /// Most segments one call of [`plan`] may return, 36 MB of segments. The server plans 30 s at a
@@ -174,7 +176,7 @@ pub(super) fn preview_plan_within(
         return Ok(AudioPlan::default());
     }
     let timeline = composition.timeline();
-    let seconds = f64::from(timeline.duration_frames) / timeline.fps;
+    let seconds = f64::from(timeline.duration_frames) / timeline.fps();
     let intervals = ((seconds * SAMPLE_RATE).ceil() as u64).div_ceil(CONTROL_FRAMES);
     if intervals > MAX_PREVIEW_INTERVALS {
         return Err(limit(format!(
@@ -374,21 +376,6 @@ struct Plays<'a> {
     template: TemplateRef<'a>,
 }
 
-/// A looping `time_remap`: frames `[start + repeat * length, start + (repeat + 1) * length)` of
-/// its target are this restart.
-#[derive(Clone, Copy)]
-struct RemapLoop {
-    start: f64,
-    length: f64,
-    repeat: i64,
-}
-
-impl RemapLoop {
-    fn repeat_of(&self, target: f64) -> i64 {
-        ((target.floor() - self.start) / self.length).floor() as i64
-    }
-}
-
 /// How one step of the way maps the frames of the composition above to the frames below. A
 /// looping step is for one restart of its loop, and holds where another restart is.
 #[derive(Clone, Copy)]
@@ -399,14 +386,26 @@ enum Link<'a> {
         /// The template the clip plays, or `None` when it plays a `source` of its own scope.
         plays: Option<Plays<'a>>,
     },
-    /// A `time_remap`'s target, linear around where it was evaluated: `target + rate * (t - at)`
-    /// before the loop folds it into the loop's frames.
-    Remap {
-        at: f64,
-        target: f64,
-        rate: f64,
-        looping: Option<RemapLoop>,
-    },
+    /// A `time_remap`'s target, linear around where it was evaluated: `target + rate * (t - at)`.
+    Remap { at: f64, target: f64, rate: f64 },
+}
+
+/// Parent frames a clip's content plays for before its range runs out, or infinity when its
+/// length is unknown.
+fn content_period(window: &ClipWindow) -> f64 {
+    window
+        .range
+        .length
+        .map_or(f64::INFINITY, |length| length / window.rate())
+}
+
+fn loops(window: &ClipWindow) -> bool {
+    window.range.end == RangeEnd::Loop
+}
+
+/// Parent frames from a clip's start to where restart `repeat` of its loop begins.
+fn restart(repeat: f64, period: f64) -> f64 {
+    if repeat == 0.0 { 0.0 } else { repeat * period }
 }
 
 /// A link around one frame: `out = base_out + (in - base_in) * rate`, with the content it can
@@ -431,46 +430,38 @@ impl Link<'_> {
         match *self {
             Self::Window { window, repeat, .. } => {
                 let elapsed = frame - window.start;
-                if !(elapsed >= 0.0 && window.duration > 0.0) {
+                if !(elapsed >= 0.0 && elapsed < window.duration) {
                     return None;
                 }
-                let current = if elapsed < window.duration {
+                let period = content_period(&window);
+                let current = if elapsed < period {
                     0.0
-                } else if window.end == ClipEnd::Loop {
-                    (elapsed / window.duration).floor()
+                } else if loops(&window) {
+                    (elapsed / period).floor()
                 } else {
                     return None;
                 };
                 if current != repeat as f64 {
                     return None;
                 }
+                let restart = restart(current, period);
+                let content = window.range.start;
                 Some(Piece {
-                    base_in: window.start + current * window.duration,
-                    base_out: window.offset,
+                    base_in: window.start + restart,
+                    base_out: content,
                     rate: window.rate(),
-                    from: window.offset,
-                    to: window.offset + window.duration * window.rate(),
+                    from: content,
+                    to: content + (period.min(window.duration - restart) * window.rate()),
                 })
             }
-            Self::Remap {
-                at,
-                target,
-                rate,
-                looping,
-            } => {
-                let value = target + (frame - at) * rate;
+            Self::Remap { at, target, rate } => {
                 // The remap holds frame 0 below it.
-                if value < 0.0 {
+                if target + (frame - at) * rate < 0.0 {
                     return None;
                 }
-                let folded = match looping {
-                    Some(looping) if looping.repeat_of(value) != looping.repeat => return None,
-                    Some(looping) => looping.repeat as f64 * looping.length,
-                    None => 0.0,
-                };
                 Some(Piece {
                     base_in: at,
-                    base_out: target - folded,
+                    base_out: target,
                     rate,
                     from: f64::NEG_INFINITY,
                     to: f64::INFINITY,
@@ -513,7 +504,7 @@ impl<'a> Planner<'a> {
         Self {
             composition,
             media,
-            root_fps: composition.timeline().fps,
+            root_fps: composition.timeline().fps(),
             audible: audible_templates(composition),
             root_index: composition
                 .audio()
@@ -623,11 +614,17 @@ impl<'a> Planner<'a> {
     ) -> crate::Result<()> {
         let ctx = walk.scope.expr_context(walk.frame.into(), self.media);
         let window = clip.window(&walk.scope, &ctx)?;
+        if window.range.reverse || window.range.end == RangeEnd::PingPong {
+            return Ok(());
+        }
         let samples = walk.samples as f64;
         let elapsed = walk.frame - window.start;
+        let period = content_period(&window);
         let reaches = window.duration > 0.0
+            && period > 0.0
             && elapsed + walk.rate * samples >= 0.0
-            && (window.end == ClipEnd::Loop || elapsed < window.duration);
+            && elapsed < window.duration
+            && (loops(&window) || elapsed < period);
         if !reaches {
             return Ok(());
         }
@@ -643,10 +640,10 @@ impl<'a> Planner<'a> {
             None if clip.source.is_none() => return Ok(()),
             _ => {}
         }
-        let (first, last) = if window.end == ClipEnd::Loop {
-            let first = (elapsed / window.duration).floor().max(0.0);
+        let (first, last) = if loops(&window) {
+            let first = (elapsed / period).floor().max(0.0);
             let at_last = elapsed + walk.rate * (samples - 1.0);
-            (first, (at_last / window.duration).floor().max(first))
+            (first, (at_last / period).floor().max(first))
         } else {
             (0.0, 0.0)
         };
@@ -667,7 +664,7 @@ impl<'a> Planner<'a> {
         };
         // The sample of the walk where a restart begins, or after its last if it begins later.
         let begins = |repeat: i64| {
-            let ahead = repeat as f64 * window.duration - elapsed;
+            let ahead = restart(repeat as f64, period) - elapsed;
             if ahead > 0.0 && walk.rate > 0.0 {
                 (ahead / walk.rate).floor().min(samples)
             } else {
@@ -685,11 +682,12 @@ impl<'a> Planner<'a> {
                 samples
             };
             found.enter()?;
-            let into = (walk.frame - (window.start + repeat as f64 * window.duration)).max(0.0);
+            let restart = window.start + restart(repeat as f64, period);
+            let into = (walk.frame - restart).max(0.0);
             let mut next = Walk {
                 scope: walk.scope.clone(),
                 node: walk.node,
-                frame: window.offset + into * window.rate(),
+                frame: window.range.start + into * window.rate(),
                 samples: (end - begin).max(1.0) as u64,
                 rate: walk.rate * window.rate(),
                 chain: [
@@ -704,7 +702,6 @@ impl<'a> Planner<'a> {
                 path: [walk.path.as_slice(), &[(clip.id, repeat)]].concat(),
                 depth,
             };
-            let restart = window.start + repeat as f64 * window.duration;
             let props = props_at(if begin > 0.0 { restart } else { walk.frame })?;
             let (Some(template), Some(props)) = (template, props) else {
                 if let Some(source) = clip.source {
@@ -739,8 +736,7 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    /// Follows a time remap into its source, for each restart of its loop that the interval is
-    /// in, where the remapped time moves forward.
+    /// Follows a time remap into its source where the remapped time moves forward.
     fn enter_time_remap(
         &self,
         remap: &'a TimeRemap,
@@ -748,86 +744,50 @@ impl<'a> Planner<'a> {
         depth: Depth,
         found: &mut Found<'a>,
     ) -> crate::Result<()> {
-        let params_at = |frame: f64| {
+        let frame_at = |frame: f64| {
             let params = remap.params.eval(&DelegateEvalContext::new(
                 remap.id,
                 &walk.scope.expr_context(frame.into(), self.media),
             ))?;
             remap_frame(remap.id, &params)?;
-            crate::Result::Ok(params)
+            crate::Result::Ok(params.frame)
         };
         let samples = walk.samples as f64;
         let span = walk.rate * samples;
-        let first = params_at(walk.frame)?;
-        let rate = (params_at(walk.frame + span)?.frame - first.frame) / span;
-        let at_last = first.frame + rate * walk.rate * (samples - 1.0);
+        let first = frame_at(walk.frame)?;
+        let rate = (frame_at(walk.frame + span)? - first) / span;
+        let at_last = first + rate * walk.rate * (samples - 1.0);
         if !(rate > 0.0 && at_last >= 0.0) {
             return Ok(());
         }
-        let looping = first.loop_range().map(|(start, length)| RemapLoop {
-            start: start as f64,
-            length: length as f64,
-            repeat: 0,
-        });
-        let (from, to) = looping.map_or((0, 0), |looping| {
-            (
-                looping.repeat_of(first.frame.max(0.0)),
-                looping.repeat_of(at_last),
-            )
-        });
-        if to.saturating_sub(from) >= MAX_LOOP_RESTARTS as i64 {
-            return Err(limit(format!(
-                "time_remap node {} restarts its loop more than {MAX_LOOP_RESTARTS} times within {CONTROL_FRAMES} samples of audio around sample {}. Loop a longer range or play it slower",
-                remap.id, found.start
-            )));
-        }
         let source = required_input(remap.id, "source", remap.source)?;
-        // The target frame where a restart's content begins, which is where it is evaluated.
-        let content_start = |repeat: i64| {
-            let loop_start = looping.map_or(0.0, |looping| {
-                looping.start + repeat as f64 * looping.length
-            });
-            loop_start.max(0.0).max(first.frame)
-        };
-        // The sample of the walk where a restart begins.
-        let begins = |repeat: i64| {
-            ((content_start(repeat) - first.frame) / (rate * walk.rate))
-                .floor()
-                .min(samples)
-        };
-        for repeat in from..=to {
-            let begin = begins(repeat);
-            if begin >= samples {
-                continue;
-            }
-            let end = if repeat < to {
-                (begins(repeat + 1) + 1.0).min(samples)
-            } else {
-                samples
-            };
-            found.enter()?;
-            let looping = looping.map(|looping| RemapLoop { repeat, ..looping });
-            let folded = looping.map_or(0.0, |looping| repeat as f64 * looping.length);
-            found.stack.push(Walk {
-                scope: walk.scope.clone(),
-                node: source.node,
-                frame: content_start(repeat) - folded,
-                samples: (end - begin).max(1.0) as u64,
-                rate: walk.rate * rate,
-                chain: [
-                    walk.chain.as_slice(),
-                    &[Link::Remap {
-                        at: walk.frame,
-                        target: first.frame,
-                        rate,
-                        looping,
-                    }],
-                ]
-                .concat(),
-                path: [walk.path.as_slice(), &[(remap.id, repeat)]].concat(),
-                depth,
-            });
+        // The sample of the walk where the target reaches frame 0, where it is evaluated.
+        let content_start = first.max(0.0);
+        let begin = ((content_start - first) / (rate * walk.rate))
+            .floor()
+            .min(samples);
+        if begin >= samples {
+            return Ok(());
         }
+        found.enter()?;
+        found.stack.push(Walk {
+            scope: walk.scope.clone(),
+            node: source.node,
+            frame: content_start,
+            samples: (samples - begin).max(1.0) as u64,
+            rate: walk.rate * rate,
+            chain: [
+                walk.chain.as_slice(),
+                &[Link::Remap {
+                    at: walk.frame,
+                    target: first,
+                    rate,
+                }],
+            ]
+            .concat(),
+            path: [walk.path.as_slice(), &[(remap.id, 0)]].concat(),
+            depth,
+        });
         Ok(())
     }
 
@@ -850,7 +810,7 @@ impl<'a> Planner<'a> {
             to = piece.map(to).min(piece.to);
             rate *= piece.rate;
         }
-        let content_fps = instance.scope.scene.timeline.fps;
+        let content_fps = instance.scope.scene.timeline.fps();
         let samples = SAMPLE_RATE / content_fps;
         Some(Trace {
             position: frame * samples,
@@ -1033,7 +993,7 @@ impl<'a> Planner<'a> {
         clip: &AudioClip,
         sample: f64,
     ) -> crate::Result<f64> {
-        let frame = sample * scope.scene.timeline.fps / SAMPLE_RATE;
+        let frame = sample * scope.scene.timeline.fps() / SAMPLE_RATE;
         let ctx = scope.expr_context(FrameTime::from(frame), self.media);
         let located = |what: String| {
             move |error: LumenError| {

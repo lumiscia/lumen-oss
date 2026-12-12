@@ -253,7 +253,17 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "clip.invalid",
         found_by: FoundBy::Check,
-        meaning: "A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration` other than -1.",
+        meaning: "A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration_frames` other than -1.",
+    },
+    CodeDoc {
+        code: "timing.not_static",
+        found_by: FoundBy::Check,
+        meaning: "A `media_in` or `clip` timing param, or a clip prop a template's timing param reads, depends on the frame, the time or a node's properties. Timing takes literals, `fps`, `width`, `height`, media metadata, props bound to such values, and arithmetic on them.",
+    },
+    CodeDoc {
+        code: "timing.unknown_length",
+        found_by: FoundBy::Check,
+        meaning: "A clip reverses, loops or ping-pongs content of unknown length: its `source` input, or a template without a timeline of its own. Set `range_end_frame`.",
     },
     CodeDoc {
         code: "expression.invalid_prop_read",
@@ -644,7 +654,9 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             | GraphValidationError::InputAlreadyConnected { at: place, .. }
             | GraphValidationError::MissingRequiredInput { at: place, .. }
             | GraphValidationError::InvalidClip { at: place, .. }
-            | GraphValidationError::InvalidPropRead { at: place, .. } => at(place, ""),
+            | GraphValidationError::InvalidPropRead { at: place, .. }
+            | GraphValidationError::NotStaticTiming { at: place, .. }
+            | GraphValidationError::UnknownLength { at: place, .. } => at(place, ""),
         },
         LumenError::Property(PropertyError::InvalidType { at: place, .. })
         | LumenError::Expression(ExpressionError::Located { at: place, .. }) => at(place, ""),

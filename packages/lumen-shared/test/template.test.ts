@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { defineAssets, defineProps, nodes as n, composition } from "../src/index.js";
 import { Composition } from "../src/composition.js";
-import { fn, frame, progress, tween, type Num } from "../src/expression.js";
+import { fn, progress, sec, tween, type Num } from "../src/expression.js";
 import { defineComposition, prop } from "../src/template.js";
 
 const fadeIn = fn("fade_in(start)", (start: Num) => tween(0, 1, start, 10));
@@ -25,11 +25,12 @@ const titleCard = defineComposition({
 describe("defineComposition", () => {
   test("emits the template and a clip per use with its own timing and props", () => {
     const root = new Composition();
-    root.addNode(titleCard.clip({ start: 10, props: { title: "Shapes", index: 2 } }));
+    root.addNode(titleCard.clip({ start_frame: 10, props: { title: "Shapes", index: 2 } }));
     root.addNode({
       ...titleCard.clip({
-        start: frame.mul(0),
-        end: "hold",
+        start_frame: sec(1),
+        range_end_frame: 60,
+        on_end: "hold",
         props: { title: "=not an expression", accent: "#22d3ee", index: progress(0, 30) },
       }),
       id: 7,
@@ -65,15 +66,20 @@ describe("defineComposition", () => {
       {
         id: 0,
         type: "clip",
-        params: { composition: "title_card", start: 10, props: { title: "Shapes", index: 2 } },
+        params: {
+          composition: "title_card",
+          start_frame: 10,
+          props: { title: "Shapes", index: 2 },
+        },
       },
       {
         id: 7,
         type: "clip",
         params: {
           composition: "title_card",
-          start: "=(frame * 0)",
-          end: "hold",
+          start_frame: "=1s",
+          range_end_frame: 60,
+          on_end: "hold",
           props: {
             title: "==not an expression",
             accent: "#22d3ee",
@@ -100,8 +106,8 @@ describe("defineComposition", () => {
       },
     });
     const root = new Composition();
-    root.addNode(whoosh.clip({ start: 0 }));
-    root.addNode(whoosh.clip({ start: 30, speed: 2, props: { level: 0.5 } }));
+    root.addNode(whoosh.clip());
+    root.addNode(whoosh.clip({ start_frame: 30, reverse: true, props: { level: 0.5 } }));
 
     expect(root.toJSON().compositions?.whoosh?.audio).toEqual({
       clips: [

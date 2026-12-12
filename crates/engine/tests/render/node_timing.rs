@@ -11,7 +11,7 @@ use serde_json::json;
 /// A root clip of a `probe` template. Both have a node 1 and a node 2. A clip evaluates what its
 /// template's output shows, so the template's `media_output` is not a node it records.
 fn composition() -> Composition {
-    probe_scene(10.0, json!({ "composition": "probe", "start": 0 })).into()
+    probe_scene(10.0, json!({ "composition": "probe" })).into()
 }
 
 #[test]

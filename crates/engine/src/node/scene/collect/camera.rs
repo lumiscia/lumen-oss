@@ -214,11 +214,11 @@ impl<N: JsonNode> Search<N> {
                         return Ok(Some(camera));
                     }
                 }
-                // A clip's scene is placed by the parents, as a collect places it, so a model's
-                // camera in it drops their scale too.
-                NodeKind::Clip(clip) => {
+                // A clip's or time remap's scene is placed by the parents, as a collect places
+                // it, so a model's camera in it drops their scale too.
+                NodeKind::Clip(_) | NodeKind::TimeRemap(_) => {
                     let found =
-                        cx.walk_clip(clip, |cx, output| self.find(cx, output, parent, nesting))?;
+                        cx.walk_retimed(node, |cx, output| self.find(cx, output, parent, nesting))?;
                     if let Some(camera) = found.flatten() {
                         return Ok(Some(camera));
                     }

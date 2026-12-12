@@ -91,10 +91,17 @@ type ConnectedPorts<TKind extends NodeKind> = {
 
 type PortSource<TKind extends NodeKind, TPort extends NodeInputPortName<TKind>> =
   TPort extends NodeVariadicInputPortName<TKind>
-    ?
-        | NodeSource<NodeInputPortKind<TKind, TPort>>
-        | readonly NodeSource<NodeInputPortKind<TKind, TPort>>[]
-    : NodeSource<NodeInputPortKind<TKind, TPort>> | MatteSource<TKind, TPort>;
+    ? NodeSource<InputKind<TKind, TPort>> | readonly NodeSource<InputKind<TKind, TPort>>[]
+    : NodeSource<InputKind<TKind, TPort>> | MatteSource<TKind, TPort>;
+
+/**
+ * What port `TPort` of a `TKind` node reads. A `time_remap` reads a raster or a scene, which it
+ * outputs as it was given.
+ */
+export type InputKind<
+  TKind extends NodeKind,
+  TPort extends NodeInputPortName<TKind>,
+> = TKind extends "time_remap" ? TemplateOutput : NodeInputPortKind<TKind, TPort>;
 
 /** A matte read by name, which only the `mask` of a node kind with a `mask_mode` takes. */
 export type MatteSource<TKind extends NodeKind, TPort> = TKind extends unknown
@@ -121,11 +128,41 @@ type ConnectedNodeInputByKind = {
 
 /**
  * A node value whose `type` outputs `TOutput`, as `nodes` builds it. A `clip` outputs what its
- * template does.
+ * template does, and a `time_remap` what its source does.
  */
 export type NodeValue<TOutput extends NodePortKind = NodePortKind> =
-  | ConnectedNodeInput<Exclude<NodeKindOutputting<TOutput>, "clip">>
-  | ClipValue<Extract<TOutput, TemplateOutput>>;
+  | ConnectedNodeInput<Exclude<NodeKindOutputting<TOutput>, "clip" | "time_remap">>
+  | ClipValue<Extract<TOutput, TemplateOutput>>
+  | TimeRemapValue<Extract<TOutput, TemplateOutput>>;
+
+/**
+ * A `time_remap` node value whose `source` outputs `TOutput`, which it outputs too: a raster, or
+ * a scene for `merge_3d` and `render_3d`.
+ */
+export type TimeRemapValue<TOutput extends ClipOutput = TemplateOutput> =
+  ConnectedNodeInput<"time_remap"> & ClipBrand<TOutput>;
+
+/** A `time_remap` node of the composition, as `addNode` returned it, that outputs `TOutput`. */
+export type TimeRemapReference<TOutput extends ClipOutput = TemplateOutput> = {
+  readonly id: number;
+  readonly type: "time_remap";
+} & ClipBrand<TOutput>;
+
+/**
+ * The reference `addNode` returns for the time remap value `TRemap`: of the kind its `source`
+ * outputs, or, where the source's type doesn't say, of the kind `TRemap` is typed as.
+ */
+export type TimeRemapReferenceTo<TRemap extends TimeRemapValue> = TRemap extends unknown
+  ? TRemap extends {
+      readonly inputs: { readonly source: infer TSource extends NodeSource<TemplateOutput> };
+    }
+    ? [TemplateOutput] extends [SourceOutput<TSource>]
+      ? TRemap extends { readonly [templateOutput]: "scene" }
+        ? TimeRemapReference<"scene">
+        : TimeRemapReference<"raster">
+      : TimeRemapReference<SourceOutput<TSource>>
+    : TimeRemapReference<"unchecked">
+  : never;
 
 /** What a template outputs, which the clips playing it output too. */
 export type TemplateOutput = "raster" | "scene";
@@ -163,6 +200,7 @@ export type ClipReferenceTo<TClip extends ClipValue> = TClip extends unknown
       : ClipReference<"raster">
   : never;
 
+/** The kind a clip or time remap passes through, which its reference carries. */
 type ClipBrand<TOutput extends ClipOutput> = [TOutput] extends [never]
   ? never
   : [TOutput] extends ["unchecked"]
@@ -327,11 +365,21 @@ type NodeParamProps<TKind extends NodeKind> =
 export type NodeFunctions = {
   readonly [TKind in keyof typeof nodeInputPorts]: TKind extends "render_3d"
     ? Render3dFunction
-    : (
-        ...props: Record<never, never> extends NodeProps<TKind>
-          ? [props?: NodeProps<TKind>]
-          : [props: NodeProps<TKind>]
-      ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
+    : TKind extends "time_remap"
+      ? TimeRemapFunction
+      : (
+          ...props: Record<never, never> extends NodeProps<TKind>
+            ? [props?: NodeProps<TKind>]
+            : [props: NodeProps<TKind>]
+        ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
+};
+
+/** `time_remap` outputs what its `source` does, as `n.time_remap({ source: scene, frame })`. */
+type TimeRemapFunction = <TSource extends NodeSource<TemplateOutput>>(
+  props: NodeParamProps<"time_remap"> & { readonly source: TSource },
+) => TimeRemapValue<SourceOutput<TSource>> & {
+  readonly inputs: { readonly source: TSource };
+  readonly props: NodeParamReads<"time_remap">;
 };
 
 /**
@@ -444,8 +492,12 @@ type NodeKindOutputting<TOutput extends NodePortKind> = {
  */
 export type NodeReference<TOutput extends NodePortKind = NodePortKind> =
   | number
-  | { readonly id: number; readonly type?: Exclude<NodeKindOutputting<TOutput>, "clip"> }
-  | ClipReference<Extract<TOutput, TemplateOutput>>;
+  | {
+      readonly id: number;
+      readonly type?: Exclude<NodeKindOutputting<TOutput>, "clip" | "time_remap">;
+    }
+  | ClipReference<Extract<TOutput, TemplateOutput>>
+  | TimeRemapReference<Extract<TOutput, TemplateOutput>>;
 
 /**
  * What `connect` reads: a node of the composition, or one of its named outputs or those of a node

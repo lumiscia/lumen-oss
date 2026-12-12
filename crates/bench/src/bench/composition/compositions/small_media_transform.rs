@@ -170,7 +170,7 @@ mod tests {
                 direct.render_settings().height,
             )
         );
-        assert_eq!(filtered.timeline().fps, direct.timeline().fps);
+        assert_eq!(filtered.timeline().fps(), direct.timeline().fps());
         assert_eq!(
             filtered.timeline().duration_frames,
             direct.timeline().duration_frames

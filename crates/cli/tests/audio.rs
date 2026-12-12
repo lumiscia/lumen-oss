@@ -44,7 +44,8 @@ fn write_tone(path: &Path) {
     fs::write(path, wav).expect("write tone");
 }
 
-/// A 0.5 s template sound with a 100 ms fade in, played at 0.5 s and again at 1.5 s twice as fast.
+/// A 0.5 s template sound with a 100 ms fade in, played at 0.5 s and again at 1.5 s through a
+/// time remap twice as fast.
 fn composition() -> serde_json::Value {
     let background = |id: u64| json!({ "id": id, "type": "background", "params": { "width": 64, "height": 64 } });
     json!({
@@ -66,8 +67,9 @@ fn composition() -> serde_json::Value {
         },
         "nodes": [
             background(1),
-            { "id": 3, "type": "clip", "params": { "composition": "sting", "start": 15 } },
-            { "id": 4, "type": "clip", "params": { "composition": "sting", "start": 45, "speed": 2 } },
+            { "id": 3, "type": "clip", "params": { "composition": "sting", "start_frame": 15 } },
+            { "id": 7, "type": "clip", "params": { "composition": "sting", "start_frame": 45 } },
+            { "id": 4, "type": "time_remap", "params": { "frame": "=frame * 2 - 45" } },
             { "id": 5, "type": "merge" },
             { "id": 6, "type": "merge" },
             { "id": 2, "type": "media_output" }
@@ -76,6 +78,7 @@ fn composition() -> serde_json::Value {
             { "from_node": 1, "to_node": 5, "to_port": "base" },
             { "from_node": 3, "to_node": 5, "to_port": "overlay" },
             { "from_node": 5, "to_node": 6, "to_port": "base" },
+            { "from_node": 7, "to_node": 4, "to_port": "source" },
             { "from_node": 4, "to_node": 6, "to_port": "overlay" },
             { "from_node": 6, "to_node": 2, "to_port": "source" }
         ]
@@ -99,7 +102,7 @@ fn frequency(left: &[f32], from: f64, to: f64) -> f64 {
 }
 
 #[test]
-fn template_audio_plays_at_each_clip_placement_and_speed() {
+fn template_audio_plays_at_each_clip_placement_and_remapped_rate() {
     let Some(icd) = lavapipe_icd() else { return };
     let directory = tempfile::tempdir().expect("temp dir");
     write_tone(&directory.path().join("tone.wav"));

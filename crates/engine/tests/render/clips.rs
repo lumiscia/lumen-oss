@@ -49,40 +49,30 @@ fn timing(name: &str, scene: Scene, colors: &[(f64, [u8; 4])]) -> Case {
 
 #[test]
 fn clip_timing() {
-    let window = json!({ "composition": "probe", "start": 2, "duration": 3 });
-    let window_with = |end: &str| {
-        let mut clip = window.clone();
-        clip["end"] = json!(end);
+    let window = json!({ "composition": "probe", "start_frame": 2, "duration_frames": 3 });
+    let played = |range: Value| {
+        let mut clip = json!({ "composition": "probe", "start_frame": 2 });
+        clip.as_object_mut()
+            .unwrap()
+            .extend(range.as_object().unwrap().clone());
         clip
     };
-    let prop = |g: Value| json!({ "composition": "probe", "start": 2, "props": { "g": g } });
+    let prop = |g: Value| json!({ "composition": "probe", "start_frame": 2, "props": { "g": g } });
     let source_window = scene(
         (1, 1),
         json!([
             { "id": 1, "type": "background", "params": { "paint": "=rgb(frame * 10, 0, 0)" } },
             { "id": 2, "type": "clip", "in": { "source": 1 }, "params": {
-                "start": 5, "duration": 4, "offset": 2
+                "start_frame": 5, "duration_frames": 4, "range_start_frame": 2
             } },
         ]),
     )
     .frames(20)
     .fps(10.0);
-    let looped_remaps_in_nested_clips = scene(
-        (1, 1),
-        json!([
-            { "id": 1, "type": "background", "params": { "paint": "#ff0000" } },
-            { "id": 2, "type": "clip", "in": { "source": 1 }, "params": { "duration": 4 } },
-            { "id": 3, "type": "clip", "in": { "source": 2 }, "params": { "duration": 2, "speed": 2 } },
-            { "id": 4, "type": "time_remap", "in": { "source": 3 }, "params": {
-                "frame": "=1 / 49 * 49", "loop_enabled": true, "loop_start": 1, "loop_end": 2
-            } },
-        ]),
-    )
-    .frames(30);
     check(vec![
         timing(
             "plays in local time inside its window and is hidden outside",
-            probe_scene(10.0, window.clone()),
+            probe_scene(10.0, window),
             &[
                 (1.0, CLEAR),
                 (2.0, probe(0)),
@@ -91,8 +81,11 @@ fn clip_timing() {
             ],
         ),
         timing(
-            "hold keeps the last frame",
-            probe_scene(10.0, window_with("hold")),
+            "hold keeps the range's last frame",
+            probe_scene(
+                10.0,
+                played(json!({ "range_end_frame": 3, "on_end": "hold" })),
+            ),
             &[
                 (1.0, CLEAR),
                 (4.0, probe(20)),
@@ -101,8 +94,11 @@ fn clip_timing() {
             ],
         ),
         timing(
-            "loop plays the window again",
-            probe_scene(10.0, window_with("loop")),
+            "loop plays the range again",
+            probe_scene(
+                10.0,
+                played(json!({ "range_end_frame": 3, "on_end": "loop" })),
+            ),
             &[
                 (1.0, CLEAR),
                 (4.0, probe(20)),
@@ -110,25 +106,47 @@ fn clip_timing() {
                 (9.0, probe(10)),
             ],
         ),
-        // local = (frame - start) * speed * template fps / fps + offset, over the template's
-        // remaining 8 frames
         timing(
-            "speed and offset",
+            "ping_pong plays the range back and forth",
             probe_scene(
                 10.0,
-                json!({ "composition": "probe", "start": 2, "speed": 1.5, "offset": 2 }),
+                played(json!({ "range_end_frame": 3, "on_end": "ping_pong" })),
             ),
             &[
+                (4.0, probe(20)),
+                (5.0, probe(10)),
+                (6.0, probe(0)),
+                (7.0, probe(10)),
+            ],
+        ),
+        // The template's remaining 8 frames, from its frame 2.
+        timing(
+            "a range start skips the template's first frames",
+            probe_scene(10.0, played(json!({ "range_start_frame": 2 }))),
+            &[
                 (2.0, probe(20)),
-                (3.0, probe(35)),
-                (4.0, probe(50)),
-                (7.0, probe(95)),
+                (3.0, probe(30)),
+                (9.0, probe(90)),
+                (10.0, CLEAR),
+            ],
+        ),
+        timing(
+            "reverse plays the range from its last frame",
+            probe_scene(
+                10.0,
+                played(json!({ "range_start_frame": 2, "range_end_frame": 5, "reverse": true })),
+            ),
+            &[
+                (2.0, probe(40)),
+                (3.0, probe(30)),
+                (4.0, probe(20)),
+                (5.0, CLEAR),
             ],
         ),
         // The template runs at twice the root's fps, so its 10 frames last 5 root frames.
         timing(
             "template at twice the root's fps",
-            probe_scene(20.0, json!({ "composition": "probe", "start": 0 })),
+            probe_scene(20.0, json!({ "composition": "probe" })),
             &[(3.0, probe(60)), (4.0, probe(80)), (5.0, CLEAR)],
         ),
         timing(
@@ -152,17 +170,12 @@ fn clip_timing() {
                 (9.0, CLEAR),
             ],
         ),
-        timing(
-            "a loop target does not round up to the hidden end of nested windows",
-            looped_remaps_in_nested_clips,
-            &[(0.0, [255, 0, 0, 255])],
-        ),
     ]);
 }
 
 #[test]
 fn clip_canvas() {
-    let mut larger_than_parent = probe_scene(10.0, json!({ "composition": "probe", "start": 0 }));
+    let mut larger_than_parent = probe_scene(10.0, json!({ "composition": "probe" }));
     larger_than_parent.0["render_settings"] = json!({ "width": 3, "height": 2 });
     larger_than_parent.0["compositions"]["probe"]["render_settings"] =
         json!({ "width": 5, "height": 1 });
@@ -234,8 +247,8 @@ fn clip_instances() {
                 "render_settings": { "width": 3, "height": 1 },
                 "props": { "g": { "type": "number", "default": 50 } },
                 "nodes": [
-                    { "id": 1, "type": "clip", "params": { "composition": "probe", "start": 0, "props": { "g": "=prop('g')" } } },
-                    { "id": 2, "type": "clip", "params": { "composition": "probe", "start": 1, "props": { "g": "=prop('g') + 1", "x": 1 } } },
+                    { "id": 1, "type": "clip", "params": { "composition": "probe", "props": { "g": "=prop('g')" } } },
+                    { "id": 2, "type": "clip", "params": { "composition": "probe", "start_frame": 1, "props": { "g": "=prop('g') + 1", "x": 1 } } },
                     { "id": 3, "type": "merge" },
                     { "id": 4, "type": "media_output" }
                 ],
@@ -247,8 +260,8 @@ fn clip_instances() {
             }
         },
         "nodes": [
-            { "id": 1, "type": "clip", "params": { "composition": "strip", "start": 2 } },
-            { "id": 2, "type": "clip", "params": { "composition": "probe", "start": 4, "props": { "g": 99, "x": 2 } } },
+            { "id": 1, "type": "clip", "params": { "composition": "strip", "start_frame": 2 } },
+            { "id": 2, "type": "clip", "params": { "composition": "probe", "start_frame": 4, "props": { "g": 99, "x": 2 } } },
             { "id": 3, "type": "merge" },
             { "id": 4, "type": "media_output" }
         ],
@@ -284,7 +297,7 @@ fn a_hidden_clip_records_nothing_upstream() {
         (4, 4),
         json!([
             { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
-            { "id": 2, "type": "clip", "in": { "source": 1 }, "params": { "start": 5 } },
+            { "id": 2, "type": "clip", "in": { "source": 1 }, "params": { "start_frame": 5 } },
         ]),
     )
     .frames(12)
@@ -331,7 +344,7 @@ fn mover_scene() -> Scene {
         },
         "nodes": [
             { "id": 1, "type": "clip", "params": {
-                "composition": "mover", "start": 10, "duration": 4, "offset": 4
+                "composition": "mover", "start_frame": 10, "duration_frames": 4, "range_start_frame": 4
             } },
             { "id": 2, "type": "media_output" }
         ],

@@ -73,7 +73,17 @@ pub fn timing_preflight(root: &Value) -> Result<TimingPreflight<'_>, ParseError>
             *copy
                 .pointer_mut(&timing.pointer)
                 .expect("timings are found at their pointers") = match timing.unit {
-                Unit::Parameter => Value::String("=1".into()),
+                // Only the media reads are placeholders, so checks still see what else it reads.
+                Unit::Parameter => value(timing, &ExpressionContext::default(), &mut |_| {
+                    Ok(MediaTiming {
+                        duration_seconds: Some(1.0),
+                        width: Some(1),
+                        height: Some(1),
+                        fps: Some(1.0),
+                        frames: Some(1),
+                    })
+                })
+                .map_err(|error| ParseError::new(root, vec![error]))?,
                 Unit::Frames | Unit::Milliseconds => Value::from(1),
             };
         }
@@ -204,9 +214,13 @@ fn resolve_parsed<'a>(
         return Ok(Cow::Borrowed(root));
     }
     let ctx = ExpressionContext {
-        fps: (root.pointer("/timeline/fps"))
-            .and_then(Value::as_f64)
-            .unwrap_or(DEFAULT_FPS),
+        fps: crate::composition::TimelineSettings::new(
+            root.pointer("/timeline/fps")
+                .and_then(Value::as_f64)
+                .unwrap_or(DEFAULT_FPS),
+            1,
+        )
+        .fps(),
         width: dimension(root, "/render_settings/width"),
         height: dimension(root, "/render_settings/height"),
         ..ExpressionContext::default()
@@ -259,9 +273,20 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
             Unit::Milliseconds,
         );
     }
-    // Audio placement expressions such as sourceFrame can combine a static metadata read
-    // with per-frame arithmetic. Bind the read and keep the rest of the expression live.
-    if let Some(nodes) = root.get("nodes").and_then(Value::as_array) {
+    // A node param, at the root or in a template, can combine a static metadata read with
+    // per-frame arithmetic. Bind the read and keep the rest of the expression live.
+    let templates = (root.get("compositions"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(name, template)| {
+            let name = name.replace('~', "~0").replace('/', "~1");
+            (format!("/compositions/{name}"), template)
+        });
+    for (at, graph) in std::iter::once((String::new(), root)).chain(templates) {
+        let Some(nodes) = graph.get("nodes").and_then(Value::as_array) else {
+            continue;
+        };
         for (index, node) in nodes.iter().enumerate() {
             if let Some(params) = node.get("params").and_then(Value::as_object) {
                 for (key, value) in params {
@@ -270,7 +295,7 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
                         && text.contains("media_")
                         && !key.contains(['/', '~'])
                     {
-                        add(format!("/nodes/{index}/params/{key}"), Unit::Parameter);
+                        add(format!("{at}/nodes/{index}/params/{key}"), Unit::Parameter);
                     }
                 }
             }
@@ -313,6 +338,15 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
     }
 }
 
+/// Whether `args` is one `prop('name')` read.
+pub(crate) fn is_prop_read(args: &[ExprNode]) -> bool {
+    matches!(
+        args,
+        [ExprNode::Builtin(BuiltinFn::Prop, name)]
+            if matches!(name.as_slice(), [ExprNode::Literal(ExpressionValue::String(_))])
+    )
+}
+
 /// `node` as a `media_*` read of a literal name.
 fn media_read(node: &ExprNode) -> Option<(BuiltinFn, &str)> {
     match node {
@@ -325,7 +359,8 @@ fn media_read(node: &ExprNode) -> Option<(BuiltinFn, &str)> {
 }
 
 /// What `expression` reads that a timing expression, evaluated once before the composition
-/// loads, has no value for.
+/// loads, has no value for. A node param may also read the media a template prop names, which
+/// each instance of the template reads when it is bound.
 fn problem(expression: &Expression, parameter: bool) -> Option<String> {
     const READS: &str = "a timing expression is evaluated once, before the composition loads, \
                          and reads only `fps`, `width`, `height` and the `media_*` functions";
@@ -338,11 +373,10 @@ fn problem(expression: &Expression, parameter: bool) -> Option<String> {
             return;
         }
         problem = match node {
-            ExprNode::Global(GlobalVar::Fps | GlobalVar::Width | GlobalVar::Height) => None,
-            ExprNode::Global(global) => Some(format!("reads `{}`; {READS}", global.name())),
-            ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => {
-                Some(format!("reads node {id}; {READS}"))
+            ExprNode::Builtin(BuiltinFn::Prop, _) => {
+                Some(format!("calls `{}`; {READS}", BuiltinFn::Prop.name()))
             }
+            ExprNode::Builtin(_, args) if parameter && is_prop_read(args) => None,
             ExprNode::Builtin(builtin, _) if builtin.reads_media() => media_read(node).map_or_else(
                 || {
                     Some({
@@ -356,23 +390,35 @@ fn problem(expression: &Expression, parameter: bool) -> Option<String> {
                 },
                 |(_, name)| crate::media::binding_name_problem(name),
             ),
-            ExprNode::Builtin(
-                builtin @ (BuiltinFn::Prop
-                | BuiltinFn::InstanceData
-                | BuiltinFn::TextWidth
-                | BuiltinFn::TextHeight
-                | BuiltinFn::Progress
-                | BuiltinFn::Tween),
-                _,
-            ) => Some(format!("calls `{}`; {READS}", builtin.name())),
-            _ => None,
+            node => frame_dependent_read(node).map(|read| format!("{read}; {READS}")),
         };
     });
     problem
 }
 
+/// What `part` of an expression reads that has no value until a frame is evaluated: the frame,
+/// the time, a node, a glyph or copy, or measured text, said as "reads `frame`". `None` for what
+/// is known once the composition is bound: literals, `fps`, `width`, `height`, props, media
+/// metadata and arithmetic.
+pub(crate) fn frame_dependent_read(part: &ExprNode) -> Option<String> {
+    match part {
+        ExprNode::Global(GlobalVar::Fps | GlobalVar::Width | GlobalVar::Height) => None,
+        ExprNode::Global(global) => Some(format!("reads `{}`", global.name())),
+        ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => Some(format!("reads node {id}")),
+        ExprNode::Builtin(
+            builtin @ (BuiltinFn::InstanceData
+            | BuiltinFn::TextWidth
+            | BuiltinFn::TextHeight
+            | BuiltinFn::Progress
+            | BuiltinFn::Tween),
+            _,
+        ) => Some(format!("calls `{}`", builtin.name())),
+        _ => None,
+    }
+}
+
 /// What the `media_*` call `builtin` reads of the media `name`.
-fn media_value(
+pub(crate) fn media_value(
     builtin: BuiltinFn,
     name: &str,
     media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
@@ -520,6 +566,50 @@ mod tests {
     }
 
     #[test]
+    fn a_preflight_keeps_what_a_param_reads_besides_media() {
+        let document = json!({
+            "timeline": { "fps": 30, "duration_frames": 10 },
+            "render_settings": { "width": 8, "height": 8 },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": {
+                    "kind": "video", "source": "shot",
+                    "range_end_frame": "=media_frames('shot') - frame"
+                } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        });
+        let preflight = timing_preflight(&document).unwrap();
+        let range_end = &preflight.document["nodes"][0]["params"]["range_end_frame"];
+        assert_eq!(range_end, "=1 - frame");
+        let found = crate::json::check_value(&preflight.document, None, None);
+        assert!(
+            found.iter().any(|diagnostic| {
+                diagnostic.code == "timing.not_static"
+                    && diagnostic.path == "/nodes/0/params/range_end_frame"
+            }),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn an_ntsc_timeline_resolves_durations_at_the_rate_it_plays() {
+        let mut root = document(json!("=media_duration('ntsc') * fps"), json!(1000));
+        root["timeline"]["fps"] = json!(29.97);
+        let media = BTreeMap::from([(
+            "ntsc".to_string(),
+            MediaTiming {
+                duration_seconds: Some(1001.0),
+                fps: Some(30000.0 / 1001.0),
+                frames: Some(30_000),
+                ..MediaTiming::default()
+            },
+        )]);
+        let resolved = resolve_timing(&root, |name| media.get(name).copied()).unwrap();
+        assert_eq!(resolved["timeline"]["duration_frames"], json!(30_000));
+    }
+
+    #[test]
     fn timing_expressions_resolve_from_media_metadata_before_the_composition_loads() {
         let root = document(
             json!("=frames_of('intro.mp4') + media_frames('intro.mp4') - 300"),
@@ -615,7 +705,7 @@ mod tests {
             { "from_node": 3, "to_node": 2, "to_port": "source" }
         ]);
         assert!(
-            message(&param).contains("`media_width` is only read in timing expressions"),
+            message(&param).contains("`media_width` is only read in timing expressions, which"),
             "{}",
             message(&param)
         );

@@ -1214,7 +1214,10 @@ impl Collected {
             // A group's objects have taken their channels as their own nodes were walked.
             if !matches!(
                 node,
-                NodeKind::Instance3d(_) | NodeKind::Particles3d(_) | NodeKind::Clip(_)
+                NodeKind::Instance3d(_)
+                    | NodeKind::Particles3d(_)
+                    | NodeKind::Clip(_)
+                    | NodeKind::TimeRemap(_)
             ) {
                 for object in &mut self.scene.objects[first..] {
                     object.matte = matte;
@@ -1270,9 +1273,14 @@ impl Collected {
             }
             NodeKind::Instance3d(instance) => self.add_instances(cx, instance, parent, matte)?,
             NodeKind::Particles3d(particles) => self.add_particles(cx, particles, parent, matte)?,
+            NodeKind::TimeRemap(_) => {
+                cx.walk_retimed(node, |cx, output| {
+                    self.add_placed(cx, output, parent, matte)
+                })?;
+            }
             NodeKind::Clip(clip) => {
                 let clips = [self.within.clips.as_slice(), &[clip.id]].concat();
-                cx.walk_clip(clip, |cx, output| {
+                cx.walk_retimed(node, |cx, output| {
                     let within = Within {
                         scene: cx.scene_id(),
                         clips,

@@ -87,7 +87,7 @@ const film = composition({
   root: n.multimerge({
     layers: [
       card.clip({ props: { title: "First" } }),
-      card.clip({ start: 30, props: { title: "Second" } }),
+      card.clip({ start_frame: 30, props: { title: "Second" } }),
     ],
   }),
 });
@@ -125,7 +125,7 @@ const film = composition({
   root: n.multimerge({
     layers: [
       card.clip({ props: { shot: assets.opening } }),
-      card.clip({ start: 30, props: { shot: assets.closing } }),
+      card.clip({ start_frame: 30, props: { shot: assets.closing } }),
     ],
   }),
 });
@@ -233,8 +233,8 @@ const whoosh = defineComposition({
 });
 
 const composition = new Composition({ timeline: { durationSeconds: 3 } });
-const first = composition.addNode(whoosh.clip({ start: 0 }));
-const second = composition.addNode(whoosh.clip({ start: 45, speed: 2, props: { level: 0.5 } }));
+const first = composition.addNode(whoosh.clip());
+const second = composition.addNode(whoosh.clip({ start_frame: 45, props: { level: 0.5 } }));
 const merged = composition.addNode({ type: "merge", inputs: { base: first, overlay: second } });
 composition.addNode({ type: "media_output", inputs: { source: merged } });
 ```
