@@ -560,7 +560,7 @@
       ]
     },
     "DynamicMediaUse": {
-      "description": "A media param set by an expression, whose source is known only when a frame evaluates it.",
+      "description": "A media param set by an expression, whose source would be known only when a frame evaluates\nit. Validation rejects such params, so none is listed; the type stays for the inventory's\nwire format.",
       "properties": {
         "kinds": {
           "items": {
@@ -751,6 +751,7 @@
       "description": "Everything a composition needs before it renders, found without rendering it.",
       "properties": {
         "dynamic": {
+          "description": "Always empty: every media source is named before rendering.",
           "items": {
             "$ref": "#/$defs/DynamicMediaUse"
           },

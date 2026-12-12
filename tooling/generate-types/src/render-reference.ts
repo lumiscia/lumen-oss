@@ -14,6 +14,7 @@ const typeKeywords = new Set([
   "oneOf",
   "type",
   "minimum",
+  "exclusiveMinimum",
   "maximum",
   "pattern",
   "minLength",
@@ -22,6 +23,7 @@ const typeKeywords = new Set([
   "prefixItems",
   "minItems",
   "maxItems",
+  "uniqueItems",
   "properties",
   "required",
   "additionalProperties",
@@ -31,8 +33,8 @@ const typeKeywords = new Set([
 
 /**
  * Keywords that are shown separately or only guide editors. `x-lumen-constraints` gives a range
- * when the schema has none; its other fields (`step`, `role`, `format`, `multiline`,
- * `recommendedRows`) only guide editors.
+ * when the schema has none; its `step`, `role`, `format`, `multiline` and `recommendedRows` only
+ * guide editors. `x-lumen-replaces` repeats what the param's description says.
  */
 const annotationKeywords = new Set([
   "$schema",
@@ -44,11 +46,14 @@ const annotationKeywords = new Set([
   "x-lumen-enumOptions",
   "x-lumen-type",
   "x-lumen-media",
+  "x-lumen-replaces",
 ]);
 
 const constraintKeys = new Set([
   "min",
+  "exclusiveMin",
   "max",
+  "gap",
   "step",
   "role",
   "format",
@@ -75,10 +80,13 @@ const paragraphs = (description: unknown): string[] =>
 
 interface Range {
   readonly min: number | undefined;
+  /** Whether `min` itself is out of range. */
+  readonly exclusiveMin: boolean;
+  readonly gap?: readonly [number, number] | undefined;
   readonly max: number | undefined;
 }
 
-const noRange: Range = { min: undefined, max: undefined };
+const noRange: Range = { min: undefined, exclusiveMin: false, max: undefined };
 
 /** What the reference has rendered, and the definitions it gives a section of their own. */
 interface Context {
@@ -118,7 +126,18 @@ const bound = (value: unknown): number | undefined => {
   return found !== undefined && Math.abs(found) !== 2 ** 63 ? found : undefined;
 };
 
-function rangeText({ min, max }: Range): string {
+function rangeText({ min, exclusiveMin, max, gap }: Range): string {
+  if (gap !== undefined) {
+    const [lower, upper] = gap;
+    const left =
+      min === lower ? lower : min === undefined ? `at most ${lower}` : `${min} to ${lower}`;
+    const right =
+      max === upper ? upper : max === undefined ? `at least ${upper}` : `${upper} to ${max}`;
+    return `, ${left} or ${right}`;
+  }
+  if (min !== undefined && exclusiveMin) {
+    return max !== undefined ? `, above ${min} to ${max}` : `, above ${min}`;
+  }
   if (min !== undefined && max !== undefined) return `, ${min} to ${max}`;
   if (min !== undefined) return `, at least ${min}`;
   if (max !== undefined) return `, at most ${max}`;
@@ -142,8 +161,13 @@ function isSimple(schema: JsonSchema): boolean {
 function describe(schema: JsonSchema, ctx: Context, inherited: Range): Described {
   assertKeywords(schema);
   const constraints = object(schema["x-lumen-constraints"]);
+  const exclusiveMin = bound(schema.exclusiveMinimum);
+  const [lower, upper] = array(constraints.gap).map(number);
   const bounds: Range = {
-    min: number(constraints.min) ?? inherited.min ?? bound(schema.minimum),
+    gap: lower !== undefined && upper !== undefined ? [lower, upper] : inherited.gap,
+    min: number(constraints.min) ?? inherited.min ?? exclusiveMin ?? bound(schema.minimum),
+    exclusiveMin:
+      constraints.exclusiveMin === true || inherited.exclusiveMin || exclusiveMin !== undefined,
     max: number(constraints.max) ?? inherited.max ?? bound(schema.maximum),
   };
 
@@ -253,7 +277,8 @@ function arrayText(schema: JsonSchema, ctx: Context, inherited: Range): string {
     number(maxItems) !== undefined ? `at most ${maxItems}` : "",
   ].filter((limit) => limit !== "");
   const items = inline(describe(object(schema.items), ctx, noRange));
-  return `array of ${items.includes(" | ") ? `(${items})` : items}${limits.length > 0 ? `, ${limits.join(", ")} items` : ""}`;
+  const unique = schema.uniqueItems === true ? ", each listed once" : "";
+  return `array of ${items.includes(" | ") ? `(${items})` : items}${limits.length > 0 ? `, ${limits.join(", ")} items` : ""}${unique}`;
 }
 
 /** An object written out in one line: its fields, each with the types it takes. */

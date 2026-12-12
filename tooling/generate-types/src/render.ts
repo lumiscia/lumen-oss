@@ -32,6 +32,7 @@ const valueTypes = [
 interface PortSchema {
   readonly name: string;
   readonly kind: string;
+  readonly optional: boolean;
   readonly variadic: boolean;
 }
 
@@ -83,6 +84,7 @@ const portSchemas = (value: unknown, what: string): PortSchema[] =>
   array(value).map((port) => ({
     name: requireString(object(port).name, `${what} name`),
     kind: requireString(object(port).kind, `${what} kind`),
+    optional: object(port).optional === true,
     variadic: object(port).variadic === true,
   }));
 
@@ -182,6 +184,9 @@ const renderNodeInputPortMapMember = (node: NodeVariant): string =>
 const renderNodeVariadicPortMapMember = (node: NodeVariant): string =>
   `  readonly ${quote(node.kind)}: ${union(uniqueSorted(node.inputs.filter((port) => port.variadic).map((port) => port.name)))};`;
 
+const renderNodeRequiredPortMapMember = (node: NodeVariant): string =>
+  `  readonly ${quote(node.kind)}: ${union(uniqueSorted(node.inputs.filter((port) => !port.optional).map((port) => port.name)))};`;
+
 /** The kind of a node's default `output`, the first it lists. */
 const renderNodeOutputKindMapMember = (node: NodeVariant): string =>
   `  readonly ${quote(node.kind)}: ${union(node.outputs.slice(0, 1).map((port) => port.kind))};`;
@@ -198,7 +203,8 @@ const renderNodeInputPortKindMapMember = (node: NodeVariant): string => {
 
 const renderNodeInputPortTableMember = (node: NodeVariant): string => {
   const ports = node.inputs.map(
-    (port) => `${quote(port.name)}: { kind: ${quote(port.kind)}, variadic: ${port.variadic} }`,
+    (port) =>
+      `${quote(port.name)}: { kind: ${quote(port.kind)}, optional: ${port.optional}, variadic: ${port.variadic} }`,
   );
   return `${docComment(node.description, "  ")}  ${quote(node.kind)}: ${ports.length === 0 ? "{}" : `{ ${ports.join(", ")} }`},`;
 };
@@ -323,6 +329,10 @@ export interface NodeVariadicInputPortNameByKind {
 ${nodes.map(renderNodeVariadicPortMapMember).join("\n")}
 }
 
+export interface NodeRequiredInputPortNameByKind {
+${nodes.map(renderNodeRequiredPortMapMember).join("\n")}
+}
+
 export interface NodeOutputKindByKind {
 ${nodes.map(renderNodeOutputKindMapMember).join("\n")}
 }
@@ -341,6 +351,8 @@ export type CompositionNodeInput<TKind extends NodeKind = NodeKind> = Compositio
 export type NodeInputPortName<TKind extends NodeKind = NodeKind> = NodeInputPortNameByKind[TKind];
 /** The input ports of a node kind that take any number of connections. */
 export type NodeVariadicInputPortName<TKind extends NodeKind = NodeKind> = NodeVariadicInputPortNameByKind[TKind];
+/** The input ports of a node kind that a node must have connected to render. */
+export type NodeRequiredInputPortName<TKind extends NodeKind = NodeKind> = NodeRequiredInputPortNameByKind[TKind];
 /**
  * What a node kind's default \`output\` outputs, which the inputs it is connected to without a
  * \`from_port\` must take.
@@ -387,14 +399,15 @@ type NodeInputPortTable = {
   readonly [TKind in NodeKind]: {
     readonly [TPort in NodeInputPortName<TKind>]: {
       readonly kind: NodeInputPortKind<TKind, TPort>;
+      readonly optional: TPort extends NodeRequiredInputPortName<TKind> ? false : true;
       readonly variadic: TPort extends NodeVariadicInputPortName<TKind> ? true : false;
     };
   };
 };
 
 /**
- * The input ports of each node kind by name, in the schema's order: what each takes, and whether
- * it takes a list of nodes.
+ * The input ports of each node kind by name, in the schema's order: what each takes, whether a
+ * node renders without it connected, and whether it takes a list of nodes.
  */
 export const nodeInputPorts = {
 ${nodes.map(renderNodeInputPortTableMember).join("\n")}

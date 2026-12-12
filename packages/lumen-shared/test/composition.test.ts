@@ -224,13 +224,14 @@ describe("Composition inputs", () => {
 
   test("`out` stays out of the composition's JSON", () => {
     const composition = new Composition();
-    const shaded = nodes.render_3d({});
+    const shaded = nodes.render_3d({ scene: nodes.merge_3d() });
     const render = composition.addNode({ type: "merge", inputs: { base: shaded.out.color } });
 
-    expect(Object.keys(shaded)).toEqual(["type"]);
+    expect(Object.keys(shaded)).toEqual(["type", "inputs"]);
     expect(JSON.parse(JSON.stringify(composition)).nodes).toEqual([
-      { id: 0, type: "render_3d" },
-      { id: 1, type: "merge" },
+      { id: 0, type: "merge_3d" },
+      { id: 1, type: "render_3d" },
+      { id: 2, type: "merge" },
     ]);
     expect("out" in render).toBe(false);
     expect(nodes.shape_3d()).not.toHaveProperty("out");
@@ -249,7 +250,7 @@ describe("Composition inputs", () => {
       to_port: "mask",
     });
     expect(() =>
-      composition.connect(nodes.render_3d({}).out.depth, fogged, { toPort: "overlay" }),
+      composition.connect(nodes.render_3d({ scene: 0 }).out.depth, fogged, { toPort: "overlay" }),
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
   });
 

@@ -2,6 +2,7 @@
 export const flags = {
   render: [
     "alpha",
+    "assets",
     "bit-depth",
     "bitrate",
     "codec",
@@ -21,8 +22,9 @@ export const flags = {
     "quality-config",
     "scale",
   ],
-  check: ["font-dir", "format", "media-root"],
+  check: ["assets", "font-dir", "format", "media-root"],
   preview: [
+    "assets",
     "columns",
     "count",
     "font-dir",

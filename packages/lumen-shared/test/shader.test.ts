@@ -73,6 +73,16 @@ struct Uniforms {
     });
   });
 
+  test("resolves a node read in a shader uniform when the graph is assembled", () => {
+    const title = n.text({ content: "Hello", opacity: 0.7 });
+    const pass = wgslShader({ uniforms: { strength: "f32" }, shader: body });
+    const graph = new Composition();
+    graph.addNode(pass.node({ strength: title.props.opacity }));
+    expect(graph.toJSON().nodes[1]?.params).toMatchObject({
+      uniforms: { strength: "=node(0, 'opacity')" },
+    });
+  });
+
   test("leaves shaders without uniforms untouched", () => {
     const shader = `@compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {

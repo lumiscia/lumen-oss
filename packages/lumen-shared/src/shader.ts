@@ -1,7 +1,7 @@
 import type { ShaderUniforms } from "@lumiscia/lumen-types";
 
 import { shaderDefinition, type ShaderDefinition } from "./composition.js";
-import { Expr } from "./expression.js";
+import { Expr, nodesRead } from "./expression-core.js";
 import type { WgslShader, WgslShaderOptions, WgslUniforms } from "./types.js";
 
 /** The longest `wgsl_shader` source, in UTF-8 bytes, the engine loads. */
@@ -74,5 +74,5 @@ function lowerExpr(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(lowerExpr);
   }
-  return value instanceof Expr ? value.toString() : value;
+  return value instanceof Expr && nodesRead(value).length === 0 ? value.toString() : value;
 }

@@ -25,7 +25,8 @@ use crate::{
     composition::{CompositionTemplate, PropDef, Scene},
     error::MediaError,
     expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar},
-    node::NodeKind,
+    media::AssetKind,
+    node::{Deferred, NodeKind},
 };
 
 pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -180,6 +181,20 @@ impl AudioTimeline {
                     format!("clip `{}` gain {problem}", clip.id),
                 ));
             }
+            if let Deferred::Expr(expression) = &clip.source_id {
+                let problem = crate::composition::media_expression_problem(
+                    expression,
+                    &[AssetKind::Audio],
+                    props,
+                )
+                .or_else(|| crate::composition::prop_problem(expression, props));
+                if let Some(problem) = problem {
+                    problems.push((
+                        format!("/clips/{index}/source_id"),
+                        format!("clip `{}` source: {problem}", clip.id),
+                    ));
+                }
+            }
             if clip.duration_ms == 0 {
                 problems.push((
                     format!("/clips/{index}/duration_ms"),
@@ -227,8 +242,10 @@ pub struct AudioTrack {
 #[derive(Debug, Clone, PartialEq, lumen_macros::MediaSources)]
 pub struct AudioClip {
     pub id: String,
+    /// The media's name, or in a template a bare `prop('name')` of an asset prop that holds
+    /// audio or a video, whose sound plays.
     #[media(audio)]
-    pub source_id: String,
+    pub source_id: Deferred<String>,
     pub track_id: String,
     pub start_ms: u64,
     pub duration_ms: u64,

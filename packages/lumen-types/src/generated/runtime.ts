@@ -272,7 +272,11 @@ export interface Diagnostic {
   readonly severity: Severity;
 }
 
-/** A media param set by an expression, whose source is known only when a frame evaluates it. */
+/**
+ * A media param set by an expression, whose source would be known only when a frame evaluates
+ * it. Validation rejects such params, so none is listed; the type stays for the inventory's
+ * wire format.
+ */
 export interface DynamicMediaUse {
   readonly kinds: readonly AssetKind[];
   readonly node: number;
@@ -372,6 +376,7 @@ export interface MediaFailure {
 
 /** Everything a composition needs before it renders, found without rendering it. */
 export interface MediaInventory {
+  /** Always empty: every media source is named before rendering. */
   readonly dynamic: readonly DynamicMediaUse[];
   readonly fonts: readonly FontDependency[];
   /**

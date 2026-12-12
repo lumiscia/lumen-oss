@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, test } from "vitest";
 
-import * as sdk from "../src/index.js";
+import * as shared from "../src/index.js";
 
 // docs/3d.md pairs each `json` block with the `ts` block after it: the TypeScript builds the
 // composition and the JSON is its nodes and connections, and its templates if it has any. Every
@@ -13,7 +13,7 @@ import * as sdk from "../src/index.js";
 // does both);
 // `crates/cli/tests/docs.rs` checks that the engine accepts them.
 const guidePath = fileURLToPath(new URL("../../../docs/3d.md", import.meta.url));
-const sdkPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const sharedPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const baseConfigPath = fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url));
 
 interface Block {
@@ -41,7 +41,7 @@ function typeErrors(): string[] {
     ts.sys,
     fileURLToPath(new URL("..", import.meta.url)),
   );
-  options.paths = { "@lumiscia/lumen-sdk": [sdkPath] };
+  options.paths = { "@lumiscia/lumen-shared": [sharedPath] };
   const virtualDir = fileURLToPath(new URL("./", import.meta.url));
   const files = new Map(
     tsBlocks.map((block, index) => [`${virtualDir}guide-${index}.ts`, block.code]),
@@ -69,7 +69,7 @@ function compose(code: string): { compositions?: object; nodes: object[]; connec
   });
   const exports: { composition?: unknown } = {};
   new Function("require", "exports", `${outputText}\nexports.composition = composition;`)(
-    () => sdk,
+    () => shared,
     exports,
   );
   type Nodes = { id: number; type: string; params?: object }[];

@@ -93,10 +93,29 @@ fn a_missing_source_reports_where_it_is_used() {
 
 #[test]
 fn media_of_another_size_renders_at_its_own_size() {
+    // One template node reads the image each clip binds to its asset prop.
+    let mut bound = scene(
+        CANVAS,
+        json!([
+            { "id": 1, "type": "clip", "params": { "composition": "plate", "props": { "image": "large" } } },
+            { "id": 2, "type": "clip", "params": { "composition": "plate", "props": { "image": "small" } } },
+            { "id": 3, "type": "switch", "params": { "selected_layer": "=if(frame < 1, 0, 1)" },
+              "in": { "layers": [1, 2] } },
+        ]),
+    )
+    .frames(12);
+    bound.0["compositions"] = json!({ "plate": {
+        "props": { "image": { "type": "asset", "kind": "image" } },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "source": "=prop('image')" } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    } });
     check(vec![
         Case::new(
-            "a source expression picks an image of another size",
-            media_in(json!({ "source": "=if(frame < 1, 'large', 'small')" })),
+            "clips bind a template's image prop to images of other sizes",
+            bound,
             Expect::PerFrame(vec![
                 Expect::Probes(vec![(CORNER.0, CORNER.1, RED)]),
                 Expect::Probes(vec![(1, 1, BLUE), (CORNER.0, CORNER.1, CLEAR)]),
@@ -190,10 +209,18 @@ fn video_frames_do_not_overwrite_cached_images() {
         .image("b", CANVAS.0, CANVAS.1, solid(CANVAS, GREEN))
         .image("c", CANVAS.0, CANVAS.1, solid(CANVAS, YELLOW))
         .still_video("clip", CANVAS.0, CANVAS.1, solid(CANVAS, BLUE));
-    let composition = media_in(json!({
-        "kind": "=if(frame == 1, 1, 0)",
-        "source": "=if(frame == 1, 'clip', if(frame == 2, 'b', if(frame == 3, 'c', 'a')))"
-    }))
+    let composition = scene(
+        CANVAS,
+        json!([
+            { "id": 1, "type": "media_in", "params": { "source": "a" } },
+            { "id": 2, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+            { "id": 3, "type": "media_in", "params": { "source": "b" } },
+            { "id": 4, "type": "media_in", "params": { "source": "c" } },
+            { "id": 5, "type": "switch", "params": { "selected_layer": "=if(frame < 4, frame, 0)" },
+              "in": { "layers": [1, 2, 3, 4] } },
+        ]),
+    )
+    .frames(12)
     .into();
     for (frame, expected) in [RED, BLUE, GREEN, YELLOW, RED].into_iter().enumerate() {
         let shown = render(&mut renderer, &composition, frame as f64, &media);

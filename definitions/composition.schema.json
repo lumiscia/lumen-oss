@@ -73,6 +73,7 @@
           "type": "boolean"
         },
         "source_id": {
+          "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
           "type": "string",
           "x-lumen-media": {
             "kinds": ["audio"]
@@ -345,7 +346,7 @@
       "x-lumen-type": "ColorCurves"
     },
     "compositionProp": {
-      "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0].",
+      "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -410,6 +411,24 @@
             }
           },
           "required": ["type"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "description": "An asset prop has no default; each clip that plays the template binds it.",
+              "not": {}
+            },
+            "kind": {
+              "enum": ["image", "video", "audio", "model", "environment", "lut"],
+              "type": "string"
+            },
+            "type": {
+              "const": "asset"
+            }
+          },
+          "required": ["type", "kind"],
           "type": "object"
         }
       ],
@@ -902,6 +921,7 @@
       },
       "maxItems": 4,
       "type": "array",
+      "uniqueItems": true,
       "x-lumen-type": "MatteNames"
     },
     "paint": {
@@ -1999,6 +2019,7 @@
                     "description": "Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a\npolygon with that many sides.",
                     "title": "Aperture Blades",
                     "x-lumen-constraints": {
+                      "gap": [0.0, 3.0],
                       "max": 16.0,
                       "min": 0.0,
                       "step": 1.0
@@ -2784,6 +2805,7 @@
                     "description": "Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source\nto the end of this composition.",
                     "title": "Duration",
                     "x-lumen-constraints": {
+                      "gap": [-1.0, 0.0],
                       "min": -1.0,
                       "step": 1.0
                     },
@@ -2842,6 +2864,7 @@
                   "speed": {
                     "anyOf": [
                       {
+                        "exclusiveMinimum": 0.0,
                         "type": "number"
                       },
                       {
@@ -2852,6 +2875,8 @@
                     "description": "Playback rate of the content; must be greater than 0.",
                     "title": "Speed",
                     "x-lumen-constraints": {
+                      "exclusiveMin": true,
+                      "min": 0.0,
                       "step": 0.1
                     },
                     "x-lumen-kind": "float"
@@ -4008,6 +4033,7 @@
                   "bevel_size": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -4019,6 +4045,7 @@
                     "description": "How far the bevel rounds off the outline's edges in world units, in from the outline and in\nfrom the front and back, up to half of `depth`; 0 is none. The outline keeps its size\nwhere the sides meet the bevel. Where the outline is too thin or too tightly curved for\nthe bevel it gets the widest one that fits.",
                     "title": "Bevel Size",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.005
                     },
@@ -4027,6 +4054,7 @@
                   "depth": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -4038,6 +4066,7 @@
                     "description": "Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces\n+Z at half of it. 0 is flat.",
                     "title": "Depth",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.05
                     },
@@ -4111,6 +4140,7 @@
                   "units_per_pixel": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -4122,6 +4152,7 @@
                     "description": "World units that one pixel of the geometry spans, so that at the default of 0.01 a\n100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply\nbefore it. 0 draws nothing. At most 1000000.",
                     "title": "Units Per Pixel",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.001
                     },
@@ -5213,6 +5244,44 @@
               },
               "params": {
                 "additionalProperties": false,
+                "not": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "required": ["count"]
+                        },
+                        {
+                          "required": ["position"]
+                        },
+                        {
+                          "required": ["scale"]
+                        },
+                        {
+                          "required": ["rotation"]
+                        },
+                        {
+                          "required": ["anchor"]
+                        },
+                        {
+                          "required": ["opacity"]
+                        },
+                        {
+                          "required": ["tint"]
+                        },
+                        {
+                          "required": ["data"]
+                        }
+                      ],
+                      "properties": {
+                        "copies": {
+                          "minItems": 1
+                        }
+                      },
+                      "required": ["copies"]
+                    }
+                  ]
+                },
                 "properties": {
                   "anchor": {
                     "anyOf": [
@@ -5233,7 +5302,17 @@
                     "default": [],
                     "description": "Copies to place, each given literally as `{ position, scale, rotation, anchor, opacity,\ntint }` with any field left out taking the default of the param of that name. The list\ncan't hold expressions and holds at most 16384 copies. An empty list places none of its\nown. When it has copies, `count`, `position`, `scale`, `rotation`, `anchor`, `opacity`,\n`tint` and `data` must not be set, and `check` fails if they are.",
                     "title": "Copies",
-                    "x-lumen-kind": "instance_2d_copies"
+                    "x-lumen-kind": "instance_2d_copies",
+                    "x-lumen-replaces": [
+                      "count",
+                      "position",
+                      "scale",
+                      "rotation",
+                      "anchor",
+                      "opacity",
+                      "tint",
+                      "data"
+                    ]
                   },
                   "count": {
                     "anyOf": [
@@ -5377,13 +5456,43 @@
               },
               "params": {
                 "additionalProperties": false,
+                "not": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "required": ["count"]
+                        },
+                        {
+                          "required": ["position"]
+                        },
+                        {
+                          "required": ["rotation"]
+                        },
+                        {
+                          "required": ["scale"]
+                        },
+                        {
+                          "required": ["tint"]
+                        }
+                      ],
+                      "properties": {
+                        "copies": {
+                          "minItems": 1
+                        }
+                      },
+                      "required": ["copies"]
+                    }
+                  ]
+                },
                 "properties": {
                   "copies": {
                     "$ref": "#/$defs/instanceCopies",
                     "default": [],
                     "description": "Copies to place, each given literally as `{ position, rotation, scale, tint }` with any\nfield left out taking the default of the param of that name: position and rotation 0,\nscale 1 and a white tint. The list can't hold expressions and holds at most 100000\ncopies. An empty list places none of its own. When it has copies, `count`, `position`,\n`rotation`, `scale` and `tint` must not be set, and `check` fails if they are.",
                     "title": "Copies",
-                    "x-lumen-kind": "instance_copies"
+                    "x-lumen-kind": "instance_copies",
+                    "x-lumen-replaces": ["count", "position", "rotation", "scale", "tint"]
                   },
                   "count": {
                     "anyOf": [
@@ -5633,6 +5742,7 @@
                   "units_per_pixel": {
                     "anyOf": [
                       {
+                        "maximum": 1000000.0,
                         "minimum": 0.0,
                         "type": "number"
                       },
@@ -5644,6 +5754,7 @@
                     "description": "World units that one pixel of the geometry spans, so that at the default of 0.01 a\n100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply\nbefore it. 0 draws nothing. At most 1000000.",
                     "title": "Units Per Pixel",
                     "x-lumen-constraints": {
+                      "max": 1000000.0,
                       "min": 0.0,
                       "step": 0.001
                     },
@@ -5729,6 +5840,7 @@
                     "description": "Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a\npolygon with that many sides.",
                     "title": "Aperture Blades",
                     "x-lumen-constraints": {
+                      "gap": [0.0, 3.0],
                       "max": 16.0,
                       "min": 0.0,
                       "step": 1.0
