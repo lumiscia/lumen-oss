@@ -10,9 +10,12 @@ import {
   type NodeKind,
 } from "@lumiscia/lumen-types";
 
+import { assetAlias, lowerAssetParams } from "./asset-params.js";
+import { isAssetRef } from "./assets.js";
+import { nodesRead, resolve } from "./expression-core.js";
 import { Expr, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
-import { isNodeOutput, withOutputs } from "./output.js";
+import { isNodeOutput, withAccessors } from "./output.js";
 import type {
   AudioClipOptions,
   AudioTrackOptions,
@@ -84,12 +87,30 @@ export function templateJSON(composition: Composition): LumenComposition {
   return serializeTemplate(composition);
 }
 
-/** Every node or node value `node` reads, in port order. */
-function sourcesOf(node: NodeInput): NodeSource[] {
+/**
+ * Every node or node value `node` reads: through its ports in port order, then through its
+ * params' expressions in param order.
+ */
+function readsOf(node: NodeInput): NodeSource[] {
   const inputs = (node.inputs ?? {}) as Readonly<
     Record<string, NodeSource | readonly NodeSource[]>
   >;
-  return Object.values(inputs).flat().map(sourceNode);
+  const reads = Object.values(inputs).flat().map(sourceNode);
+  // Params are plain data, so a stack of the objects and arrays still to look in finds every
+  // expression in them.
+  const pending: unknown[] = [node.params];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value instanceof Expr) {
+      reads.push(...(nodesRead(value) as NodeSource[]));
+      continue;
+    }
+    const members = Array.isArray(value) ? value : isPlainObject(value) ? Object.values(value) : [];
+    for (let index = members.length - 1; index >= 0; index -= 1) {
+      pending.push(members[index]);
+    }
+  }
+  return reads;
 }
 
 /** The node `source` reads, whichever of its outputs that is. */
@@ -224,11 +245,13 @@ export class Composition {
         continue;
       }
       if (reading.has(node)) {
-        throw new Error(`A \`${node.type}\` node value reads itself through its inputs.`);
+        throw new Error(
+          `A \`${node.type}\` node value reads itself through its inputs or expressions.`,
+        );
       }
       reading.add(node);
       top.expanded = true;
-      const values = sourcesOf(node).filter((source) => this.#isValue(source));
+      const values = readsOf(node).filter((source) => this.#isValue(source));
       for (const value of values.reverse()) {
         stack.push({ node: value as NodeInput, expanded: false });
       }
@@ -249,7 +272,7 @@ export class Composition {
       if (node.id !== undefined) {
         ids.add(node.id);
       }
-      for (const source of sourcesOf(node)) {
+      for (const source of readsOf(node)) {
         if (this.#isValue(source)) {
           pending.push(source as NodeInput);
         }
@@ -294,10 +317,12 @@ export class Composition {
     if (shader !== undefined) {
       this.#addShader(shader);
     }
-    const nextNode = withOutputs({
+    const nextNode = withAccessors({
       ...input,
       id,
-      ...(input.params === undefined ? {} : { params: lower(input.params) }),
+      ...(input.params === undefined
+        ? {}
+        : { params: this.#lower(lowerAssetParams(input.type, input.params)) }),
     } as CompositionNode);
 
     // Everything that can throw is above, so a failed addition adds nothing for this node.
@@ -397,6 +422,39 @@ export class Composition {
     return id;
   }
 
+  /**
+   * The id an expression reads `node` by: a node of this composition, or the one an added node
+   * value became.
+   */
+  #readId = (node: object): number => this.#sourceId(node as NodeSource);
+
+  /**
+   * `value` with every `Expr` in its plain objects and arrays turned into its `=...` string, or
+   * into the literal a `vec2(..)` or `vec3(..)` of plain numbers stands for.
+   */
+  #lower(value: unknown): unknown {
+    if (isAssetRef(value)) {
+      throw new TypeError(`Asset "${value.name}" is in a param that doesn't read assets.`);
+    }
+    if (value instanceof Expr) {
+      return literalOf(value) ?? resolve(value, this.#readId);
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry) => this.#lower(entry));
+    }
+    if (isPlainObject(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, this.#lower(entry)]),
+      );
+    }
+    return value;
+  }
+
+  /** A gain may read nodes of this composition, and node values it has added. */
+  #audioGain(gain: number | Expr<number>): number | ExpressionString {
+    return gain instanceof Expr ? resolve(gain, this.#readId) : gain;
+  }
+
   /** A node handle must come from this composition. Ids are the engine's to check. */
   #ownedNodeId(node: number | { readonly id: number }): number {
     if (typeof node !== "number" && owners.get(node) !== this) {
@@ -480,11 +538,13 @@ export class Composition {
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
           id: id ?? `${trackId}-clip-${number}`,
           ...(name === undefined ? {} : { name }),
-          source_id: source,
+          source_id: isAssetRef(source)
+            ? assetAlias(source, ["audio", "video"], "An audio clip")
+            : source,
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
           start_ms: milliseconds(startSeconds),
           track_id: trackId,
-          ...(gain === undefined ? {} : { gain: audioGain(gain) }),
+          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
         },
       ],
       tracks: audio.tracks.some((track) => track.id === trackId)
@@ -511,7 +571,7 @@ export class Composition {
           ...(muted === undefined ? {} : { muted }),
           ...(name === undefined ? {} : { name }),
           ...(solo === undefined ? {} : { solo }),
-          ...(gain === undefined ? {} : { gain: audioGain(gain) }),
+          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
         },
       ],
     };
@@ -563,23 +623,6 @@ export class Composition {
       ...(this.#metadata !== undefined ? { metadata: this.#metadata } : {}),
     };
   }
-}
-
-/**
- * Turns every `Expr` in plain objects and arrays into its `=...` string, or into the literal a
- * `vec2(..)` or `vec3(..)` of plain numbers stands for.
- */
-function lower(value: unknown): unknown {
-  if (value instanceof Expr) {
-    return literalOf(value) ?? value.toString();
-  }
-  if (Array.isArray(value)) {
-    return value.map(lower);
-  }
-  if (isPlainObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, lower(entry)]));
-  }
-  return value;
 }
 
 function isPlainObject(value: unknown): value is object {
@@ -661,10 +704,6 @@ export function isFrameCount(frames: unknown): boolean {
 /** Whether the engine takes `fps` as a timeline's rate: a number that is a positive `f32`. */
 export function isFrameRate(fps: unknown): boolean {
   return typeof fps === "number" && Math.fround(fps) > 0 && fps <= 3.4028234663852886e38;
-}
-
-function audioGain(gain: number | Expr<number>): number | ExpressionString {
-  return gain instanceof Expr ? gain.toString() : gain;
 }
 
 /** Audio times are whole milliseconds on the wire, whatever the composition's fps. */

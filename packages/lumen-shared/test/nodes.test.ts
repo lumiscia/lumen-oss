@@ -4,7 +4,7 @@ import { Composition } from "../src/composition.js";
 import { expr, frame, progress, when } from "../src/expression.js";
 import { nodes as n } from "../src/nodes.js";
 import { defineComposition, prop } from "../src/template.js";
-import type { NodeInput } from "../src/types.js";
+import type { NodeInput, NodeSource, NodeValue } from "../src/types.js";
 
 describe("nodes", () => {
   test("sorts props into params and input ports by the kind's port names", () => {
@@ -117,7 +117,7 @@ describe("Composition with node values", () => {
   });
 
   test("adds a chain thousands of nodes deep", () => {
-    let source: NodeInput<"text" | "blur"> = n.text();
+    let source: NodeSource<"raster"> = n.text();
     for (let index = 0; index < 5_000; index += 1) {
       source = n.blur({ source });
     }
@@ -194,14 +194,11 @@ describe("Composition with node values", () => {
   });
 
   test("rejects a value mutated into a cycle", () => {
-    const blur: { type: "blur"; inputs: { source?: NodeInput<"blur"> } } = {
-      type: "blur",
-      inputs: {},
-    };
-    blur.inputs.source = blur;
+    const blur = n.blur({ source: n.text() });
+    (blur.inputs as { source: unknown }).source = blur;
 
     expect(() => new Composition().addNode(blur)).toThrow(
-      "A `blur` node value reads itself through its inputs.",
+      "A `blur` node value reads itself through its inputs or expressions.",
     );
   });
 
@@ -259,7 +256,7 @@ describe("defineComposition with node values", () => {
   });
 });
 
-function drawnPath(): NodeInput<"render_2d"> {
+function drawnPath(): NodeValue<"raster"> {
   return n.render_2d({ drawing: n.fill_2d({ geometry: n.path_2d({ data: "M0 0" }) }) });
 }
 

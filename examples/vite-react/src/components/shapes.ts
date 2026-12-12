@@ -1,4 +1,4 @@
-import { frame, nodes as n, vec3, type NodeValue } from "@lumiscia/lumen-shared";
+import { expressions as e, nodes as n, type NodeValue } from "@lumiscia/lumen-shared";
 
 import { BLUE, GOLD, RED } from "../theme.js";
 
@@ -18,7 +18,7 @@ export function ring(): Scene {
   return n.shape_3d({
     shape: "torus",
     size: [1.6, 1.6, 1.6],
-    rotation: vec3(70, frame.mul(3), 0),
+    rotation: e.vec3(70, e.frame.mul(3), 0),
     material: n.material_3d({ color: GOLD, metallic: 1, roughness: 0.25 }),
   });
 }
@@ -28,7 +28,7 @@ export function cube(): Scene {
   return n.shape_3d({
     position: [-1.9, -0.4, 0.3],
     size: [0.8, 0.8, 0.8],
-    rotation: vec3(0, frame.mul(-2), 0),
+    rotation: e.vec3(0, e.frame.mul(-2), 0),
     material: n.material_3d({ color: RED, roughness: 0.4 }),
   });
 }

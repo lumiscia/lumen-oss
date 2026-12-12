@@ -36,7 +36,30 @@ const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOut
 
 Both produce the same JSON, and they mix: a node `addNode` returned can be a value's input, and a value can be one of `addNode`'s `inputs`. A `defineComposition` `build` can return a value too, and its `clip()` nests like any other node.
 
-`@lumiscia/lumen-sdk` re-exports `Composition`, so you don't need both.
+Render the composition with `@lumiscia/lumen-sdk`, the `lumen` CLI or the browser `Player`.
+
+## Expressions
+
+`expressions` builds expression params by the engine's own names: its globals and builtins in snake_case, such as `e.frame`, `e.instance_count`, `e.text_width` and `e.out_expo`, beside helpers such as `e.when`, `e.expr`, `e.hex` and `e.sec`. Node params keep their engine names too:
+
+```ts
+import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
+
+const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+  n.merge({
+    base: n.background({ paint: [24, 28, 36, 255] }),
+    overlay: n.text({
+      content: "Hello, Lumen",
+      font_size: 120,
+      position: e.vec2(e.width.sub(e.text_width("Hello, Lumen", 120)).div(2), 480),
+      opacity: e.out_expo(e.progress(0, 18)),
+      glyph_opacity: e.when(e.glyph.lt(e.frame), 1, 0),
+    }),
+  }),
+);
+```
+
+Each builtin is also a camelCase named export, as `textWidth`, `outExpo` and `instanceCount`.
 
 ## Reusing a title card
 

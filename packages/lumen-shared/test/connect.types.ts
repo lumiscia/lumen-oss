@@ -78,7 +78,10 @@ composition.addNode({ type: "merge_3d", inputs: { objects: [model, plane] } });
 composition.addNode({ type: "model_3d", inputs: { texture: group } });
 
 composition.addNode({ type: "merge", inputs: { base: render.out.color, mask: render.out.depth } });
-composition.addNode({ type: "opacity", inputs: { source: nodes.render_3d().out.normal } });
+composition.addNode({
+  type: "opacity",
+  inputs: { source: nodes.render_3d({ scene: group }).out.normal },
+});
 composition.connect(render.out.depth, output, { toPort: "source" });
 // @ts-expect-error render_3d has no `roughness` output
 void render.out.roughness;
@@ -91,7 +94,9 @@ void nodes.shape_3d().out;
 // @ts-expect-error render_3d's `depth` is a raster, not a scene
 composition.addNode({ type: "merge_3d", inputs: { objects: [render.out.depth] } });
 const depthSource: NodeSource<"raster"> = render.out.depth;
-const either = composition.addNode(Math.random() > 0.5 ? nodes.render_3d() : nodes.background());
+const either = composition.addNode(
+  Math.random() > 0.5 ? nodes.render_3d({ scene: group }) : nodes.background(),
+);
 if (either.type === "render_3d") {
   void either.out.depth;
 } else {
