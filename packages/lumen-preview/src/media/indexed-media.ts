@@ -81,6 +81,9 @@ export async function openIndexedMedia(
     if (error instanceof Error && error.message.startsWith("unsupported media:")) {
       throw new LumenMediaError("unsupported_container", error.message, { cause: error });
     }
+    if (error instanceof Error && error.message === "the file holds sound and no video track") {
+      throw new LumenMediaError("no_video_track", error.message, { cause: error, found: "audio" });
+    }
     if (
       error instanceof Error &&
       error.message === "invalid media container: missing video track"
@@ -124,7 +127,9 @@ export async function probeAudio(
       const reason = index.unsupportedAudio();
       if (reason)
         throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
-      throw new Error("This video has no audio track.");
+      throw new LumenMediaError("no_audio_track", "the file has no audio track", {
+        found: "video",
+      });
     }
     return {
       channels: index.channels(),

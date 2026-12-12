@@ -6,6 +6,7 @@ import {
 } from "./audio-protocol.js";
 import { probeAudio } from "./media/indexed-media.js";
 import type {
+  AssetKind,
   Diagnostic,
   DiagnosticCode,
   EvaluateRequest,
@@ -18,7 +19,7 @@ import {
   type PreviewInput,
   type PreviewMediaInput,
 } from "./media/dependencies.js";
-import { toMediaError } from "./media/errors.js";
+import { LumenMediaError, toMediaError, type LumenMediaErrorCode } from "./media/errors.js";
 import { MediaLifecycle, type MediaEntryState, type MediaLoader } from "./media/lifecycle.js";
 import {
   createLumenPreviewRuntime,
@@ -53,10 +54,14 @@ export type LumenPreviewEngineCall =
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
 
-/** What an engine call threw: its message, and the code and diagnostics the engine set on it. */
+/**
+ * What an engine call threw: its message, the code and diagnostics the engine set on it, and the
+ * code and found kind of a media error from reading a file.
+ */
 export interface LumenPreviewEngineCallError {
   code?: DiagnosticCode;
   diagnostics: Diagnostic[];
+  media?: { code: LumenMediaErrorCode; found?: AssetKind };
   message: string;
 }
 
@@ -622,8 +627,17 @@ export function createLumenPreviewWorkerHost({
         throw error;
       }
       const { code, diagnostics } = readWasmError(error);
+      const media =
+        error instanceof LumenMediaError
+          ? { code: error.code, ...(error.found && { found: error.found }) }
+          : null;
       return {
-        error: { ...(code && { code }), diagnostics, message: describeError(error) },
+        error: {
+          ...(code && { code }),
+          diagnostics,
+          ...(media && { media }),
+          message: describeError(error),
+        },
         result: null,
       };
     }

@@ -1,7 +1,7 @@
 //! Compares the demuxers with the packets ffprobe read from the committed fixtures. Rerun
 //! `tests/fixtures/generate.sh` to regenerate both.
 #![cfg(feature = "demux")]
-use lumen_media::demux::{ColorTags, Movie, Track, mp4, webm};
+use lumen_media::demux::{ColorTags, Error, Indexer, Movie, Track, mp4, webm};
 use std::{fs, path::PathBuf};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -292,6 +292,26 @@ fn mp4_range_reads_match_the_full_index() {
             "{name}"
         );
     }
+}
+
+/// Sound with no picture is told apart from a file that is broken or outside the subset.
+#[test]
+fn sound_without_a_video_track_is_audio_only() {
+    let error = |name: &str| {
+        let data = fixture(name);
+        let len = data.len() as u64;
+        Indexer::new(len).feed(&data).err()
+    };
+    assert_eq!(error("sound.mp4"), Some(Error::AudioOnly));
+    assert_eq!(error("sound.webm"), Some(Error::AudioOnly));
+    assert!(matches!(error("vp8.webm"), Some(Error::Unsupported(_))));
+
+    let mut wav = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
+    wav.resize(44, 0);
+    assert_eq!(
+        Indexer::new(wav.len() as u64).feed(&wav).err(),
+        Some(Error::AudioOnly)
+    );
 }
 
 #[test]

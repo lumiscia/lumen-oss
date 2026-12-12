@@ -31,6 +31,7 @@ import type {
   LumenPreviewWorkerEvent,
 } from "../worker-host.js";
 import { Attachment, type PreviewWorkerOptions } from "./attachment.js";
+import { LumenMediaError } from "../media/errors.js";
 import { describeError, errorMediaFailure, reportConsoleError } from "./errors.js";
 import {
   absoluteUrl,
@@ -896,7 +897,15 @@ function stoppedException(): DOMException {
 }
 
 /** The error an engine call threw in the worker, with the fields the bindings set on it. */
-function engineCallError({ code, diagnostics, message }: LumenPreviewEngineCallError): Error {
+function engineCallError({
+  code,
+  diagnostics,
+  media,
+  message,
+}: LumenPreviewEngineCallError): Error {
+  if (media) {
+    return new LumenMediaError(media.code, message, media.found ? { found: media.found } : {});
+  }
   return Object.assign(new Error(message), { ...(code && { code }), diagnostics });
 }
 
