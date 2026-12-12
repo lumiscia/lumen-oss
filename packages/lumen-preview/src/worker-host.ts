@@ -681,6 +681,8 @@ export function createLumenPreviewWorkerHost({
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
       const required = previewDependencies(inventory, inputs);
+      // An unbound asset fails the load before any media, audio included, starts loading.
+      for (const { load } of required) if ("failure" in load) throw failedMedia(load.failure);
       activeLifecycle.sync(required);
       const timing = new Set(Object.keys(inventory.timing ?? {}));
       // Picture metadata supplies the duration of a movie even when its sound is still loading.

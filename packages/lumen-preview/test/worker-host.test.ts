@@ -466,6 +466,39 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(calls).toEqual(["inventory A"]);
   });
 
+  for (const timed of [false, true]) {
+    it(`fails the load once for unbound audio ${timed ? "that sets the duration" : "under a fixed duration"}, and loads it bound`, async () => {
+      gpuReady.resolve();
+      await startWorker();
+      needs("A", [["song", "audio"]]);
+      if (timed) Object.assign(inventories.get("A")!, { timing: { song: ["audio"] } });
+
+      load(1, "A");
+      await settle();
+      expect(sent.filter((event) => event.type === "load-failed")).toEqual([
+        expect.objectContaining({
+          loadId: 1,
+          media: expect.objectContaining({ code: "media.not_found", source: "song" }),
+        }),
+      ]);
+      expect(sent.some((event) => event.type === "media" || event.type === "audio-source")).toBe(
+        false,
+      );
+      expect(drawn).toEqual([]);
+
+      load(2, "A", ["song"]);
+      await settle();
+      const request = sent.find((event) => event.type === "audio-source");
+      if (request?.type !== "audio-source") throw new Error("missing song");
+      receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
+      await settle();
+      expect(sent.filter((event) => event.type === "loaded")).toEqual([
+        expect.objectContaining({ loadId: 2 }),
+      ]);
+      expect(drawn).toEqual(["A"]);
+    });
+  }
+
   it("fails the load with the decode failure of a model that isn't one, and keeps the last frame", async () => {
     gpuReady.resolve();
     await startWorker();
