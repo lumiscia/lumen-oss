@@ -29,6 +29,7 @@ import type {
 } from "@lumiscia/lumen-types";
 
 import type { Composition } from "./composition.js";
+import type { DefinedProps } from "./template.js";
 import type { Expr, Vec3Value } from "./expression.js";
 
 export interface CompositionOptions {
@@ -573,10 +574,7 @@ export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource]
       ? "scene"
       : TemplateOutput;
 
-export interface CompositionDefinitionOptions<
-  TProps extends PropDeclarations,
-  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> {
+interface TemplateSettings {
   /** The template's key in `compositions`. */
   readonly name: string;
   /** Defaults to the size of the composition the template is used in. */
@@ -585,13 +583,26 @@ export interface CompositionDefinitionOptions<
   readonly fps?: number;
   /** In frames. Defaults to the timeline of the composition the template is used in. */
   readonly duration?: number;
+  readonly audio?: readonly AudioClipOptions[];
+}
+
+export interface CompositionDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
   readonly props?: TProps;
-  /**
-   * Returns the node the template outputs: a node value, or a node it added to `composition`.
-   * A raster makes an image template; a scene, such as a `merge_3d`, makes a scene template,
-   * whose clips go in a `merge_3d`'s `objects` or a `render_3d`'s `scene`.
-   */
+  readonly root?: never;
+  /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
   readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
+}
+
+export interface RootDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
+  readonly props?: DefinedProps<TProps>;
+  readonly root: TSource & object;
+  readonly build?: never;
 }
 
 /** Where a clip plays its template. `start` and `duration` count the parent's frames. */

@@ -11,6 +11,11 @@ export type { CheckReport, CompositionSource, FrameRange };
 export interface CommandOptions {
   /** Directory media sources must stay inside. Defaults to the current directory. */
   readonly mediaRoot?: string;
+  /**
+   * Path of a JSON file binding names the composition uses as sources or font families to files
+   * under the media root, as `{ "interview": { "file": "clips/a.mp4" } }`.
+   */
+  readonly assets?: string;
   /** Directory of fonts, which must exist. */
   readonly fontDir?: string;
   /** Hides what `lumen` prints, which is otherwise passed through to this process. */

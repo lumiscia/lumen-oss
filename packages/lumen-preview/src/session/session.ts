@@ -12,7 +12,6 @@ import {
   type LumenPreviewRange,
   type PlaybackSettings,
 } from "../playback-range.js";
-import { toMediaMessageEntry } from "../media/formats.js";
 import type { MediaEntryState } from "../media/lifecycle.js";
 import { sameMediaInput } from "../media/source.js";
 import { assetHint } from "../asset-hint.js";
@@ -506,13 +505,13 @@ export class LumenPreviewSession {
         keepFonts: [...next.fonts.keys()],
         keepMedia: [...next.media.keys()],
         loadId: load.id,
-        media: media.map(([source, entry]) => [source, toMediaMessageEntry(source, entry)]),
+        media,
         type: "load",
       });
       live.sentFonts = next.fonts;
       live.sentMedia = next.media;
     } catch (error) {
-      // A source that can't cross to a worker, such as a Request, or an unknown format throws here.
+      // A source that can't cross to a worker, such as a Request, throws here.
       this.#loadFailed(live, load, error);
     }
   }

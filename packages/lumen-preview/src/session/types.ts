@@ -1,9 +1,8 @@
 import type { LumenComposition, MediaSourceKind } from "@lumiscia/lumen-types";
-import type { InputFormat } from "mediabunny";
 
 import type { LumenAudioEngineOptions } from "../audio-engine.js";
 import type { LumenLogLevel } from "../runtime.js";
-import type { MediaSourceInput } from "../media/index.js";
+import type { MediaInputFormat, MediaSourceInput } from "../media/index.js";
 import type { LumenPreviewRange } from "../playback-range.js";
 import type { LumenPreviewContext, LumenPreviewError } from "../preview.js";
 import type { LumenPreviewStatsCallback, LumenPreviewTimeUpdateCallback } from "./stats.js";
@@ -20,8 +19,8 @@ export type LumenPreviewMediaKind = MediaSourceKind;
 export interface LumenPreviewMediaEntry {
   /** The rate source frames are numbered at, for a video. Defaults to the stream's own rate. */
   fps?: number | null;
-  /** The input formats to try for a video, instead of all of them. */
-  formats?: InputFormat[];
+  /** The container formats to try for a video, in order, instead of all of them. */
+  formats?: readonly MediaInputFormat[];
   /**
    * Needed only for a source that only an expression names, when its blob's type doesn't say. A
    * kind the composition doesn't read the source as fails as `media.wrong_kind`.

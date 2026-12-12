@@ -144,6 +144,7 @@ Lumen needs a GPU for its main render paths. [docs/support-matrix.md](docs/suppo
 | ------------------- | ----------------------------------------------------- |
 | `crates/engine`     | Composition model, nodes, media, render orchestration |
 | `crates/gpu`        | `wgpu` resources, programs, passes, Vulkan export     |
+| `crates/media`      | Video frame placement and audio sample timing         |
 | `crates/ffmpeg`     | Decode, encode, muxing, GPU frame interop             |
 | `crates/server`     | Render library and local HTTP server                  |
 | `crates/server-api` | The HTTP API's request, response and error types      |

@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LumenMediaBridge } from "../../src/media/bridge.js";
-import type { FileMediaKind, NativeVideoFrameTarget } from "../../src/media/types.js";
+import type {
+  FileMediaKind,
+  MediaRequestInit,
+  NativeVideoFrameTarget,
+} from "../../src/media/types.js";
 
 type FakeSample = {
   clone(): FakeSample;
@@ -29,6 +33,21 @@ const mock = vi.hoisted(() => ({
 vi.mock("mediabunny", () => {
   class FakeSource {}
   return {
+    ...Object.fromEntries(
+      [
+        "ADTS",
+        "FLAC",
+        "HLS",
+        "MATROSKA",
+        "MP3",
+        "MP4",
+        "MPEG_TS",
+        "OGG",
+        "QTFF",
+        "WAVE",
+        "WEBM",
+      ].map((name) => [name, { name }]),
+    ),
     ALL_FORMATS: [],
     BlobSource: FakeSource,
     BufferSource: FakeSource,
@@ -568,7 +587,7 @@ describe("LumenMediaBridge", () => {
           kind: "url",
           url: "https://a.test/logo.png",
           // The type omits `signal`, but plain JavaScript callers can still pass one.
-          options: { requestInit: { signal: caller.signal } as RequestInit },
+          options: { requestInit: { signal: caller.signal } as MediaRequestInit },
         })
         .catch(() => {});
       await new Promise((resolve) => setTimeout(resolve));
