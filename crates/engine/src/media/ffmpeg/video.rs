@@ -33,10 +33,6 @@ const SEEK_RETRIES: u8 = 2;
 /// The retries of a seek by time, which steps back twice as far on each, so they reach a keyframe
 /// up to a minute earlier.
 const SEEK_BY_TIME_RETRIES: u8 = 6;
-/// How far from a grid line a sample may be and still be on it, unless a time-base tick is longer.
-/// Files are often copied between containers, so a fine time base can hold timestamps rounded to a
-/// coarser one, commonly 1/1000 or 1/600 s.
-const GRID_TOLERANCE_SECONDS: f64 = 0.002;
 
 #[derive(Debug, Clone, Default)]
 pub struct FfmpegResolverOptions {
@@ -563,36 +559,22 @@ impl LibavStreamDecoder {
         })
     }
 
-    /// The grid frame the next sample starts at, and whether it is the one on that frame's grid line.
-    fn place_sample(&self, pts: Option<i64>) -> (u32, bool) {
-        let (frame, on_grid) = self.grid_frame(pts);
-        let taken = self.held.as_ref().is_some_and(|held| {
-            held.frame_index > frame || (held.on_grid && held.frame_index == frame)
-        });
-        if taken {
-            (frame.saturating_add(1), false)
-        } else {
-            (frame, on_grid)
+    fn grid(&self) -> lumen_media::VideoGrid {
+        lumen_media::VideoGrid {
+            origin: self.start_time,
+            tick: self.time_base_seconds,
+            fps: self.fps,
         }
     }
 
-    /// The first grid frame at or after `pts`, and whether `pts` is on that frame's grid line. A
-    /// sample with no timestamp follows the last one.
+    fn place_sample(&self, pts: Option<i64>) -> (u32, bool) {
+        let held = self.held.as_ref().map(|s| (s.frame_index, s.on_grid));
+        self.grid().place(pts, self.next_frame_hint, held)
+    }
+
+    #[cfg(test)]
     fn grid_frame(&self, pts: Option<i64>) -> (u32, bool) {
-        let Some(pts) = pts else {
-            return (self.next_frame_hint, true);
-        };
-        let elapsed = pts.saturating_sub(self.start_time) as f64 * self.time_base_seconds;
-        let position = elapsed * self.fps;
-        let nearest = position.round();
-        let tolerance = self.time_base_seconds.max(GRID_TOLERANCE_SECONDS);
-        let tolerance = (tolerance * self.fps).min(0.5) + 1e-9;
-        let on_grid = (position - nearest).abs() <= tolerance;
-        let frame = if on_grid { nearest } else { position.ceil() };
-        (
-            frame.clamp(0.0, f64::from(u32::MAX)) as u32,
-            on_grid && nearest >= 0.0,
-        )
+        self.grid().place(pts, self.next_frame_hint, None)
     }
 
     fn cpu_media_frame(&self, decoded: DecodedVideoFrame) -> Result<MediaFrame, MediaError> {
@@ -767,8 +749,7 @@ impl LibavStreamDecoder {
     }
 
     fn frame_to_timestamp(&self, frame: u32) -> i64 {
-        let seconds = f64::from(frame) / self.fps;
-        (seconds / self.time_base_seconds).round() as i64 + self.start_time
+        self.grid().timestamp(frame)
     }
 
     fn frame_bytes(&self) -> usize {
@@ -1207,59 +1188,30 @@ fn packet_times(input: &mut InputContext, stream_index: usize) -> Vec<i64> {
     times
 }
 
-/// Whether the stream's samples are evenly spaced, to within the time base or 2 ms, as a constant
-/// frame rate stream's are whatever its average says. The last sample's hold to the stream's end
-/// counts when it is longer than the others. A variable frame rate stream's samples start on the
-/// grid of its base rate instead. `times` are the samples' presentation times.
-fn samples_evenly_spaced(
-    mut times: Vec<i64>,
-    stream: &VideoStreamInfo,
-    time_base_seconds: f64,
-) -> bool {
+fn samples_evenly_spaced(mut times: Vec<i64>, stream: &VideoStreamInfo, tick: f64) -> bool {
     times.sort_unstable();
-    times.dedup();
-    let gaps = times.windows(2).map(|pair| pair[1] - pair[0]);
-    let (shortest, longest) = gaps.fold((i64::MAX, i64::MIN), |(shortest, longest), gap| {
-        (shortest.min(gap), longest.max(gap))
-    });
     let end = stream
         .duration_ts
-        .map(|duration| stream.start_time.saturating_add(duration));
-    let hold = end
-        .zip(times.last())
-        .map_or(i64::MIN, |(end, last)| end.saturating_sub(*last));
-    let longest = longest.max(hold);
-    let tolerance = time_base_seconds.max(GRID_TOLERANCE_SECONDS);
-    longest.saturating_sub(shortest) as f64 * time_base_seconds <= 2.0 * tolerance
+        .map(|d| stream.start_time.saturating_add(d));
+    lumen_media::evenly_spaced(times, end, tick)
 }
 
-/// The stream's frame count, capped by what its duration holds. A stream-copied cut keeps preroll
-/// packets that an edit list hides, and the stream still counts them. The stream counts samples,
-/// which are frames only at their average rate, so at any other rate its duration alone counts.
-/// Only a stream with neither falls back to the container's duration, which other streams can
-/// lengthen.
 fn resolve_frame_count(
     stream: &VideoStreamInfo,
     container_duration_us: Option<i64>,
     fps: f64,
 ) -> Option<u32> {
-    let frames = |seconds: f64| (seconds * fps).round().clamp(1.0, f64::from(u32::MAX)) as u32;
-    let presented = stream
+    let duration = stream
         .duration_ts
         .zip(stream.time_base.as_f64())
-        .map(|(duration, time_base)| frames(duration as f64 * time_base));
-    let explicit = stream
-        .frame_count
-        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-    let at_average = stream
-        .avg_frame_rate
-        .as_f64()
-        .is_none_or(|average| average <= 0.0 || average == fps);
-    match (explicit, presented) {
-        (Some(explicit), Some(presented)) if at_average => Some(explicit.min(presented)),
-        (explicit, presented) => presented.or(explicit),
-    }
-    .or_else(|| container_duration_us.map(|duration| frames(duration as f64 / 1_000_000.0)))
+        .map(|(d, tick)| d as f64 * tick);
+    lumen_media::frame_count(
+        fps,
+        duration,
+        stream.frame_count,
+        stream.avg_frame_rate.as_f64(),
+        container_duration_us,
+    )
 }
 
 fn open_input(source: &str) -> Result<InputContext, MediaError> {

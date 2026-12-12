@@ -326,10 +326,6 @@ const FORWARD_SCAN_SAMPLES: i64 = 2 * 48_000;
 /// This is the back-off the `ffmpeg` command applies to `-ss` on inputs with B-frame video.
 const SEEK_PREROLL_SAMPLES: i64 = 3 * 48_000 / 23;
 
-/// How far a frame's timestamp may be from the samples before it, at the least, without being a
-/// gap. Vorbis frames are stamped off by up to a quarter of their block.
-const JITTER_MS: i64 = 15;
-
 const CHANNELS: usize = 2;
 const OUTPUT_RATE: i64 = 48_000;
 const OUTPUT_TIME_BASE: sys::AVRational = sys::AVRational {
@@ -410,7 +406,7 @@ impl AudioRangeReader {
             },
             OUTPUT_TIME_BASE,
         )
-        .max(OUTPUT_RATE * JITTER_MS / 1000);
+        .max(lumen_media::AUDIO_JITTER_SAMPLES);
         let (origin, origin_time_base) = input.playback_start();
         let origin = rescale(origin, origin_time_base, OUTPUT_TIME_BASE);
         // Demuxers skip the streams marked discarded, so other streams' packets are never read.
@@ -606,18 +602,17 @@ impl AudioRangeReader {
             self.clock.map(to_source)
         };
         let start = frame.pts().map(|pts| self.source_position(pts, rate));
-        let delta = start
-            .zip(expected)
-            .map_or(0, |(start, expected)| start - expected);
-        if delta > tolerance {
+        let delta = lumen_media::audio_adjustment(start, expected, tolerance);
+        if delta > 0 {
             self.end_segment()?;
             continues = false;
             expected = None;
-        } else if delta < -tolerance {
-            if -delta >= frame.samples() as i64 {
+        } else if delta < 0 {
+            let trim = delta.unsigned_abs();
+            if trim >= frame.samples() as u64 {
                 return Ok(());
             }
-            frame.trim_start((-delta) as usize);
+            frame.trim_start(trim as usize);
         }
 
         let position = if continues {

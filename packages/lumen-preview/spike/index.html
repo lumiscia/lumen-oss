@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Lumen • Media experiment</title>
+<style>
+  body {
+    max-width: 70rem;
+    margin: 3rem auto;
+    padding: 0 5%;
+    font: 16px/1.5 system-ui;
+    color: #d8e3ed;
+    background: #10171f;
+  }
+  h1 {
+    font-size: 1.6rem;
+  }
+  pre {
+    padding: 1rem;
+    background: #172531;
+    overflow: auto;
+    border-left: 3px solid #51c7b5;
+  }
+  output {
+    color: #7be5d5;
+  }
+</style>
+<h1>Media experiment / WASM + WebCodecs</h1>
+<p>
+  Warm in-memory reads, decode and seeks, then serial WebGPU submissions. Times in milliseconds.
+</p>
+<output>Starting worker…</output>
+<pre></pre>
+<script type="module">
+  const worker = new Worker("./worker.js", { type: "module" });
+  const status = document.querySelector("output");
+  const results = document.querySelector("pre");
+  function finish(message) {
+    status.textContent = message;
+    worker.terminate();
+    window.finished = true;
+  }
+  worker.onerror = (event) => finish(event.message);
+  worker.onmessage = ({ data }) => {
+    if (data.status) status.textContent = data.status;
+    if (data.result) results.textContent += JSON.stringify(data.result, null, 2) + "\n";
+    if (data.done) finish(data.done);
+  };
+</script>

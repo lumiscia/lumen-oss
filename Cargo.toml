@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/engine",
+  "crates/media",
   "crates/ffmpeg",
   "crates/server",
   "crates/server-api",
@@ -35,6 +36,7 @@ overflow-checks = false
 
 [workspace.dependencies]
 lumen-3d = { package = "lumen-engine-3d", path = "crates/3d", version = "0.7.0", default-features = false }
+lumen-media = { package = "lumen-engine-media", path = "crates/media", version = "0.7.0" }
 lumen-engine = { path = "crates/engine", version = "0.7.0" }
 lumen-ffmpeg = { package = "lumen-engine-ffmpeg", path = "crates/ffmpeg", version = "0.7.0" }
 lumen-gpu = { package = "lumen-engine-gpu", path = "crates/gpu", version = "0.7.0" }
