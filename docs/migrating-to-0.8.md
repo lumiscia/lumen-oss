@@ -1,6 +1,6 @@
 # Migrating to Lumen 0.8
 
-Lumen 0.8 changes the composition document, the TypeScript builder and the browser preview's options. There is no migration tool and no compatibility layer: a 0.7 document fails to load with diagnostics that name the old keys, and 0.7 TypeScript fails to type-check. This guide lists each change with the code before and after.
+Lumen 0.8 changes the composition document, the TypeScript builder and the browser preview's options. There is no migration tool and no compatibility layer. A 0.7 document that uses only unchanged nodes and keys still loads, `lumenSchemaVersion: "0.7"` included. One that uses a changed field fails to load: a removed node param is `node.unknown_param` at that param, a removed audio clip key is `document.invalid` at the first such key, and a media source the document doesn't declare is `asset.undeclared`. 0.7 TypeScript that uses a changed API fails to type-check. This guide lists each change with the code before and after.
 
 ## Imports
 
@@ -30,7 +30,7 @@ TypeScript uses the document's own keys, so the camelCase options are gone. Ever
 | `connect()`                          | `toPort`                                                                                         | `to_port`                                                                                                     |
 | `addAudio()`                         | `startSeconds`, `durationSeconds`, `offsetSeconds`, `trackId`, `fadeInSeconds`, `fadeOutSeconds` | `start_seconds`, `duration_seconds`, `range_start_seconds`, `track_id`, `fade_in_seconds`, `fade_out_seconds` |
 | `defineComposition()`                | `size`, `fps`, `duration`                                                                        | `render_settings`, `timeline: { fps, duration_frames }`                                                       |
-| `clip()` and the `clip` node         | `start`, `duration`, `offset`, `end`, `speed`                                                    | `start_frame`, `duration_frames`, `range_start_frame`, `on_end`, and see [Playback ranges](#playback-ranges)  |
+| `clip()` and the `clip` node         | `start`, `duration`, `offset`, `end`, `speed`                                                    | `start_frame`, `range_start_frame`, `range_end_frame`, `on_end`; see [Playback ranges](#playback-ranges)      |
 | `media_in`                           | `range_start`, `range_end`, `loop_mode`, `kind`, `speed`                                         | `range_start_frame`, `range_end_frame`, `on_end`; `kind` and `speed` are gone                                 |
 | `time_remap`                         | `loop_enabled`, `loop_start`, `loop_end`                                                         | gone; see [Playback ranges](#playback-ranges)                                                                 |
 | Audio clip JSON                      | `source_id`, `start_ms`, `duration_ms`, `source_start_ms`, `fade_in_ms`, `fade_out_ms`           | `source`, `start_seconds`, `duration_seconds`, `range_start_seconds`, `fade_in_seconds`, `fade_out_seconds`   |
@@ -83,7 +83,7 @@ const merged = n.merge({ base: n.background({ paint: [0, 0, 0, 255] }), overlay:
 
 ## Declared assets
 
-Every media source a composition reads is a name it declares in its root `assets`, with its kind: `image`, `video`, `audio`, `font`, `model` or `environment`. `media_in` no longer has `kind`: the declaration says what the name is. A source that isn't declared is `asset.undeclared`, a declared asset read as a kind it can't give is `asset.wrong_kind`, and a declared asset nothing reads is an `asset.unused` warning.
+Every media source a composition reads is a name it declares in its root `assets`, with its kind: `image`, `video`, `audio`, `font`, `model`, `environment` or `lut`. `media_in` no longer has `kind`: the declaration says what the name is. A source that isn't declared is `asset.undeclared`, a declared asset read as a kind it can't give is `asset.wrong_kind`, and a declared asset nothing reads is an `asset.unused` warning.
 
 Before:
 
@@ -166,7 +166,7 @@ const film = composition({ assets, root: n.media_in({ source: assets.clip }) });
 await lumen.render(film, { assets: { clip } });
 ```
 
-`lumen.uploadAssets(assets, files)` uploads several at once and returns the bindings. A URL in `media` still binds a name to a remote file. The server never reads a declared name from its own disk: one nothing binds is `media.not_found`, except a font, which is looked up by family.
+`lumen.uploadAssets(assets, files)` uploads several at once and returns the bindings. A URL in `media` still binds a name to a remote file. The option types of `render` and `check` require a binding for each declared name except fonts. The server checks only what the composition reads: a name it reads that nothing binds is `media.not_found`, except a font, which is looked up by family; a declared name nothing reads is an `asset.unused` warning; and `assets` entries the composition doesn't read are ignored. It never reads a name from its own disk.
 
 ### Browser preview
 
@@ -256,7 +256,25 @@ A template that plays different files takes them as props, as [Precompositions](
 
 ### `media_in`
 
-`loop_mode: "clamp"` is `on_end: "hold"`, the default, and `"repeat"` is `"loop"`.
+| 0.7                        | 0.8                                                            |
+| -------------------------- | -------------------------------------------------------------- |
+| `range_start`, `range_end` | `range_start_frame`, `range_end_frame`                         |
+| `loop_mode: "clamp"`       | `on_end: "hold"`, the default                                  |
+| `loop_mode: "repeat"`      | `on_end: "loop"`                                               |
+| `loop_mode: "ping_pong"`   | `on_end: "ping_pong"`                                          |
+| `speed: k`, above 0        | a `time_remap` above the node, with `frame` set to `frame * k` |
+| `speed: -k`                | `reverse: true`, plus that `time_remap` when `k` isn't 1       |
+| `kind`                     | gone; the declaration gives the kind                           |
+
+`loop_mode` and `speed` took expressions. `on_end` and `reverse` take literals only. A negative `time_remap` target clamps to frame 0, so a negative speed can't be written as a remap.
+
+At matching frame rates the frames are the same as in 0.7. When the video's rate differs from the timeline's, 0.8 plays the range in steps of the rate ratio, and `hold`, reverse and ping-pong use the frames forward play reaches, never a frame it skips. A 60 fps video on a 30 fps timeline, over `[30, 36)`:
+
+|                             | 0.7                    | 0.8                    |
+| --------------------------- | ---------------------- | ---------------------- |
+| `clamp`, `hold`             | 30, 32, 34, 35, 35     | 30, 32, 34, 34, 34     |
+| `ping_pong`                 | 30, 32, 34, 34, 32, 30 | 30, 32, 34, 32, 30, 32 |
+| negative `speed`, `reverse` | 35, 33, 31, 30, 30     | 34, 32, 30, 30, 30     |
 
 Before:
 
@@ -277,25 +295,6 @@ Before:
 
 After:
 
-```json
-{
-  "nodes": [
-    {
-      "id": 0,
-      "type": "media_in",
-      "params": {
-        "source": "interview",
-        "range_start_frame": 30,
-        "range_end_frame": 90,
-        "on_end": "loop"
-      }
-    },
-    { "id": 1, "type": "time_remap", "params": { "frame": "=frame * 2" } }
-  ],
-  "connections": [{ "from_node": 0, "to_node": 1, "to_port": "source" }]
-}
-```
-
 ```ts
 import { composition, defineAssets, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
@@ -314,35 +313,80 @@ export const film = composition({
 });
 ```
 
+```json
+{
+  "nodes": [
+    {
+      "id": 0,
+      "type": "media_in",
+      "params": {
+        "source": "interview",
+        "range_start_frame": 30,
+        "range_end_frame": 90,
+        "on_end": "loop"
+      }
+    },
+    { "id": 1, "type": "time_remap", "params": { "frame": "=(frame * 2)" } },
+    { "id": 2, "type": "media_output" }
+  ],
+  "connections": [
+    { "from_node": 0, "to_node": 1, "to_port": "source" },
+    { "from_node": 1, "to_node": 2, "to_port": "source" }
+  ]
+}
+```
+
 ### `clip`
 
-In 0.7, `duration` was both how long a clip played and, with `end`, what it held or repeated afterwards. In 0.8, `duration_frames` is only the window, and the range says what plays. At speed 1 and matching frame rates:
+In 0.7, `duration` was the window a clip played in, and `end` said what it showed after the window. In 0.8, the range says what plays and `on_end` what follows it, and `duration_frames` only bounds where the clip shows. For a 0.7 clip `{ start: s, duration: d, offset: o, end }` at speed 1:
 
-| 0.7                                      | 0.8                                                                     |
-| ---------------------------------------- | ----------------------------------------------------------------------- |
-| `start: s`, `offset: o`                  | `start_frame: s`, `range_start_frame: o`                                |
-| `duration: d`, `end: "hide"`             | `duration_frames: d`                                                    |
-| `duration: d`, `end: "hold"` or `"loop"` | `range_end_frame: o + d`, `on_end: "hold"` or `"loop"`                  |
-| `speed: k`                               | a `time_remap` above the clip with `frame` set to `s + (frame - s) * k` |
+| 0.7                     | 0.8                                      |
+| ----------------------- | ---------------------------------------- |
+| `start: s`, `offset: o` | `start_frame: s`, `range_start_frame: o` |
+| `duration: d`           | `range_end_frame: o + d`                 |
+| `duration: -1`          | no `range_end_frame`                     |
+| `end`                   | `on_end`, the same value                 |
+
+Leave `duration_frames` out. With `range_end_frame: o + d`, the clip plays the template past its own timeline when `o + d` runs past it, as 0.7 did; `duration_frames: d` alone hides it at the template's end instead.
+
+`speed: k` has no param. Wrap the clip in a `time_remap` whose `frame` is `s + (frame - s) * k`, and set the clip's range and window as follows:
+
+- `range_end_frame` is `o + d * k` for `hide` and `loop`, and `floor(o + (d - 1) * k) + 1` for `hold`, which then holds the frame 0.7 held. For a 0.7 clip that played to its template's end, leave it out for `hide` and `loop`, and for `hold` use `d = ceil((template frames - o) / k)`.
+- For `loop` and `hold`, set `duration_frames` to at least `ceil((parent frames - s) * k)`. The remap's frames run past the parent's end when `k` is above 1, and a clip's default window stops there.
+- Props the clip sets by expression are evaluated at the remapped frame.
+
+This reproduces the frames 0.7 showed at matching frame rates with a whole `offset`, checked frame by frame for speeds from 0.5 to 3 with `hide`, `hold` and `loop`. It hasn't been checked at other frame rates or with a fractional `offset`, where the frames may differ.
 
 Before:
 
 ```ts
-card.clip({ start: 30, duration: 15, offset: 10, end: "loop" });
+card.clip({ start: 30, duration: 15, offset: 10, speed: 2, end: "loop" });
 ```
 
 ```json
 {
   "id": 0,
   "type": "clip",
-  "params": { "composition": "card", "start": 30, "duration": 15, "offset": 10, "end": "loop" }
+  "params": {
+    "composition": "card",
+    "start": 30,
+    "duration": 15,
+    "offset": 10,
+    "speed": 2,
+    "end": "loop"
+  }
 }
 ```
 
-After:
+After, in a 120-frame parent:
 
 ```ts
-import { composition, defineComposition, nodes as n } from "@lumiscia/lumen-shared";
+import {
+  composition,
+  defineComposition,
+  expressions as e,
+  nodes as n,
+} from "@lumiscia/lumen-shared";
 
 const card = defineComposition({
   name: "card",
@@ -353,21 +397,41 @@ const card = defineComposition({
 export const film = composition({
   compositions: [card],
   timeline: { fps: 30, duration_frames: 120 },
-  root: card.clip({ start_frame: 30, range_start_frame: 10, range_end_frame: 25, on_end: "loop" }),
+  root: n.time_remap({
+    source: card.clip({
+      start_frame: 30,
+      range_start_frame: 10,
+      range_end_frame: 40,
+      on_end: "loop",
+      duration_frames: 180,
+    }),
+    frame: e.expr`30 + (${e.frame} - 30) * 2`,
+  }),
 });
 ```
 
 ```json
 {
-  "id": 0,
-  "type": "clip",
-  "params": {
-    "composition": "card",
-    "start_frame": 30,
-    "range_start_frame": 10,
-    "range_end_frame": 25,
-    "on_end": "loop"
-  }
+  "nodes": [
+    {
+      "id": 0,
+      "type": "clip",
+      "params": {
+        "composition": "card",
+        "start_frame": 30,
+        "range_start_frame": 10,
+        "range_end_frame": 40,
+        "on_end": "loop",
+        "duration_frames": 180
+      }
+    },
+    { "id": 1, "type": "time_remap", "params": { "frame": "=30 + (frame - 30) * 2" } },
+    { "id": 2, "type": "media_output" }
+  ],
+  "connections": [
+    { "from_node": 0, "to_node": 1, "to_port": "source" },
+    { "from_node": 1, "to_node": 2, "to_port": "source" }
+  ]
 }
 ```
 
@@ -621,14 +685,14 @@ export const film = composition({
 
 The preview reads video with its own MP4 and WebM index and the browser's WebCodecs. It no longer depends on Mediabunny, and reads fewer formats:
 
-| Video container    | Picture                       | Sound                  |
-| ------------------ | ----------------------------- | ---------------------- |
-| Non-fragmented MP4 | H.264 (`avc1`)                | AAC-LC, mono or stereo |
-| WebM               | VP9 profile 0, alpha included | Opus, mono or stereo   |
+| Container                        | Picture                                                                              | Sound                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| MP4 or QuickTime, not fragmented | H.264 Baseline, Main or High, 8-bit 4:2:0, in the first enabled video track          | AAC-LC, mono or stereo, in the first enabled sound track |
+| WebM or Matroska                 | VP9 profile 0 (8-bit 4:2:0), optionally with alpha, in the first enabled video track | Opus, mono or stereo, in the first enabled audio track   |
 
-The MP4 index also reads QuickTime files, and the WebM index Matroska files, holding those codecs. Audio files decode with the browser's `decodeAudioData`. Other video codecs, such as HEVC, AV1 or ProRes, fragmented MP4, MPEG-TS, and a WebM whose only sound is Vorbis fail to load; convert them for the preview. Native renders read what FFmpeg reads, as before.
+Sound is optional. In an MP4, a sound track in another codec is skipped, so the file plays as a silent picture; in a WebM, an audio track that isn't Opus fails the whole file. Other video codecs and profiles, fragmented MP4 and MPEG-TS fail to load; convert them for the preview. Audio files decode with the browser's `decodeAudioData`. Native renders read the same containers as in 0.7, listed in the [server README](../crates/server/README.md#media-and-fonts), except that a still image bound to a `video` is now refused.
 
-A video entry's `formats` takes container names, `"mp4"` or `"webm"`, instead of Mediabunny `InputFormat` objects. A URL entry's options are `maxCacheSize` and `requestInit`, which takes only the fields that can be copied to the preview's worker (`MediaRequestInit`), and a `Blob` entry's are `maxCacheSize`. Mediabunny's other options, such as `getRetryDelay`, `fetchFn`, `parallelism` and `useStreamReader`, are gone.
+A video entry's `formats` takes container names, `"mp4"` or `"webm"`, instead of Mediabunny `InputFormat` objects. A URL entry's options are `maxCacheSize` and `requestInit`, which takes only the fields that can be copied to the preview's worker (`MediaRequestInit`), and a `Blob` entry's are `maxCacheSize`. Mediabunny's other options, such as `getRetryDelay`, `fetchFn`, `parallelism` and `useStreamReader`, are gone. A source can no longer be a `Request`: pass its URL, with headers and other request options in `{ kind: "url", url, options: { requestInit } }`.
 
 Before:
 
@@ -649,3 +713,11 @@ const entry: LumenPreviewAssetEntry = { source: "/media/intro.webm", formats: ["
 ## Preview runtime files
 
 The preview runtime is three files, not four: the worker, the wasm module and the audio worklet. The audio worker and its `audioWorker` manifest entry and `/audio-worker` export are gone, since the wasm module mixes the audio. A page that hosts the runtime itself copies the three files of one manifest together.
+
+## Other changes
+
+- `session.check(composition)` and the bindings' `check(json)` no longer take a list of font families. The fonts a page can load are the composition's declared `font` assets, and text in any other family except the bundled one is a `font.fallback` warning.
+- `mediaDependencies` no longer returns `dynamic`, and `MediaInventory` has no `dynamic` field, since a source can't be computed.
+- The wasm `LumenPreviewController`'s `audioTimeline()`, which returned the audio plan as JSON for a separate mixer, is gone. `planAudio()` plans the composition's audio and returns a revision that changes only when the plan does, and `mixAudio()` mixes stereo chunks from it.
+- `ceil` and `floor` take a number within 1e-9 of a whole number as that number, in every expression, so `ceil(2.0000000001)` is now 2. An expression that relied on the old result changes.
+- `lumen-engine` removes the `MediaSources` derive, `CompositionAudio::TIMING_PARAMS` and `impl MediaSourceField for String`.

@@ -107,9 +107,9 @@ a media metadata expression, and a template asset prop a clip binds. Checking re
 where a declared asset is read as a kind it can't give, such as an image in an audio clip; a video
 can be read for its sound. A declared asset nothing reads is an `asset.unused` warning at
 `/assets/<name>`. A name can't be empty, an expression, or start with `asset:` or `lumen:`
-(`document.invalid`). `media_in` takes its kind from the declaration, and a playback param
-(`range_start_frame`, `range_end_frame`, `reverse` or `on_end`) on a `media_in` of an image is
-`node.invalid_param`.
+(`document.invalid`). `media_in` takes its kind from the declaration. On a `media_in` of an image,
+a playback param (`range_start_frame`, `range_end_frame`, `reverse` or `on_end`) set to anything but
+its default is `node.invalid_param`.
 
 A `font_family` stays a plain string. One that names a declared `font` is required: a family the
 host can't resolve fails the render with `media.not_found` on every host, and so does a literal
@@ -120,11 +120,11 @@ warning.
 The bindings stay outside the composition, so the same document renders on every host. Each host
 resolves a declared name its own way:
 
-| Host            | Bound name                                                                       | Name nothing binds                                                                                     |
-| --------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `lumen` CLI     | the file `--assets` binds it to, under `--media-root`                            | a path under `--media-root`; a URL, an empty path or a `..` part is `media.not_found`                  |
-| `lumen-server`  | the upload `assets` binds it to by id, or the file its `media` URL map downloads | `422` with `media.not_found` when the render is requested, except a font, which is looked up by family |
-| Browser preview | the URL, `Blob` or bytes its `assets` option binds it to                         | `media.not_found` when the composition loads                                                           |
+| Host            | Bound name                                                                       | Name nothing binds                                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `lumen` CLI     | the file `--assets` binds it to, under `--media-root`                            | a path under `--media-root`; a URL, an empty path or a `..` part is `media.not_found`                                               |
+| `lumen-server`  | the upload `assets` binds it to by id, or the file its `media` URL map downloads | `422` with `media.not_found` when the render is requested, if the composition reads it, except a font, which is looked up by family |
+| Browser preview | the URL, `Blob` or bytes its `assets` option binds it to                         | `media.not_found` when the composition loads, for every declared name, read or not                                                  |
 
 Bound media must be the declared kind however it is read. On native hosts a still image, GIF or
 APNG bound to a name declared `video` is `media.wrong_kind`, as is a video bound to a declared
@@ -214,7 +214,9 @@ template's timeline is a number.
   video's frame count or the template's own `timeline` duration. A clip of its `source` input, or
   of a template without a timeline, has none, which is `timing.unknown_length` until
   `range_end_frame` is set.
-- Timing is static. `source`, the range params, `start_frame` and `duration_frames` take literals
+- `source` is a literal name or a bare read of an asset prop, such as `=prop('shot')`. Any other
+  expression there is `node.invalid_param`, since media is named before the render starts.
+- Timing is static. The range params, `start_frame` and `duration_frames` take literals
   and values known before the first frame: `fps`, `width`, `height`, media metadata, template
   props bound to such values, and arithmetic on them. A read of `frame`, `time` or a node's
   properties there is `timing.not_static` at the param, and so is an animated value bound to a
@@ -499,11 +501,12 @@ both mix alike. A prop a clip sets by expression is evaluated at each of those p
 of the composition the clip is in, so a gain that reads it moves smoothly too.
 
 Planning is bounded. The root and each template may hold at most 512 audio tracks and 8192 audio
-clips, and clips play templates with sound at most 4096 times in all, counting the clips inside the
-templates they play; more fails `check` with `audio.invalid`. An interval looks up only the clips
+clips, and audio clips with `composition` place templates at most 4096 times in all, counting the
+placements inside the templates they place; more fails `check` with `audio.invalid`. An interval looks up only the clips
 that overlap it, so clips elsewhere on the timeline cost nothing. While planning, a 512-sample
-interval may be inside at most 1024 clips and time remaps at once (each restart of a loop in the
-interval counts, and a loop may restart at most 32 times in it) and may sound at most 1024 clips;
+interval may be inside at most 1024 placements of templates at once (each restart of a looping
+placement in the interval counts, and a loop may restart at most 32 times in it) and may sound at
+most 1024 clips of media files;
 past either, planning fails with `audio.limit`. One call of `audio::plan` returns at most 500,000
 segments (the server plans 30 s at a time, so about 178 clips with animated gains sounding
 throughout); past that it fails with `audio.limit`. The preview's plan of the whole timeline covers at
@@ -589,7 +592,8 @@ and a phase with errors ends the check, since later ones would mostly repeat the
 diagnostics are reported.
 
 Passing a `known_font` lookup also checks fonts: each family a `text` or `text_3d` node names as a literal
-that the host can't resolve, other than the bundled `Roboto`, is a `font.fallback` warning. Renderers
+that the host can't resolve, other than the bundled `Roboto`, is a `font.fallback` warning when it
+names no declared `font`, and a `media.not_found` error when it does. Renderers
 raise the same warning when shaping falls back, which
 `GpuCompositionRenderer::take_diagnostics` returns once per node and family. A warning a render
 raises points at its node, such as `/nodes/3` or `/compositions/card/nodes/0`, not the param, and

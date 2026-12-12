@@ -151,11 +151,11 @@ export const film = composition({
 
 The document holds names only, never a path, URL or upload id. Each host binds the names to files outside it, so the same JSON renders everywhere:
 
-| Host                                     | Binding                                                                                                | A declared name nothing binds                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `lumen` CLI                              | `--assets bindings.json`, as `{ "interview": { "file": "takes/a.mp4" } }`, a path under `--media-root` | is read as a path under `--media-root`                                         |
-| `lumen-server` and `@lumiscia/lumen-sdk` | `assets: { interview: upload }`, from `uploadAssets` or `{ media: id }`, or a URL in `media`           | is refused with `media.not_found`, except a font, which is looked up by family |
-| Browser preview and `Player`             | `assets: { interview: "/media/interview.mp4", Inter: "/fonts/Inter.ttf" }`, a URL, `Blob` or bytes     | fails the load with `media.not_found`                                          |
+| Host                                     | Binding                                                                                                | A declared name nothing binds                                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `lumen` CLI                              | `--assets bindings.json`, as `{ "interview": { "file": "takes/a.mp4" } }`, a path under `--media-root` | is read as a path under `--media-root`                                                                                                                 |
+| `lumen-server` and `@lumiscia/lumen-sdk` | `assets: { interview: upload }`, from `uploadAssets` or `{ media: id }`, or a URL in `media`           | is refused with `media.not_found` when the composition reads it, except a font, which is looked up by family; one nothing reads is only `asset.unused` |
+| Browser preview and `Player`             | `assets: { interview: "/media/interview.mp4", Inter: "/fonts/Inter.ttf" }`, a URL, `Blob` or bytes     | fails the load with `media.not_found`                                                                                                                  |
 
 Every media param, audio clip `source` and media metadata read must name a declared asset of a kind it can read, or an asset prop of a template. Otherwise checking the composition fails:
 
@@ -167,7 +167,7 @@ Bound files are checked against their declared kind. A still image, GIF or APNG 
 
 `font_family` stays a plain string, so a text node can name any family. When it names a declared `font`, the family must resolve, on every host: one that doesn't fails with `media.not_found`. A family that names nothing declared is looked up and falls back to the bundled font with a `font.fallback` warning. Native hosts look a family up in a binding, then `--font-dir` or `LUMEN_FONT_DIR`, then the CLI's `<media-root>/assets/fonts`, then the system fonts, which `lumen-server --system-fonts false` (`LUMEN_SERVER_SYSTEM_FONTS=false`) turns off. `Roboto` skips the system fonts, so it is the bundled font unless a binding or a font directory has it. The browser can't look fonts up, so the preview needs a binding for every declared font.
 
-The SDK's `render` and `check` require a binding for each declared name except fonts, and the preview players require one for every name. `film.assets` holds the references, so those types know the names. `uploadAssets` uploads any subset of them.
+The option types of the SDK's `render` and `check` require a binding for each declared name except fonts, and the preview players require one for every name at run time too. `film.assets` holds the references, so those types know the names. `uploadAssets` uploads any subset of them.
 
 ## Duration from media
 
@@ -216,7 +216,7 @@ export const film = composition({
 });
 ```
 
-There is no `speed` param: `time_remap` evaluates its input at the frame its `frame` expression gives, for a picture or a scene. Timing is static. `source` and the range params take literals and values known before the first frame, such as `assets.interview.frames.sub(30)`; a read of `frame`, `time` or a node there is `timing.not_static`. `reverse` and `on_end` take literals only. `reverse`, `loop` and `ping_pong` need the length of what they play, which is `range_end_frame` or the video's frame count. A clip of a template uses the same params, as [Precompositions](#precompositions) shows. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#playback-ranges) gives the exact frame each one shows when the rates differ.
+There is no `speed` param: `time_remap` evaluates its input at the frame its `frame` expression gives, for a picture or a scene. `source` is a declared asset or a template's asset prop; any other expression there is `node.invalid_param`. Timing is static: the range params take literals and values known before the first frame, such as `assets.interview.frames.sub(30)`, and a read of `frame`, `time` or a node there is `timing.not_static`. `reverse` and `on_end` take literals only. `reverse`, `loop` and `ping_pong` need the length of what they play, which is `range_end_frame` or the video's frame count. A clip of a template uses the same params, as [Precompositions](#precompositions) shows. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#playback-ranges) gives the exact frame each one shows when the rates differ.
 
 ## Audio
 
@@ -270,7 +270,7 @@ const composition = new Composition({ assets, timeline: { duration_seconds: 10 }
 }
 ```
 
-`fade_in_curve` and `fade_out_curve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfade_seconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds on the same curve, so start the clip that long before the other ends. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound.
+`fade_in_curve` and `fade_out_curve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfade_seconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds, so start the clip that long before the other ends. When the new clip sets `fade_in_curve`, the earlier clip's `fade_out_curve` becomes that curve; otherwise it keeps its own. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound.
 
 `speed` resamples the source, so pitch follows it. `on_end: "loop"` repeats the range from `range_start_seconds` to `range_end_seconds` until the clip ends, and `"hide"`, the default, is silence after it. `reverse` plays the range, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:
 
@@ -291,7 +291,7 @@ composition.addOutput(n.background({ paint: [0, 0, 0, 255] })).addAudio({
 });
 ```
 
-`audioClip` makes the same clip and also says when it plays, as expressions the rest of the graph can read: `start_frame`, `end_frame`, `duration_frames` and `elapsed_frames` in composition frames, `active` and `progress` from 0 to 1, and the position in the source, `source_seconds`, or `source_frame` in composition frames. Its `start_seconds` defaults to 0, and its `duration_seconds` to the range, or the rest of a named source, at its speed. This film skips the first second of an interview, plays the rest at 1.25× speed, keeps the picture in step through a `time_remap`, and ends with the dialogue; a four-second interview gives 72 frames at 30 fps:
+`audioClip` makes the same clip and also says when it plays, as expressions the rest of the graph can read: `start_frame`, `end_frame`, `duration_frames` and `elapsed_frames` in composition frames, `active`, a boolean that is true while the clip plays, `progress` from 0 to 1, and the position in the source, `source_seconds`, or `source_frame` in composition frames. Its `start_seconds` defaults to 0, and its `duration_seconds` to the range, or the rest of a named source, at its speed. A clip that loops, or whose source is a template's asset prop and has no `range_end_seconds`, needs `duration_seconds`: `audioClip` throws without it. This film skips the first second of an interview, plays the rest at 1.25× speed, keeps the picture in step through a `time_remap`, and ends with the dialogue; a four-second interview gives 72 frames at 30 fps:
 
 ```ts
 import {

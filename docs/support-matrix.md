@@ -111,13 +111,13 @@ What they all need:
 
 `@lumiscia/lumen-preview` renders with WebGPU and decodes media with the browser's WebCodecs, so it reads fewer formats than a native render:
 
-| Media  | Supported                                                                                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Video  | Non-fragmented MP4 or QuickTime with H.264 (`avc1`) and AAC-LC sound, or WebM or Matroska with VP9 profile 0, alpha included, and Opus sound. Sound is mono or stereo. |
-| Audio  | Whatever the browser's `decodeAudioData` reads, such as WAV, MP3, AAC, FLAC and Ogg.                                                                                   |
-| Images | Whatever the browser's image decoder reads.                                                                                                                            |
+| Media  | Supported                                                                                                                                                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Video  | Non-fragmented MP4 or QuickTime whose first enabled video track is H.264 Baseline, Main or High (8-bit 4:2:0), with optional AAC-LC sound; or WebM or Matroska whose first enabled video track is VP9 profile 0 (8-bit 4:2:0), alpha included, with optional Opus sound. Sound is mono or stereo. |
+| Audio  | Whatever the browser's `decodeAudioData` reads.                                                                                                                                                                                                                                                   |
+| Images | Whatever the browser's `createImageBitmap` reads.                                                                                                                                                                                                                                                 |
 
-Other video codecs, such as HEVC, AV1 or ProRes, fragmented MP4, MPEG-TS, and a WebM whose only sound is Vorbis fail to load. Only Chromium has been measured. The [preview README](../packages/lumen-preview/README.md) covers bindings, errors and range requests.
+Anything else fails to load, such as other video codecs or profiles, fragmented MP4 and MPEG-TS. An MP4 sound track in another codec is skipped, so the file plays as a silent picture; a WebM audio track that isn't Opus fails the whole file. Only Chromium has been measured. The [preview README](../packages/lumen-preview/README.md) covers bindings, errors and range requests.
 
 ## CI Coverage
 
