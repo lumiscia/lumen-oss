@@ -315,6 +315,22 @@ impl Expression {
         &self.ast
     }
 
+    /// This expression with `rewrite` applied to each node after its children, or the first
+    /// error `rewrite` returns.
+    pub(crate) fn rewrite<E>(
+        &self,
+        rewrite: &mut dyn FnMut(ExprNode) -> Result<ExprNode, E>,
+    ) -> Result<Self, E> {
+        fn walk<E>(
+            node: &ExprNode,
+            rewrite: &mut dyn FnMut(ExprNode) -> Result<ExprNode, E>,
+        ) -> Result<ExprNode, E> {
+            let node = node.map_children(|child| walk(child, rewrite))?;
+            rewrite(node)
+        }
+        Ok(Self::new(walk(&self.ast, rewrite)?, self.source.clone()))
+    }
+
     /// Whether it may give a different value at a different frame, or reads something beyond
     /// the frame, composition and its own scope that could change: another node, a template
     /// prop, or text measured.

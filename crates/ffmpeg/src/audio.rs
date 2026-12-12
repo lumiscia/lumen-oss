@@ -422,6 +422,20 @@ impl AudioRangeReader {
         })
     }
 
+    /// How long the audio stream plays in seconds: its own duration, or the container's when it
+    /// has none.
+    pub fn duration_seconds(&self) -> Option<f64> {
+        let stream = self.input.best_audio_stream().ok()?;
+        let from_stream = stream
+            .duration_ts
+            .filter(|duration| *duration > 0)
+            .zip(stream.time_base.as_f64())
+            .map(|(duration, time_base)| duration as f64 * time_base);
+        from_stream
+            .or_else(|| self.input.duration_us().map(|us| us as f64 / 1_000_000.0))
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+    }
+
     /// The start of the range that continues this reader without a seek.
     pub fn position(&self) -> u64 {
         self.cursor as u64

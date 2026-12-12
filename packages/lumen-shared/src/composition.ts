@@ -14,7 +14,7 @@ import {
 import { assetAlias, lowerAssetParams } from "./asset-params.js";
 import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
-import { Expr, literal, type FunctionDefinition } from "./expression.js";
+import { Expr, literal, round, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
 import { isNodeOutput, withAccessors } from "./output.js";
 import type {
@@ -582,7 +582,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       clips: [
         ...clips,
         {
-          duration_ms: milliseconds(durationSeconds),
+          duration_ms:
+            durationSeconds instanceof Expr
+              ? round(durationSeconds.mul(1000)).toString()
+              : milliseconds(durationSeconds),
           ...(fadeInSeconds === undefined ? {} : { fade_in_ms: milliseconds(fadeInSeconds) }),
           ...(fadeInCurve === undefined ? {} : { fade_in_curve: fadeInCurve }),
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
@@ -737,7 +740,7 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   if ("duration_frames" in input) {
     throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
   }
-  const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
+  const { durationFrames, durationSeconds, duration, fps = defaultTimeline.fps, ...rest } = input;
   const unknown = Object.entries(rest).find(([, value]) => value !== undefined)?.[0];
   if (unknown !== undefined) {
     throw new TypeError(
@@ -751,6 +754,16 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   }
   if (!isFrameRate(fps)) {
     throw new TypeError(`\`fps\` in \`timeline\` must be ${frameRates}, got ${fps}.`);
+  }
+  if (duration !== undefined) {
+    if (
+      !(duration instanceof Expr) ||
+      durationFrames !== undefined ||
+      durationSeconds !== undefined
+    ) {
+      throw new TypeError("Pass duration as a frame expression on its own.");
+    }
+    return { duration_frames: duration.toString(), fps };
   }
   const frames =
     durationSeconds === undefined

@@ -133,6 +133,38 @@ const film = composition({
 
 Pass `assets` to `composition` as well, `composition({ assets, timeline, root })`, and the result keeps their names in `film.assets` so the SDK's `render` and `check` and the preview players ask for a binding for each. The declarations never reach the JSON. The document contains `opening` and `closing`. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
 
+## Deriving duration from a source
+
+This example skips the first second of an interview, plays the rest at 1.25× speed and ends with the dialogue. A four-second interview produces 72 frames at 30 fps.
+
+```ts
+import {
+  audioClip,
+  composition,
+  defineAssets,
+  expressions as e,
+  nodes as n,
+} from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({ interview: "video" });
+const dialogue = audioClip({ source: assets.interview, offsetSeconds: 1, speed: 1.25 });
+const film = composition({
+  assets,
+  timeline: { fps: 30, duration: e.ceil(dialogue.end) },
+  root: n.time_remap({
+    source: n.media_in({ source: assets.interview }),
+    frame: dialogue.sourceFrame,
+  }),
+  audio: [dialogue],
+});
+```
+
+The engine resolves metadata once the host binds the file. The timeline takes whole frames. Use `e.ceil` to include a final partial frame. A duration can read `fps`, canvas dimensions, literal media names and arithmetic. It cannot depend on the playhead or a node. Keep calculated durations on the root composition. Templates still use fixed durations.
+
+An audio placement exposes `start`, `duration`, `end` and `elapsed` in composition frames, `active` as a boolean and `progress` from zero to one. `sourceTime` is in seconds. `sourceFrame` applies the same trim, speed, loop and direction on the composition grid. Connecting it to `time_remap` is optional. A plain `media_in` keeps its own timing controls.
+
+A video reference exposes `frames` and `fps` on the source grid, `duration` on the composition grid, and `durationSeconds`. Images and video have `width` and `height`. Standalone audio has the two duration properties. On the server, upload files before using their metadata. Remote URLs in a render's `media` map are fetched too late to determine its duration.
+
 ## Audio
 
 `addAudio` places a clip, and its `startSeconds`, `durationSeconds`, `offsetSeconds`, `fadeInSeconds` and `fadeOutSeconds` are in seconds. The fades take it from and to silence, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:

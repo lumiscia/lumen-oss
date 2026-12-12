@@ -120,6 +120,61 @@ assert.throws(
   (error) => error instanceof Error && error.diagnostics[0]?.code === "document.syntax",
 );
 
+// Metadata is bound before the plan. Changing the samples changes the duration of the same graph.
+const synced = JSON.stringify({
+  timeline: { fps: 30, duration_frames: "=ceil(media_duration('song') * fps)" },
+  render_settings: { width: 8, height: 4 },
+  audio: {
+    tracks: [{ id: "music" }],
+    clips: [
+      {
+        id: "a",
+        source_id: "song",
+        track_id: "music",
+        start_ms: 0,
+        duration_ms: "=round(media_duration('song') * 1000)",
+      },
+    ],
+  },
+  nodes: [
+    { id: 1, type: "background" },
+    { id: 2, type: "opacity", params: { opacity: "=time / media_duration('song')" } },
+    { id: 3, type: "media_output" },
+  ],
+  connections: [
+    { from_node: 1, to_node: 2, to_port: "source" },
+    { from_node: 2, to_node: 3, to_port: "source" },
+  ],
+});
+assert.deepEqual(mediaDependencies(synced).timing, { song: ["video", "audio"] });
+assert.deepEqual(check(synced), []);
+assert.throws(() => controller.loadComposition(synced), /metadata/);
+for (const seconds of [2, 1]) {
+  const pcm = new Float32Array(48_000 * seconds * 2).fill(0.25);
+  controller.setAudioSource("song", pcm);
+  controller.loadComposition(synced);
+  assert.equal(controller.durationFrames(), 30 * seconds);
+  assert.ok(controller.planAudio());
+  const chunk = controller.mixAudio(new Float64Array([0, 4095, 4]), 4);
+  assert.deepEqual([...chunk], Array(8).fill(0.25));
+}
+controller.removeAudioSource("song");
+assert.throws(() => controller.loadComposition(synced), /metadata/);
+const picture = JSON.stringify({
+  ...JSON.parse(synced),
+  audio: undefined,
+  timeline: { fps: 60000 / 1001, duration_frames: "=ceil(media_duration('shot') * fps)" },
+  nodes: [
+    { id: 1, type: "media_in", params: { source: "shot", kind: "video" } },
+    { id: 2, type: "media_output" },
+  ],
+  connections: [{ from_node: 1, to_node: 2, to_port: "source" }],
+});
+controller.setVideoMetadata("shot", 32, 18, 60, 60000 / 1001);
+controller.loadComposition(picture);
+assert.equal(controller.durationFrames(), 60);
+controller.clear();
+
 const grid = readFileSync(new URL("../../../crates/3d/tests/fixtures/grid.glb", import.meta.url));
 const info = modelInfo(new Uint8Array(grid));
 assert.equal(info.animations[0]?.name, "bend");
