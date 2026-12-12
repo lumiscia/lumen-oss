@@ -3,7 +3,7 @@ use std::ops::Range;
 use lumen_ffmpeg::{QualityConfig, QualityRequest, VideoEncoderChoice};
 use serde::Serialize;
 
-use super::{Error, ErrorCode, OutputFormat, RenderOutput, SequenceLimits, resolve_encoder};
+use super::{Error, ErrorCode, RenderOutput, SequenceLimits, resolve_encoder};
 use crate::{composition::Composition, diagnostic::Diagnostic};
 
 /// What a host asks to render, in the library's terms. A host maps its own input to it, such as
@@ -65,9 +65,22 @@ pub fn plan(
             false,
         ));
     }
-    // ProRes in a MOV is 4:4:4; every encoder of the other video formats takes 4:2:0 frames, whose
-    // chroma is half the width and height.
-    if format.is_video() && format != OutputFormat::Mov {
+    let encoder = if format.is_video() {
+        let video = request
+            .quality
+            .clone()
+            .with_encoder_fallback(request.default_encoder.as_deref());
+        Some(resolve_encoder(quality, composition, format, video)?)
+    } else {
+        None
+    };
+    // VP9 and AV1 software encoders can take odd sizes. Check the selected codec.
+    if let Some(choice) = &encoder
+        && matches!(
+            choice.first().encoder.codec(),
+            Some(lumen_ffmpeg::EncodeCodec::H264 | lumen_ffmpeg::EncodeCodec::Hevc)
+        )
+    {
         let size = crate::gpu::output_size(composition, scale)
             .map_err(|error| invalid(error.to_string()))?;
         if !size.width.is_multiple_of(2) || !size.height.is_multiple_of(2) {
@@ -87,15 +100,6 @@ pub fn plan(
             )));
         }
     }
-    let encoder = if format.is_video() {
-        let video = request
-            .quality
-            .clone()
-            .with_encoder_fallback(request.default_encoder.as_deref());
-        Some(resolve_encoder(quality, composition, format, video)?)
-    } else {
-        None
-    };
     Ok(RenderPlan {
         output: request.output.clone(),
         frames,
@@ -124,6 +128,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::render::OutputFormat;
 
     fn composition() -> Composition {
         crate::json::parse_value(&json!({
@@ -139,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_is_above_zero_and_a_4_2_0_video_has_an_even_size() {
+    fn the_scale_is_above_zero_and_h264_has_an_even_size() {
         let composition = composition();
         let config = QualityConfig::default();
         let plan = |format, scale| {
@@ -159,20 +164,19 @@ mod tests {
         }
 
         // 16 at 0.3 is 4.8 device pixels, rounded up to 5.
-        for format in [OutputFormat::Mp4, OutputFormat::Webm] {
-            let error = plan(format, Some(0.3)).unwrap_err();
-            assert_eq!(error.code(), ErrorCode::InvalidOutput, "{format:?}");
-            assert!(
-                error.to_string().contains(
-                    "needs an even width and height, but the 16x16 composition renders 5x5 at scale 0.3"
-                ),
-                "{error}"
-            );
-        }
+        let error = plan(OutputFormat::Mp4, Some(0.3)).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidOutput);
+        assert!(
+            error.to_string().contains(
+                "needs an even width and height, but the 16x16 composition renders 5x5 at scale 0.3"
+            ),
+            "{error}"
+        );
         for format in [
             OutputFormat::Png,
             OutputFormat::PngSequence,
             OutputFormat::Mov,
+            OutputFormat::Webm,
         ] {
             if let Err(error) = plan(format, Some(0.3)) {
                 assert!(
