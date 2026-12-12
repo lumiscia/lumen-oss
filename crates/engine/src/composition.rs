@@ -309,6 +309,9 @@ pub(crate) fn media_expression_problem(
     let def = props?.get(name)?;
     let wanted = reads.first().map_or("image", |kind| kind.name());
     match def.kind {
+        PropKind::Asset(kind) if reads.len() > 1 => Some(format!(
+            "asset prop `{name}` holds {kind}; set `kind` to a literal so the source is known before rendering"
+        )),
         PropKind::Asset(kind) if asset_reads(kind, reads).is_empty() => Some(format!(
             "asset prop `{name}` holds {kind}, and this param reads {}",
             asset_kind_list(reads)

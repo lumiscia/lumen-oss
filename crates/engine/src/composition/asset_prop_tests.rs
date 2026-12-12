@@ -60,6 +60,13 @@ fn a_template_source_reads_a_bare_asset_prop_of_a_kind_it_reads() {
     ))
     .unwrap();
 
+    let mut changing_kind = image("=prop('logo')");
+    changing_kind["params"]["kind"] = json!("=if(frame < 1, 0, 1)");
+    assert_fails(
+        &document(bound.clone(), logo.clone(), changing_kind, Value::Null),
+        "set `kind` to a literal",
+    );
+
     assert_fails(
         &document(
             bound.clone(),
