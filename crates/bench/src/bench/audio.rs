@@ -1,8 +1,9 @@
 //! Audio preparation: loading a composition whose precompositions carry sound, planning its
 //! whole timeline as the browser preview does, and planning one second as a render chunk does.
 //!
-//! Each case places `n` two-second templates one after another. The root runs ten seconds past
-//! the last, so the tail plan has every placement outside its range.
+//! Each case places `n` two-second templates one after another, each with a `clip` node for its
+//! picture and an audio clip for its sound. The root runs ten seconds past the last, so the tail
+//! plan has every placement outside its range.
 
 use std::time::{Duration, Instant};
 
@@ -72,8 +73,8 @@ fn sound(case: &Case) -> Value {
     json!({
         "tracks": [{ "id": "t" }],
         "clips": [{
-            "id": "c", "source_id": "tone", "track_id": "t",
-            "start_ms": 0, "duration_ms": 2000, "gain": gain
+            "id": "c", "source": "tone", "track_id": "t",
+            "start_seconds": 0, "duration_seconds": 2, "gain": gain
         }]
     })
 }
@@ -95,9 +96,17 @@ fn template(case: &Case) -> Value {
         "nodes": nodes,
         "connections": connections
     });
-    if !case.nested {
-        template["audio"] = sound(case);
-    }
+    template["audio"] = if case.nested {
+        json!({
+            "tracks": [{ "id": "t" }],
+            "clips": [{
+                "id": "p", "composition": "inner", "track_id": "t",
+                "duration_frames": TEMPLATE_FRAMES
+            }]
+        })
+    } else {
+        sound(case)
+    };
     template
 }
 
@@ -123,22 +132,27 @@ fn document(case: &Case) -> Value {
         json!({ "id": 2, "type": "media_output" }),
     ];
     let mut connections = vec![json!({ "from_node": 1, "to_node": 2, "to_port": "source" })];
+    let mut clips = Vec::new();
     for index in 0..case.placements {
         let id = 10 + index as u64;
-        nodes.push(json!({
-            "id": id, "type": "clip", "params": {
-                "composition": case.template_name(index),
-                "start_frame": index as u64 * TEMPLATE_FRAMES,
-                "duration_frames": TEMPLATE_FRAMES
-            }
-        }));
+        let timing = json!({
+            "composition": case.template_name(index),
+            "start_frame": index as u64 * TEMPLATE_FRAMES,
+            "duration_frames": TEMPLATE_FRAMES
+        });
+        nodes.push(json!({ "id": id, "type": "clip", "params": timing }));
         connections.push(json!({ "from_node": id, "to_node": 1, "to_port": "layers" }));
+        let mut clip = timing;
+        clip["id"] = json!(format!("p{index}"));
+        clip["track_id"] = json!("t");
+        clips.push(clip);
     }
     json!({
         "timeline": { "fps": FPS, "duration_frames": case.root_frames() },
         "render_settings": { "width": 64, "height": 36 },
         "assets": { "tone": "audio" },
         "compositions": compositions,
+        "audio": { "tracks": [{ "id": "t" }], "clips": clips },
         "nodes": nodes,
         "connections": connections
     })
