@@ -1101,8 +1101,9 @@ pub struct Dependencies {
     pub assets: BTreeMap<String, AssetKind>,
 }
 
-/// What `root` needs from its host before it loads, or the errors [`parse_value_with_metadata`]
-/// would find in it with any metadata.
+/// What `root` needs from its host before it loads, for a host that fetches its media only once
+/// it knows, or the errors [`parse_value_with_metadata`] would find in it with any metadata. No
+/// `media_*` call is evaluated.
 pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
     let (composition, metadata) =
         load(root, Metadata::Unchecked).map_err(|errors| ParseError::new(root, errors))?;
@@ -1119,9 +1120,9 @@ pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
 /// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
 /// `sources` checks the media sources and bound font families the composition holds as literals,
 /// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
-/// them, fonts and sources aren't checked. Without media, the values of `media_*` calls aren't
-/// either: a host that has it checks with [`parse_value_with_store`] and [`check_composition`].
-/// Values set by expressions, and anything that only rendering finds, aren't covered.
+/// them, fonts and sources aren't checked. A `media_*` call fails as in [`parse_value`]: a host
+/// with media checks with [`parse_value_with_store`] and [`check_composition`]. Values set by
+/// expressions, and anything that only rendering finds, aren't covered.
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
@@ -1139,9 +1140,26 @@ pub fn check_value(
     known_font: Option<&dyn Fn(&str) -> bool>,
     sources: Option<&dyn SourceChecker>,
 ) -> Vec<Diagnostic> {
-    match load(root, Metadata::Unchecked) {
-        Ok((composition, _)) => check_composition(&composition, root, known_font, sources),
-        Err(errors) => ParseError::new(root, errors).into_diagnostics(),
+    match parse_value(root) {
+        Ok(composition) => check_composition(&composition, root, known_font, sources),
+        Err(error) => error.into_diagnostics(),
+    }
+}
+
+/// [`check`], for a host that fetches its media only after the check, such as a browser, without
+/// sources. No `media_*` call is evaluated: a timing value that reads one is taken as 1 so the
+/// rest of the document is checked, and the composition is never rendered.
+pub fn check_before_media(
+    json: &str,
+    known_font: Option<&dyn Fn(&str) -> bool>,
+) -> Vec<Diagnostic> {
+    let root = match read_json(json) {
+        Ok(root) => root,
+        Err(error) => return vec![Diagnostic::from_error(&error, &Value::Null)],
+    };
+    match load(&root, Metadata::Unchecked) {
+        Ok((composition, _)) => check_composition(&composition, &root, known_font, None),
+        Err(errors) => ParseError::new(&root, errors).into_diagnostics(),
     }
 }
 
@@ -1203,8 +1221,9 @@ fn read_json(json: &str) -> Result<Value, LumenError> {
 enum Metadata<'a> {
     /// From the host, by the asset's name and declared kind.
     Read(&'a mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>),
-    /// Nowhere, for a check, whose composition never renders. The load expressions that read
-    /// metadata keep the smallest value they could give, and nothing evaluates the calls.
+    /// Nowhere, for [`check_before_media`] and [`dependencies`], whose composition never renders.
+    /// The load expressions that read metadata keep the smallest value they could give, and
+    /// nothing evaluates the calls.
     Unchecked,
 }
 
@@ -1318,21 +1337,29 @@ fn load(
         blend_space: document.blend_space,
         metadata: None,
         load_expressions: (loads.iter())
-            .map(|load| (load.target.pointer(), load.written.clone()))
+            .map(|load| (load.target.pointer(), load.expression.clone()))
             .collect(),
     };
     let reads = metadata_reads(&builder)?;
     match metadata {
         Metadata::Read(read) => {
             let mut table = AssetMetadata::new();
-            for (name, MetadataRead { kind, at }) in &reads {
+            for (name, MetadataRead { kind, reads }) in &reads {
+                let located = |error: MediaError, at: &MediaLocation| {
+                    LumenError::from(error.used_as(&[*kind], || at.clone()))
+                };
                 match read(name, *kind) {
                     Ok(metadata) => {
+                        for (builtin, at) in reads {
+                            if let Err(what) = metadata.value(*builtin) {
+                                let error =
+                                    MediaError::decode(name, format!("its metadata has no {what}"));
+                                errors.push(located(error, at));
+                            }
+                        }
                         table.insert(name.clone(), metadata);
                     }
-                    Err(error) => {
-                        errors.push(LumenError::from(error.used_as(&[*kind], || at.clone())))
-                    }
+                    Err(error) => errors.push(located(error, &reads[0].1)),
                 }
             }
             end_phase(&mut errors)?;

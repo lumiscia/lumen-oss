@@ -23,10 +23,9 @@ pub use preview::LumenPreviewController;
 pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen::JsValue {
     let known_font = |family: &str| fonts.iter().flatten().any(|font| font == family);
     let known_font: Option<&dyn Fn(&str) -> bool> = fonts.is_some().then_some(&known_font);
-    utils::diagnostics_value(&lumen_engine::json::check(
+    utils::diagnostics_value(&lumen_engine::json::check_before_media(
         composition_json,
         known_font,
-        None,
     ))
 }
 

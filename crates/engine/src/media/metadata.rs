@@ -77,8 +77,8 @@ impl MediaMetadata {
         }
     }
 
-    /// What `builtin` reads of this, the metadata of `name`, or why it has no such value.
-    pub(crate) fn value(&self, builtin: BuiltinFn, name: &str) -> Result<f64, String> {
+    /// What `builtin` reads of this, or the name of the value it lacks, such as `duration`.
+    pub(crate) fn value(&self, builtin: BuiltinFn) -> Result<f64, &'static str> {
         let (what, value) = match builtin {
             BuiltinFn::MediaDuration => ("duration", self.duration_seconds),
             BuiltinFn::MediaWidth => ("width", self.width.map(f64::from)),
@@ -87,7 +87,7 @@ impl MediaMetadata {
             BuiltinFn::MediaFrames => ("frame count", self.frames.map(|frames| frames as f64)),
             _ => unreachable!("only metadata reads have a name"),
         };
-        value.ok_or_else(|| format!("`{name}` has no {what}"))
+        value.ok_or(what)
     }
 }
 

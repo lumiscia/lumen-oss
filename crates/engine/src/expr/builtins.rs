@@ -291,9 +291,9 @@ pub fn evaluate_builtin(
                 .and_then(|metadata| metadata.get(&*name))
                 .ok_or_else(|| named(format!("the metadata of `{name}` is not available")))?;
             metadata
-                .value(builtin, &name)
+                .value(builtin)
                 .map(ExpressionValue::Number)
-                .map_err(named)
+                .map_err(|what| named(format!("`{name}` has no {what}")))
         }
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(
             checked(0, number(0)?)?,
@@ -581,8 +581,8 @@ fn key_slope(before: f64, after: f64, central: f64) -> f64 {
 pub(super) fn number_function(builtin: BuiltinFn) -> Option<fn(f64) -> f64> {
     Some(match builtin {
         BuiltinFn::Abs => f64::abs,
-        BuiltinFn::Floor => f64::floor,
-        BuiltinFn::Ceil => f64::ceil,
+        BuiltinFn::Floor => |value| snap_frame(value).floor(),
+        BuiltinFn::Ceil => |value| snap_frame(value).ceil(),
         BuiltinFn::Round => f64::round,
         BuiltinFn::Sin => f64::sin,
         BuiltinFn::Cos => f64::cos,

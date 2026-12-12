@@ -231,10 +231,10 @@ pub(crate) fn unused_assets(composition: &Composition) -> Vec<&str> {
 }
 
 /// A declared asset the composition's expressions read the metadata of: its declared kind, and
-/// the first place that reads it.
+/// each `media_*` builtin that reads it with the first place it does, in the order found.
 pub(crate) struct MetadataRead {
     pub kind: AssetKind,
-    pub at: MediaLocation,
+    pub reads: Vec<(BuiltinFn, MediaLocation)>,
 }
 
 /// The declared assets whose metadata the `media_*` calls of `parts` read, by name, or an error
@@ -249,9 +249,15 @@ pub(crate) fn metadata_reads(
         Found::Metadata { name, builtin, at } => {
             if let Some(problem) = metadata_problem(&parts.assets, &name, builtin) {
                 errors.push(problem.error(at));
-            } else if !reads.contains_key(&*name) {
-                let kind = parts.assets[&*name];
-                reads.insert(name.into_owned(), MetadataRead { kind, at });
+            } else {
+                let read =
+                    (reads.entry(name.into_owned())).or_insert_with_key(|name| MetadataRead {
+                        kind: parts.assets[name],
+                        reads: Vec::new(),
+                    });
+                if !read.reads.iter().any(|(read, _)| *read == builtin) {
+                    read.reads.push((builtin, at));
+                }
             }
         }
         Found::BadMetadataRead { at, details } => errors.push(Problem::Invalid(details).error(at)),

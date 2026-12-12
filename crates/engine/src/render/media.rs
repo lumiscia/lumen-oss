@@ -1438,6 +1438,56 @@ mod tests {
             "{error}"
         );
 
+        let ntsc = LocalMediaStore::new(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../media/tests/fixtures").into(),
+            &RenderConfig::default(),
+        );
+        let frames = "ceil(media_duration('ntsc.mp4') * fps)";
+        let ntsc_document = serde_json::json!({
+            "timeline": { "fps": 29.97, "duration_frames": format!("={frames}") },
+            "render_settings": { "width": 8, "height": 8 },
+            "assets": { "ntsc.mp4": "video" },
+            "compositions": { "card": {
+                "nodes": [
+                    { "id": 1, "type": "background" },
+                    { "id": 2, "type": "media_output" }
+                ],
+                "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+            } },
+            "nodes": [
+                { "id": 1, "type": "background", "params": {
+                    "paint": format!("=rgb({frames}, 0, 0)")
+                } },
+                { "id": 2, "type": "clip", "params": {
+                    "composition": "card", "start_frame": format!("={frames} - 1")
+                } },
+                { "id": 3, "type": "multimerge" },
+                { "id": 4, "type": "media_output" }
+            ],
+            "connections": [
+                { "from_node": 1, "to_node": 3, "to_port": "layers" },
+                { "from_node": 2, "to_node": 3, "to_port": "layers" },
+                { "from_node": 3, "to_node": 4, "to_port": "source" }
+            ]
+        });
+        let composition = crate::json::parse_value_with_store(&ntsc_document, &ntsc).unwrap();
+        assert_eq!(composition.timeline().duration_frames, 60);
+        let ctx = ExpressionContext {
+            fps: composition.timeline().fps(),
+            graph: Some(composition.graph()),
+            metadata: composition.metadata(),
+            ..ExpressionContext::default()
+        };
+        let param = |node: u64, param: &str| {
+            use crate::node::PropertyEval;
+            composition.graph().nodes[&crate::node::NodeId::new(node)]
+                .evaluate_property(param, &ctx)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(param(1, "paint"), serde_json::json!([60, 0, 0, 255]));
+        assert_eq!(param(2, "start_frame"), serde_json::json!(59.0));
+
         // A server reads only uploaded media before the render starts.
         let staged = |name: &str| name == "tone.wav";
         let error = super::super::checked_composition(

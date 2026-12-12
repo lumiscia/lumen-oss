@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-pub use lumen_media::frames::{FrameTime, snap_frame};
+pub use lumen_media::frames::{FRAME_SNAP, FrameTime, snap_frame};
 
 use crate::{
     composition::{Composition, Scene, SceneId, TemplateRef},

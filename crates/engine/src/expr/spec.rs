@@ -149,8 +149,8 @@ builtins! {
     Min "min" (2, None) [values: Number] -> Number, "Smallest of two or more numbers.";
     Max "max" (2, None) [values: Number] -> Number, "Largest of two or more numbers.";
     Abs "abs" (1, Some(1)) [value: Number] -> Number, "Absolute value.";
-    Floor "floor" (1, Some(1)) [value: Number] -> Number, "Rounds down to an integer.";
-    Ceil "ceil" (1, Some(1)) [value: Number] -> Number, "Rounds up to an integer.";
+    Floor "floor" (1, Some(1)) [value: Number] -> Number, "Rounds down to an integer. A number within 1e-9 of a whole number is that whole number, so `floor(59.9999999999)` is 60.";
+    Ceil "ceil" (1, Some(1)) [value: Number] -> Number, "Rounds up to an integer. A number within 1e-9 of a whole number is that whole number, so `ceil(60.0000000001)` is 60.";
     Round "round" (1, Some(1)) [value: Number] -> Number, "Rounds to the nearest integer.";
     Sin "sin" (1, Some(1)) [radians: Number] -> Number, "Sine of an angle in radians.";
     Cos "cos" (1, Some(1)) [radians: Number] -> Number, "Cosine of an angle in radians.";

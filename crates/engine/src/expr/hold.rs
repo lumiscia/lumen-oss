@@ -59,7 +59,7 @@ use crate::{
         },
         spec::{NamedEasing, easing_builtins},
     },
-    scope::snap_frame,
+    scope::{FRAME_SNAP, snap_frame},
 };
 
 /// An expression's value at a frame, and the frames on which evaluating it gives the same bits,
@@ -812,10 +812,11 @@ impl Holding<'_, '_> {
                 }
                 if k != 0.0 {
                     // Only `k` itself is equal to it. Where the argument would cross into the
-                    // next whole number, for guessing:
+                    // next whole number, which `floor` and `ceil` snap to within `FRAME_SNAP`
+                    // of, for guessing:
                     let (low, high) = match call.builtin {
-                        BuiltinFn::Floor => (k, k + 1.0),
-                        BuiltinFn::Ceil => (k - 1.0, k),
+                        BuiltinFn::Floor => (k - FRAME_SNAP, k + 1.0 - FRAME_SNAP),
+                        BuiltinFn::Ceil => (k - 1.0 + FRAME_SNAP, k + FRAME_SNAP),
                         _ => (k - 0.5, k + 0.5),
                     };
                     let ends = if line.rising {
@@ -830,8 +831,8 @@ impl Holding<'_, '_> {
                 }
                 // The arguments that give a zero of this sign without being zero themselves.
                 let band = match (call.builtin, k.is_sign_negative()) {
-                    (BuiltinFn::Floor, false) => Band::open(0.0, 1.0),
-                    (BuiltinFn::Ceil, true) => Band::open(-1.0, 0.0),
+                    (BuiltinFn::Floor, false) => Band::open(0.0, 1.0 - FRAME_SNAP),
+                    (BuiltinFn::Ceil, true) => Band::open(-1.0 + FRAME_SNAP, 0.0),
                     (BuiltinFn::Round, false) => Band::open(0.0, 0.5),
                     (BuiltinFn::Round, true) => Band::open(-0.5, 0.0),
                     _ => return point,

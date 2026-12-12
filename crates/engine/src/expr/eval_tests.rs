@@ -181,6 +181,23 @@ fn unit_suffixes_convert_seconds_to_frames() {
 }
 
 #[test]
+fn ceil_and_floor_take_a_number_within_1e_9_of_a_whole_one_as_it() {
+    for (source, expected) in [
+        ("ceil(60.0000000009)", 60.0),
+        ("ceil(60.000000002)", 61.0),
+        ("floor(59.9999999991)", 60.0),
+        ("floor(59.999999998)", 59.0),
+        ("ceil(-2.9999999991)", -3.0),
+        ("ceil(-2.999999998)", -2.0),
+        ("floor(-3.0000000009)", -3.0),
+        ("floor(-3.000000002)", -4.0),
+        ("round(60.4)", 60.0),
+    ] {
+        assert_eq!(number_at(source, 0), expected, "{source}");
+    }
+}
+
+#[test]
 fn time_literals_within_rounding_of_a_frame_land_on_it() {
     for (source, fps, expected) in [
         ("0.28s", 25.0, 7.0),

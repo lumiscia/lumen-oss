@@ -116,14 +116,16 @@ export function abs(value: Num): Expr<number> {
 }
 
 /**
- * Rounds down to an integer.
+ * Rounds down to an integer. A number within 1e-9 of a whole number is that whole number, so
+ * `floor(59.9999999999)` is 60.
  */
 export function floor(value: Num): Expr<number> {
   return call("floor", [value]);
 }
 
 /**
- * Rounds up to an integer.
+ * Rounds up to an integer. A number within 1e-9 of a whole number is that whole number, so
+ * `ceil(60.0000000001)` is 60.
  */
 export function ceil(value: Num): Expr<number> {
   return call("ceil", [value]);

@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use serde_json::{Value, json};
 
-use super::{check_value, dependencies, parse_value_with_metadata};
+use super::{check_before_media, dependencies, parse_value_with_metadata};
 use crate::{
     composition::Composition,
     error::MediaError,
@@ -232,10 +232,10 @@ fn a_metadata_read_names_a_declared_asset_with_the_value_read() {
 }
 
 #[test]
-fn a_value_the_asset_does_not_have_fails_where_it_is_read() {
+fn a_value_the_asset_does_not_have_fails_the_load_where_it_is_read() {
     let mut root = document(
         json!([{ "id": 1, "type": "background", "params": {
-            "paint": "=rgb(media_duration('song'), 0, 0)"
+            "paint": "=rgb(media_duration('song') + frame, 0, 0)"
         } }]),
         json!({}),
     );
@@ -246,12 +246,18 @@ fn a_value_the_asset_does_not_have_fails_where_it_is_read() {
             "duration_ms": 1000
         }]
     });
-    let error = parse_value_with_metadata(&root, &mut |_, _| Ok(MediaMetadata::default()))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("node 1 `paint`") && error.contains("`song` has no duration"),
-        "{error}"
+    let error =
+        parse_value_with_metadata(&root, &mut |_, _| Ok(MediaMetadata::default())).unwrap_err();
+    let found: Vec<_> = (error.diagnostics().iter())
+        .map(|d| (d.code, d.path.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "media.decode",
+            "/nodes/0/params/paint",
+            "audio `song` (node 1 `paint`) failed to decode: its metadata has no duration"
+        )]
     );
 }
 
@@ -267,7 +273,7 @@ fn a_font_measured_anywhere_in_an_expression_is_read() {
         } }
     ]);
     let root = document(text, json!({}));
-    let codes: Vec<_> = (check_value(&root, Some(&|_| false), None).into_iter())
+    let codes: Vec<_> = (check_before_media(&root.to_string(), Some(&|_| false)).into_iter())
         .map(|d| (d.code, d.path))
         .collect();
     assert_eq!(
@@ -300,7 +306,7 @@ fn a_check_without_media_evaluates_no_metadata() {
         } }]),
         json!({ "timeline": { "fps": 30, "duration_frames": "=media_frames('intro') * 0" } }),
     );
-    let codes: Vec<_> = (check_value(&root, None, None).into_iter())
+    let codes: Vec<_> = (check_before_media(&root.to_string(), None).into_iter())
         .map(|d| d.code)
         .collect();
     assert_eq!(

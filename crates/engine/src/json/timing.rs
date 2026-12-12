@@ -4,7 +4,7 @@
 
 use crate::{
     error::{At, DocumentError, LumenError},
-    expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar, UnaryOp, quoted_source},
+    expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar, quoted_source},
 };
 
 use super::dotted;
@@ -30,11 +30,7 @@ impl Target {
 /// A load expression, and the value it sets.
 pub(crate) struct LoadExpression {
     pub target: Target,
-    /// The expression as written, which says what it reads.
-    pub written: Expression,
-    /// The expression evaluated: `ceil` and `floor` take a number within 1e-9 of a whole one as
-    /// that number, so a video's frames at its own rate come out whole.
-    evaluated: Expression,
+    pub expression: Expression,
 }
 
 impl LoadExpression {
@@ -42,36 +38,19 @@ impl LoadExpression {
     /// wrong with it.
     pub fn parse(target: Target, source: &str) -> Result<Self, LumenError> {
         let pointer = target.pointer();
-        let written = Expression::parse(source).map_err(|error| {
+        let expression = Expression::parse(source).map_err(|error| {
             let error = error.to_string();
             invalid(&pointer, source, &error, format!(": {error}"))
         })?;
-        if let Some(problem) = problem(&written) {
+        if let Some(problem) = problem(&expression) {
             return Err(invalid(&pointer, source, "", format!(" {problem}")));
         }
-        let evaluated = written
-            .rewrite(&mut |node| {
-                Ok::<_, std::convert::Infallible>(match node {
-                    ExprNode::Builtin(builtin @ (BuiltinFn::Ceil | BuiltinFn::Floor), args) => {
-                        let args = (args.into_iter())
-                            .map(|arg| ExprNode::Unary(UnaryOp::Frames, Box::new(arg)))
-                            .collect();
-                        ExprNode::Builtin(builtin, args)
-                    }
-                    node => node,
-                })
-            })
-            .unwrap_or_else(|never| match never {});
-        Ok(Self {
-            target,
-            written,
-            evaluated,
-        })
+        Ok(Self { target, expression })
     }
 
     /// The whole number it gives at `ctx`, or why it gives none.
     pub fn value(&self, ctx: &ExpressionContext<'_>) -> Result<u64, LumenError> {
-        let value = (self.evaluated.evaluate(ctx))
+        let value = (self.expression.evaluate(ctx))
             .map_err(|error| self.error(format!("fails: {error}")))?;
         let number = value.as_f64().ok_or_else(|| {
             self.error(format!(
@@ -99,13 +78,13 @@ impl LoadExpression {
 
     /// Whether it reads the metadata of any asset.
     pub fn reads_metadata(&self) -> bool {
-        reads_metadata(&self.written)
+        reads_metadata(&self.expression)
     }
 
     fn error(&self, details: impl std::fmt::Display) -> LumenError {
         invalid(
             &self.target.pointer(),
-            &self.written.source,
+            &self.expression.source,
             "",
             format!(" {details}"),
         )

@@ -68,7 +68,7 @@ export const expressionBuiltins = [
         "name": "value"
       }
     ],
-    "doc": "Rounds down to an integer.",
+    "doc": "Rounds down to an integer. A number within 1e-9 of a whole number is that whole number, so `floor(59.9999999999)` is 60.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "floor",
@@ -81,7 +81,7 @@ export const expressionBuiltins = [
         "name": "value"
       }
     ],
-    "doc": "Rounds up to an integer.",
+    "doc": "Rounds up to an integer. A number within 1e-9 of a whole number is that whole number, so `ceil(60.0000000001)` is 60.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "ceil",
