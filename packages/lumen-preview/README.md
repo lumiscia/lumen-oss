@@ -42,6 +42,7 @@ mountPreview(document.body, {
   runtime,
   media: {
     "clips/intro.mp4": "/media/intro.mp4",
+    "clips/outro.webm": { source: "/media/outro.webm", formats: ["webm"] },
     logo: { source: logoBlob, kind: "image" },
     fox: "/models/Fox.glb",
     "studio.hdr": "/env/studio.hdr",
@@ -51,7 +52,33 @@ mountPreview(document.body, {
 });
 ```
 
-Every kind, fonts included, loads the same way. The engine lists what the composition reads, and only those entries are fetched; the rest of `media` is left alone. When an expression computes a source, any entry could be read, so every entry is also read as the kind that expression reads, unless its `kind` or blob type says it holds another, or a node already reads it as one of them. An entry that could be either of several kinds says which with `kind` or its blob's type; a `File` named `*.cube`, or a URL or path ending in `.cube`, is a LUT without one.
+`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A name can't also be in `media` or `fonts`, and can't be empty, start with `=`, or start with the reserved `asset:` or `lumen:`; such inputs fail to load as `load_failed`.
+
+```ts
+mountPreview(document.body, {
+  preview,
+  composition,
+  runtime,
+  assets: { interview: "/media/interview.mp4", Brand: brandFontBlob },
+});
+```
+
+Browser video uses the Rust container index and WebCodecs. A video's optional `formats` list can restrict it to `"mp4"` or `"webm"`. Unknown format IDs fail before fetching. Support also depends on the browser's installed decoders.
+
+| Video container    | Picture        | Sound                  |
+| ------------------ | -------------- | ---------------------- |
+| Non-fragmented MP4 | H.264 (`avc1`) | AAC-LC, mono or stereo |
+| WebM               | VP9 profile 0  | Opus, mono or stereo   |
+
+Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
+
+The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. A minute of decoded 48 kHz stereo still takes about 23 MB, even for a short excerpt. A duration that reads an audio file waits for its samples before playback. Other audio can join after the first picture.
+
+Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
+
+URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once. Audio loads the whole source.
+
+The engine lists what the composition reads, including template asset bindings. Only those entries are fetched. To vary the picture over time, use a switch between nodes with fixed sources.
 
 Each source is `pending` until it is fetched, read and handed to the renderer, then `ready` or `failed`. An image is decoded and a model, environment map or LUT read in full first, so a file that isn't one fails here, with the code a render would give. A video is ready once its stream is opened and its length and size read; its frames decode as playback reaches them, so a corrupt frame later in a video fails the render that needs it. The state's `media` counts the sources, and `whenReady()` resolves once a frame of the current composition is drawn and nothing it needs is pending:
 
@@ -61,7 +88,7 @@ if (error) console.warn(error.code, error.media?.source, error.message);
 const { pending, ready, failed } = preview.getSnapshot().media;
 ```
 
-`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition, `media` or `fonts` starts again, and a call made before then resolves for the newest composition.
+`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition, `media`, `fonts` or `assets` starts again, and a call made before then resolves for the newest composition.
 
 While anything the composition needs is pending, the preview holds the last frame it showed, at its size. A new composition appears once its images, videos, models, environment maps, LUTs and fonts are ready and its first frame is drawn. It fails to load with the media error of the first that failed, as soon as one does, and what was still loading for it is cancelled. Playback holds too: while any source, audio included, is pending, or the frame playback is on has spent 100 ms decoding its video frames, the playhead stops where it is and the audio pauses. Both start again together once nothing is pending and that frame is drawn, so the sound can't run ahead of the picture.
 
@@ -75,25 +102,23 @@ A source is found by its exact name in `media`. These rules match `lumen-server`
 | ------------------------------------------ | ------------------------------------------ | ---------------------------------- |
 | A name or path, such as `clips/a.mp4`      | the entry under that name                  | that path under the media root     |
 | `file://clips/a.mp4`                       | the entry under `file://clips/a.mp4`       | `clips/a.mp4` under the media root |
-| `asset:<id>`                               | the entry under `asset:<id>`               | the uploaded asset with that id    |
 | `https://…`, `http://…`, other `scheme://` | `media.not_found`, even with such an entry | `media.not_found`                  |
 | an empty path, or one with a `..` part     | `media.not_found`, even with such an entry | `media.not_found`                  |
-| a name with no entry, or no asset          | `media.not_found`                          | `media.not_found`                  |
+| a name with no entry                       | `media.not_found`                          | `media.not_found`                  |
 
-The one difference is that the preview has no asset store: an `asset:<id>` resolves only when the page passes that asset's URL in `media` under the same `asset:<id>` name. An entry whose `kind` the composition doesn't read the source as fails as `media.wrong_kind`.
+A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`. An entry whose `kind` the composition doesn't read the source as fails as `media.wrong_kind`.
 
 ## Runtime files
 
-The preview renders in a worker that loads a wasm module, and plays audio through its own worker and an audio worklet. `runtime` names the four files: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `@lumiscia/lumen-preview/urls-2d` for the smaller 2D-only build. Importing a manifest loads none of the files. Each entry is `{ file, url }`. `url` is resolved with `new URL(..., import.meta.url)`, so Vite emits the files as assets without extra plugins, and plain ESM served from a static path or a CDN finds them next to `urls.js`. `file` is the file's name in a directory the page hosts itself.
+The preview renders in a worker that loads a wasm module, which also mixes the audio, and plays the audio through an audio worklet. `runtime` names the three files: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `@lumiscia/lumen-preview/urls-2d` for the smaller 2D-only build. Importing a manifest loads none of the files. Each entry is `{ file, url }`. `url` is resolved with `new URL(..., import.meta.url)`, so Vite emits the files as assets without extra plugins, and plain ESM served from a static path or a CDN finds them next to `urls.js`. `file` is the file's name in a directory the page hosts itself.
 
 | Entry          | `file` in `runtime`  | `file` in `runtime2d`   | Export                  |
 | -------------- | -------------------- | ----------------------- | ----------------------- |
 | `worker`       | `worker.js`          | `worker-2d.js`          | `/worker`, `/worker-2d` |
 | `wasm`         | `lumen_wasm_bg.wasm` | `lumen_wasm_2d_bg.wasm` | `/wasm`, `/wasm-2d`     |
-| `audioWorker`  | `audio-worker.js`    | `audio-worker.js`       | `/audio-worker`         |
 | `audioWorklet` | `audio-worklet.js`   | `audio-worklet.js`      | `/audio-worklet`        |
 
-To host the files yourself, with any bundler or CDN and no dev server setting, copy the four files of one manifest into one directory and pass `runtimeUrl` as well. Every file then loads as its `file` in that directory:
+To host the files yourself, with any bundler or CDN and no dev server setting, copy the three files of one manifest into one directory and pass `runtimeUrl` as well. Every file then loads as its `file` in that directory:
 
 ```ts
 mountPreview(document.body, { preview, composition, runtime, runtimeUrl: "/lumen-runtime/" });
@@ -202,7 +227,7 @@ const ok = diagnostics.every((diagnostic) => diagnostic.severity !== "error");
 
 Warnings never stop a composition from loading. A composition `loadComposition` rejects throws an `Error` with the same `diagnostics`.
 
-`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, dynamic, fonts }`. Each `media` entry is a source as written, the kinds it is read as, and where it is used, in a node of the root or of a template or in an audio clip. A source an expression computes is in `dynamic`, and the font families text names are in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
+`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, dynamic, fonts }`. Each `media` entry is a source as written, the kinds it is read as, and where it is used, in a node of the root or of a template or in an audio clip. The compatibility field `dynamic` is empty. Text font families are listed in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
 
 ```ts
 const { mediaDependencies } = await loadLumenBindings();
@@ -235,15 +260,16 @@ const { animations, materials, cameras } = modelInfo(new Uint8Array(await file.a
 
 `mountPreview` takes these options, and `session.setInputs()` changes them while it plays, without loading or restarting anything. A frame is a frame of the composition's timeline, as in `preview.seek(frame)`.
 
-| Option         | Default | Effect                                                                                                                                                |
-| -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.  |
-| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                             |
-| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                          |
-| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                           |
-| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                      |
-| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                |
-| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself. |
+| Option         | Default | Effect                                                                                                                                                                                                                                     |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.                                                                                       |
+| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                                                                                                                  |
+| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                                                                                                               |
+| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                                                                                                                |
+| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                                                                                                           |
+| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                                                                                                     |
+| `onStats`      | none    | Reports load time (`bindMs`), media preparation including decode waits (`prepareMs`), draw submission (`drawMs`), total frame time (`renderMs`) and playback FPS. Times are wall-clock milliseconds. GPU work can finish after submission. |
+| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself.                                                                                      |
 
 ```ts
 const session = mountPreview(document.body, {
@@ -270,7 +296,7 @@ session.rate; // 1.5: the options in effect are readable as loop, rate, volume, 
 
 `setInputs()` replaces every input, so pass the ones that should stay, and it does nothing for inputs that are unchanged, so it is safe to call whenever one may have changed. It reads the composition again each time, so a composition edited in place is picked up, at the cost of serializing it: a UI that renders often should call it only when an input changed. Some details:
 
-- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
+- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, assets, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
 - A `range` with `end` past the end of the composition is cut to it, with a console warning. A `start` past the end is ignored with a warning, which plays the whole composition. The range is checked again when a different composition loads.
 - Seeks land inside the range, whether or not it loops, and a playhead outside a new range moves to its `start`. Clearing the range restores the whole timeline without moving the playhead. Changing `loop` or `range` keeps the position playback had reached, also when a looping playback has already wrapped round and when the audio has stopped arriving.
 - Playback that reached the end of the range stops on its last frame and calls `onEnded` once. A pause, a seek or a change of `rate`, `loop` or `range` just before the end doesn't. Playing from the last frame of a range that doesn't loop starts it from `start` again.

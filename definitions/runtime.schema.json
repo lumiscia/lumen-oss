@@ -45,100 +45,6 @@
         }
       ]
     },
-    "AudioPlan": {
-      "description": "What the mixer plays: the voices, and the segments of root samples each plays.",
-      "properties": {
-        "segments": {
-          "items": {
-            "$ref": "#/$defs/AudioSegment"
-          },
-          "type": "array"
-        },
-        "voices": {
-          "items": {
-            "$ref": "#/$defs/AudioVoice"
-          },
-          "type": "array"
-        }
-      },
-      "required": ["voices", "segments"],
-      "type": "object"
-    },
-    "AudioSegment": {
-      "description": "Root samples `start + i` for `i` in `0..frames`, where a voice plays its clip at\n`position + step * i` samples from the clip's start, at a gain moving linearly from `gain[0]`\nat `i = 0` to `gain[1]` at `i = frames`. Only positions in `[from, to)` sound: the clip, cut\nby the windows of the `clip` nodes that play it.",
-      "properties": {
-        "frames": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "from": {
-          "format": "double",
-          "type": "number"
-        },
-        "gain": {
-          "items": {
-            "format": "double",
-            "type": "number"
-          },
-          "maxItems": 2,
-          "minItems": 2,
-          "type": "array"
-        },
-        "position": {
-          "format": "double",
-          "type": "number"
-        },
-        "start": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "step": {
-          "format": "double",
-          "type": "number"
-        },
-        "to": {
-          "format": "double",
-          "type": "number"
-        },
-        "voice": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": ["voice", "start", "frames", "position", "step", "from", "to", "gain"],
-      "type": "object"
-    },
-    "AudioVoice": {
-      "description": "An audio clip as one instance plays it: a clip of the root's timeline, or of a template's for\none path of `clip` nodes that plays the template.",
-      "properties": {
-        "duration": {
-          "description": "The clip's length and its fades, in samples of the composition the clip is in.",
-          "format": "double",
-          "type": "number"
-        },
-        "fadeIn": {
-          "format": "double",
-          "type": "number"
-        },
-        "fadeOut": {
-          "format": "double",
-          "type": "number"
-        },
-        "sourceId": {
-          "type": "string"
-        },
-        "sourceStart": {
-          "description": "The source sample at the clip's start.",
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": ["sourceId", "sourceStart", "duration", "fadeIn", "fadeOut"],
-      "type": "object"
-    },
     "CameraInfo": {
       "description": "One camera. `camera` selects the first camera of that `name`, or else the camera at that\n`index`.",
       "properties": {
@@ -251,6 +157,12 @@
           "code": "connection.invalid_from_port",
           "foundBy": "check",
           "meaning": "A connection's `from_port` names a port its source node doesn't have.",
+          "severity": "error"
+        },
+        {
+          "code": "connection.invalid_matte",
+          "foundBy": "check",
+          "meaning": "A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel.",
           "severity": "error"
         },
         {
@@ -412,13 +324,13 @@
         {
           "code": "media.not_found",
           "foundBy": "check, render",
-          "meaning": "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.",
+          "meaning": "A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have.",
           "severity": "error"
         },
         {
           "code": "media.wrong_kind",
           "foundBy": "check, render",
-          "meaning": "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.",
+          "meaning": "A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read.",
           "severity": "error"
         },
         {
@@ -532,7 +444,7 @@
       ]
     },
     "DynamicMediaUse": {
-      "description": "A media param set by an expression, whose source is known only when a frame evaluates it.",
+      "description": "A media param set by an expression, whose source would be known only when a frame evaluates\nit. Validation rejects such params, so none is listed; the type stays for the inventory's\nwire format.",
       "properties": {
         "kinds": {
           "items": {
@@ -587,7 +499,7 @@
       "type": "object"
     },
     "FontDependency": {
-      "description": "A font family a text node names as a literal. A family is not a media source: the host\nresolves it by name, falling back to its own fonts, unless it is written `asset:<id>`.",
+      "description": "A font family a text node names as a literal. A family is not a media source: the host\nresolves it by name, falling back to its own fonts, unless it binds the name to stored media.",
       "properties": {
         "family": {
           "type": "string"
@@ -643,7 +555,7 @@
       "type": "object"
     },
     "MediaDependency": {
-      "description": "A source the composition names as written (a path, a URL or an alias, or `asset:<id>`), with\neach place it is used.",
+      "description": "A source the composition names as written (a path, a URL or a name the host binds), with\neach place it is used.",
       "properties": {
         "kinds": {
           "description": "The kinds of media the uses read, without repeats, in the order the uses first name them.",
@@ -705,7 +617,7 @@
           "type": "integer"
         },
         "source": {
-          "description": "The source as the composition wrote it: a path, URL, alias or `asset:<id>`.",
+          "description": "The source as the composition wrote it: a path, URL or a name the host binds.",
           "type": "string"
         },
         "wanted": {
@@ -723,6 +635,7 @@
       "description": "Everything a composition needs before it renders, found without rendering it.",
       "properties": {
         "dynamic": {
+          "description": "Always empty: every media source is named before rendering.",
           "items": {
             "$ref": "#/$defs/DynamicMediaUse"
           },

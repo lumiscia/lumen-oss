@@ -84,12 +84,14 @@ impl VideoFrameCache {
         }
     }
 
-    /// The unprotected frame to evict first: frames behind the playhead (the earliest protected
-    /// frame) go before frames ahead of it, farthest first. Without a playhead the oldest insert
-    /// goes.
+    /// The unprotected frame to evict first. Frames the decode-ahead window doesn't name go
+    /// before frames it does: those behind the playhead (the earliest protected frame), then those
+    /// ahead of it, farthest first, and in a stream with no playhead the oldest insert first. Of the
+    /// window's frames, the one needed last goes first.
     fn eviction_candidate(
         &self,
         protected: &HashSet<u32>,
+        ahead: Option<&HashMap<u32, u32>>,
         keep: Option<u32>,
     ) -> Option<(EvictionRank, u32)> {
         let playhead = protected.iter().min().copied();
@@ -97,10 +99,11 @@ impl VideoFrameCache {
             .iter()
             .filter(|(frame, _)| Some(**frame) != keep && !protected.contains(frame))
             .map(|(frame, entry)| {
-                let rank = match playhead {
-                    None => (2, u64::MAX - entry.inserted),
-                    Some(playhead) if *frame < playhead => (1, u64::from(playhead - frame)),
-                    Some(playhead) => (0, u64::from(frame - playhead)),
+                let rank = match (ahead.and_then(|ahead| ahead.get(frame)), playhead) {
+                    (Some(step), _) => (0, u64::from(*step)),
+                    (None, None) => (3, u64::MAX - entry.inserted),
+                    (None, Some(playhead)) if *frame < playhead => (2, u64::from(playhead - frame)),
+                    (None, Some(playhead)) => (1, u64::from(frame - playhead)),
                 };
                 (rank, *frame)
             })
@@ -116,6 +119,9 @@ struct VideoStore {
     /// Frames eviction must keep, by stream id. Replaced wholesale by whoever owns the playhead
     /// and independent of stream registration, so it cannot go stale when streams change.
     protected: HashMap<String, HashSet<u32>>,
+    /// The frames the decode-ahead window needs, by stream id, with the window step that first
+    /// needs each. Eviction keeps them over other unprotected frames.
+    ahead: HashMap<String, HashMap<u32, u32>>,
     budget_bytes: usize,
     insert_clock: u64,
 }
@@ -125,6 +131,7 @@ impl Default for VideoStore {
         Self {
             streams: HashMap::new(),
             protected: HashMap::new(),
+            ahead: HashMap::new(),
             budget_bytes: DEFAULT_VIDEO_FRAME_CACHE_BYTES,
             insert_clock: 0,
         }
@@ -157,7 +164,7 @@ impl VideoStore {
                     let protected = self.protected.get(stream_id).unwrap_or(&unprotected);
                     video
                         .frames
-                        .eviction_candidate(protected, keep)
+                        .eviction_candidate(protected, self.ahead.get(stream_id), keep)
                         .map(|(rank, frame)| (rank, stream_id, frame))
                 })
                 .max()
@@ -187,6 +194,7 @@ struct StoredImage {
 /// A stream, which keeps its identity until it is removed.
 #[derive(Debug, Clone)]
 struct StoredVideo {
+    exact_fps: f64,
     metadata: VideoMetadata,
     frames: VideoFrameCache,
     identity: MediaIdentity,
@@ -197,6 +205,7 @@ struct StoredVideo {
 impl Default for StoredVideo {
     fn default() -> Self {
         Self {
+            exact_fps: 0.0,
             metadata: VideoMetadata::default(),
             frames: VideoFrameCache::default(),
             identity: MediaIdentity::unique(),
@@ -251,12 +260,14 @@ impl WasmMediaStore {
             .write()
             .map_err(|_| "media store lock poisoned")?
             .clear();
-        self.inner
+        let mut videos = self
+            .inner
             .videos
             .write()
-            .map_err(|_| "media store lock poisoned")?
-            .streams
-            .clear();
+            .map_err(|_| "media store lock poisoned")?;
+        videos.streams.clear();
+        videos.ahead.clear();
+        drop(videos);
         self.inner
             .text
             .reset()
@@ -282,12 +293,13 @@ impl WasmMediaStore {
     }
 
     pub fn remove_video(&self, stream_id: &str) -> Result<(), &'static str> {
-        self.inner
+        let mut videos = self
+            .inner
             .videos
             .write()
-            .map_err(|_| "media store lock poisoned")?
-            .streams
-            .remove(stream_id);
+            .map_err(|_| "media store lock poisoned")?;
+        videos.streams.remove(stream_id);
+        videos.ahead.remove(stream_id);
         Ok(())
     }
 
@@ -362,6 +374,20 @@ impl WasmMediaStore {
         Ok(())
     }
 
+    /// Replaces the frames the decode-ahead window needs, by stream id, with the window step that
+    /// first needs each.
+    pub fn set_decode_ahead(
+        &self,
+        ahead: HashMap<String, HashMap<u32, u32>>,
+    ) -> Result<(), &'static str> {
+        self.inner
+            .videos
+            .write()
+            .map_err(|_| "media store lock poisoned")?
+            .ahead = ahead;
+        Ok(())
+    }
+
     pub fn set_image(&self, source: String, frame: CpuMediaFrame) -> Result<(), &'static str> {
         let metadata = ImageMetadata {
             width: frame.width,
@@ -432,6 +458,7 @@ impl WasmMediaStore {
         &self,
         stream_id: String,
         metadata: VideoMetadata,
+        fps: f64,
     ) -> Result<(), &'static str> {
         let mut videos = self
             .inner
@@ -440,6 +467,7 @@ impl WasmMediaStore {
             .map_err(|_| "media store lock poisoned")?;
         let entry = videos.streams.entry(stream_id).or_default();
         entry.metadata = metadata;
+        entry.exact_fps = fps;
         Ok(())
     }
 
@@ -494,6 +522,29 @@ impl WasmMediaStore {
 }
 
 impl WasmMediaStore {
+    /// Layout can use placeholder resolvers before a source arrives. Timing needs real metadata.
+    pub fn timing(&self, name: &str) -> Option<lumen_engine::json::MediaTiming> {
+        use lumen_engine::json::MediaTiming;
+        if let Some(stream) = self.inner.videos.read().ok()?.streams.get(name)
+            && stream.exact_fps > 0.0
+        {
+            let meta = stream.metadata;
+            return Some(MediaTiming {
+                duration_seconds: Some(f64::from(meta.frame_count) / stream.exact_fps),
+                width: Some(meta.width),
+                height: Some(meta.height),
+                fps: Some(stream.exact_fps),
+                frames: Some(u64::from(meta.frame_count)),
+            });
+        }
+        let meta = self.inner.images.read().ok()?.get(name)?.metadata;
+        Some(MediaTiming {
+            width: Some(meta.width),
+            height: Some(meta.height),
+            ..MediaTiming::default()
+        })
+    }
+
     /// An image, which resolves before it is set so that a frame can be laid out while it loads.
     fn image(&self, source: &str) -> Result<ResolvedMedia, MediaError> {
         let identity = self
@@ -658,6 +709,15 @@ struct WasmVideoResolver {
 }
 
 impl VideoFrameResolver for WasmVideoResolver {
+    fn exact_fps(&self) -> f64 {
+        self.store
+            .videos
+            .read()
+            .ok()
+            .and_then(|videos| videos.streams.get(&self.id).map(|entry| entry.exact_fps))
+            .unwrap_or_default()
+    }
+
     fn metadata(&self) -> VideoMetadata {
         self.store
             .videos
@@ -793,6 +853,46 @@ mod tests {
         assert!(store.has_video_frame("a", 2), "protected frame is kept");
         assert!(store.has_video_frame("a", 3));
         assert!(store.has_video_frame("a", 4));
+    }
+
+    #[test]
+    fn video_cache_keeps_the_decode_ahead_window_and_evicts_its_last_step_first() {
+        let store = WasmMediaStore::default();
+        insert_frames(&store, "a", 0..6);
+        store
+            .protect_video_frames(&[VideoFrameRequirement {
+                stream_id: "a".to_string(),
+                frames: vec![0],
+            }])
+            .expect("protect frames");
+        // A reversed clip: the window needs frames 5, 4 and 3, in that order.
+        store
+            .set_decode_ahead(HashMap::from([(
+                "a".to_string(),
+                HashMap::from([(5, 1), (4, 2), (3, 3)]),
+            )]))
+            .expect("set window");
+
+        store
+            .set_video_frame_cache_bytes(4 * FRAME_BYTES)
+            .expect("set budget");
+        assert!(
+            !store.has_video_frame("a", 1),
+            "frames outside the window go first"
+        );
+        assert!(!store.has_video_frame("a", 2));
+        assert!(
+            store.has_video_frame("a", 5),
+            "the window's next frame is kept"
+        );
+
+        store
+            .set_video_frame_cache_bytes(3 * FRAME_BYTES)
+            .expect("set budget");
+        assert!(!store.has_video_frame("a", 3), "then the step needed last");
+        assert!(store.has_video_frame("a", 0));
+        assert!(store.has_video_frame("a", 4));
+        assert!(store.has_video_frame("a", 5));
     }
 
     #[test]

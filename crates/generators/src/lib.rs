@@ -337,6 +337,7 @@ fn kind_defs_json() -> Result<Map<String, Value>> {
             "description": "Matte names, one for each channel of a `render_3d`'s `matte` output in turn: red, green, blue and alpha. Each is a literal, listed once.",
             "type": "array",
             "maxItems": MAX_MATTES,
+            "uniqueItems": true,
             "items": { "type": "string" }
         }),
     );
@@ -590,6 +591,14 @@ fn node_schema_json(schema: &NodeSchemaDef) -> Result<Value> {
             property_schema_json(property, default),
         );
     }
+    let mut params = json!({
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": false
+    });
+    if let Some(replaced) = replaced_params_json(&schema.properties) {
+        params["not"] = replaced;
+    }
     Ok(json!({
         "title": schema.name,
         "description": schema.description,
@@ -601,23 +610,51 @@ fn node_schema_json(schema: &NodeSchemaDef) -> Result<Value> {
         "properties": {
             "id": { "type": "integer", "minimum": 0 },
             "type": { "const": schema.kind },
-            "params": {
-                "type": "object",
-                "properties": properties,
-                "additionalProperties": false
-            }
+            "params": params
         },
         "additionalProperties": false
     }))
 }
 
+/// What params set together must not match: a param's non-empty list beside any param it
+/// replaces. `None` when no param replaces others.
+fn replaced_params_json(properties: &[PropertyDef]) -> Option<Value> {
+    let rules = properties
+        .iter()
+        .filter(|property| !property.replaces.is_empty())
+        .map(|property| {
+            let replaced = property
+                .replaces
+                .iter()
+                .map(|id| json!({ "required": [id] }));
+            json!({
+                "required": [property.id],
+                "properties": { (property.id): { "minItems": 1 } },
+                "anyOf": replaced.collect::<Vec<_>>()
+            })
+        })
+        .collect::<Vec<_>>();
+    (!rules.is_empty()).then(|| json!({ "anyOf": rules }))
+}
+
 /// `output`, then the outputs the kind names beside it, in the order their ports count.
 fn output_ports_json(schema: &NodeSchemaDef) -> Vec<Value> {
-    let default = json!({ "name": DEFAULT_OUTPUT, "kind": schema.output.name() });
+    let port = |name: &str, kind: PortKind| {
+        let mut spec = json!({ "name": name, "kind": kind.name() });
+        if kind == PortKind::Raster {
+            spec["semantic"] = json!(match name {
+                DEFAULT_OUTPUT => "color",
+                "matte" => "packed_mattes",
+                other => other,
+            });
+        }
+        spec
+    };
+    let default = port(DEFAULT_OUTPUT, schema.output);
     let named = schema
         .outputs
         .iter()
-        .map(|output| json!({ "name": output.name, "kind": output.kind.name() }));
+        .map(|output| port(output.name, output.kind));
     std::iter::once(default).chain(named).collect()
 }
 
@@ -631,7 +668,18 @@ fn input_port_json(input: &InputPortDef) -> Value {
 }
 
 fn property_schema_json(property: &PropertyDef, default: Option<Value>) -> Value {
-    field_schema_json(property, default, value_schema_json(property))
+    let mut schema = field_schema_json(property, default, value_schema_json(property));
+    // An enum reads as its numeric index rather than the declared value.
+    let read = match property.expected {
+        PropertyKind::Int | PropertyKind::Float => "number",
+        PropertyKind::Bool => "boolean",
+        PropertyKind::Color | PropertyKind::String | PropertyKind::Vec2 | PropertyKind::Vec3 => {
+            property_kind_name(property.expected)
+        }
+        PropertyKind::Enum | PropertyKind::Custom(_) => return schema,
+    };
+    schema["x-lumen-readType"] = json!(read);
+    schema
 }
 
 fn value_schema_json(property: &PropertyDef) -> Value {
@@ -657,22 +705,23 @@ fn value_schema_json(property: &PropertyDef) -> Value {
 
 /// A number param's schema with the bounds the engine enforces: its own, else its type's range.
 fn number_schema_json(property: &PropertyDef, kind: &str) -> Value {
-    let constraints = &property.constraints;
+    let bounds = &property.constraints.bounds;
     let (low, high) = property
         .integer_range
         .map_or((None, None), |(low, high)| (Some(low), Some(high)));
     let mut schema = json!({ "type": kind });
-    if let Some(minimum) = constraints.min.filter(|_| constraints.enforced_min) {
-        schema["minimum"] = json!(minimum);
-    } else if let Some(low) = low {
-        schema["minimum"] = json!(low);
+    match (bounds.min, low) {
+        (Some(minimum), _) if bounds.exclusive_min => schema["exclusiveMinimum"] = json!(minimum),
+        (Some(minimum), _) => schema["minimum"] = json!(minimum),
+        (None, Some(low)) => schema["minimum"] = json!(low),
+        (None, None) => {}
     }
-    if let Some(maximum) = constraints.max.filter(|_| constraints.enforced_max) {
+    if let Some(maximum) = bounds.max {
         schema["maximum"] = json!(maximum);
     } else if let Some(high) = high {
         schema["maximum"] = json!(high);
     }
-    if let Some((from, to)) = constraints.gap {
+    if let Some((from, to)) = bounds.gap {
         schema["not"] = json!({ "exclusiveMinimum": from, "exclusiveMaximum": to });
     }
     schema
@@ -744,6 +793,9 @@ fn field_schema_json(property: &PropertyDef, default: Option<Value>, value_schem
         if let Some(media) = &property.media {
             object.insert("x-lumen-media".to_string(), media_json(media));
         }
+        if !property.replaces.is_empty() {
+            object.insert("x-lumen-replaces".to_string(), json!(property.replaces));
+        }
     }
     schema
 }
@@ -759,15 +811,21 @@ fn media_json(media: &MediaParam) -> Value {
     json
 }
 
-/// The editor hints a property sets, or `None` when it sets none.
+/// The editor hints and literal bounds a property sets, or `None` when it sets none.
 fn constraints_json(property: &PropertyDef) -> Option<Value> {
     let constraints = &property.constraints;
     let mut hints = Map::new();
     if let Some(min) = constraints.min {
         hints.insert("min".to_string(), json!(min));
     }
+    if constraints.bounds.exclusive_min {
+        hints.insert("exclusiveMin".to_string(), json!(true));
+    }
     if let Some(max) = constraints.max {
         hints.insert("max".to_string(), json!(max));
+    }
+    if let Some((from, to)) = constraints.bounds.gap {
+        hints.insert("gap".to_string(), json!([from, to]));
     }
     if let Some(step) = constraints.step {
         hints.insert("step".to_string(), json!(step));

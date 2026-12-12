@@ -19,15 +19,15 @@ pub use types::{
     sanitized_diagnostics,
 };
 
-use lumen_engine::composition::Composition;
 use lumen_engine::render::{
     self, ErrorCode, OutputFormat, RenderConfig, RenderOptions, RenderOutput, RenderProgress,
     SequenceLimits, render_project_to_path,
 };
+use lumen_engine::{composition::Composition, media::MediaBindings};
 use lumen_ffmpeg::VideoEncoderChoice;
 use lumen_server_api::ErrorCode as ApiErrorCode;
 
-use media_staging::{MediaClient, validate_media_manifest};
+use media_staging::{MediaClient, asset_bindings, validate_media_manifest};
 use util::{current_timestamp, input_hash, new_render_id};
 
 use self::{
@@ -54,8 +54,10 @@ pub struct RenderJob {
     pub sequence_limits: SequenceLimits,
     /// The most glyph, stroke and decoration instances one text node may draw.
     pub max_text_glyphs: usize,
-    /// The `asset:` references this render resolves, held until it ends.
+    /// The uploads this render's bound names resolve to, held until it ends.
     pub assets: Arc<JobAssets>,
+    /// The uploaded media names in the composition are bound to.
+    pub bindings: MediaBindings,
     /// Where the finished render is written.
     pub destination: PathBuf,
 }
@@ -87,6 +89,7 @@ where
         sequence_limits,
         max_text_glyphs,
         assets,
+        bindings,
         destination,
     } = job;
     tracing::info!(job_id, media_count = media.len(), "starting render request");
@@ -107,6 +110,7 @@ where
         media_root: Some(staged_path.clone()),
         encoder,
         assets: Some(assets),
+        bindings,
         max_text_glyphs: Some(max_text_glyphs),
         output: output.clone(),
         sequence_limits,
@@ -274,13 +278,14 @@ mod tests {
     #[test]
     fn a_media_failure_shows_no_server_path_to_a_client() {
         let staged = Path::new("/var/tmp/lumen-job-1");
-        let asset = "audio `asset:voice` failed: avformat_open_input: /srv/lumen/assets/ab12/voice: No such file";
+        let asset =
+            "audio `voice` failed: avformat_open_input: /srv/lumen/assets/ab12/voice: No such file";
         let plain = "failed to render: audio `tone.wav` failed: /data/media/tone.wav: Invalid data";
         let own = "failed to render: video `/var/tmp/lumen-job-1/clip.mp4` failed";
         for (message, shown) in [
             (
                 asset,
-                "audio `asset:voice` failed: avformat_open_input: <path>: No such file",
+                "audio `voice` failed: avformat_open_input: <path>: No such file",
             ),
             (
                 plain,

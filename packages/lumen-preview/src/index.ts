@@ -13,12 +13,17 @@ export type { LumenLogLevel } from "./runtime.js";
 export type { LumenPreviewRange } from "./playback-range.js";
 export type {
   BlobMediaSourceInput,
+  BlobMediaSourceOptions,
   BufferMediaSourceInput,
+  MediaInputFormat,
+  MediaRequestInit,
   MediaSourceInput,
   UrlMediaSourceInput,
+  UrlMediaSourceOptions,
 } from "./media/index.js";
 export { LumenPreviewSession, mountPreview } from "./session/index.js";
 export type {
+  LumenPreviewAssets,
   LumenPreviewComposition,
   LumenPreviewFonts,
   LumenPreviewMedia,
@@ -26,6 +31,7 @@ export type {
   LumenPreviewMediaKind,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenPreviewStats,
   LumenPreviewStatsCallback,
   LumenPreviewTimeUpdate,

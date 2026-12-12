@@ -79,7 +79,7 @@ pub struct MediaResponse {
     pub media: Media,
 }
 
-/// Uploaded media. A composition uses it as `asset:<id>`.
+/// Uploaded media. A request binds a name the composition uses to it with `assets`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

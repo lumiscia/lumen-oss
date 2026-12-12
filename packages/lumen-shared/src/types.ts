@@ -1,4 +1,8 @@
 import type {
+  AssetKind,
+  AssetRef,
+  AssetRefRecord,
+  AudioFadeCurve,
   BlendSpace,
   Color,
   CompositionNodeInput,
@@ -7,13 +11,16 @@ import type {
   ExpressionString,
   HexColor,
   LumenComposition,
+  MatteNames,
   NodeInputPortKind,
   NodeInputPortName,
   NodeKind,
   NodeOutputKind,
   NodeOutputName,
   NodeOutputPortKind,
+  NodeParamExclusions,
   NodePortKind,
+  NodeRequiredInputPortName,
   NodeVariadicInputPortName,
   RenderSettings,
   TextContent,
@@ -22,12 +29,19 @@ import type {
   Vec2,
   Vec3,
   nodeInputPorts,
+  nodeMediaSources,
 } from "@lumiscia/lumen-types";
 
 import type { Composition } from "./composition.js";
+import type { DefinedProps } from "./template.js";
 import type { Expr, Vec3Value } from "./expression.js";
 
-export interface CompositionOptions {
+export interface CompositionOptions<Assets extends AssetRefRecord = AssetRefRecord> {
+  /**
+   * The assets the composition reads, as `defineAssets` returns them. They stay out of its JSON;
+   * `render`, `check` and the preview then take a binding for each of their names.
+   */
+  readonly assets?: Assets;
   readonly audio?: LumenComposition["audio"];
   /**
    * The space every blend, fade, blur and shadow works in: `linear` light, the default, or `srgb`
@@ -42,7 +56,7 @@ export interface CompositionOptions {
 export type NodeInput<TKind extends NodeKind = NodeKind> = NodeInputByKind[TKind];
 
 type NodeInputByKind = {
-  readonly [TKind in NodeKind]: WithExpressionParams<CompositionNodeInput<TKind>> & {
+  readonly [TKind in NodeKind]: WithExpressionParams<TKind, CompositionNodeInput<TKind>> & {
     /** The nodes that feed the ports, connected in order. */
     readonly inputs?: NodeInputs<TKind>;
   };
@@ -57,11 +71,52 @@ type NodeInputs<TKind extends NodeKind> = [NodeInputPortName<TKind>] extends [ne
   : NodePorts<TKind>;
 
 type NodePorts<TKind extends NodeKind> = {
-  readonly [TPort in NodeInputPortName<TKind>]?: TPort extends NodeVariadicInputPortName<TKind>
+  readonly [TPort in NodeInputPortName<TKind>]?: PortSource<TKind, TPort>;
+};
+
+/** `NodePorts` with the ports a `TKind` node needs connected to render required. */
+type ConnectedPorts<TKind extends NodeKind> = {
+  readonly [
+    TPort in NodeInputPortName<TKind> as TPort extends NodeRequiredInputPortName<TKind>
+      ? TPort
+      : never
+  ]: PortSource<TKind, TPort>;
+} & {
+  readonly [
+    TPort in NodeInputPortName<TKind> as TPort extends NodeRequiredInputPortName<TKind>
+      ? never
+      : TPort
+  ]?: PortSource<TKind, TPort>;
+};
+
+type PortSource<TKind extends NodeKind, TPort extends NodeInputPortName<TKind>> =
+  TPort extends NodeVariadicInputPortName<TKind>
     ?
         | NodeSource<NodeInputPortKind<TKind, TPort>>
         | readonly NodeSource<NodeInputPortKind<TKind, TPort>>[]
-    : NodeSource<NodeInputPortKind<TKind, TPort>>;
+    : NodeSource<NodeInputPortKind<TKind, TPort>> | MatteSource<TKind, TPort>;
+
+/** A matte read by name, which only the `mask` of a node kind with a `mask_mode` takes. */
+export type MatteSource<TKind extends NodeKind, TPort> = TKind extends unknown
+  ? TPort extends "mask"
+    ? "mask_mode" extends keyof NodeParams<TKind>
+      ? NodeMatteOf
+      : never
+    : never
+  : never;
+
+/**
+ * A node value of kind `TKind` as `nodes` builds it, with the inputs its kind needs connected. A
+ * port reads only such values, as a value's inputs are connected when it is added.
+ */
+type ConnectedNodeInput<TKind extends NodeKind = NodeKind> = ConnectedNodeInputByKind[TKind];
+
+type ConnectedNodeInputByKind = {
+  readonly [TKind in NodeKind]: [NodeRequiredInputPortName<TKind>] extends [never]
+    ? NodeInput<TKind>
+    : WithExpressionParams<TKind, CompositionNodeInput<TKind>> & {
+        readonly inputs: ConnectedPorts<TKind>;
+      };
 };
 
 /**
@@ -69,7 +124,7 @@ type NodePorts<TKind extends NodeKind> = {
  * template does.
  */
 export type NodeValue<TOutput extends NodePortKind = NodePortKind> =
-  | NodeInput<Exclude<NodeKindOutputting<TOutput>, "clip">>
+  | ConnectedNodeInput<Exclude<NodeKindOutputting<TOutput>, "clip">>
   | ClipValue<Extract<TOutput, TemplateOutput>>;
 
 /** What a template outputs, which the clips playing it output too. */
@@ -139,7 +194,46 @@ export interface NodeOutputOf<
 > {
   readonly node: TNode;
   readonly output: TOutput;
+  readonly matte?: never;
 }
+
+/**
+ * The matte `TName` of `TNode`, a `render_3d` whose `mattes` lists it, as its `mattes` holds it.
+ * It feeds the `mask` of a node with a `mask_mode`, such as `merge` or `lens_blur`, which then
+ * reads the name's channel of the packed `matte` output.
+ */
+export interface NodeMatteOf<
+  TName extends string = string,
+  TNode extends TypedNode<"render_3d"> = TypedNode<"render_3d">,
+> {
+  readonly node: TNode;
+  readonly output: "matte";
+  readonly matte: TName;
+}
+
+/** The mattes of `TNode`, a `render_3d` whose `mattes` lists `TName`, by name. */
+export type NodeMattes<TName extends string, TNode extends TypedNode<"render_3d">> = {
+  readonly [TMatte in TName]: NodeMatteOf<TMatte, TNode>;
+};
+
+/** `TNode`, a `render_3d` whose `mattes` lists `TName`, with a `mattes` holding each one. */
+export type WithMattes<TName extends string, TNode extends TypedNode<"render_3d">> = TNode & {
+  readonly mattes: NodeMattes<TName, TNode>;
+};
+
+/**
+ * The names a `render_3d` node input lists in `mattes`: those of a node value's `mattes`, or of a
+ * literal `params.mattes`. A list whose names the types can't see gives any name.
+ */
+export type MatteNamesOf<TNode> = TNode extends { readonly mattes: infer TMattes }
+  ? keyof TMattes & string
+  : TNode extends { readonly params?: infer TParams }
+    ? TParams extends { readonly mattes: infer TNames extends MatteNames }
+      ? TNames[number]
+      : "mattes" extends keyof NonNullable<TParams>
+        ? string
+        : never
+    : never;
 
 /**
  * A named output of any node kind, of any name, that outputs `TOutput`. A clip, which outputs
@@ -161,23 +255,69 @@ export type NodeOuts<TKind extends NodeKind, TNode extends TypedNode<TKind>> = {
   readonly [TName in NamedOutputName<TKind>]: NodeOutputOf<TKind, TName, TNode>;
 };
 
-/** `TNode` with its `out`, for a kind that names outputs beside `output`. */
-export type WithOuts<TKind extends NodeKind, TNode extends TypedNode<TKind>> = [
-  NamedOutputName<TKind>,
-] extends [never]
-  ? TNode
-  : TNode & { readonly out: NodeOuts<TKind, TNode> };
+/**
+ * `TNode` with its `props`, and its `out` for a kind that names outputs beside `output`.
+ */
+export type WithOuts<TKind extends NodeKind, TNode extends TypedNode<TKind>> = TNode & {
+  readonly props: NodeParamReads<TKind>;
+} & ([NamedOutputName<TKind>] extends [never] ? unknown : { readonly out: NodeOuts<TKind, TNode> });
 
-/** A node's params and input ports by name in one object, as `nodes` takes them. */
+type NodeParams<TKind extends NodeKind> = NonNullable<CompositionNodeInput<TKind>["params"]>;
+
+/**
+ * The params of a `TKind` node that expressions can read, each as `node(id, 'param')` typed by
+ * the param, as `title.props.font_size`. Paints, enums, text content and structured params are
+ * left out, as the engine reads them as no value, an index or nothing.
+ */
+export type NodeParamReads<TKind extends NodeKind> = {
+  readonly [
+    TParam in keyof NodeParams<TKind> as [ReadExpr<NodeParams<TKind>[TParam]>] extends [never]
+      ? never
+      : TParam
+  ]-?: ReadExpr<NodeParams<TKind>[TParam]>;
+};
+
+/** What reading a param of type `T` evaluates to, or `never` for one expressions can't read. */
+type ReadExpr<T> =
+  Exclude<T, ExpressionString | undefined> extends infer TValue
+    ? [TValue] extends [never]
+      ? never
+      : [TValue] extends [boolean]
+        ? Expr<boolean>
+        : [TValue] extends [number]
+          ? Expr<number>
+          : [TValue] extends [Vec2]
+            ? Expr<Vec2>
+            : [TValue] extends [Vec3]
+              ? Expr<Vec3Value>
+              : [TValue] extends [Color]
+                ? Expr<Color>
+                : [TValue] extends [string]
+                  ? string extends TValue
+                    ? Expr<string>
+                    : never
+                  : never
+    : never;
+
+/**
+ * A node's params and input ports by name in one object, as `nodes` takes them. The ports the
+ * kind needs connected to render are required.
+ */
 export type NodeProps<TKind extends NodeKind> = NodeParamProps<TKind> &
-  ([NodeInputPortName<TKind>] extends [never] ? unknown : NodePorts<TKind>);
+  ([NodeInputPortName<TKind>] extends [never] ? unknown : ConnectedPorts<TKind>);
 
 /** A kind without params has an open `Record<string, never>` there, which would take no ports. */
 type NodeParamProps<TKind extends NodeKind> =
   NonNullable<NodeInput<TKind>["params"]> extends infer TParams
     ? string extends keyof TParams
       ? unknown
-      : TParams
+      : TKind extends keyof NodeParamExclusions
+        ? TParams &
+            (
+              | { readonly [K in NodeParamExclusions[TKind]["list"]]?: readonly [] }
+              | { readonly [K in NodeParamExclusions[TKind]["excludes"]]?: never }
+            )
+        : TParams
     : never;
 
 /**
@@ -185,21 +325,48 @@ type NodeParamProps<TKind extends NodeKind> =
  * ports in one object and returns the node value, without adding anything.
  */
 export type NodeFunctions = {
-  readonly [TKind in keyof typeof nodeInputPorts]: (
-    ...props: Record<never, never> extends NodeProps<TKind>
-      ? [props?: NodeProps<TKind>]
-      : [props: NodeProps<TKind>]
-  ) => WithOuts<TKind, NodeInput<TKind>>;
+  readonly [TKind in keyof typeof nodeInputPorts]: TKind extends "render_3d"
+    ? Render3dFunction
+    : (
+        ...props: Record<never, never> extends NodeProps<TKind>
+          ? [props?: NodeProps<TKind>]
+          : [props: NodeProps<TKind>]
+      ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
 };
 
-/** Lets each param that takes `=...` strings take an `Expr` of the matching type too. */
-type WithExpressionParams<TNode extends { readonly params?: object }> = Omit<TNode, "params"> & {
+/**
+ * `render_3d` keeps the names its `mattes` lists, so its `mattes` holds each one, as
+ * `n.render_3d({ scene, mattes: ["product"] }).mattes.product`.
+ */
+type Render3dFunction = <const TMattes extends MatteNames = readonly []>(
+  props: NodeProps<"render_3d"> & { readonly mattes?: TMattes },
+) => WithMattes<TMattes[number], WithOuts<"render_3d", ConnectedNodeInput<"render_3d">>>;
+
+/**
+ * Lets each param that takes `=...` strings take an `Expr` of the matching type too, and each
+ * param that reads media or a font take a reference to an asset of a kind it reads.
+ */
+type WithExpressionParams<
+  TKind extends NodeKind,
+  TNode extends { readonly params?: object },
+> = Omit<TNode, "params"> & {
   readonly params?: {
-    readonly [K in keyof NonNullable<TNode["params"]>]: ExpressionInput<
-      NonNullable<TNode["params"]>[K]
-    >;
+    readonly [
+      K in keyof NonNullable<TNode["params"]>
+    ]: K extends keyof (typeof nodeMediaSources)[TKind]
+      ? NonNullable<TNode["params"]>[K] | AssetParamInput<TKind, K>
+      : ExpressionInput<NonNullable<TNode["params"]>[K]> | AssetParamInput<TKind, K>;
   };
 };
+
+/** The asset reference a `TKind` node's param `K` takes, if it reads media or a font. */
+type AssetParamInput<TKind extends NodeKind, K> = K extends keyof (typeof nodeMediaSources)[TKind]
+  ? (typeof nodeMediaSources)[TKind][K] extends { readonly kinds: readonly (infer TAsset)[] }
+    ? AssetRef<string, TAsset & AssetKind> | AssetRead<TAsset & AssetPropKind>
+    : never
+  : K extends "font_family"
+    ? AssetRef<string, "font">
+    : never;
 
 /**
  * `T`, where every field that takes `=...` strings, at any depth of objects and arrays, also
@@ -223,11 +390,13 @@ type NestedInput<T> = T extends ExpressionString
 /** A number shows as text, so text takes a numeric expression as well as a string one. */
 type TextExpr = Expr<string> | Expr<number>;
 
-/** A span whose `text` also takes a numeric expression. */
+/** A span whose `text` also takes a numeric expression, and `font_family` a font asset. */
 type TextSpanInput = {
   readonly [K in keyof TextSpan]: K extends "text"
     ? TextSpan[K] | TextExpr
-    : ExpressionInput<TextSpan[K]>;
+    : K extends "font_family"
+      ? ExpressionInput<TextSpan[K]> | AssetRef<string, "font">
+      : ExpressionInput<TextSpan[K]>;
 };
 
 /** Whether `T` carries `TextString`'s brand, which any string is assignable to both ways. */
@@ -301,11 +470,24 @@ export type Size = RenderSettings;
 
 export type RenderSettingsInput = Partial<LumenComposition["render_settings"]>;
 
-/** The length is `durationFrames` or `durationSeconds`, not both. */
+/** `duration` is an expression in composition frames, resolved when media is bound. */
 export type TimelineInput = Partial<Omit<LumenComposition["timeline"], "duration_frames">> &
   (
-    | { readonly durationFrames?: number; readonly durationSeconds?: never }
-    | { readonly durationSeconds?: number; readonly durationFrames?: never }
+    | {
+        readonly durationFrames?: number;
+        readonly durationSeconds?: never;
+        readonly duration?: never;
+      }
+    | {
+        readonly durationSeconds?: number;
+        readonly durationFrames?: never;
+        readonly duration?: never;
+      }
+    | {
+        readonly duration: Expr<number>;
+        readonly durationFrames?: never;
+        readonly durationSeconds?: never;
+      }
   );
 
 /**
@@ -322,21 +504,42 @@ export interface AudioTrackOptions {
 
 /** A clip of an audio source, with every time in seconds. */
 export interface AudioClipOptions {
-  /** The audio source's id, as registered with the host. */
-  readonly source: string;
+  /** The audio source's id, as registered with the host, or an audio or video asset. */
+  readonly source: string | AssetRef<string, "audio" | "video"> | AssetRead<"audio" | "video">;
   /** Where the clip starts on the timeline, in seconds. */
   readonly startSeconds: number;
-  readonly durationSeconds: number;
+  readonly durationSeconds: number | Expr<number>;
   /** Where in the source the clip starts playing, in seconds. */
   readonly offsetSeconds?: number;
   /** The track to play on, declared as a plain track if it isn't one yet. Defaults to `main`. */
   readonly trackId?: string;
   /** A gain, or an expression evaluated in the time of the composition the clip is in. */
   readonly gain?: number | Expr<number>;
-  /** Seconds the clip rises from silence over at its start, on an equal-power curve. */
+  /** Seconds the clip rises from silence over at its start, on `fadeInCurve`. */
   readonly fadeInSeconds?: number;
-  /** Seconds the clip falls to silence over at its end, on an equal-power curve. */
+  /** Seconds the clip falls to silence over at its end, on `fadeOutCurve`. */
   readonly fadeOutSeconds?: number;
+  /** The fade-in's shape, `equal_power` by default. */
+  readonly fadeInCurve?: AudioFadeCurve;
+  /** The fade-out's shape, `equal_power` by default. */
+  readonly fadeOutCurve?: AudioFadeCurve;
+  /**
+   * Crossfades into this clip from the clip added before it on its track: this clip fades in over
+   * these seconds, and that clip fades out over them, both on `fadeInCurve`. Start this clip that
+   * long before the other ends. Takes the place of `fadeInSeconds`.
+   */
+  readonly crossfadeSeconds?: number;
+  /** Source seconds played per second of the clip, 1 by default. Pitch follows speed. */
+  readonly speed?: number;
+  /** Plays the source backwards: the range the clip covers, or the loop. */
+  readonly reverse?: boolean;
+  /** Seconds of source, from `offsetSeconds`, that repeat until the clip ends. */
+  readonly loopSeconds?: number;
+  /**
+   * Equal-power stereo pan from -1, left, to 1, right, 0 by default. Panning one way folds the
+   * other channel in, as the Web Audio stereo panner does.
+   */
+  readonly pan?: number;
   readonly id?: string;
   readonly name?: string;
 }
@@ -439,33 +642,83 @@ export type PropType = CompositionPropDeclaration["type"];
 
 /**
  * A template prop, declared with `prop.string(..)`, `prop.number(..)`, `prop.color(..)`,
- * `prop.vec2(..)` or `prop.vec3(..)`.
+ * `prop.vec2(..)`, `prop.vec3(..)` or `prop.asset(..)`.
  */
 export type PropDeclaration<TType extends PropType = PropType> = Extract<
   CompositionPropDeclaration,
   { readonly type: TType }
 >;
 
+/** The kinds of media an asset prop can hold. */
+export type AssetPropKind = PropDeclaration<"asset">["kind"];
+
+/** An asset prop holding `TKind` media, declared with `prop.asset(..)`. It has no default. */
+export interface AssetPropDeclaration<TKind extends AssetPropKind = AssetPropKind> {
+  readonly type: "asset";
+  readonly kind: TKind;
+  readonly default?: never;
+}
+
+declare const assetKind: unique symbol;
+
+/**
+ * A read of an asset prop holding `TKind` media, as a bare `=prop('name')`. A media source in the
+ * template reads it, and a clip of another template can forward it to an asset prop of the same
+ * kind.
+ */
+export type AssetRead<TKind extends AssetPropKind = AssetPropKind> = Expr<string> & {
+  readonly [assetKind]: TKind;
+};
+
+type ValuePropType = Exclude<PropType, "asset">;
+
 type PropValueByType = {
-  readonly [TType in PropType]: NonNullable<PropDeclaration<TType>["default"]>;
+  readonly [TType in ValuePropType]: NonNullable<PropDeclaration<TType>["default"]>;
 };
 
 export type PropDeclarations = Readonly<
-  Record<string, { [TType in PropType]: PropDeclaration<TType> }[PropType]>
+  Record<
+    string,
+    { [TType in ValuePropType]: PropDeclaration<TType> }[ValuePropType] | AssetPropDeclaration
+  >
 >;
+
+/** The `Expr` that reads a prop declared as `TProp`. */
+type PropRead<TProp> =
+  TProp extends AssetPropDeclaration<infer TKind>
+    ? AssetRead<TKind>
+    : TProp extends PropDeclaration<infer TType extends ValuePropType>
+      ? ParamExpr<PropValueByType[TType]>
+      : never;
 
 /** A typed `prop('name')` read for each declared prop. */
 export type PropReads<TProps extends PropDeclarations> = {
-  readonly [TName in keyof TProps]: ParamExpr<PropValueByType[TProps[TName]["type"]]>;
+  readonly [TName in keyof TProps]: PropRead<TProps[TName]>;
 };
 
-/** Prop values for a clip. Strings are literal text; pass an `Expr` for an expression. */
+/** The names of the asset props in `TProps`, which every clip binds. */
+type AssetPropName<TProps extends PropDeclarations> = {
+  [TName in keyof TProps]: TProps[TName] extends AssetPropDeclaration ? TName : never;
+}[keyof TProps];
+
+/**
+ * Prop values for a clip. Strings are literal text; pass an `Expr` for an expression. Each asset
+ * prop is required: the name of its media, or a forwarded read of an asset prop of the same kind.
+ */
 export type ClipPropInputs<TProps extends PropDeclarations> = [keyof TProps] extends [never]
   ? Readonly<Record<string, never>>
   : {
-      readonly [TName in keyof TProps]?:
-        | PropValueByType[TProps[TName]["type"]]
-        | ParamExpr<PropValueByType[TProps[TName]["type"]]>;
+      readonly [TName in Exclude<keyof TProps, AssetPropName<TProps>>]?: TProps[TName] extends {
+        readonly type: infer TType extends ValuePropType;
+      }
+        ? PropValueByType[TType] | ParamExpr<PropValueByType[TType]>
+        : never;
+    } & {
+      readonly [TName in AssetPropName<TProps>]: TProps[TName] extends AssetPropDeclaration<
+        infer TKind
+      >
+        ? string | AssetRead<TKind> | AssetRef<string, TKind>
+        : never;
     };
 
 /**
@@ -480,10 +733,7 @@ export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource]
       ? "scene"
       : TemplateOutput;
 
-export interface CompositionDefinitionOptions<
-  TProps extends PropDeclarations,
-  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> {
+interface TemplateSettings {
   /** The template's key in `compositions`. */
   readonly name: string;
   /** Defaults to the size of the composition the template is used in. */
@@ -492,23 +742,35 @@ export interface CompositionDefinitionOptions<
   readonly fps?: number;
   /** In frames. Defaults to the timeline of the composition the template is used in. */
   readonly duration?: number;
+  readonly audio?: readonly AudioClipOptions[];
+}
+
+export interface CompositionDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
   readonly props?: TProps;
-  /**
-   * Returns the node the template outputs: a node value, or a node it added to `composition`.
-   * A raster makes an image template; a scene, such as a `merge_3d`, makes a scene template,
-   * whose clips go in a `merge_3d`'s `objects` or a `render_3d`'s `scene`.
-   */
+  readonly root?: never;
+  /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
   readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
+}
+
+export interface RootDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
+  readonly props?: DefinedProps<TProps>;
+  readonly root: TSource & object;
+  readonly build?: never;
 }
 
 /** Where a clip plays its template. `start` and `duration` count the parent's frames. */
 export type ClipOptions<TProps extends PropDeclarations> = Omit<
   NonNullable<NodeInput<"clip">["params"]>,
   "composition" | "props"
-> & {
-  readonly id?: number;
-  readonly props?: ClipPropInputs<TProps>;
-};
+> & { readonly id?: number } & ([AssetPropName<TProps>] extends [never]
+    ? { readonly props?: ClipPropInputs<TProps> }
+    : { readonly props: ClipPropInputs<TProps> });
 
 export interface CompositionDefinition<
   TProps extends PropDeclarations = PropDeclarations,
@@ -518,7 +780,11 @@ export interface CompositionDefinition<
   readonly template: CompositionTemplate;
   /**
    * A `clip` node playing the template, which outputs what the template does; adding it
-   * registers the template.
+   * registers the template. A template with asset props needs the options that bind them.
    */
-  readonly clip: (options?: ClipOptions<TProps>) => ClipValue<TOutput>;
+  readonly clip: (
+    ...options: [AssetPropName<TProps>] extends [never]
+      ? [options?: ClipOptions<TProps>]
+      : [options: ClipOptions<TProps>]
+  ) => ClipValue<TOutput>;
 }

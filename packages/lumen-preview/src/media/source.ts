@@ -1,23 +1,15 @@
-import {
-  BlobSource,
-  BufferSource as MediabunnyBufferSource,
-  UrlSource,
-  type BlobSourceOptions,
-  type InputFormat,
-  type Source,
-  type UrlSourceOptions,
-} from "mediabunny";
-
 import { toUint8Array } from "./buffer.js";
 import { LumenMediaError } from "./errors.js";
-import type { MediaSourceInput } from "./types.js";
+import type { MediaInputFormat, MediaSourceInput } from "./types.js";
 
 export const DEFAULT_BLOB_CACHE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
 
 export interface MediaSourceDefaults {
+  MediaIndexer?: import("./indexed-media.js").IndexerConstructor | undefined;
   blobCacheBytes: number;
-  formats: InputFormat[];
+  /** The formats to try for a video without its own. Without them, every format is tried. */
+  formats?: readonly MediaInputFormat[];
   urlCacheBytes: number;
 }
 
@@ -25,54 +17,16 @@ function isRequest(value: unknown): value is Request {
   return typeof Request !== "undefined" && value instanceof Request;
 }
 
-function isBlob(value: unknown): value is Blob {
+export function isBlob(value: unknown): value is Blob {
   return typeof Blob !== "undefined" && value instanceof Blob;
 }
 
-function isUrlLike(value: unknown): value is string | URL | Request {
+export function isUrlLike(value: unknown): value is string | URL | Request {
   return typeof value === "string" || value instanceof URL || isRequest(value);
 }
 
-function isBufferSource(value: unknown): value is BufferSource {
+export function isBufferSource(value: unknown): value is BufferSource {
   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
-}
-
-export function createInputSource(
-  input: MediaSourceInput,
-  defaults: Pick<MediaSourceDefaults, "blobCacheBytes" | "urlCacheBytes">,
-): Source {
-  if (isUrlLike(input)) {
-    return createUrlSource(input, { maxCacheSize: defaults.urlCacheBytes });
-  }
-
-  if (isBlob(input)) {
-    return createBlobSource(input, { maxCacheSize: defaults.blobCacheBytes });
-  }
-
-  if (isBufferSource(input)) {
-    return new MediabunnyBufferSource(toUint8Array(input));
-  }
-
-  if (!input || typeof input !== "object" || !("kind" in input)) {
-    throw new LumenMediaError("invalid_source", "media source input is invalid");
-  }
-
-  switch (input.kind) {
-    case "blob":
-      return createBlobSource(input.blob, {
-        maxCacheSize: defaults.blobCacheBytes,
-        ...input.options,
-      });
-    case "buffer":
-      return new MediabunnyBufferSource(toUint8Array(input.bytes));
-    case "url":
-      return createUrlSource(input.url, {
-        maxCacheSize: defaults.urlCacheBytes,
-        ...input.options,
-      });
-    default:
-      throw new LumenMediaError("invalid_source", "media source kind is unsupported");
-  }
 }
 
 export async function sourceInputToBlob(
@@ -155,14 +109,6 @@ export async function fetchBlob(
   }
 
   return response.blob();
-}
-
-function createBlobSource(blob: Blob, options: BlobSourceOptions): BlobSource {
-  return new BlobSource(blob, options);
-}
-
-function createUrlSource(url: string | URL | Request, options: UrlSourceOptions): UrlSource {
-  return new UrlSource(url, options);
 }
 
 function bytesToBlob(bytes: Uint8Array): Blob {

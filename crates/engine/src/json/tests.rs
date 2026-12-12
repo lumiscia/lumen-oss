@@ -1,6 +1,6 @@
 use super::*;
 use crate::expr::ExpressionValue;
-use crate::media::{AssetResolver, AssetSources};
+use crate::media::{AssetResolver, BoundSources, MediaBinding, MediaBindings, NoAssets};
 
 #[test]
 fn parses_every_bundled_demo() {
@@ -702,6 +702,130 @@ fn mattes_listing_more_than_four_names_or_a_name_twice_fail_at_load() {
     }
 }
 
+/// A `render_3d`, node 2, listing `mattes` `["a", "b", "c", "d"]`, with `merge` 3 and
+/// `lens_blur` 4 reading it, then `connections` and the edges the graph needs to load.
+#[cfg(feature = "3d")]
+fn named_matte_document(merge_params: Value, connections: Vec<Value>) -> Value {
+    let mut edges = vec![
+        serde_json::json!({ "from_node": 1, "to_node": 2, "to_port": "scene" }),
+        serde_json::json!({ "from_node": 2, "to_node": 3, "to_port": "base" }),
+        serde_json::json!({ "from_node": 2, "to_node": 3, "to_port": "overlay" }),
+        serde_json::json!({ "from_node": 3, "to_node": 4, "to_port": "source" }),
+        serde_json::json!({ "from_node": 4, "to_node": 5, "to_port": "source" }),
+    ];
+    edges.extend(connections);
+    serde_json::json!({
+        "timeline": { "fps": 30, "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "shape_3d" },
+            { "id": 2, "type": "render_3d", "params": { "mattes": ["a", "b", "c", "d"] } },
+            { "id": 3, "type": "merge", "params": merge_params },
+            { "id": 4, "type": "lens_blur" },
+            { "id": 5, "type": "media_output" }
+        ],
+        "connections": edges
+    })
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn a_matte_read_by_name_sets_the_mask_mode_of_its_channel() {
+    use crate::node::compositing::merge::MaskModeDelegate;
+    let read = |name: &str, to_node: u64| {
+        serde_json::json!({
+            "from_node": 2, "from_port": "matte", "matte": name, "to_node": to_node, "to_port": "mask"
+        })
+    };
+    for (merge_params, merge_matte) in [
+        (serde_json::json!({}), "b"),
+        (serde_json::json!({ "mask_mode": "blue" }), "c"),
+    ] {
+        let document = named_matte_document(merge_params, vec![read(merge_matte, 3), read("d", 4)]);
+        let composition = parse_value(&document).unwrap();
+        let nodes = &composition.graph().nodes;
+        let NodeKind::Merge(merge) = &nodes[&NodeId::new(3)] else {
+            panic!("node 3 is a merge")
+        };
+        let NodeKind::LensBlur(blur) = &nodes[&NodeId::new(4)] else {
+            panic!("node 4 is a lens_blur")
+        };
+        assert!(matches!(
+            (merge_matte, &merge.params.mask_mode, &blur.params.mask_mode),
+            ("b", MaskModeDelegate::Green, MaskModeDelegate::Alpha)
+                | ("c", MaskModeDelegate::Blue, MaskModeDelegate::Alpha)
+        ));
+        assert_eq!(
+            merge.mask,
+            Some(crate::node::OutputRef::new(
+                NodeId::new(2),
+                composition.graph().nodes[&NodeId::new(2)]
+                    .output_port("matte")
+                    .unwrap()
+            ))
+        );
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn a_matte_read_by_name_must_be_listed_and_fit_its_target() {
+    let read = |connection: Value| {
+        let mut base = serde_json::json!({
+            "from_node": 2, "from_port": "matte", "to_node": 3, "to_port": "mask"
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(connection.as_object().unwrap().clone());
+        base
+    };
+    let cases = [
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "floor" })),
+            "node 2 has no matte `floor`; its `mattes` are `a`, `b`, `c`, `d`",
+        ),
+        (
+            serde_json::json!({ "mask_mode": "red" }),
+            read(serde_json::json!({ "matte": "b" })),
+            "matte `b` is the green channel of node 2's `matte` output, and node 3 sets \
+             `mask_mode` to \"red\"",
+        ),
+        (
+            serde_json::json!({ "mask_mode": "alpha" }),
+            read(serde_json::json!({ "matte": "a" })),
+            "node 3 sets `mask_mode` to \"alpha\"",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "from_port": "color" })),
+            "so `from_port` must be `matte`",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "from_node": 1 })),
+            "node 1 is a `shape_3d`",
+        ),
+        (
+            serde_json::json!({}),
+            read(serde_json::json!({ "matte": "a", "to_node": 5, "to_port": "source" })),
+            "not `source` of a `media_output`",
+        ),
+    ];
+    for (merge_params, connection, expected) in cases {
+        let document = named_matte_document(merge_params, vec![connection]);
+        let error = parse_value(&document).unwrap_err();
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        let diagnostics = check_value(&document, None, None);
+        let (code, path, _) = codes_and_paths(&diagnostics)[0];
+        assert_eq!(
+            (code, path),
+            ("connection.invalid_matte", "/connections/5/matte"),
+            "{expected}"
+        );
+    }
+}
+
 fn composition_json(timeline: &str, render_settings: &str) -> String {
     format!(
         r#"{{
@@ -1233,7 +1357,7 @@ fn explicit_zero_duration_hides_the_clip_and_negative_literals_are_rejected() {
         "#000000",
     );
     assert!(
-        error.contains("`duration` must be at least 0, or -1 to play to the end, got -2"),
+        error.contains("`duration` must be -1 or at least 0, got -2"),
         "{error}"
     );
 }
@@ -1937,7 +2061,6 @@ fn check_rejects_text_literals_out_of_range() {
         found,
         [
             ("node.invalid_param", "/nodes/0/params/content", Some(3)),
-            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
             ("node.invalid_param", "/nodes/0/params/font_size", Some(3)),
             ("node.invalid_param", "/nodes/0/params/font_weight", Some(3)),
             ("node.invalid_param", "/nodes/0/params/max_width", Some(3)),
@@ -1947,7 +2070,7 @@ fn check_rejects_text_literals_out_of_range() {
     assert!(
         diagnostics.iter().any(|diagnostic| diagnostic
             .message
-            .contains("in `content[1]`, `font_weight`")),
+            .contains("`content[0].font_size` must be from 0 to 1000000, got -2")),
         "{diagnostics:?}"
     );
 }
@@ -1997,6 +2120,62 @@ impl AssetResolver for Assets {
     }
 }
 
+/// The names the tests use, each bound to the stored media of the same id in [`Assets`].
+fn bound_names() -> MediaBindings {
+    let names = ["photo", "clip", "voice", "brand", "robot", "gone"];
+    MediaBindings::try_from(
+        names
+            .map(|name| (name.to_string(), MediaBinding::Asset(name.to_string())))
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "asset:m_1" } },
+            { "id": 2, "type": "text", "params": {
+                "font_family": "lumen:brand",
+                "content": [{ "text": "a", "font_family": "asset:font" }, { "text": "b" }]
+            } },
+            { "id": 3, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
+        "audio": {
+            "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
+            "clips": [
+                { "id": "a", "source_id": "asset:voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+            ]
+        }
+    });
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [
+            ("node.invalid_param", "/nodes/0/params/source", Some(1)),
+            ("node.invalid_param", "/nodes/1/params/font_family", Some(2)),
+            (
+                "node.invalid_param",
+                "/nodes/1/params/content/0/font_family",
+                Some(2)
+            ),
+            ("audio.invalid", "/audio/clips/0/source_id", None),
+        ]
+    );
+    assert!(
+        diagnostics[0].message.contains(
+            "`source`: `asset:m_1` references stored media by id, which a composition can't"
+        ),
+        "{}",
+        diagnostics[0].message
+    );
+}
+
 // Without 3D, the node fails as unsupported before assets are checked.
 #[cfg(feature = "3d")]
 #[test]
@@ -2004,15 +2183,14 @@ fn model_sources_must_reference_model_assets() {
     let model = |id: u64, source: &str| serde_json::json!({ "id": id, "type": "model_3d", "params": { "source": source } });
     let diagnostics = check_value(
         &scene_document(
-            serde_json::json!([
-                model(4, "asset:robot"),
-                model(5, "asset:photo"),
-                model(6, "asset:gone")
-            ]),
+            serde_json::json!([model(4, "robot"), model(5, "photo"), model(6, "gone")]),
             serde_json::json!([]),
         ),
         None,
-        Some(&AssetSources(&Assets)),
+        Some(&BoundSources {
+            assets: &Assets,
+            bindings: &bound_names(),
+        }),
     );
     let assets: Vec<_> = codes_and_paths(&diagnostics)
         .into_iter()
@@ -2037,7 +2215,7 @@ fn model_sources_must_reference_model_assets() {
 }
 
 #[test]
-fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
+fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
     let media = |id: u64, kind: &str, source: &str| serde_json::json!({ "id": id, "type": "media_in", "params": { "kind": kind, "source": source } });
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
@@ -2045,49 +2223,50 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
         "compositions": {
             "card": {
                 "nodes": [
-                    media(1, "image", "asset:clip"),
+                    media(1, "image", "clip"),
                     { "id": 2, "type": "media_output" }
                 ],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
                 "audio": {
                     "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
                     "clips": [
-                        { "id": "c", "source_id": "asset:gone", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                        { "id": "c", "source_id": "gone", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
                     ]
                 }
             }
         },
         "nodes": [
-            media(1, "image", "asset:photo"),
-            media(2, "video", "asset:clip"),
-            media(3, "video", "asset:gone"),
+            media(1, "image", "photo"),
+            media(2, "video", "clip"),
+            media(3, "video", "gone"),
             media(4, "image", "photo.png"),
             { "id": 5, "type": "text", "params": {
-                "font_family": "asset:brand",
-                "content": [{ "text": "a", "font_family": "asset:photo" }, { "text": "b" }]
+                "font_family": "brand",
+                "content": [{ "text": "a", "font_family": "photo" }, { "text": "b" }]
             } },
             { "id": 6, "type": "media_output" },
-            media(7, "=if(frame < 5, 0, 1)", "asset:clip"),
-            media(8, "=if(frame < 5, 0, 1)", "asset:photo"),
-            media(9, "=if(frame < 5, 0, 1)", "asset:brand"),
-            media(10, "=if(frame < 5, 0, 1)", "asset:voice")
+            media(7, "=if(frame < 5, 0, 1)", "clip"),
+            media(8, "=if(frame < 5, 0, 1)", "photo"),
+            media(9, "=if(frame < 5, 0, 1)", "brand"),
+            media(10, "=if(frame < 5, 0, 1)", "voice")
         ],
         "connections": [{ "from_node": 5, "to_node": 6, "to_port": "source" }],
         "audio": {
             "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
             "clips": [
-                { "id": "a", "source_id": "asset:voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                { "id": "b", "source_id": "asset:brand", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                { "id": "a", "source_id": "voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
+                { "id": "b", "source_id": "brand", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
             ]
         }
     });
     let unknown = |_: &str| false;
+    let bindings = bound_names();
+    let sources = BoundSources {
+        assets: &Assets,
+        bindings: &bindings,
+    };
     assert_eq!(
-        codes_and_paths(&check_value(
-            &document,
-            Some(&unknown),
-            Some(&AssetSources(&Assets))
-        )),
+        codes_and_paths(&check_value(&document, Some(&unknown), Some(&sources))),
         [
             ("media.not_found", "/nodes/2/params/source", Some(3)),
             (
@@ -2110,12 +2289,15 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
             ),
         ]
     );
-    // Without the asset store, references aren't checked, nor taken for families.
-    assert!(check_value(&document, Some(&unknown), None).is_empty());
+    // Without a checker, bound names aren't checked, nor fonts.
+    assert!(check_value(&document, None, None).is_empty());
     let no_assets = check_value(
         &document,
         None,
-        Some(&AssetSources(&crate::media::NoAssets)),
+        Some(&BoundSources {
+            assets: &NoAssets,
+            bindings: &bindings,
+        }),
     );
     assert_eq!(no_assets.len(), 13);
     assert!(

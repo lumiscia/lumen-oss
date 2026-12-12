@@ -224,13 +224,14 @@ describe("Composition inputs", () => {
 
   test("`out` stays out of the composition's JSON", () => {
     const composition = new Composition();
-    const shaded = nodes.render_3d({});
+    const shaded = nodes.render_3d({ scene: nodes.merge_3d() });
     const render = composition.addNode({ type: "merge", inputs: { base: shaded.out.color } });
 
-    expect(Object.keys(shaded)).toEqual(["type"]);
+    expect(Object.keys(shaded)).toEqual(["type", "inputs"]);
     expect(JSON.parse(JSON.stringify(composition)).nodes).toEqual([
-      { id: 0, type: "render_3d" },
-      { id: 1, type: "merge" },
+      { id: 0, type: "merge_3d" },
+      { id: 1, type: "render_3d" },
+      { id: 2, type: "merge" },
     ]);
     expect("out" in render).toBe(false);
     expect(nodes.shape_3d()).not.toHaveProperty("out");
@@ -249,8 +250,30 @@ describe("Composition inputs", () => {
       to_port: "mask",
     });
     expect(() =>
-      composition.connect(nodes.render_3d({}).out.depth, fogged, { toPort: "overlay" }),
+      composition.connect(nodes.render_3d({ scene: 0 }).out.depth, fogged, { toPort: "overlay" }),
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
+  });
+
+  test("a matte read by name connects the packed `matte` output with its name", () => {
+    const composition = new Composition();
+    const render = nodes.render_3d({ scene: nodes.merge_3d({}), mattes: ["product", "floor"] });
+    composition.addNode(
+      nodes.merge({ base: render.out.color, overlay: render, mask: render.mattes.floor }),
+    );
+    const hero = composition.addNode({
+      type: "render_3d",
+      params: { mattes: ["hero"] },
+      inputs: { scene: 0 },
+    });
+    const blur = composition.addNode({ type: "lens_blur", inputs: { source: hero } });
+    composition.connect(hero.mattes.hero, blur, { toPort: "mask" });
+
+    expect(composition.toJSON().connections.filter((c) => c.to_port === "mask")).toEqual([
+      { from_node: 1, from_port: "matte", matte: "floor", to_node: 2, to_port: "mask" },
+      { from_node: hero.id, from_port: "matte", matte: "hero", to_node: blur.id, to_port: "mask" },
+    ]);
+    expect(Object.keys(render.mattes)).toEqual(["product", "floor"]);
+    expect(Object.keys(render)).not.toContain("mattes");
   });
 
   test("a spread variant of a node value is a second node, read through its own handle", () => {
@@ -372,6 +395,99 @@ describe("Composition audio", () => {
       ],
       tracks: [{ id: "music", gain: "=if(((time >= 2) && (time < 6)), 0.25, 1)" }, { id: "main" }],
     });
+  });
+
+  test("passes speed, reverse, a source loop in seconds and pan", () => {
+    const composition = new Composition();
+
+    composition.addAudio({
+      source: "audio:a",
+      startSeconds: 0,
+      durationSeconds: 4,
+      offsetSeconds: 0.5,
+      speed: 1.5,
+      reverse: true,
+      loopSeconds: 0.25,
+      pan: -0.5,
+    });
+
+    expect(composition.toJSON().audio?.clips[0]).toEqual({
+      duration_ms: 4_000,
+      id: "main-clip-1",
+      loop_ms: 250,
+      pan: -0.5,
+      reverse: true,
+      source_id: "audio:a",
+      source_start_ms: 500,
+      speed: 1.5,
+      start_ms: 0,
+      track_id: "main",
+    });
+  });
+
+  test("passes fade curves, and crossfades from the clip before on the track", () => {
+    const composition = new Composition();
+
+    composition
+      .addAudio({ source: "audio:a", startSeconds: 0, durationSeconds: 2, fadeOutSeconds: 0.25 })
+      .addAudio({ source: "audio:v", startSeconds: 0, durationSeconds: 4, trackId: "voice" })
+      .addAudio({
+        source: "audio:b",
+        startSeconds: 1.5,
+        durationSeconds: 2,
+        crossfadeSeconds: 0.5,
+        fadeInCurve: "linear",
+        fadeOutCurve: "s_curve",
+        fadeOutSeconds: 1,
+      });
+
+    expect(composition.toJSON().audio?.clips).toEqual([
+      {
+        duration_ms: 2_000,
+        fade_out_curve: "linear",
+        fade_out_ms: 500,
+        id: "main-clip-1",
+        source_id: "audio:a",
+        start_ms: 0,
+        track_id: "main",
+      },
+      {
+        duration_ms: 4_000,
+        id: "voice-clip-1",
+        source_id: "audio:v",
+        start_ms: 0,
+        track_id: "voice",
+      },
+      {
+        duration_ms: 2_000,
+        fade_in_curve: "linear",
+        fade_in_ms: 500,
+        fade_out_curve: "s_curve",
+        fade_out_ms: 1_000,
+        id: "main-clip-2",
+        source_id: "audio:b",
+        start_ms: 1_500,
+        track_id: "main",
+      },
+    ]);
+    expect(() =>
+      composition.addAudio({
+        source: "audio:c",
+        startSeconds: 0,
+        durationSeconds: 1,
+        trackId: "empty",
+        crossfadeSeconds: 0.5,
+      }),
+    ).toThrow("which has none");
+    expect(() =>
+      composition.addAudio({
+        source: "audio:c",
+        startSeconds: 0,
+        durationSeconds: 1,
+        crossfadeSeconds: 0.5,
+        fadeInSeconds: 0.5,
+      }),
+    ).toThrow("not both");
   });
 
   test("rounds seconds to the nearest millisecond", () => {

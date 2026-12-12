@@ -12,7 +12,6 @@ import {
   type LumenPreviewRange,
   type PlaybackSettings,
 } from "../playback-range.js";
-import { toMediaMessageEntry } from "../media/formats.js";
 import type { MediaEntryState } from "../media/lifecycle.js";
 import { sameMediaInput } from "../media/source.js";
 import { assetHint } from "../asset-hint.js";
@@ -46,6 +45,7 @@ import type {
   LumenPreviewComposition,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenRuntime,
   LumenRuntimeFile,
 } from "./types.js";
@@ -251,7 +251,8 @@ export class LumenPreviewSession {
     attachment.worker = worker;
     attachment.transport.audio = new LumenAudioEngine({
       ...this.#audioOptions,
-      workerUrl: this.#runtime.audioWorker,
+      mixer: { postMessage: (message, transfer) => attachment.post(message, transfer) },
+      probeAudio: (blob, signal) => this.#callEngine(() => ({ kind: "audio-index", blob }), signal),
       workletUrl: this.#runtime.audioWorklet,
       onClockChange: () => attachment.transport.correctClock(),
       onError: (message) => this.#reportError("audio_failed", "audio", message),
@@ -310,14 +311,32 @@ export class LumenPreviewSession {
    * Runs `call` in the worker, which it waits for when the worker isn't ready yet. Rejects at once
    * when the worker failed to start, crashed or was stopped, with that error.
    */
-  #callEngine<T>(call: () => LumenPreviewEngineCall): Promise<T> {
+  #callEngine<T>(call: () => LumenPreviewEngineCall, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (this.#engineStopped) {
         reject(this.#engineStopped.error);
         return;
       }
       const requestId = ++this.#engineCallCount;
-      const pending = { call: call(), reject, resolve: resolve as (result: unknown) => void };
+      signal?.throwIfAborted();
+      const cancel = () => {
+        if (this.#engineCalls.delete(requestId)) {
+          reject(signal?.reason);
+          this.#live?.post({ type: "cancel-audio-index", requestId });
+        }
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      const pending = {
+        call: call(),
+        reject(error: unknown) {
+          signal?.removeEventListener("abort", cancel);
+          reject(error);
+        },
+        resolve(result: unknown) {
+          signal?.removeEventListener("abort", cancel);
+          resolve(result as T);
+        },
+      };
       this.#engineCalls.set(requestId, pending);
       if (this.#live?.worker) {
         this.#postEngineCall(this.#live, requestId, pending);
@@ -431,7 +450,8 @@ export class LumenPreviewSession {
   #syncInputs(live: Attachment): void {
     let next: ResolvedPreviewInputs;
     try {
-      next = resolvePreviewInputs(this.#inputs.composition, this.#inputs.media, this.#inputs.fonts);
+      const { assets, composition, fonts, media } = this.#inputs;
+      next = resolvePreviewInputs(composition, media, fonts, assets);
     } catch (error) {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
@@ -453,6 +473,7 @@ export class LumenPreviewSession {
       previous &&
       previous.compositionJson === next.compositionJson &&
       sameEntries(previous.media, next.media, sameMediaEntry) &&
+      sameEntries(previous.assets, next.assets, sameMediaEntry) &&
       sameEntries(previous.fonts, next.fonts, sameMediaInput)
     ) {
       live.load.inputs = next;
@@ -474,6 +495,7 @@ export class LumenPreviewSession {
       live.transport.unload();
       live.post({ loadId: load.id, type: "unload" });
       // The worker drops every source on unload, so the next load sends them all again.
+      live.sentAssets = new Map();
       live.sentFonts = new Map();
       live.sentMedia = new Map();
       this.#previewInternals.update({
@@ -490,29 +512,24 @@ export class LumenPreviewSession {
       return;
     }
 
-    const media = [...next.media].filter(([source, entry]) => {
-      const sent = live.sentMedia.get(source);
-      return !sent || !sameMediaEntry(sent, entry);
-    });
-    const fonts = [...next.fonts].filter(([family, source]) => {
-      const sent = live.sentFonts.get(family);
-      return !sent || !sameMediaInput(sent, source);
-    });
     try {
       live.post({
+        assets: changedEntries(next.assets, live.sentAssets, sameMediaEntry),
         clock: live.transport.clock,
         compositionJson,
-        fonts,
+        fonts: changedEntries(next.fonts, live.sentFonts, sameMediaInput),
+        keepAssets: [...next.assets.keys()],
         keepFonts: [...next.fonts.keys()],
         keepMedia: [...next.media.keys()],
         loadId: load.id,
-        media: media.map(([source, entry]) => [source, toMediaMessageEntry(source, entry)]),
+        media: changedEntries(next.media, live.sentMedia, sameMediaEntry),
         type: "load",
       });
+      live.sentAssets = next.assets;
       live.sentFonts = next.fonts;
       live.sentMedia = next.media;
     } catch (error) {
-      // A source that can't cross to a worker, such as a Request, or an unknown format throws here.
+      // A source that can't cross to a worker, such as a Request, throws here.
       this.#loadFailed(live, load, error);
     }
   }
@@ -590,6 +607,9 @@ export class LumenPreviewSession {
         break;
       case "audio-source-released":
         transport.audio?.removeSource(event.source);
+        break;
+      case "chunk":
+        transport.audio?.receiveChunk(event);
         break;
       case "engine-call-settled":
         this.#settleEngineCall(event);
@@ -692,7 +712,11 @@ export class LumenPreviewSession {
     audio.loadSource(source, input).then(
       () => {
         if (live === this.#live) {
-          live.post({ failure: null, requestId, type: "audio-source-settled" });
+          live.post({
+            failure: null,
+            requestId,
+            type: "audio-source-settled",
+          });
         }
       },
       (error: unknown) => {
@@ -720,6 +744,7 @@ export class LumenPreviewSession {
     const frame = transport.load(event, this.preview.getSnapshot().frame);
     invokeCallback(this.#inputs, this.#inputs.onStats, {
       ...EMPTY_PREVIEW_STATS,
+      bindMs: event.bindMs ?? 0,
       targetFrameDurationMs: 1_000 / event.fps,
       timelineFps: event.fps,
     });
@@ -766,6 +791,9 @@ export class LumenPreviewSession {
     invokeCallback(this.#inputs, this.#inputs.onStats, {
       actualFps: event.actualFps,
       frame: event.frame,
+      bindMs: event.bindMs ?? 0,
+      prepareMs: event.prepareMs ?? 0,
+      drawMs: event.renderMs - (event.prepareMs ?? 0),
       renderMs: event.renderMs,
       targetFrameDurationMs: 1_000 / timeline.fps,
       timelineFps: timeline.fps,
@@ -811,11 +839,15 @@ function isRenderScale(renderScale: number | undefined): renderScale is number {
   return renderScale !== undefined && Number.isFinite(renderScale) && renderScale > 0;
 }
 
-export function mountPreview(
+/**
+ * Mounts a preview session on `host`. A composition that declared assets needs an `assets` entry
+ * for each of their names.
+ */
+export function mountPreview<Composition extends LumenPreviewComposition = LumenPreviewComposition>(
   host: HTMLElement,
-  options: LumenPreviewSessionOptions,
+  options: WithDeclaredAssets<LumenPreviewSessionOptions, Composition>,
 ): LumenPreviewSession {
-  const session = new LumenPreviewSession(options);
+  const session = new LumenPreviewSession(options as LumenPreviewSessionOptions);
   void session.attach(host);
   return session;
 }
@@ -823,7 +855,6 @@ export function mountPreview(
 interface RuntimeUrls {
   worker: string;
   wasm: string;
-  audioWorker: string;
   audioWorklet: string;
 }
 
@@ -842,7 +873,6 @@ function resolveRuntime(
   return {
     worker: locate(runtime.worker),
     wasm: locate(runtime.wasm),
-    audioWorker: locate(runtime.audioWorker),
     audioWorklet: locate(runtime.audioWorklet),
   };
 }
@@ -935,6 +965,18 @@ function startWorker(
       failed("a message could not be read");
     };
     worker.postMessage(start);
+  });
+}
+
+/** The entries of `next` that `sent` doesn't already hold, as a source can be large. */
+function changedEntries<T>(
+  next: ReadonlyMap<string, T>,
+  sent: ReadonlyMap<string, T>,
+  same: (left: T, right: T) => boolean,
+): [string, T][] {
+  return [...next].filter(([key, value]) => {
+    const previous = sent.get(key);
+    return previous === undefined || !same(previous, value);
   });
 }
 

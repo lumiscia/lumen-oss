@@ -5,7 +5,7 @@ use std::{
 
 use crate::error::{LumenError, MediaFailure, MediaReason, RenderError};
 use crate::media::{
-    AssetKind, FontResolver, MediaIdentity, MediaStore, TextSession, asset_id, resolve_as, sniff,
+    AssetKind, FontResolver, MediaIdentity, MediaStore, TextSession, resolve_as, sniff,
 };
 
 use super::text::TextLayoutParams;
@@ -58,9 +58,9 @@ pub(crate) fn load_font_family(
     };
     let (identity, resolver) = match resolve_as::<dyn FontResolver>(store, font_family) {
         Ok(resolved) => resolved,
-        // A family the store doesn't have falls back to other fonts, unless it names an asset.
+        // A family the store doesn't have falls back to other fonts, unless the store binds it.
         Err(error)
-            if asset_id(font_family).is_none()
+            if !store.requires_font(font_family)
                 && error.failure().is_some_and(|failure| {
                     matches!(failure.reason, MediaReason::NotFound { .. })
                 }) =>
@@ -162,7 +162,8 @@ mod tests {
         }
     }
 
-    /// Serves Inter as "Known", or every family if `every_family`, all as one identity.
+    /// Serves Inter as "Known", or every family if `every_family`, all as one identity, and binds
+    /// "Bound" without serving it.
     #[derive(Debug, Default)]
     struct CountingStore {
         every_family: bool,
@@ -204,6 +205,10 @@ mod tests {
                 })),
             ))
         }
+
+        fn requires_font(&self, family: &str) -> bool {
+            family == "Bound"
+        }
     }
 
     const INTER: &[u8] = include_bytes!("../../../../text/assets/inter/InterVariable-Latin.ttf");
@@ -223,7 +228,7 @@ mod tests {
         assert_eq!(system.family_resolver("Unknown"), None);
         assert_eq!(store.reads.load(Ordering::Relaxed), 1);
 
-        let missing = load_font_family(&mut system, Some(&store), "asset:brand").unwrap_err();
+        let missing = load_font_family(&mut system, Some(&store), "Bound").unwrap_err();
         assert_eq!(missing.code(), "media.not_found");
     }
 

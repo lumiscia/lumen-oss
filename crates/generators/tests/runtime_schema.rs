@@ -1,6 +1,5 @@
 use lumen_3d::model::{AnimationInfo, CameraInfo, MaterialInfo, ModelInfo};
 use lumen_engine::{
-    audio::{AudioPlan, AudioSegment, AudioVoice},
     diagnostic::{Diagnostic, Severity},
     error::MediaFailure,
     media::{
@@ -154,33 +153,6 @@ fn model_info_matches_the_schema() {
             cameras: vec![CameraInfo {
                 index: 0,
                 name: Some("main".to_string()),
-            }],
-        },
-    );
-}
-
-#[test]
-fn audio_plan_matches_the_schema() {
-    assert_valid(
-        "AudioPlan",
-        &AudioPlan {
-            voices: vec![AudioVoice {
-                source_id: "a".to_string(),
-                source_start: 0.0,
-                duration: 48_000.0,
-                fade_in: 0.0,
-                fade_out: 100.0,
-                at: MediaLocation::Node(param(None)),
-            }],
-            segments: vec![AudioSegment {
-                voice: 0,
-                start: 0,
-                frames: 512,
-                position: 0.0,
-                step: 1.0,
-                from: 0.0,
-                to: 48_000.0,
-                gain: [0.0, 1.0],
             }],
         },
     );

@@ -9,9 +9,7 @@ use crate::expr::ExpressionContext;
 use crate::gpu::frame_graph::{
     ComputeProgram, CropParams, FrameCx, Raster, Staticness, dispatch_for, held, quantized_domain,
 };
-use crate::node::{
-    Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, motion,
-};
+use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, motion};
 
 /// Most sub-frames a `motion_blur` node renders.
 pub(crate) const MAX_MOTION_BLUR_SAMPLES: i64 = 64;
@@ -140,18 +138,6 @@ impl crate::gpu::frame_graph::RecordNode for MotionBlur {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&ACCUMULATE)?;
         programs.compute(&RESOLVE)
-    }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        let samples = match self.params.samples {
-            Deferred::Value(samples) => samples_error(samples).map(|details| ("samples", details)),
-            Deferred::Expr(_) => None,
-        };
-        let shutter = match self.params.shutter {
-            Deferred::Value(shutter) => shutter_error(shutter).map(|details| ("shutter", details)),
-            Deferred::Expr(_) => None,
-        };
-        samples.into_iter().chain(shutter).collect()
     }
 
     fn record(
@@ -308,6 +294,7 @@ fn add_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::node::Deferred;
 
     fn offsets(samples: i64, shutter: f64) -> crate::Result<Option<Vec<f64>>> {
         let mut node = MotionBlur::default();

@@ -1,0 +1,635 @@
+//! Timing expressions: the root's `timeline.duration_frames` and its audio clips' `duration_ms`
+//! written as an `=expression` of media metadata, such as
+//! `=ceil(media_duration('intro.mp4') * fps)`. They are resolved to numbers once, before the
+//! composition loads: [`timing_media`] names the media they read, and [`resolve_timing`] writes
+//! their values into the document from that media's metadata.
+
+use std::{borrow::Cow, collections::BTreeMap};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{DEFAULT_FPS, ParseError, StringParam, classify_string, dotted};
+use crate::{
+    audio::AudioResolver,
+    error::{At, DocumentError, LumenError, MediaError},
+    expr::{
+        BuiltinFn, ExprNode, Expression, ExpressionContext, ExpressionValue, FunctionScope,
+        GlobalVar, UnaryOp, functions::visit, quoted_source,
+    },
+    media::{AssetKind, ImageResolver, MediaStore, VideoFrameResolver, resolve_as},
+};
+
+/// What timing expressions read of one media file. A value the media doesn't have is `None`, and
+/// an expression that reads it fails.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct MediaTiming {
+    /// Seconds it plays: a video's presented frames divided by its frame rate, or an audio
+    /// file's duration.
+    pub duration_seconds: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    /// A video's presented frames.
+    pub frames: Option<u64>,
+}
+
+/// The names of the media that `root`'s timing expressions read, sorted and each once, or why
+/// an expression can't be resolved whatever the media holds.
+pub fn timing_media(root: &Value) -> Result<Vec<String>, ParseError> {
+    Ok(timing_inputs(root)?.into_keys().collect())
+}
+
+/// Candidate kinds for each metadata read. Width accepts image or video, duration audio or
+/// video. A source read both ways must supply both values.
+pub fn timing_inputs(root: &Value) -> Result<BTreeMap<String, Vec<AssetKind>>, ParseError> {
+    let timings = timings(root).map_err(|errors| ParseError::new(root, errors))?;
+    let mut inputs = BTreeMap::new();
+    for timing in &timings {
+        visit(timing.expression.ast(), &mut |node| {
+            if let Some((function, name)) = media_read(node) {
+                let kinds = inputs
+                    .entry(name.to_string())
+                    .or_insert_with(|| vec![AssetKind::Video, AssetKind::Image, AssetKind::Audio]);
+                kinds.retain(|kind| match function {
+                    BuiltinFn::MediaWidth | BuiltinFn::MediaHeight => *kind != AssetKind::Audio,
+                    BuiltinFn::MediaDuration => *kind != AssetKind::Image,
+                    _ => *kind == AssetKind::Video,
+                });
+            }
+        });
+    }
+    Ok(inputs)
+}
+
+/// A structural check before a host fetches metadata. The document is for dependency
+/// discovery only. Rendering always loads the document produced by `resolve_timing`.
+pub struct TimingPreflight<'a> {
+    pub document: Cow<'a, Value>,
+    pub inputs: BTreeMap<String, Vec<AssetKind>>,
+}
+
+pub fn timing_preflight(root: &Value) -> Result<TimingPreflight<'_>, ParseError> {
+    let inputs = timing_inputs(root)?;
+    let provisional = if inputs.is_empty() {
+        resolve_timing(root, &BTreeMap::new())?
+    } else {
+        let mut copy = root.clone();
+        for timing in timings(root).map_err(|errors| ParseError::new(root, errors))? {
+            let slot = copy
+                .pointer_mut(&timing.pointer)
+                .expect("known timing field");
+            *slot = match timing.unit {
+                Unit::Parameter => Value::String("=1".into()),
+                Unit::Frames | Unit::Milliseconds => Value::from(1),
+            };
+        }
+        Cow::Owned(copy)
+    };
+    Ok(TimingPreflight {
+        document: provisional,
+        inputs,
+    })
+}
+
+/// `root` with each timing expression replaced by its value, from the metadata of the media it
+/// reads in `media`, keyed by name. A document without timing expressions is returned as it is.
+pub fn resolve_timing<'a>(
+    root: &'a Value,
+    media: &BTreeMap<String, MediaTiming>,
+) -> Result<Cow<'a, Value>, ParseError> {
+    resolve_with(root, &mut |name| {
+        media
+            .get(name)
+            .copied()
+            .ok_or_else(|| "no metadata was given for it".to_string())
+    })
+}
+
+/// [`resolve_timing`] with the metadata of media that `store` resolves, each read once.
+pub fn resolve_timing_from_store<'a>(
+    root: &'a Value,
+    store: &dyn MediaStore,
+) -> Result<Cow<'a, Value>, ParseError> {
+    let mut probed = BTreeMap::new();
+    resolve_with(root, &mut |name| {
+        probed
+            .entry(name.to_string())
+            .or_insert_with(|| probe_media_timing(store, name).map_err(|error| error.to_string()))
+            .clone()
+    })
+}
+
+/// The metadata of `source` as `store` resolves it: a video of more than one frame, else audio,
+/// else a video's single frame, else an image. A still beside sound, such as cover art, is audio.
+pub fn probe_media_timing(store: &dyn MediaStore, source: &str) -> Result<MediaTiming, MediaError> {
+    let video = resolve_as::<dyn VideoFrameResolver>(store, source).map(|(_, video)| {
+        let metadata = video.metadata();
+        let fps = video.exact_fps();
+        MediaTiming {
+            duration_seconds: (fps > 0.0).then(|| f64::from(metadata.frame_count) / fps),
+            width: Some(metadata.width),
+            height: Some(metadata.height),
+            fps: Some(fps),
+            frames: Some(u64::from(metadata.frame_count)),
+        }
+    });
+    if video
+        .as_ref()
+        .is_ok_and(|video| video.frames.is_some_and(|frames| frames > 1))
+    {
+        return video;
+    }
+    if let Ok((_, audio)) = resolve_as::<dyn AudioResolver>(store, source) {
+        return Ok(MediaTiming {
+            duration_seconds: audio.duration_seconds(),
+            ..MediaTiming::default()
+        });
+    }
+    let error = match video {
+        Ok(video) => return Ok(video),
+        Err(error) => error,
+    };
+    match resolve_as::<dyn ImageResolver>(store, source) {
+        Ok((_, image)) => {
+            let metadata = image.metadata();
+            Ok(MediaTiming {
+                width: Some(metadata.width),
+                height: Some(metadata.height),
+                ..MediaTiming::default()
+            })
+        }
+        Err(_) => Err(error),
+    }
+}
+
+/// What a timing expression gives.
+#[derive(Clone, Copy)]
+enum Unit {
+    Frames,
+    Milliseconds,
+    Parameter,
+}
+
+/// A timing expression, and the JSON pointer of the value that holds it.
+struct Timing {
+    pointer: String,
+    unit: Unit,
+    expression: Expression,
+}
+
+impl Timing {
+    fn error(&self, details: impl std::fmt::Display) -> LumenError {
+        let source = &self.expression.source;
+        let quoted = quoted_source(source, "");
+        DocumentError::Invalid {
+            at: At::default(),
+            details: format!("`{}`: `={quoted}` {details}", dotted(&self.pointer)),
+            pointer: self.pointer.clone(),
+        }
+        .into()
+    }
+}
+
+fn resolve_with<'a>(
+    root: &'a Value,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+) -> Result<Cow<'a, Value>, ParseError> {
+    let timings = timings(root).map_err(|errors| ParseError::new(root, errors))?;
+    if timings.is_empty() {
+        return Ok(Cow::Borrowed(root));
+    }
+    let ctx = ExpressionContext {
+        fps: (root.pointer("/timeline/fps"))
+            .and_then(Value::as_f64)
+            .unwrap_or(DEFAULT_FPS),
+        width: dimension(root, "/render_settings/width"),
+        height: dimension(root, "/render_settings/height"),
+        ..ExpressionContext::default()
+    };
+    let mut resolved = root.clone();
+    let mut errors = Vec::new();
+    for timing in &timings {
+        match value(timing, &ctx, media) {
+            Ok(value) => {
+                *resolved
+                    .pointer_mut(&timing.pointer)
+                    .expect("timings are found at their pointers") = value;
+            }
+            Err(error) => errors.push(error),
+        }
+    }
+    if errors.is_empty() {
+        Ok(Cow::Owned(resolved))
+    } else {
+        Err(ParseError::new(root, errors))
+    }
+}
+
+/// A render setting as a timing expression's `width` or `height` reads it. One that isn't a whole
+/// number reads as 0, and loading the composition then reports it.
+fn dimension(root: &Value, pointer: &str) -> u32 {
+    (root.pointer(pointer))
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0)
+}
+
+/// The timing expressions of `root`, parsed with its functions, or what is wrong with them.
+fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
+    let mut found = Vec::new();
+    let mut add = |pointer: String, unit| {
+        if let Some(Value::String(text)) = root.pointer(&pointer)
+            && let Some(StringParam::Expression(source)) = classify_string(text)
+        {
+            found.push((pointer, unit, source));
+        }
+    };
+    add("/timeline/duration_frames".to_string(), Unit::Frames);
+    let clips = (root.pointer("/audio/clips"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    for index in 0..clips {
+        add(
+            format!("/audio/clips/{index}/duration_ms"),
+            Unit::Milliseconds,
+        );
+    }
+    // Audio placement expressions such as sourceFrame can combine a static metadata read
+    // with per-frame arithmetic. Bind the read and keep the rest of the expression live.
+    if let Some(nodes) = root.get("nodes").and_then(Value::as_array) {
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(params) = node.get("params").and_then(Value::as_object) {
+                for (key, value) in params {
+                    if let Some(text) = value.as_str()
+                        && text.starts_with('=')
+                        && text.contains("media_")
+                        && !key.contains(['/', '~'])
+                    {
+                        add(format!("/nodes/{index}/params/{key}"), Unit::Parameter);
+                    }
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Functions that aren't a map of strings are reported when the composition loads.
+    let functions = (root.get("functions"))
+        .and_then(|functions| BTreeMap::<String, String>::deserialize(functions).ok())
+        .unwrap_or_default();
+    let _scope = FunctionScope::enter(&functions)
+        .map_err(|error| vec![DocumentError::Function { error }.into()])?;
+    let mut timings = Vec::new();
+    let mut errors = Vec::new();
+    for (pointer, unit, source) in found {
+        match Expression::parse(source) {
+            Ok(expression) => {
+                let timing = Timing {
+                    pointer,
+                    unit,
+                    expression,
+                };
+                match problem(&timing.expression, matches!(unit, Unit::Parameter)) {
+                    Some(problem) => errors.push(timing.error(problem)),
+                    None => timings.push(timing),
+                }
+            }
+            Err(error) => {
+                let error = error.to_string();
+                let quoted = quoted_source(source, &error);
+                errors.push(
+                    DocumentError::Invalid {
+                        at: At::default(),
+                        details: format!("`{}`: `={quoted}`: {error}", dotted(&pointer)),
+                        pointer,
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(timings)
+    } else {
+        Err(errors)
+    }
+}
+
+/// `node` as a `media_*` read of a literal name.
+fn media_read(node: &ExprNode) -> Option<(BuiltinFn, &str)> {
+    match node {
+        ExprNode::Builtin(builtin, args) if builtin.reads_media() => match args.as_slice() {
+            [ExprNode::Literal(ExpressionValue::String(name))] => Some((*builtin, name)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What `expression` reads that a timing expression, evaluated once before the composition
+/// loads, has no value for.
+fn problem(expression: &Expression, parameter: bool) -> Option<String> {
+    const READS: &str = "a timing expression is evaluated once, before the composition loads, \
+                         and reads only `fps`, `width`, `height` and the `media_*` functions";
+    let mut problem = None;
+    visit(expression.ast(), &mut |node| {
+        if problem.is_some() {
+            return;
+        }
+        if parameter && !matches!(node, ExprNode::Builtin(b, _) if b.reads_media()) {
+            return;
+        }
+        problem = match node {
+            ExprNode::Global(GlobalVar::Fps | GlobalVar::Width | GlobalVar::Height) => None,
+            ExprNode::Global(global) => Some(format!("reads `{}`; {READS}", global.name())),
+            ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => {
+                Some(format!("reads node {id}; {READS}"))
+            }
+            ExprNode::Builtin(builtin, _) if builtin.reads_media() => media_read(node).map_or_else(
+                || {
+                    Some({
+                        format!(
+                            "calls `{}` with a name that isn't a string literal; it takes the \
+                         media's name as written, such as `{}('intro.mp4')`",
+                            builtin.name(),
+                            builtin.name()
+                        )
+                    })
+                },
+                |(_, name)| crate::media::binding_name_problem(name),
+            ),
+            ExprNode::Builtin(
+                builtin @ (BuiltinFn::Prop
+                | BuiltinFn::InstanceData
+                | BuiltinFn::TextWidth
+                | BuiltinFn::TextHeight
+                | BuiltinFn::Progress
+                | BuiltinFn::Tween),
+                _,
+            ) => Some(format!("calls `{}`; {READS}", builtin.name())),
+            _ => None,
+        };
+    });
+    problem
+}
+
+/// What the `media_*` call `builtin` reads of the media `name`.
+fn media_value(
+    builtin: BuiltinFn,
+    name: &str,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+) -> Result<f64, String> {
+    let call = format!("`{}('{name}')`", builtin.name());
+    let metadata = media(name).map_err(|why| format!("reads {call}, but {why}"))?;
+    let (what, value) = match builtin {
+        BuiltinFn::MediaDuration => ("duration", metadata.duration_seconds),
+        BuiltinFn::MediaWidth => ("width", metadata.width.map(f64::from)),
+        BuiltinFn::MediaHeight => ("height", metadata.height.map(f64::from)),
+        BuiltinFn::MediaFps => ("frame rate", metadata.fps),
+        BuiltinFn::MediaFrames => ("frame count", metadata.frames.map(|frames| frames as f64)),
+        _ => unreachable!("only media reads have a name"),
+    };
+    value.ok_or_else(|| format!("reads {call}, but `{name}` has no {what}"))
+}
+
+/// The value `timing` resolves to, as the number its value holds.
+fn value(
+    timing: &Timing,
+    ctx: &ExpressionContext<'_>,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+) -> Result<Value, LumenError> {
+    if matches!(timing.unit, Unit::Parameter) {
+        let mut source = timing.expression.source.clone();
+        let calls = crate::expr::media_calls(&source).map_err(|error| timing.error(error))?;
+        for (span, function, name) in calls.into_iter().rev() {
+            let number =
+                media_value(function, &name, media).map_err(|error| timing.error(error))?;
+            source.replace_range(span, &number.to_string());
+        }
+        return Ok(Value::String(format!("={source}")));
+    }
+    let expression = timing.expression.rewrite(&mut |node| match node {
+        // Whole frames computed from seconds can land a rounding error past the whole number.
+        ExprNode::Builtin(builtin @ (BuiltinFn::Ceil | BuiltinFn::Floor), args) => {
+            let args = (args.into_iter())
+                .map(|arg| ExprNode::Unary(UnaryOp::Frames, Box::new(arg)))
+                .collect();
+            Ok(ExprNode::Builtin(builtin, args))
+        }
+        node => match media_read(&node) {
+            Some((builtin, name)) => media_value(builtin, name, media)
+                .map(|value| ExprNode::Literal(ExpressionValue::Number(value))),
+            None => Ok(node),
+        },
+    });
+    let expression = expression.map_err(|details| timing.error(details))?;
+    let value = expression
+        .evaluate(ctx)
+        .map_err(|error| timing.error(format!("fails: {error}")))?;
+    let number = value.as_f64().ok_or_else(|| {
+        timing.error(format!(
+            "gives a {}, where a number is needed",
+            value.type_name()
+        ))
+    })?;
+    let (unit, max) = match timing.unit {
+        Unit::Parameter => unreachable!(),
+        Unit::Frames => ("frames", f64::from(u32::MAX)),
+        // The most a JSON number holds exactly.
+        Unit::Milliseconds => ("milliseconds", 9_007_199_254_740_991.0),
+    };
+    let whole = number.round();
+    if !number.is_finite() || (number - whole).abs() > 1e-9 {
+        return Err(timing.error(format!(
+            "gives {number}, which isn't a whole number of {unit}; round it with `ceil`, \
+             `floor` or `round`"
+        )));
+    }
+    if !(1.0..=max).contains(&whole) {
+        return Err(timing.error(format!("gives {whole}; it must be from 1 to {max} {unit}")));
+    }
+    Ok(Value::from(whole as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::{Value, json};
+
+    use super::{MediaTiming, resolve_timing, timing_media};
+
+    fn document(duration_frames: Value, clip_ms: Value) -> Value {
+        json!({
+            "timeline": { "fps": 30, "duration_frames": duration_frames },
+            "render_settings": { "width": 64, "height": 36 },
+            "functions": { "frames_of(name)": "ceil(media_duration(name) * fps)" },
+            "audio": {
+                "tracks": [{ "id": "music" }],
+                "clips": [{
+                    "id": "song", "source_id": "song.mp3", "track_id": "music",
+                    "start_ms": 0, "duration_ms": clip_ms
+                }]
+            },
+            "nodes": [
+                { "id": 1, "type": "background", "params": {} },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        })
+    }
+
+    fn media() -> BTreeMap<String, MediaTiming> {
+        BTreeMap::from([
+            (
+                "intro.mp4".to_string(),
+                MediaTiming {
+                    duration_seconds: Some(10.01),
+                    width: Some(1920),
+                    height: Some(1080),
+                    fps: Some(30000.0 / 1001.0),
+                    frames: Some(300),
+                },
+            ),
+            (
+                "song.mp3".to_string(),
+                MediaTiming {
+                    duration_seconds: Some(4.2005),
+                    ..MediaTiming::default()
+                },
+            ),
+        ])
+    }
+
+    fn errors(root: &Value) -> Vec<String> {
+        match resolve_timing(root, &media()) {
+            Ok(_) => Vec::new(),
+            Err(error) => error
+                .diagnostics()
+                .iter()
+                .map(|diagnostic| format!("{}: {}", diagnostic.path, diagnostic.message))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn timing_expressions_resolve_from_media_metadata_before_the_composition_loads() {
+        let root = document(
+            json!("=frames_of('intro.mp4') + media_frames('intro.mp4') - 300"),
+            json!("=round(media_duration('song.mp3') * 1000)"),
+        );
+        assert_eq!(
+            timing_media(&root).unwrap(),
+            ["intro.mp4".to_string(), "song.mp3".to_string()]
+        );
+        let resolved = resolve_timing(&root, &media()).unwrap();
+        assert_eq!(resolved["timeline"]["duration_frames"], json!(301));
+        assert_eq!(resolved["audio"]["clips"][0]["duration_ms"], json!(4201));
+        let composition = crate::json::parse_value(&resolved).unwrap();
+        assert_eq!(composition.timeline().duration_frames, 301);
+
+        let literal = document(json!(90), json!(1000));
+        assert!(timing_media(&literal).unwrap().is_empty());
+        assert!(matches!(
+            resolve_timing(&literal, &BTreeMap::new()).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn timing_expressions_that_cannot_resolve_say_why() {
+        let cases = [
+            (json!("=frame + 1"), "reads `frame`"),
+            (
+                json!("=media_frames(concat('intro', '.mp4'))"),
+                "isn't a string literal",
+            ),
+            (
+                json!("=media_duration('intro.mp4') * fps"),
+                "isn't a whole number of frames",
+            ),
+            (
+                json!("=media_fps('song.mp3')"),
+                "`song.mp3` has no frame rate",
+            ),
+            (
+                json!("=media_frames('outro.mp4')"),
+                "no metadata was given for it",
+            ),
+            (json!("=pow(media_width('intro.mp4'), 400)"), "gives inf"),
+            (json!("=media_width('intro.mp4') - 1920"), "must be from 1"),
+        ];
+        for (duration_frames, expected) in cases {
+            let root = document(duration_frames.clone(), json!(1000));
+            let errors = errors(&root);
+            assert!(
+                errors.len() == 1
+                    && errors[0].starts_with("/timeline/duration_frames: ")
+                    && errors[0].contains(expected),
+                "{duration_frames}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_composition_holds_no_timing_expression_and_reads_no_media_elsewhere() {
+        let message = |root: &Value| crate::json::parse_value(root).unwrap_err().to_string();
+
+        let unresolved = document(json!("=media_frames('intro.mp4')"), json!(1000));
+        assert!(
+            message(&unresolved).contains("resolve it with `resolve_timing` first"),
+            "{}",
+            message(&unresolved)
+        );
+
+        let mut template = document(json!(30), json!(1000));
+        template["compositions"] = json!({
+            "card": {
+                "timeline": { "duration_frames": "=media_frames('intro.mp4')" },
+                "nodes": [{ "id": 1, "type": "media_output" }],
+                "connections": []
+            }
+        });
+        assert!(
+            message(&template).contains("only read at the root"),
+            "{}",
+            message(&template)
+        );
+        // Templates aren't resolved, so their expressions reach the parser.
+        assert!(timing_media(&template).unwrap().is_empty());
+
+        let mut param = document(json!(30), json!(1000));
+        param["nodes"][1] = json!({
+            "id": 3, "type": "opacity", "params": { "opacity": "=media_width('intro.mp4')" }
+        });
+        param["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": 2, "type": "media_output" }));
+        param["connections"] = json!([
+            { "from_node": 1, "to_node": 3, "to_port": "source" },
+            { "from_node": 3, "to_node": 2, "to_port": "source" }
+        ]);
+        assert!(
+            message(&param).contains("`media_width` is only read in timing expressions"),
+            "{}",
+            message(&param)
+        );
+
+        param["nodes"][1]["params"]["opacity"] = json!("=frame / media_width('intro.mp4')");
+        let resolved = resolve_timing(&param, &media()).unwrap();
+        assert_eq!(resolved["nodes"][1]["params"]["opacity"], "=frame / 1920");
+        super::super::parse_value(&resolved).unwrap();
+
+        let mut gain = document(json!(30), json!(1000));
+        gain["audio"]["tracks"][0]["gain"] = json!("=media_frames('intro.mp4') / 300");
+        assert!(
+            message(&gain).contains("reads `media_frames`, which only timing expressions may"),
+            "{}",
+            message(&gain)
+        );
+    }
+}

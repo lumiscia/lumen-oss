@@ -1,7 +1,6 @@
-import { ALL_FORMATS, type InputFormat } from "mediabunny";
-
 import { closeVideoFrame, syncVideoFrameToTarget, takesYuvPlanes } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
+import { sameFormats } from "./formats.js";
 import { ImageSession } from "./image-session.js";
 import { readSceneFile } from "./model.js";
 import {
@@ -27,7 +26,8 @@ import {
   dedupeFrameNumbers,
 } from "./video-session.js";
 
-type NormalizedBridgeOptions = Required<LumenMediaBridgeOptions>;
+type NormalizedBridgeOptions = Required<Omit<LumenMediaBridgeOptions, "formats">> &
+  Pick<LumenMediaBridgeOptions, "formats">;
 
 // Async work holds on to its entry and uploads only while the map still holds that same object,
 // so nothing from a removed source can land on a later source with the same id.
@@ -46,6 +46,8 @@ type FileEntry = {
 };
 
 type VideoEntry = {
+  /** Frames being decoded and uploaded, which a load of the same frame joins. */
+  loading: Map<number, Promise<void>>;
   registration: VideoSourceRegistration;
   session: VideoSession;
   syncedMetadata: VideoFrameMetadata | null;
@@ -59,14 +61,15 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     model: new Map(),
   };
   private readonly images = new Map<string, ImageEntry>();
-  private readonly options: NormalizedBridgeOptions;
+  private readonly options: NormalizedBridgeOptions & MediaSourceDefaults;
   private readonly videos = new Map<string, VideoEntry>();
 
   constructor(
     private readonly target: TTarget,
     options: LumenMediaBridgeOptions = {},
+    MediaIndexer?: MediaSourceDefaults["MediaIndexer"],
   ) {
-    this.options = normalizeBridgeOptions(options);
+    this.options = { ...normalizeBridgeOptions(options), MediaIndexer };
     target.setVideoFrameCacheBytes(this.options.frameCacheCapacity);
   }
 
@@ -125,10 +128,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     source: MediaSourceInput,
     options: Omit<VideoSourceRegistration, "source"> = {},
   ): Promise<VideoFrameMetadata> {
-    const registration = createVideoRegistration(source, {
-      formats: this.options.formats,
-      ...options,
-    });
+    const registration = createVideoRegistration(source, options);
     const existing = this.videos.get(streamId);
     if (existing && sameVideoRegistration(existing.registration, registration)) {
       return this.loadVideoMetadata(streamId);
@@ -136,6 +136,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
 
     this.removeVideoSource(streamId);
     this.videos.set(streamId, {
+      loading: new Map(),
       registration,
       session: new VideoSession(streamId, registration, this.options, takesYuvPlanes(this.target)),
       syncedMetadata: null,
@@ -239,15 +240,40 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     return entry;
   }
 
+  /** Decodes and uploads `frames`, which the wasm frame plan names as missing. */
   private async syncDecodedFrames(streamId: string, frames: Iterable<number>): Promise<void> {
     const entry = this.requireVideoEntry(streamId);
-    const wantedFrames = dedupeFrameNumbers(frames).filter(
-      (frame) => !this.target.hasVideoFrame(streamId, frame),
-    );
-    if (wantedFrames.length === 0) {
-      return;
+    const joined: Promise<void>[] = [];
+    const wantedFrames: number[] = [];
+    for (const frame of dedupeFrameNumbers(frames)) {
+      const loading = entry.loading.get(frame);
+      if (loading) {
+        joined.push(loading);
+      } else {
+        wantedFrames.push(frame);
+      }
     }
+    if (wantedFrames.length > 0) {
+      const load = this.decodeAndUpload(streamId, entry, wantedFrames).finally(() => {
+        for (const frame of wantedFrames) {
+          if (entry.loading.get(frame) === load) {
+            entry.loading.delete(frame);
+          }
+        }
+      });
+      for (const frame of wantedFrames) {
+        entry.loading.set(frame, load);
+      }
+      joined.push(load);
+    }
+    await Promise.all(joined);
+  }
 
+  private async decodeAndUpload(
+    streamId: string,
+    entry: VideoEntry,
+    wantedFrames: number[],
+  ): Promise<void> {
     const isCurrent = () => this.videos.get(streamId) === entry;
     let decodedFrames: Map<number, VideoFramePayload>;
     try {
@@ -286,7 +312,7 @@ function normalizeBridgeOptions(options: LumenMediaBridgeOptions): NormalizedBri
   return {
     blobCacheBytes: options.blobCacheBytes ?? DEFAULT_BLOB_CACHE_BYTES,
     frameCacheCapacity: options.frameCacheCapacity ?? DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
-    formats: options.formats ?? ALL_FORMATS,
+    ...(options.formats !== undefined && { formats: options.formats }),
     urlCacheBytes: options.urlCacheBytes ?? DEFAULT_URL_CACHE_BYTES,
   };
 }
@@ -301,16 +327,6 @@ function sameVideoRegistration(
     left.track === right.track &&
     sameFormats(left.formats, right.formats)
   );
-}
-
-function sameFormats(left: InputFormat[] | undefined, right: InputFormat[] | undefined): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (!left || !right || left.length !== right.length) {
-    return false;
-  }
-  return left.every((format, index) => format === right[index]);
 }
 
 export type { MediaSourceDefaults };

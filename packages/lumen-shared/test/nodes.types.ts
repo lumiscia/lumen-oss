@@ -21,9 +21,14 @@ import type { NodeInput, NodeSource, NodeValue } from "../src/types.js";
 const composition = new Composition();
 const title = composition.addNode({ type: "text", params: { content: "Title" } });
 const box = composition.addNode({ type: "shape_3d" });
+n.instance_3d({ scene: box, copies: [], count: 2 });
+n.instance_3d({ scene: box, copies: [{}] });
+// @ts-expect-error nonempty copies replace the instance count
+n.instance_3d({ scene: box, copies: [{}], count: 2 });
 
 const lit = n.multimerge({ layers: [n.text({ content: "on" }), title] });
-const glow: NodeInput<"glow"> = n.glow({ glow_only: true, radius: 46, source: lit });
+const glow = n.glow({ glow_only: true, radius: 46, source: lit });
+const glowInput: NodeInput<"glow"> = glow;
 const matte = n.render_2d({ drawing: n.fill_2d({ geometry: n.shape_2d() }) });
 n.merge({ base: glow, overlay: title, mask: matte, opacity: progress(0, 30) });
 n.text({ content: "Hi", color: when(frame.gte(10), hex("#ffffff"), [0, 0, 0]) });
@@ -33,16 +38,33 @@ n.media_in({ source: "media:intro" });
 composition.addNode({ type: "multimerge", inputs: { layers: [title, glow] } });
 composition.addOutput(lit);
 
+// A node value needs the inputs its kind doesn't render without; optional ones may be left out.
+// @ts-expect-error glow needs a `source`
+n.glow({ radius: 4 });
+// @ts-expect-error merge needs an `overlay` beside its `base`
+n.merge({ base: glow, mask: matte });
+// @ts-expect-error a node value read by a port needs its inputs too
+n.glow({ source: { type: "blur" } });
+n.glow({ source: { type: "blur", inputs: { source: title } } });
+// @ts-expect-error nor does a value typed as `NodeInput`, which may lack them, fit a port
+n.glow({ source: glowInput });
+n.lens_blur({ source: glow });
+n.multimerge();
+// `addNode` takes a node before its inputs, which `connect` fills afterwards.
+const pending = composition.addNode({ type: "merge", params: { opacity: 0.5 } });
+composition.connect(title, pending, { toPort: "base" });
+composition.connect(composition.addNode({ type: "background" }), pending, { toPort: "overlay" });
+
 // @ts-expect-error merge has no `source` input
-n.merge({ source: glow });
+n.merge({ base: glow, overlay: title, source: glow });
 // @ts-expect-error glow has no `radiuss` param
-n.glow({ radiuss: 4 });
+n.glow({ radiuss: 4, source: lit });
 // @ts-expect-error `radius` takes a number
-n.glow({ radius: "4" });
+n.glow({ radius: "4", source: lit });
 // @ts-expect-error `radius` takes a number expression, not a colour
-n.glow({ radius: hex("#ffffff") });
+n.glow({ radius: hex("#ffffff"), source: lit });
 // @ts-expect-error `base` takes one node
-n.merge({ base: [glow, title] });
+n.merge({ base: [glow, title], overlay: title });
 // @ts-expect-error background has no inputs
 n.background({ source: glow });
 // @ts-expect-error media_output takes no params
@@ -66,11 +88,11 @@ const scene = n.merge_3d({ objects: [n.shape_3d({ shape: "box" }), box, n.light_
 const sceneValue: NodeValue<"scene"> = scene;
 const raster: NodeSource<"raster"> = n.render_3d({ scene, width: 480 });
 n.image_plane_3d({ source: n.render_3d({ scene }) });
-n.model_3d({ source: "asset:tv", texture: glow });
+n.model_3d({ source: "tv", texture: glow });
 const ring = instance.div(instanceCount).mul(2 * Math.PI);
 n.render_3d({
   scene: n.instance_3d({
-    scene: n.model_3d({ source: "asset:tree" }),
+    scene: n.model_3d({ source: "tree" }),
     count: 12,
     position: vec3(cos(ring).mul(4), 0, sin(ring).mul(4)),
     rotation: vec3(0, instance.mul(30), 0),
@@ -151,7 +173,7 @@ n.merge_3d({ objects: [either.clip()] });
 n.opacity({ source: either.clip() });
 const mixed = new Composition();
 const eitherClip = mixed.addNode(either.clip());
-const faded = mixed.addNode(n.opacity());
+const faded = mixed.addNode({ type: "opacity" });
 // @ts-expect-error an added clip that may output a scene isn't a raster
 n.opacity({ source: eitherClip });
 // @ts-expect-error nor does it connect to a raster input

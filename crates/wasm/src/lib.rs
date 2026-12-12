@@ -1,3 +1,6 @@
+#[cfg(target_arch = "wasm32")]
+mod audio;
+mod demux;
 mod log;
 mod media;
 mod preview;
@@ -8,21 +11,26 @@ use std::sync::Once;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen::JsValue;
 
+pub use demux::{MediaIndex, MediaIndexer};
 pub use preview::LumenPreviewController;
 
 /// What is wrong with a composition, without loading or rendering it: an array of diagnostics,
 /// errors and warnings both. With `fonts`, the families the page can load, a text family outside
 /// them that isn't the bundled one is a `font.fallback` warning; without it, fonts aren't checked.
-/// `asset:` references aren't checked, since the page has no asset store to check them against.
+/// Sources aren't checked, since the page passes its media only when it loads the composition.
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen::JsValue {
     let known_font = |family: &str| fonts.iter().flatten().any(|font| font == family);
     let known_font: Option<&dyn Fn(&str) -> bool> = fonts.is_some().then_some(&known_font);
-    utils::diagnostics_value(&lumen_engine::json::check(
-        composition_json,
-        known_font,
-        None,
-    ))
+    let checked = lumen_engine::json::read_document(composition_json).and_then(|root| {
+        let preflight = lumen_engine::json::timing_preflight(&root)?;
+        Ok(lumen_engine::json::check_value(
+            &preflight.document,
+            known_font,
+            None,
+        ))
+    });
+    utils::diagnostics_value(&checked.unwrap_or_else(|error| error.into_diagnostics()))
 }
 
 /// What a composition needs before it renders: `{ media, dynamic, fonts }`, as
@@ -32,12 +40,36 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
 pub fn media_dependencies(
     composition_json: &str,
 ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> {
-    let composition = utils::composition_json_to_composition(composition_json)
+    let root = lumen_engine::json::read_document(composition_json)
         .map_err(|error| utils::js_parse_error(&error))?;
-    serde_json::to_string(&composition.media_dependencies())
-        .ok()
-        .and_then(|json| js_sys::JSON::parse(&json).ok())
-        .ok_or_else(|| js_sys::Error::new("the composition's media could not be returned").into())
+    let preflight = lumen_engine::json::timing_preflight(&root)
+        .map_err(|error| utils::js_parse_error(&error))?;
+    let composition = lumen_engine::json::parse_value(&preflight.document)
+        .map_err(|error| utils::js_parse_error(&error))?;
+    let mut inventory = composition.media_dependencies();
+    for (source, kinds) in &preflight.inputs {
+        if !inventory.media.iter().any(|entry| &entry.source == source) {
+            inventory.media.push(lumen_engine::media::MediaDependency {
+                source: source.clone(),
+                kinds: kinds.clone(),
+                uses: Vec::new(),
+            });
+        }
+    }
+    #[derive(serde::Serialize)]
+    struct Inventory {
+        #[serde(flatten)]
+        inventory: lumen_engine::media::MediaInventory,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        timing: std::collections::BTreeMap<String, Vec<lumen_engine::media::AssetKind>>,
+    }
+    serde_json::to_string(&Inventory {
+        inventory,
+        timing: preflight.inputs,
+    })
+    .ok()
+    .and_then(|json| js_sys::JSON::parse(&json).ok())
+    .ok_or_else(|| js_sys::Error::new("the composition's media could not be returned").into())
 }
 
 /// One param of a root node, evaluated as a render would at a frame, without rendering. The

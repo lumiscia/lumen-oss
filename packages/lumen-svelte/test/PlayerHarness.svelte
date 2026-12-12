@@ -36,6 +36,7 @@
 <PlayerComponent
     {preview}
     {composition}
+    assets={options.assets}
     class="stage"
     loop={options.loop}
     muted={options.muted}

@@ -276,26 +276,12 @@ describe("LumenAudioWorkletProcessor", () => {
 
   it("plays the mixer's samples untouched across chunks, silence and a loop", async () => {
     const { render, worklet } = await createWorklet();
-    const { mixTimelineChunk } = await import("../src/audio-worker.js");
-    const seconds = 1;
-    const timeline = {
-      durationFrames: 30 * seconds,
-      fps: 30,
-      segments: [
-        {
-          frames: 24_000,
-          from: 0,
-          gain: [1, 1] as [number, number],
-          position: 0,
-          start: 12_000,
-          step: 1,
-          to: 24_000,
-          voice: 0,
-        },
-      ],
-      voices: [{ duration: 24_000, fadeIn: 0, fadeOut: 0, sourceId: "tone", sourceStart: 0 }],
-    };
-    const sources = new Map([["tone", new Float32Array(96_000).fill(0.5)]]);
+    // A second-long loop that is silent for its first quarter, as a mixer might send it.
+    const mixed = (startSample: number, frames: number) =>
+      Float32Array.from({ length: frames * 2 }, (_, index) => {
+        const sample = (startSample + Math.floor(index / 2)) % 48_000;
+        return sample < 12_000 ? 0 : ((sample % 997) / 997 - 0.5) * (index % 2 ? -1 : 1);
+      });
     const start = 30_000;
     const frames = 36_000;
     worklet.handleMessage({
@@ -312,13 +298,13 @@ describe("LumenAudioWorkletProcessor", () => {
         frames: 12_000,
         generation: 1,
         sampleRate: 48_000,
-        samples: mixTimelineChunk(timeline, sources, chunkStart, 12_000),
+        samples: mixed(chunkStart, 12_000),
         startSample: chunkStart,
         type: "chunk",
       });
     }
 
-    const expected = mixTimelineChunk(timeline, sources, start, frames);
+    const expected = mixed(start, frames);
     expect(new Set(expected).size).toBeGreaterThan(2);
     for (let quantum = 0; quantum < Math.floor(frames / QUANTUM); quantum += 1) {
       const [left] = render();

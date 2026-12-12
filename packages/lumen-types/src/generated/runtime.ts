@@ -25,6 +25,8 @@ export type DiagnosticCode =
   | "graph.duplicate_node_id"
   /** A connection's `from_port` names a port its source node doesn't have. */
   | "connection.invalid_from_port"
+  /** A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel. */
+  | "connection.invalid_matte"
   /** A connection or input reads a node that doesn't exist. */
   | "connection.missing_source_node"
   /** A connection writes to a node that doesn't exist. */
@@ -77,9 +79,9 @@ export type DiagnosticCode =
   | "expression.parse"
   /** An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. */
   | "expression.evaluate"
-  /** A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have. */
+  /** A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have. */
   | "media.not_found"
-  /** A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read. */
+  /** A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read. */
   | "media.wrong_kind"
   /** A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font. */
   | "media.unsupported"
@@ -132,6 +134,7 @@ export const diagnosticCodes = [
   { code: "node.unsupported", severity: "error", foundBy: "check", meaning: "A node needs what this build of the engine was built without: any 3D node, without the `3d` feature." },
   { code: "graph.duplicate_node_id", severity: "error", foundBy: "check", meaning: "Two nodes of one graph share an id." },
   { code: "connection.invalid_from_port", severity: "error", foundBy: "check", meaning: "A connection's `from_port` names a port its source node doesn't have." },
+  { code: "connection.invalid_matte", severity: "error", foundBy: "check", meaning: "A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel." },
   { code: "connection.missing_source_node", severity: "error", foundBy: "check", meaning: "A connection or input reads a node that doesn't exist." },
   { code: "connection.missing_target_node", severity: "error", foundBy: "check", meaning: "A connection writes to a node that doesn't exist." },
   { code: "connection.unknown_port", severity: "error", foundBy: "check", meaning: "A connection writes to an input its node doesn't have." },
@@ -158,8 +161,8 @@ export const diagnosticCodes = [
   { code: "property.invalid_type", severity: "error", foundBy: "render", meaning: "An expression gave a param a value of the wrong type." },
   { code: "expression.parse", severity: "error", foundBy: "render", meaning: "An expression built at render time doesn't parse." },
   { code: "expression.evaluate", severity: "error", foundBy: "check, render", meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails." },
-  { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have." },
-  { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read." },
+  { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have." },
+  { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read." },
   { code: "media.unsupported", severity: "error", foundBy: "render", meaning: "A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font." },
   { code: "media.too_large", severity: "error", foundBy: "render", meaning: "A media source is over a limit, in bytes, pixels or counts, or is bigger than the device can hold. The limit and, when known, the actual value are in the failure." },
   { code: "media.decode", severity: "error", foundBy: "render", meaning: "A media source is meant to be what the place reads but can't be read: it is corrupt, truncated or in no format the engine can identify." },
@@ -195,43 +198,6 @@ export interface AnimationInfo {
 /** What an asset holds, which its store knows from checking it. */
 export type AssetKind = "image" | "video" | "audio" | "font" | "model" | "environment" | "lut";
 
-/** What the mixer plays: the voices, and the segments of root samples each plays. */
-export interface AudioPlan {
-  readonly segments: readonly AudioSegment[];
-  readonly voices: readonly AudioVoice[];
-}
-
-/**
- * Root samples `start + i` for `i` in `0..frames`, where a voice plays its clip at
- * `position + step * i` samples from the clip's start, at a gain moving linearly from `gain[0]`
- * at `i = 0` to `gain[1]` at `i = frames`. Only positions in `[from, to)` sound: the clip, cut
- * by the windows of the `clip` nodes that play it.
- */
-export interface AudioSegment {
-  readonly frames: number;
-  readonly from: number;
-  readonly gain: readonly [number, number];
-  readonly position: number;
-  readonly start: number;
-  readonly step: number;
-  readonly to: number;
-  readonly voice: number;
-}
-
-/**
- * An audio clip as one instance plays it: a clip of the root's timeline, or of a template's for
- * one path of `clip` nodes that plays the template.
- */
-export interface AudioVoice {
-  /** The clip's length and its fades, in samples of the composition the clip is in. */
-  readonly duration: number;
-  readonly fadeIn: number;
-  readonly fadeOut: number;
-  readonly sourceId: string;
-  /** The source sample at the clip's start. */
-  readonly sourceStart: number;
-}
-
 /**
  * One camera. `camera` selects the first camera of that `name`, or else the camera at that
  * `index`.
@@ -264,7 +230,11 @@ export interface Diagnostic {
   readonly severity: Severity;
 }
 
-/** A media param set by an expression, whose source is known only when a frame evaluates it. */
+/**
+ * A media param set by an expression, whose source would be known only when a frame evaluates
+ * it. Validation rejects such params, so none is listed; the type stays for the inventory's
+ * wire format.
+ */
 export interface DynamicMediaUse {
   readonly kinds: readonly AssetKind[];
   readonly node: number;
@@ -297,7 +267,7 @@ export interface EvaluateRequest {
 
 /**
  * A font family a text node names as a literal. A family is not a media source: the host
- * resolves it by name, falling back to its own fonts, unless it is written `asset:<id>`.
+ * resolves it by name, falling back to its own fonts, unless it binds the name to stored media.
  */
 export interface FontDependency {
   readonly family: string;
@@ -324,7 +294,7 @@ export interface MaterialInfo {
 }
 
 /**
- * A source the composition names as written (a path, a URL or an alias, or `asset:<id>`), with
+ * A source the composition names as written (a path, a URL or a name the host binds), with
  * each place it is used.
  */
 export interface MediaDependency {
@@ -356,7 +326,7 @@ export interface MediaFailure {
   readonly found?: AssetKind;
   /** For `media.too_large`, the limit, in the unit `details` names. */
   readonly limit?: number;
-  /** The source as the composition wrote it: a path, URL, alias or `asset:<id>`. */
+  /** The source as the composition wrote it: a path, URL or a name the host binds. */
   readonly source: string;
   /** The kinds the place using the source reads; empty when the host that failed doesn't know. */
   readonly wanted: readonly AssetKind[];
@@ -364,6 +334,7 @@ export interface MediaFailure {
 
 /** Everything a composition needs before it renders, found without rendering it. */
 export interface MediaInventory {
+  /** Always empty: every media source is named before rendering. */
   readonly dynamic: readonly DynamicMediaUse[];
   readonly fonts: readonly FontDependency[];
   /**

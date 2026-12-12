@@ -1,25 +1,43 @@
 import { apiOperations } from "@lumiscia/lumen-types";
 import type {
   ApiOperationId,
+  AssetRef,
   CheckReport,
   CompositionSource,
+  DeclaredAssetName,
   LumenComposition,
   Media,
 } from "@lumiscia/lumen-types";
 
+import {
+  AssetUploadError,
+  defaultAssetConcurrency,
+  eachBounded,
+  isReadyAs,
+  uploadOptionsOf,
+} from "./assets.js";
 import { LumenError, errorFromResponse, isRecord, readDiagnostics } from "./errors.js";
 import { parseMedia, parsePart, parseUploadId, parseUploadTarget } from "./media.js";
 import { isTerminal, parseRender, renderError, resolveUrl } from "./render.js";
 import { watchRender, type SocketUpdate } from "./socket.js";
 import type {
-  AssetSource,
+  AssetRefSet,
+  CheckOptions,
   CreateUrlMediaOptions,
+  FailedAssetUpload,
   LumenOptions,
+  OptionsArgument,
   Render,
-  RenderMediaManifest,
+  RenderAssetBindings,
   RenderOptions,
   RenderStatus,
   SucceededRender,
+  UploadAssetFile,
+  UploadAssetFiles,
+  UploadAssetsOptions,
+  UploadAssetsProgress,
+  UploadAssetsResult,
+  UploadedAsset,
   UploadMediaOptions,
   WaitForRenderOptions,
 } from "./types.js";
@@ -39,6 +57,11 @@ const maxRateLimitBackoffMs = 60_000;
 /** A multipart upload sends each part this many times before giving up on it. */
 const maxPartAttempts = 3;
 const partRetryBaseMs = 500;
+/** Media is read again this long after an upload while the host checks it, doubling to the maximum. */
+const readyPollBaseMs = 250;
+const maxReadyPollMs = 5_000;
+/** Waiting for media to be checked gives up after this many server or network errors in a row. */
+const maxReadyPollFailures = 5;
 /** Spreads waits that started together: a delay grows by up to this fraction. */
 const jitter = 0.25;
 
@@ -89,8 +112,15 @@ export class Lumen {
     this.#fetch = (...args) => (fetchImpl ?? globalThis.fetch)(...args);
   }
 
-  /** Submits a render and returns it queued. Pass it to `waitForRender`, then to `download`. */
-  async render(composition: CompositionSource, options: RenderOptions = {}): Promise<Render> {
+  /**
+   * Submits a render and returns it queued. Pass it to `waitForRender`, then to `download`. A
+   * composition that declared `assets` needs each of their names bound in `assets` or `media`.
+   */
+  async render<Source extends CompositionSource, Remote extends string = never>(
+    composition: Source,
+    ...[given]: OptionsArgument<RenderOptions<DeclaredAssetName<Source>, Remote>>
+  ): Promise<Render> {
+    const options: RenderOptions = given ?? {};
     const { scale } = options;
     // The server reads `scale` as a positive `f32`, and JSON writes `NaN` and `Infinity` as `null`.
     if (scale !== undefined && !(Math.fround(scale) > 0 && scale <= 3.4028234663852886e38)) {
@@ -106,6 +136,7 @@ export class Lumen {
         body: {
           composition: compositionJson(composition),
           media: options.media ?? {},
+          ...assetBindings(options.assets),
           ...(options.webhookUrl !== undefined ? { webhookUrl: options.webhookUrl } : {}),
           ...(options.quality !== undefined ? { quality: options.quality } : {}),
           ...(options.codec !== undefined ? { codec: options.codec } : {}),
@@ -125,16 +156,24 @@ export class Lumen {
     );
   }
 
-  /** Checks a composition without rendering it: what `render` would refuse, and warnings. */
-  async check(
-    composition: CompositionSource,
-    options: { media?: RenderMediaManifest; signal?: AbortSignal } = {},
+  /**
+   * Checks a composition without rendering it: what `render` would refuse, and warnings. It takes
+   * the same bindings as `render`.
+   */
+  async check<Source extends CompositionSource, Remote extends string = never>(
+    composition: Source,
+    ...[given]: OptionsArgument<CheckOptions<DeclaredAssetName<Source>, Remote>>
   ): Promise<CheckReport> {
+    const options: CheckOptions = given ?? {};
     const body = await this.#request(
       "checkRender",
       {},
       {
-        body: { composition: compositionJson(composition), media: options.media ?? {} },
+        body: {
+          composition: compositionJson(composition),
+          media: options.media ?? {},
+          ...assetBindings(options.assets),
+        },
         signal: options.signal,
       },
     );
@@ -267,7 +306,8 @@ export class Lumen {
 
   /**
    * Uploads a file for renders to use. A body over 64 MiB, and any stream, goes up in 8 MiB parts;
-   * anything smaller in one request. Write `assetSource(upload)` in a node's source to use it.
+   * anything smaller in one request. Bind it to a name the composition uses with `render`'s
+   * `assets`, as `{ assets: { logo: upload } }`.
    */
   async uploadMedia(options: UploadMediaOptions): Promise<Media> {
     const { body, signal } = options;
@@ -310,6 +350,86 @@ export class Lumen {
     return parseMedia((await readJson(response, signal)).media);
   }
 
+  /**
+   * Uploads a file for each declared asset, `concurrency` at a time, and waits until the host has
+   * validated each as its declared kind. An `AssetUploadError` retains the completed media and
+   * individual failures. Nothing here starts a render.
+   *
+   * ```ts
+   * const assets = defineAssets({ interview: "video", logo: "image" });
+   * const uploaded = await lumen.uploadAssets(assets, { interview: file, logo: { body, fileName } });
+   * const id = uploaded.interview.id;
+   * ```
+   */
+  async uploadAssets<Refs extends AssetRefSet>(
+    assets: Refs,
+    files: UploadAssetFiles<Refs>,
+    options: UploadAssetsOptions<keyof Refs & string> = {},
+  ): Promise<UploadAssetsResult<Refs>> {
+    const { concurrency = defaultAssetConcurrency, signal } = options;
+    const onProgress = options.onProgress as ((progress: UploadAssetsProgress) => void) | undefined;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new LumenError(
+        "invalid_upload",
+        `concurrency must be a whole number of at least 1, got ${concurrency}.`,
+      );
+    }
+    const refs: Readonly<Record<string, AssetRef>> = assets;
+    const fileOf = files as Readonly<Record<string, UploadAssetFile | undefined>>;
+    const keys = Object.keys(refs);
+    signal?.throwIfAborted();
+    for (const key of keys) {
+      if (!Object.hasOwn(fileOf, key) || fileOf[key] === undefined) {
+        throw new LumenError("invalid_upload", `No file was given for asset "${key}".`);
+      }
+      if (refs[key]?.name !== key || refs[key]?.kind === "lut") {
+        throw new LumenError("invalid_upload", `Expected an uploadable asset named "${key}".`);
+      }
+    }
+
+    const uploaded: Record<string, UploadedAsset> = Object.create(null);
+    const failed: Record<string, FailedAssetUpload> = Object.create(null);
+    let settled = 0;
+    const report = (key: string, status: UploadAssetsProgress["status"]) => {
+      if (status === "validated" || status === "failed") settled += 1;
+      notify(onProgress, { key, status, settled, total: keys.length });
+    };
+    await eachBounded(keys, concurrency, async (key) => {
+      const ref = refs[key] as AssetRef;
+      let media: Media | undefined;
+      try {
+        signal?.throwIfAborted();
+        report(key, "uploading");
+        media = await this.uploadMedia(uploadOptionsOf(fileOf[key] as UploadAssetFile, signal));
+        if (media.status !== "validated" && media.status !== "rejected") report(key, "validating");
+        for (let delayMs = readyPollBaseMs, failures = 0; !isReadyAs(media, ref);) {
+          await sleep(jittered(delayMs), signal);
+          try {
+            media = await this.getMedia(media, signal === undefined ? {} : { signal });
+            failures = 0;
+            delayMs = Math.min(delayMs * 2, maxReadyPollMs);
+          } catch (error) {
+            failures += 1;
+            if (!isTransient(error) || failures >= maxReadyPollFailures) {
+              throw error;
+            }
+            delayMs = error.retryAfterMs ?? Math.min(delayMs * 2, maxReadyPollMs);
+          }
+        }
+        uploaded[key] = media;
+        report(key, "validated");
+      } catch (error) {
+        failed[key] = { ref, error, ...(media !== undefined ? { media } : {}) };
+        report(key, "failed");
+      }
+    });
+    signal?.throwIfAborted();
+    if (Object.keys(failed).length > 0) {
+      throw new AssetUploadError(uploaded, failed);
+    }
+    return uploaded as UploadAssetsResult<Refs>;
+  }
+
   /** Has the API fetch a file from a public URL, for renders to use. */
   async createUrlMedia(options: CreateUrlMediaOptions): Promise<Media> {
     const body = await this.#request(
@@ -326,7 +446,7 @@ export class Lumen {
     return parseMedia(body.media);
   }
 
-  /** Reads uploaded media by id (with or without the `asset:` prefix). */
+  /** Reads uploaded media by id. */
   async getMedia(
     media: string | Pick<Media, "id">,
     options: { signal?: AbortSignal } = {},
@@ -514,15 +634,17 @@ export class Lumen {
   }
 }
 
-/** The value to write in a node's source field for an uploaded file: `asset:<id>`. */
-export function assetSource(media: string | Pick<Media, "id">): AssetSource {
-  return `asset:${mediaId(media)}`;
+/** The id of media given as an id or as the media itself. */
+function mediaId(media: string | Pick<Media, "id">): string {
+  return typeof media === "string" ? media : media.id;
 }
 
-/** The id of media given as an id, with or without its `asset:` prefix, or as the media itself. */
-function mediaId(media: string | Pick<Media, "id">): string {
-  const id = typeof media === "string" ? media : media.id;
-  return id.startsWith("asset:") ? id.slice("asset:".length) : id;
+function assetBindings(bindings: RenderAssetBindings | undefined) {
+  if (bindings === undefined) return {};
+  const entries = Object.entries(bindings).map(
+    ([name, asset]) => [name, { media: "media" in asset ? asset.media : asset.id }] as const,
+  );
+  return { assets: Object.fromEntries(entries) };
 }
 
 function compositionJson(source: CompositionSource): LumenComposition {
@@ -558,6 +680,17 @@ async function readJson<T extends object = Record<string, unknown>>(
     });
   }
   return body as T;
+}
+
+/** Calls `callback` with `value`. What it throws is thrown again on a task of its own. */
+function notify<T>(callback: ((value: T) => void) | undefined, value: T): void {
+  try {
+    callback?.(value);
+  } catch (error) {
+    queueMicrotask(() => {
+      throw error;
+    });
+  }
 }
 
 function isTransient(error: unknown): error is LumenError {

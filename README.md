@@ -42,13 +42,13 @@ Lumen is the open-source rendering core of [Lumiscia](https://lumiscia.com), a h
 ## Quickstart
 
 ```bash
-pnpm add @lumiscia/lumen-sdk
+pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 ```
 
 **1. Write it.** This is the graph drawn above.
 
 ```ts
-import { Composition } from "@lumiscia/lumen-sdk";
+import { Composition } from "@lumiscia/lumen-shared";
 
 export const composition = new Composition({ timeline: { durationSeconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
@@ -63,7 +63,7 @@ composition.addNode({ type: "media_output", inputs: { source: merged } });
 Or as nested node values, with the same node names, ports and JSON:
 
 ```ts
-import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
 export const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
   n.merge({
@@ -144,6 +144,7 @@ Lumen needs a GPU for its main render paths. [docs/support-matrix.md](docs/suppo
 | ------------------- | ----------------------------------------------------- |
 | `crates/engine`     | Composition model, nodes, media, render orchestration |
 | `crates/gpu`        | `wgpu` resources, programs, passes, Vulkan export     |
+| `crates/media`      | Video frame placement and audio sample timing         |
 | `crates/ffmpeg`     | Decode, encode, muxing, GPU frame interop             |
 | `crates/server`     | Render library and local HTTP server                  |
 | `crates/server-api` | The HTTP API's request, response and error types      |
@@ -157,15 +158,15 @@ Lumen needs a GPU for its main render paths. [docs/support-matrix.md](docs/suppo
 
 </td><td>
 
-| Package         | Role                                      |
-| --------------- | ----------------------------------------- |
-| `lumen-sdk`     | Render API client and composition builder |
-| `lumen-shared`  | Dependency-light composition builder      |
-| `lumen-types`   | Generated schema and metadata types       |
-| `lumen-preview` | Browser preview, renderer in WebAssembly  |
-| `lumen-react`   | `Player` for React                        |
-| `lumen-svelte`  | `Player` for Svelte                       |
-| `lumen-cli`     | The `lumen` CLI as prebuilt binaries      |
+| Package         | Role                                     |
+| --------------- | ---------------------------------------- |
+| `lumen-sdk`     | Render API client                        |
+| `lumen-shared`  | Dependency-light composition builder     |
+| `lumen-types`   | Generated schema and metadata types      |
+| `lumen-preview` | Browser preview, renderer in WebAssembly |
+| `lumen-react`   | `Player` for React                       |
+| `lumen-svelte`  | `Player` for Svelte                      |
+| `lumen-cli`     | The `lumen` CLI as prebuilt binaries     |
 
 </td></tr>
 </table>

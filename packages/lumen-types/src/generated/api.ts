@@ -4,6 +4,15 @@
 import type { LumenComposition } from "./schema.js";
 import type { AnimationInfo, CameraInfo, Diagnostic, MaterialInfo, MediaFailure } from "./runtime.js";
 
+/**
+ * What a name in a request's `assets` stands for: uploaded media, which the composition reads
+ * under the name as the kind it holds, and a video with sound also as audio.
+ */
+export interface AssetBinding {
+  /** The id of uploaded media, `m_` and 32 hex digits on `lumen-server`. */
+  readonly media: string;
+}
+
 /** The answer to `POST /renders/check`. */
 export interface CheckReport {
   /** Everything wrong with the composition, each a `Diagnostic` of the runtime schema. */
@@ -14,6 +23,8 @@ export interface CheckReport {
 
 /** The body of `POST /renders/check`. A render request is one too. */
 export interface CheckRequest {
+  /** The uploaded media a render would bind names to, checked as the render would read it. */
+  readonly assets?: Readonly<Record<string, AssetBinding>>;
   /**
    * The composition document to check. Any JSON is taken: what is wrong with it, by
    * `composition.schema.json` and beyond, is what the report says.
@@ -187,7 +198,7 @@ export interface Health {
   readonly version: string;
 }
 
-/** Uploaded media. A composition uses it as `asset:<id>`. */
+/** Uploaded media. A request binds a name the composition uses to it with `assets`. */
 export interface Media {
   readonly contentType: string;
   /** RFC 3339 in UTC. */
@@ -375,6 +386,11 @@ export interface RenderOutput {
 export interface RenderRequest {
   /** Keeps transparency as an alpha channel, in a MOV or WebM only. */
   readonly alpha?: boolean;
+  /**
+   * Uploaded media by the name the composition uses for it as a source or font family, such as
+   * `{ "interview": { "media": "m_…" } }`. A name can't also be a `media` alias.
+   */
+  readonly assets?: Readonly<Record<string, AssetBinding>>;
   /** Without one the codec's default applies: 8, or 10 for ProRes. */
   readonly bitDepth?: VideoBitDepth;
   /** Without one a MOV or WebM gets its own codec and an MP4 the host's default. */

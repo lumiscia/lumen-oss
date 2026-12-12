@@ -7,9 +7,14 @@ export const audio = {
   instances: [] as {
     loadAudioTimeline: ReturnType<typeof vi.fn>;
     loadSource: ReturnType<typeof vi.fn>;
-    options: { onClockChange: () => void; workerUrl?: unknown; workletUrl?: unknown };
+    options: {
+      mixer: { postMessage(message: unknown, transfer?: Transferable[]): void };
+      onClockChange: () => void;
+      workletUrl?: unknown;
+    };
     pause: ReturnType<typeof vi.fn>;
     play: ReturnType<typeof vi.fn>;
+    receiveChunk: ReturnType<typeof vi.fn>;
     removeSource: ReturnType<typeof vi.fn>;
     seekMs: ReturnType<typeof vi.fn>;
     setRange: ReturnType<typeof vi.fn>;
@@ -20,20 +25,20 @@ export const audio = {
   positionMs: 0,
 };
 
-// Follows the engine: an identical timeline is left playing, only segments play, and the position
+// Follows the engine: an identical timeline is left playing, only a timeline with sound plays, and the position
 // wraps round the range, or round the whole timeline when it has none.
 export class FakeAudioEngine {
   range: FakeRange | null = null;
-  timeline: { durationFrames: number; fps: number; segments: unknown[] } | null = null;
-  timelineJson: string | null = null;
+  timeline: { durationFrames: number; fps: number } | null = null;
+  timelineKey: string | null = null;
   loadAudioTimeline = vi.fn(
-    (json: string | null, length: { durationFrames: number; fps: number }) => {
-      const key = json === null ? null : JSON.stringify([json, length]);
-      if (key === this.timelineJson) {
+    (revision: number | null, length: { durationFrames: number; fps: number }) => {
+      const key = revision === null ? null : JSON.stringify([revision, length]);
+      if (key === this.timelineKey) {
         return false;
       }
-      this.timelineJson = key;
-      this.timeline = json === null ? null : { ...JSON.parse(json), ...length };
+      this.timelineKey = key;
+      this.timeline = revision === null ? null : length;
       audio.playing = false;
       audio.positionMs = 0;
       return true;
@@ -41,9 +46,14 @@ export class FakeAudioEngine {
   );
   play = vi.fn((ms?: number) => {
     audio.positionMs = this.wrap(ms ?? audio.positionMs);
-    audio.playing = (this.timeline?.segments.length ?? 0) > 0;
+    audio.playing = this.timeline !== null;
   });
-  constructor(readonly options: { onClockChange: () => void }) {
+  constructor(
+    readonly options: {
+      mixer: { postMessage(message: unknown, transfer?: Transferable[]): void };
+      onClockChange: () => void;
+    },
+  ) {
     audio.instances.push(this);
   }
   currentTimeMs = () => this.wrap(audio.positionMs);
@@ -62,6 +72,7 @@ export class FakeAudioEngine {
   setRate: ReturnType<typeof vi.fn> = vi.fn();
   setVolume: ReturnType<typeof vi.fn> = vi.fn();
   loadSource = vi.fn(async (_id: string, _input: unknown) => {});
+  receiveChunk: ReturnType<typeof vi.fn> = vi.fn();
   removeSource: ReturnType<typeof vi.fn> = vi.fn();
   wrap(ms: number) {
     const durationMs = this.timeline

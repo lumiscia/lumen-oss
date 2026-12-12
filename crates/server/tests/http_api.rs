@@ -17,8 +17,9 @@ use std::{
 };
 
 use lumen_ffmpeg::{
-    CpuVideoFrame, DecodeMode, DecodedVideoFrame, InputContext, MuxedEncoder, PixelFormat,
-    VideoDecoder, VideoDecoderConfig, VideoEncoderConfig, YuvVideoFrame,
+    AudioEncoderConfig, AudioFrame, AudioRangeReader, CpuVideoFrame, DecodeMode, DecodedVideoFrame,
+    InputContext, MuxedEncoder, PixelFormat, VideoDecoder, VideoDecoderConfig, VideoEncoderConfig,
+    YuvVideoFrame,
 };
 use reqwest::{StatusCode, blocking::Client};
 use serde_json::{Value, json};
@@ -1435,10 +1436,32 @@ fn staged_playlists_cannot_reach_files_outside_the_job_with_gpu() {
 }
 
 fn write_video(path: &Path) -> bool {
+    write_video_with_sound(path, false)
+}
+
+/// Six frames at 24 fps, with a quarter second of a loud square wave when `sound` is set.
+fn write_video_with_sound(path: &Path, sound: bool) -> bool {
     let config = VideoEncoderConfig::cpu_rgba(32, 24, 24, "libx264");
-    let Ok(mut encoder) = MuxedEncoder::create(path.to_string_lossy().to_string(), config) else {
+    let audio = sound.then(|| AudioEncoderConfig::aac(48_000, 2));
+    let Ok(mut encoder) =
+        MuxedEncoder::create_with_audio(path.to_string_lossy().to_string(), config, audio)
+    else {
         return false;
     };
+    if sound {
+        let samples = 12_000;
+        let interleaved_f32 = (0..samples * 2)
+            .map(|n| if (n / 2) % 100 < 50 { 0.5 } else { -0.5 })
+            .collect();
+        encoder
+            .write_audio_frame(&AudioFrame {
+                sample_rate: 48_000,
+                channels: 2,
+                samples,
+                interleaved_f32,
+            })
+            .expect("write audio");
+    }
     for pts in 0..6 {
         encoder
             .write_video_frame(&CpuVideoFrame {
@@ -1710,7 +1733,45 @@ fn media_url_imports_download_once_through_the_media_host_checks() {
 }
 
 #[test]
-fn renders_and_checks_resolve_asset_ids() {
+fn timing_expressions_read_uploaded_media_before_the_render() {
+    let server = Server::start(&[]);
+    let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
+    let mut timed = solid_composition();
+    timed["timeline"]["duration_frames"] = json!("=media_width('pixel') * 3");
+    let body = json!({ "composition": timed, "assets": {"pixel": {"media": image}} });
+    assert_eq!(
+        server.check(&body),
+        json!({ "ok": true, "diagnostics": [] })
+    );
+    server.submit(&body);
+
+    // Manifest media is fetched only once the render starts.
+    let mut fetched = solid_composition();
+    fetched["timeline"]["duration_frames"] = json!("=media_frames('clip')");
+    let body = json!({
+        "composition": fetched,
+        "media": { "clip": "https://example.com/clip.mp4" },
+    });
+    let checked = server.check(&body);
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        [(
+            "document.invalid".to_string(),
+            "/timeline/duration_frames".to_string()
+        )]
+    );
+    let message = checked["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("fetched when the render starts"),
+        "{message}"
+    );
+    let rejected = server.post(&body);
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_code(rejected), "invalid_project_payload");
+}
+
+#[test]
+fn renders_and_checks_resolve_names_bound_to_upload_ids() {
     let server = Server::start(&[]);
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
     let font = media_id(&upload(&server, "Roboto.ttf", "font/ttf", &roboto()));
@@ -1720,33 +1781,38 @@ fn renders_and_checks_resolve_asset_ids() {
 
     let mut text = solid_composition();
     text["nodes"][0] = json!({ "id": 1, "type": "text", "params": { "content": [
-        { "text": "a", "font_family": format!("asset:{font}") }
+        { "text": "a", "font_family": "Brand" }
     ] } });
-    for composition in [image_composition(&format!("asset:{image}")), text] {
-        let checked = server.check(&json!({ "composition": composition }));
+    let assets = bound(&[("hero", &image), ("Brand", &font)]);
+    for composition in [image_composition("hero"), text] {
+        let checked = server.check(&json!({ "composition": composition, "assets": assets }));
         assert_eq!(checked, json!({ "ok": true, "diagnostics": [] }));
     }
-    server.submit(&json!({ "composition": image_composition(&format!("asset:{image}")) }));
+    server.submit(&json!({ "composition": image_composition("hero"), "assets": assets }));
 
-    for (composition, code) in [
+    for (composition, id, code) in [
         (
-            image_composition(&format!("asset:{MISSING_MEDIA_ID}")),
+            image_composition("hero"),
+            MISSING_MEDIA_ID,
             "media.not_found",
         ),
         (
-            image_composition(&format!("asset:{pending}")),
+            image_composition("hero"),
+            pending.as_str(),
             "media.not_found",
         ),
         (
-            image_composition(&format!("asset:{rejected}")),
+            image_composition("hero"),
+            rejected.as_str(),
             "media.not_found",
         ),
         (
-            media_composition("video", &format!("asset:{image}")),
+            media_composition("video", "hero"),
+            image.as_str(),
             "media.wrong_kind",
         ),
     ] {
-        let body = json!({ "composition": composition });
+        let body = json!({ "composition": composition, "assets": bound(&[("hero", id)]) });
         let checked = server.check(&body);
         assert_eq!(checked["ok"], false, "{checked}");
         assert_eq!(
@@ -1759,6 +1825,230 @@ fn renders_and_checks_resolve_asset_ids() {
         assert_eq!(refused["code"], "invalid_project_payload");
         assert_eq!(refused["diagnostics"], checked["diagnostics"]);
     }
+
+    // A composition can't hold an upload's id: it names the media and the request binds it.
+    let body = json!({ "composition": image_composition(&format!("asset:{image}")) });
+    let checked = server.check(&body);
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        asset_source_error("node.invalid_param")
+    );
+    let refused = server.post(&body);
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_code(refused), "invalid_project_payload");
+}
+
+/// A video named `interview`, whose sound an audio clip of the same name plays.
+fn interview_composition() -> Value {
+    let mut composition = media_composition("video", "interview");
+    composition["timeline"]["duration_frames"] = json!(6);
+    composition["audio"] = json!({
+        "tracks": [{ "id": "main" }],
+        "clips": [{
+            "id": "voice", "source_id": "interview", "track_id": "main",
+            "start_ms": 0, "duration_ms": 250
+        }]
+    });
+    composition
+}
+
+fn text_composition(family: &str) -> Value {
+    let mut composition = solid_composition();
+    composition["nodes"][0] = json!({ "id": 1, "type": "text", "params": { "content": [
+        { "text": "a", "font_family": family }
+    ] } });
+    composition
+}
+
+fn bound(names: &[(&str, &str)]) -> Value {
+    names
+        .iter()
+        .map(|(name, id)| (name.to_string(), json!({ "media": id })))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+#[test]
+fn renders_and_checks_read_names_bound_to_uploaded_media() {
+    let server = Server::start(&[]);
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let (talk, silent) = (dir.path().join("talk.mp4"), dir.path().join("silent.mp4"));
+    if !write_video_with_sound(&talk, true) || !write_video(&silent) {
+        eprintln!("no H.264 encoder; skipping lumen-server asset binding test");
+        return;
+    }
+    let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
+    let font = media_id(&upload(&server, "Roboto.ttf", "font/ttf", &roboto()));
+    let talk = upload(&server, "talk.mp4", "video/mp4", &fs::read(talk).unwrap());
+    assert_eq!(talk["metadata"]["hasAudio"], true, "{talk}");
+    let talk = media_id(&talk);
+    let silent = media_id(&upload(
+        &server,
+        "silent.mp4",
+        "video/mp4",
+        &fs::read(silent).unwrap(),
+    ));
+    // Unused bindings are never looked up, so a missing one is harmless.
+    let unused = ("unused", MISSING_MEDIA_ID);
+
+    for (composition, assets) in [
+        (
+            image_composition("hero"),
+            bound(&[("hero", &image), unused]),
+        ),
+        (interview_composition(), bound(&[("interview", &talk)])),
+        (text_composition("Brand"), bound(&[("Brand", &font)])),
+    ] {
+        let body = json!({ "composition": composition, "assets": assets });
+        assert_eq!(
+            server.check(&body),
+            json!({ "ok": true, "diagnostics": [] })
+        );
+        server.submit(&body);
+    }
+    let unbound = server.check(&json!({ "composition": text_composition("Brand") }));
+    assert_eq!(
+        codes_and_paths(&unbound["diagnostics"]),
+        [(
+            "font.fallback".to_string(),
+            "/nodes/0/params/content/0/font_family".to_string()
+        )]
+    );
+
+    let audio_clip = "/audio/clips/0/source_id";
+    for (composition, assets, code, path) in [
+        (
+            image_composition("hero"),
+            bound(&[("hero", MISSING_MEDIA_ID)]),
+            "media.not_found",
+            "/nodes/0/params/source",
+        ),
+        (
+            image_composition("hero"),
+            bound(&[("hero", &font)]),
+            "media.wrong_kind",
+            "/nodes/0/params/source",
+        ),
+        (
+            interview_composition(),
+            bound(&[("interview", &silent)]),
+            "media.wrong_kind",
+            audio_clip,
+        ),
+        (
+            text_composition("Brand"),
+            bound(&[("Brand", &image)]),
+            "media.wrong_kind",
+            "/nodes/0/params/content/0/font_family",
+        ),
+    ] {
+        let body = json!({ "composition": composition, "assets": assets });
+        let checked = server.check(&body);
+        assert_eq!(checked["ok"], false, "{checked}");
+        assert_eq!(
+            codes_and_paths(&checked["diagnostics"]),
+            [(code.to_string(), path.to_string())]
+        );
+        let refused = server.post(&body);
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let refused: Value = refused.json().expect("error body");
+        assert_eq!(refused["code"], "invalid_project_payload");
+        assert_eq!(refused["diagnostics"], checked["diagnostics"]);
+    }
+
+    for (body, code) in [
+        (
+            json!({
+                "composition": image_composition("hero"),
+                "media": { "hero": "https://example.com/hero.png" },
+                "assets": bound(&[("hero", &image)]),
+            }),
+            "invalid_media_alias",
+        ),
+        (
+            json!({
+                "composition": image_composition("hero"),
+                "assets": bound(&[("asset:hero", &image)]),
+            }),
+            "invalid_media_alias",
+        ),
+    ] {
+        for path in ["/renders", "/renders/check"] {
+            let refused = server.post_to(path, &body);
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+            assert_eq!(error_code(refused), code, "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_render_holds_only_the_bound_media_it_reads() {
+    let media = MediaServer::start();
+    let server = Server::start(&["--media-ttl", "2s", "--allow-media-host", "localhost"]);
+    let held = media_id(&upload(&server, "held.png", "image/png", TINY_PNG));
+    let free = media_id(&upload(&server, "free.png", "image/png", TINY_PNG));
+    // Staging waits on `/held`, so the render holds what it read until the test releases it.
+    let render = server.submit(&json!({
+        "composition": image_composition("hero"),
+        "media": { "gate": media.url("localhost", "/held") },
+        "assets": bound(&[("hero", &held), ("spare", &free)]),
+    }));
+    let dir = |id: &str| server.media_dir.path().join(id);
+    let wait_until_swept = |id: &str| {
+        let started = Instant::now();
+        while dir(id).exists() {
+            assert!(started.elapsed() < TIMEOUT, "{id} was never swept");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    wait_until_swept(&free);
+    assert!(
+        dir(&held).exists(),
+        "the bound media the render reads outlives its expiry"
+    );
+    media.release.send(()).expect("release staging");
+    server.wait_for_state(&render, &["failed", "succeeded"]);
+    wait_until_swept(&held);
+}
+
+#[test]
+fn renders_the_picture_and_sound_of_a_bound_video_with_gpu() {
+    let server = Server::start(&[]);
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let talk = dir.path().join("talk.mp4");
+    if !write_video_with_sound(&talk, true) {
+        eprintln!("no H.264 encoder; skipping lumen-server bound video test");
+        return;
+    }
+    let talk = media_id(&upload(
+        &server,
+        "talk.mp4",
+        "video/mp4",
+        &fs::read(talk).unwrap(),
+    ));
+    let Some((id, progress)) = render_outcome(
+        &server,
+        &json!({
+            "composition": interview_composition(),
+            "assets": bound(&[("interview", &talk)]),
+        }),
+    ) else {
+        return;
+    };
+    assert_eq!(progress["status"], "succeeded", "{progress}");
+    let artifact = server.get(&format!("/renders/{id}/artifact"));
+    assert_eq!(artifact.status(), StatusCode::OK);
+    let output = dir.path().join("out.mp4");
+    fs::write(&output, artifact.bytes().expect("artifact bytes")).expect("write artifact");
+    let mut reader =
+        AudioRangeReader::open(output.to_string_lossy().to_string()).expect("open audio");
+    let decoded = reader.read(0, 4_800).expect("read audio");
+    let loudest = decoded
+        .interleaved_f32
+        .iter()
+        .fold(0.0_f32, |max, sample| max.max(sample.abs()));
+    assert!(loudest > 0.1, "the video's sound plays: peak {loudest}");
 }
 
 #[test]
@@ -1769,8 +2059,9 @@ fn media_expires_after_its_ttl_except_while_a_render_holds_it() {
     let free = media_id(&upload(&server, "free.png", "image/png", TINY_PNG));
     // Staging waits on `/held`, so the render holds its asset until the test releases it.
     let render = server.submit(&json!({
-        "composition": image_composition(&format!("asset:{held}")),
+        "composition": image_composition("hero"),
         "media": { "gate": media.url("localhost", "/held") },
+        "assets": bound(&[("hero", &held)]),
     }));
     let dir = |id: &str| server.media_dir.path().join(id);
     let wait_until_swept = |id: &str| {
@@ -1787,8 +2078,10 @@ fn media_expires_after_its_ttl_except_while_a_render_holds_it() {
     let expired = server.get(&format!("/media/{held}"));
     assert_eq!(expired.status(), StatusCode::NOT_FOUND);
     assert_eq!(error_code(expired), "media_not_found");
-    let checked =
-        server.check(&json!({ "composition": image_composition(&format!("asset:{held}")) }));
+    let checked = server.check(&json!({
+        "composition": image_composition("hero"),
+        "assets": bound(&[("hero", &held)]),
+    }));
     assert_eq!(
         codes_and_paths(&checked["diagnostics"]),
         asset_source_error("media.not_found")
@@ -2037,8 +2330,9 @@ fn deleted_media_a_render_holds_stays_deleted_after_a_restart() {
     let held = media_id(&upload(&server, "held.png", "image/png", TINY_PNG));
     // Staging waits on `/held`, so the render holds its asset until the server stops.
     server.submit(&json!({
-        "composition": image_composition(&format!("asset:{held}")),
+        "composition": image_composition("hero"),
         "media": { "gate": media.url("localhost", "/held") },
+        "assets": bound(&[("hero", &held)]),
     }));
 
     let deleted = server

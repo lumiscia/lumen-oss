@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AUDIO_STALL_TIMEOUT_MS, LumenAudioEngine } from "../src/audio-engine.js";
-import type { AudioPlan } from "@lumiscia/lumen-types";
+import { AUDIO_STALL_TIMEOUT_MS, LumenAudioEngine, playbackPieces } from "../src/audio-engine.js";
 
 import { LUMEN_AUDIO_SAMPLE_RATE } from "../src/audio-protocol.js";
 import { errorMediaFailure } from "../src/media/errors.js";
@@ -10,6 +9,7 @@ type Posted = {
   generation?: number;
   holdFrames?: number;
   id?: string;
+  pieces?: Float64Array;
   rate?: number;
   range?: unknown;
   startSample?: number;
@@ -37,11 +37,12 @@ function installFakes() {
     decodeError: null as Error | null,
     decodeGates: new Map<number, Promise<void>>(),
     nodes: [] as { connected: boolean; onmessage: (message: unknown) => void; posted: Posted[] }[],
-    workers: [] as {
-      onmessage: (message: unknown) => void;
-      posted: Posted[];
-      terminated: boolean;
-    }[],
+    mixer: {
+      posted: [] as Posted[],
+      postMessage(message: Posted) {
+        fakes.mixer.posted.push(message);
+      },
+    },
   };
 
   vi.stubGlobal("location", { origin: "https://app.test" });
@@ -121,54 +122,28 @@ function installFakes() {
       };
     },
   );
-  vi.stubGlobal(
-    "Worker",
-    class {
-      onerror: unknown = null;
-      onmessage: unknown = null;
-      posted: Posted[] = [];
-      terminated = false;
-      constructor() {
-        fakes.workers.push(this as never);
-      }
-      postMessage(message: Posted) {
-        this.posted.push(message);
-      }
-      terminate() {
-        this.terminated = true;
-      }
-    },
-  );
   return fakes;
 }
 
+let fakes: Fakes;
+
 function createEngine(): LumenAudioEngine {
-  return new LumenAudioEngine({ workerUrl: "worker.js", workletUrl: "worklet.js" });
+  return new LumenAudioEngine({ mixer: fakes.mixer, workletUrl: "worklet.js" });
 }
 
 const LENGTH = { durationFrames: 240, fps: 24 };
 
-function timelineJson(...sourceIds: string[]): string {
-  const plan: AudioPlan = {
-    segments: sourceIds.map((_, voice) => ({
-      frames: 48_000,
-      from: 0,
-      gain: [1, 1],
-      position: 0,
-      start: 0,
-      step: 1,
-      to: 48_000,
-      voice,
-    })),
-    voices: sourceIds.map((sourceId) => ({
-      duration: 48_000,
-      fadeIn: 0,
-      fadeOut: 0,
-      sourceId,
-      sourceStart: 0,
-    })),
-  };
-  return JSON.stringify(plan);
+const revisions = new Map<string, number>();
+
+/** The revision of a plan of a clip of each source, the same for the same sources. */
+function timeline(...sourceIds: string[]): number | null {
+  if (sourceIds.length === 0) {
+    return null;
+  }
+  const key = sourceIds.join();
+  const revision = revisions.get(key) ?? revisions.size + 1;
+  revisions.set(key, revision);
+  return revision;
 }
 
 function postedOfType(posted: readonly Posted[] | undefined, type: string): Posted[] {
@@ -183,8 +158,6 @@ async function settled(fakes: Fakes): Promise<void> {
 }
 
 describe("LumenAudioEngine", () => {
-  let fakes: Fakes;
-
   beforeEach(() => {
     fakes = installFakes();
   });
@@ -197,21 +170,21 @@ describe("LumenAudioEngine", () => {
   it("touches no Web Audio or worker for a composition without clips", async () => {
     const engine = createEngine();
 
-    for (const json of [null, timelineJson()]) {
-      engine.loadAudioTimeline(json, LENGTH);
+    for (const revision of [null, timeline()]) {
+      engine.loadAudioTimeline(revision, LENGTH);
       engine.play(0);
     }
 
     expect(engine.isPlaying()).toBe(false);
     expect(fakes.contexts).toEqual([]);
-    expect(fakes.workers).toEqual([]);
+    expect(fakes.mixer.posted).toEqual([]);
   });
 
   it("never starts when paused while the worklet is loading", async () => {
     let finishLoading = () => {};
     fakes.addModule = () => new Promise((resolve) => (finishLoading = resolve));
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
 
     engine.play(500);
     engine.pause();
@@ -228,7 +201,7 @@ describe("LumenAudioEngine", () => {
     let finishLoading = () => {};
     fakes.addModule = () => new Promise((resolve) => (finishLoading = resolve));
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
 
     engine.play(0);
     engine.dispose();
@@ -238,7 +211,7 @@ describe("LumenAudioEngine", () => {
     expect(fakes.nodes).toEqual([]);
     expect(fakes.contexts).toHaveLength(1);
     expect(fakes.contexts[0]?.closed).toBe(true);
-    expect(fakes.workers).toEqual([]);
+    expect(fakes.mixer.posted).toEqual([]);
 
     engine.play(0);
     await engine.loadSource("a", new Uint8Array([1]));
@@ -253,10 +226,10 @@ describe("LumenAudioEngine", () => {
     const onError = vi.fn();
     const engine = new LumenAudioEngine({
       onError,
-      workerUrl: "worker.js",
+      mixer: fakes.mixer,
       workletUrl: "worklet.js",
     });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
 
     engine.play(0);
     await vi.waitFor(() =>
@@ -283,10 +256,10 @@ describe("LumenAudioEngine", () => {
     const onError = vi.fn();
     const engine = new LumenAudioEngine({
       onError,
-      workerUrl: "worker.js",
+      mixer: fakes.mixer,
       workletUrl: "worklet.js",
     });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
 
     engine.play(0);
     await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
@@ -299,10 +272,10 @@ describe("LumenAudioEngine", () => {
     const onError = vi.fn();
     const engine = new LumenAudioEngine({
       onError,
-      workerUrl: "worker.js",
+      mixer: fakes.mixer,
       workletUrl: "worklet.js",
     });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(0);
     await settled(fakes);
 
@@ -320,104 +293,44 @@ describe("LumenAudioEngine", () => {
     await vi.waitFor(() => expect(postedOfType(fakes.nodes[1]?.posted, "play")).toHaveLength(1));
   });
 
-  it("reports an audio worker that fails, and sends its sources to the next one", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const onError = vi.fn();
-    const engine = new LumenAudioEngine({
-      onError,
-      workerUrl: "worker.js",
-      workletUrl: "worklet.js",
-    });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
-    await engine.loadSource("a", new Uint8Array([1]));
-    engine.play(0);
-    await settled(fakes);
-
-    const failed = fakes.workers[0] as unknown as { onerror: (event: { message: string }) => void };
-    failed.onerror({ message: "out of memory" });
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining("out of memory"));
-    expect(engine.isPlaying()).toBe(false);
-
-    engine.play(0);
-    await vi.waitFor(() =>
-      expect(postedOfType(fakes.workers[1]?.posted, "set-source").map(({ id }) => id)).toEqual([
-        "a",
-      ]),
-    );
-    expect(fakes.decoded).toEqual([1, 1]);
-  });
-
-  it("starts no mixer after one fails until the next play, which gets every decoded source", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const onError = vi.fn();
-    const engine = new LumenAudioEngine({
-      onError,
-      workerUrl: "worker.js",
-      workletUrl: "worklet.js",
-    });
-    engine.loadAudioTimeline(timelineJson("a", "b"), LENGTH);
-    let decodeB = () => {};
-    fakes.decodeGates.set(2, new Promise<void>((resolve) => (decodeB = resolve)));
-    await engine.loadSource("a", new Uint8Array([1]));
-    const loadingB = engine.loadSource("b", new Uint8Array([2]));
-
-    const failed = fakes.workers[0] as unknown as { onerror: (event: { message: string }) => void };
-    failed.onerror({ message: "blocked" });
-    decodeB();
-    await loadingB;
-    expect(fakes.workers).toHaveLength(1);
-    expect(onError).toHaveBeenCalledOnce();
-
-    engine.play(0);
-    await vi.waitFor(() =>
-      expect(
-        postedOfType(fakes.workers[1]?.posted, "set-source")
-          .map(({ id }) => id)
-          .sort(),
-      ).toEqual(["a", "b"]),
-    );
-  });
-
   it("replaces a source's samples with each load, and drops them when it is removed", async () => {
     vi.stubGlobal("fetch", async () => new Response(new Uint8Array([3])));
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
 
     await engine.loadSource("a", new Uint8Array([1]));
     await engine.loadSource("a", new Uint8Array([2]));
     await engine.loadSource("a", { kind: "url", url: "https://a.test/song.wav" });
     expect(fakes.decoded).toEqual([1, 2, 3]);
-    expect(postedOfType(fakes.workers[0]?.posted, "set-source")).toHaveLength(3);
+    expect(postedOfType(fakes.mixer.posted, "set-audio-source")).toHaveLength(3);
 
     engine.removeSource("a");
     engine.removeSource("a");
-    expect(postedOfType(fakes.workers[0]?.posted, "remove-source")).toEqual([
-      { id: "a", type: "remove-source" },
+    expect(postedOfType(fakes.mixer.posted, "remove-audio-source")).toEqual([
+      { id: "a", type: "remove-audio-source" },
     ]);
   });
 
   it("mixes again from the playhead when a source changes during playback", async () => {
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(500);
     await settled(fakes);
-    const requests = postedOfType(fakes.workers[0]?.posted, "request-chunk").length;
+    const requests = postedOfType(fakes.mixer.posted, "mix-audio").length;
 
     await engine.loadSource("a", new Uint8Array([1]));
     await vi.waitFor(() => expect(postedOfType(fakes.nodes[0]?.posted, "play")).toHaveLength(2));
 
     expect(postedOfType(fakes.nodes[0]?.posted, "play")[1]?.startSample).toBe(24_000);
-    expect(postedOfType(fakes.workers[0]?.posted, "request-chunk").length).toBeGreaterThan(
-      requests,
-    );
+    expect(postedOfType(fakes.mixer.posted, "mix-audio").length).toBeGreaterThan(requests);
   });
 
   it("fails a source it can't fetch or decode as media, and loads it when tried again", async () => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("offline", "corrupt", "music"), LENGTH);
+    engine.loadAudioTimeline(timeline("offline", "corrupt", "music"), LENGTH);
     const offline = { kind: "url", url: "https://a.test/offline.wav" } as const;
-    const failure = (load: Promise<void>) =>
+    const failure = (load: Promise<unknown>) =>
       load.then(
         () => null,
         (error: unknown) => errorMediaFailure(error),
@@ -442,12 +355,12 @@ describe("LumenAudioEngine", () => {
 
   it("stops mixing the old audio when a replacement fails to load", async () => {
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     await engine.loadSource("a", new Uint8Array([1]));
 
     await expect(engine.loadSource("a", new Uint8Array([0]))).rejects.toThrow('audio source "a"');
 
-    expect(postedOfType(fakes.workers[0]?.posted, "remove-source")).toHaveLength(1);
+    expect(postedOfType(fakes.mixer.posted, "remove-audio-source")).toHaveLength(1);
   });
 
   describe("when a source is replaced or removed while loading", () => {
@@ -456,12 +369,12 @@ describe("LumenAudioEngine", () => {
       fakes.decodeGates.set(marker, new Promise((resolve) => (release = resolve)));
       return release;
     }
-    const setSources = () => postedOfType(fakes.workers[0]?.posted, "set-source");
+    const setSources = () => postedOfType(fakes.mixer.posted, "set-audio-source");
     const plays = () => postedOfType(fakes.nodes[0]?.posted, "play");
 
     it("publishes only the latest source, whichever decode finishes first", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.play(0);
       await settled(fakes);
       const releaseOld = gate(1);
@@ -491,7 +404,7 @@ describe("LumenAudioEngine", () => {
         return new Promise(() => {});
       });
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
 
       void engine.loadSource("a", "https://a.test/hung.wav");
       await vi.waitFor(() => expect(signal).toBeDefined());
@@ -512,7 +425,7 @@ describe("LumenAudioEngine", () => {
       });
       const own = new AbortController();
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
 
       void engine.loadSource("a", new Request("https://a.test/hung.wav", { signal: own.signal }));
       await vi.waitFor(() => expect(signal).toBeDefined());
@@ -523,7 +436,7 @@ describe("LumenAudioEngine", () => {
 
     it("ignores the failure of a superseded source", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       const releaseBad = gate(0);
 
       const obsolete = engine.loadSource("a", new Uint8Array([0]));
@@ -531,7 +444,7 @@ describe("LumenAudioEngine", () => {
       releaseBad();
 
       await expect(obsolete).resolves.toBeUndefined();
-      expect(postedOfType(fakes.workers[0]?.posted, "remove-source")).toEqual([]);
+      expect(postedOfType(fakes.mixer.posted, "remove-audio-source")).toEqual([]);
       expect(setSources()).toHaveLength(1);
     });
 
@@ -546,7 +459,7 @@ describe("LumenAudioEngine", () => {
           }),
       );
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("stalled"), LENGTH);
+      engine.loadAudioTimeline(timeline("stalled"), LENGTH);
       const stalled = engine.loadSource("stalled", "https://a.test/stalled.wav");
       await new Promise((resolve) => setTimeout(resolve));
 
@@ -557,7 +470,7 @@ describe("LumenAudioEngine", () => {
 
     it("publishes nothing for a source removed before its decode finished", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       const release = gate(1);
 
       const obsolete = engine.loadSource("a", new Uint8Array([1]));
@@ -566,35 +479,32 @@ describe("LumenAudioEngine", () => {
       await obsolete;
 
       expect(setSources()).toEqual([]);
-      expect(postedOfType(fakes.workers[0]?.posted, "remove-source")).toEqual([]);
+      expect(postedOfType(fakes.mixer.posted, "remove-audio-source")).toEqual([]);
     });
   });
 
   it("keeps playing through an identical timeline, and stops and parks at 0 for a new one", async () => {
     const engine = createEngine();
-    const json = timelineJson("a");
-    expect(engine.loadAudioTimeline(json, LENGTH)).toBe(true);
+    const revision = timeline("a");
+    expect(engine.loadAudioTimeline(revision, LENGTH)).toBe(true);
     engine.play(500);
     await settled(fakes);
-    const worker = fakes.workers[0];
     const node = fakes.nodes[0];
-    expect(postedOfType(worker?.posted, "set-timeline")).toHaveLength(1);
     expect(postedOfType(node?.posted, "pause")).toHaveLength(0);
 
-    expect(engine.loadAudioTimeline(json, LENGTH)).toBe(false);
+    expect(engine.loadAudioTimeline(revision, LENGTH)).toBe(false);
     expect(engine.isPlaying()).toBe(true);
     expect(postedOfType(node?.posted, "pause")).toHaveLength(0);
-    expect(postedOfType(worker?.posted, "set-timeline")).toHaveLength(1);
 
-    expect(engine.loadAudioTimeline(timelineJson("a", "b"), LENGTH)).toBe(true);
+    expect(engine.loadAudioTimeline(timeline("a", "b"), LENGTH)).toBe(true);
     expect(engine.isPlaying()).toBe(false);
     expect(engine.currentTimeMs()).toBe(0);
-    expect(postedOfType(worker?.posted, "set-timeline")).toHaveLength(2);
+    expect(engine.loadAudioTimeline(revision, { ...LENGTH, durationFrames: 120 })).toBe(true);
   });
 
   it("follows the worklet's position, holding through a stall", async () => {
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(500);
     const context = fakes.contexts[0];
     if (!context) throw new Error("no context");
@@ -630,10 +540,10 @@ describe("LumenAudioEngine", () => {
     const onClockChange = vi.fn();
     const engine = new LumenAudioEngine({
       onClockChange,
-      workerUrl: "worker.js",
+      mixer: fakes.mixer,
       workletUrl: "worklet.js",
     });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(0);
     await settled(fakes);
     const context = fakes.contexts[0];
@@ -670,10 +580,10 @@ describe("LumenAudioEngine", () => {
       const engine = new LumenAudioEngine({
         onClockChange,
         onError,
-        workerUrl: "worker.js",
+        mixer: fakes.mixer,
         workletUrl: "worklet.js",
       });
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.play(0);
       await settled(fakes);
       const generation = postedOfType(fakes.nodes[0]?.posted, "play")[0]?.generation;
@@ -802,10 +712,10 @@ describe("LumenAudioEngine", () => {
     const onClockChange = vi.fn();
     const engine = new LumenAudioEngine({
       onClockChange,
-      workerUrl: "worker.js",
+      mixer: fakes.mixer,
       workletUrl: "worklet.js",
     });
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     await engine.loadSource("a", new Uint8Array([1]));
     engine.play(0);
     await settled(fakes);
@@ -820,22 +730,26 @@ describe("LumenAudioEngine", () => {
     now.mockRestore();
   });
 
-  it("drops worker chunks and worklet reports from before a pause", async () => {
+  it("passes the mixer's chunks to the worklet, and drops them and worklet reports from before a pause", async () => {
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(0);
     await settled(fakes);
-    const generation = postedOfType(fakes.nodes[0]?.posted, "play")[0]?.generation;
+    const generation = postedOfType(fakes.nodes[0]?.posted, "play")[0]?.generation ?? -1;
+    const chunk = {
+      channelCount: 2,
+      frames: 1,
+      generation,
+      sampleRate: LUMEN_AUDIO_SAMPLE_RATE,
+      samples: new Float32Array(2),
+      startSample: 0,
+      type: "chunk" as const,
+    };
+    engine.receiveChunk(chunk);
+    expect(postedOfType(fakes.nodes[0]?.posted, "chunk")).toEqual([chunk]);
 
     engine.pause();
-    fakes.workers[0]?.onmessage({
-      data: {
-        generation,
-        samples: new Float32Array(2),
-        startSample: 0,
-        type: "chunk",
-      },
-    });
+    engine.receiveChunk({ ...chunk, samples: new Float32Array(2) });
     fakes.nodes[0]?.onmessage({
       contextTime: 1,
       currentSample: 48_000,
@@ -845,18 +759,18 @@ describe("LumenAudioEngine", () => {
       type: "position",
     });
 
-    expect(postedOfType(fakes.nodes[0]?.posted, "chunk")).toEqual([]);
+    expect(postedOfType(fakes.nodes[0]?.posted, "chunk")).toHaveLength(1);
     expect(engine.currentTimeMs()).toBe(0);
   });
 
   it("requests each chunk once as the playhead moves", async () => {
     const engine = createEngine();
-    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+    engine.loadAudioTimeline(timeline("a"), LENGTH);
     engine.play(0);
     await settled(fakes);
     const generation = postedOfType(fakes.nodes[0]?.posted, "play")[0]?.generation;
     const requested = () =>
-      postedOfType(fakes.workers[0]?.posted, "request-chunk").map((message) => message.startSample);
+      postedOfType(fakes.mixer.posted, "mix-audio").map((message) => message.startSample);
     const before = requested();
     expect(before.at(0)).toBe(0);
     expect(before.at(-1)).toBe(96_000);
@@ -876,7 +790,7 @@ describe("LumenAudioEngine", () => {
   describe("rate, range and volume", () => {
     async function playing(fromMs = 0) {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       return { engine, ...(await start(engine, fromMs)) };
     }
 
@@ -901,12 +815,12 @@ describe("LumenAudioEngine", () => {
 
     it("starts at the rate it was given, and asks the mixer for the extra audio it needs", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.setRate(4);
       const { node } = await start(engine, 0);
 
       expect(postedOfType(node.posted, "play")[0]).toMatchObject({ rate: 4, rateRevision: 1 });
-      const requested = postedOfType(fakes.workers[0]?.posted, "request-chunk").map(
+      const requested = postedOfType(fakes.mixer.posted, "mix-audio").map(
         (message) => message.startSample,
       );
       expect(requested.at(-1)).toBe(384_000);
@@ -936,7 +850,7 @@ describe("LumenAudioEngine", () => {
 
     it("sends a rate change made before the first report, and follows the reports that answer it", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.play(0);
       await settled(fakes);
       const node = fakes.nodes[0];
@@ -979,14 +893,15 @@ describe("LumenAudioEngine", () => {
 
     it("wraps a looping range at its end and stays inside one that doesn't loop", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.setRange({ endMs: 4_000, loop: true, startMs: 2_000 });
       const { context, node, report } = await start(engine, 1_000);
       expect(engine.currentTimeMs()).toBe(3_000);
-      expect(postedOfType(fakes.workers[0]?.posted, "set-range").at(-1)).toEqual({
-        range: { endMs: 4_000, loop: true, startMs: 2_000 },
-        type: "set-range",
-      });
+      // Playback at 4 s plays the range again from 2 s.
+      const chunk = postedOfType(fakes.mixer.posted, "mix-audio").find(
+        ({ startSample }) => startSample === 192_000,
+      );
+      expect(Array.from(chunk?.pieces ?? [])).toEqual([0, 96_000, 12_000]);
 
       report(5, 3.5, 1);
       context.currentTime = 6.5;
@@ -1003,7 +918,7 @@ describe("LumenAudioEngine", () => {
 
     it("leaves playback alone when the range is the same", async () => {
       const engine = createEngine();
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       engine.setRange({ endMs: 4_000, loop: true, startMs: 2_000 });
       const { node } = await start(engine, 2_500);
 
@@ -1014,7 +929,7 @@ describe("LumenAudioEngine", () => {
     it("sets the level without clicks, and mutes without losing the volume", async () => {
       const engine = createEngine();
       engine.setVolume(0.5, false);
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       const { context } = await start(engine, 0);
       const gain = fakes.gains[0];
       if (!gain) throw new Error("no gain node");
@@ -1037,9 +952,53 @@ describe("LumenAudioEngine", () => {
     it("starts muted when asked to, before any audio exists", async () => {
       const engine = createEngine();
       engine.setVolume(0.8, true);
-      engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+      engine.loadAudioTimeline(timeline("a"), LENGTH);
       await start(engine, 0);
       expect(fakes.gains[0]?.gain.value).toBe(0);
+    });
+  });
+});
+
+describe("playbackPieces", () => {
+  const pieces = (...args: Parameters<typeof playbackPieces>) =>
+    Array.from(playbackPieces(...args));
+  // One second: 48_000 samples.
+  const second = { durationFrames: 10, fps: 10 };
+
+  it("loops the whole timeline without a range", () => {
+    expect(pieces(second, null, 47_990, 20)).toEqual([0, 47_990, 10, 10, 0, 10]);
+    expect(pieces(second, null, 3 * 48_000 + 5, 20)).toEqual([0, 5, 20]);
+  });
+
+  it("keeps fractional loop lengths in phase across repetitions", () => {
+    const fractional = { durationFrames: 3, fps: 29.97 };
+    const loopSamples = (3 / 29.97) * 48_000;
+    expect(pieces(fractional, null, Math.floor(3_000 * loopSamples), 100)).toEqual(
+      pieces(fractional, null, 0, 100),
+    );
+  });
+
+  it("loops a timeline below one frame per second after durationFrames / fps seconds", () => {
+    const slow = { durationFrames: 5, fps: 0.5 };
+    expect(pieces(slow, null, 580_000, 64)).toEqual([0, 100_000, 64]);
+    expect(pieces(slow, null, 340_000, 64)).toEqual([0, 340_000, 64]);
+  });
+
+  describe("over a range", () => {
+    // Samples 4_800 to 9_600.
+    const range = { endMs: 200, loop: true, startMs: 100 };
+    const once = { ...range, loop: false };
+
+    it("repeats a looping range from its start, joining its end to its start", () => {
+      expect(pieces(second, range, 4_800 + 4_800 + 1_000, 256)).toEqual([0, 5_800, 256]);
+      expect(pieces(second, range, 9_500, 256)).toEqual([0, 9_500, 100, 100, 4_800, 156]);
+    });
+
+    it("plays a range that doesn't loop from where it begins until its end", () => {
+      expect(pieces(second, once, 4_700, 256)).toEqual([100, 4_800, 156]);
+      expect(pieces(second, once, 6_000, 256)).toEqual([0, 6_000, 256]);
+      expect(pieces(second, once, 9_500, 256)).toEqual([0, 9_500, 100]);
+      expect(pieces(second, once, 20_000, 256)).toEqual([]);
     });
   });
 });

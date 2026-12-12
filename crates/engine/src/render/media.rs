@@ -10,9 +10,9 @@ use crate::{
     error::{MediaError, MediaFailure},
     media::{
         Asset, AssetKind, AssetResolver, FfmpegAudioResolver, FfmpegResolverOptions,
-        FfmpegVideoResolver, FileResolver, ImageFileResolver, ImageResolver, MediaIdentity,
-        MediaResolver, MediaStore, NoAssets, ResolvedMedia, SourceChecker, TextSession,
-        VideoFrameResolver, asset_id, resolve_asset, resolve_asset_of,
+        FfmpegVideoResolver, FileResolver, ImageFileResolver, ImageResolver, MediaBindings,
+        MediaIdentity, MediaResolver, MediaStore, NoAssets, ResolvedMedia, SourceChecker,
+        TextSession, VideoFrameResolver, resolve_bound_asset,
     },
 };
 use anyhow::{Context, anyhow};
@@ -26,11 +26,12 @@ use super::{
 /// [`is_enabled_flag`].
 pub const HARDWARE_DECODE_ENV: &str = "LUMEN_HARDWARE_DECODE";
 
-/// Serves one render's media from under `root`, with its fonts, and the assets `asset:` sources
-/// reference from its asset store.
+/// Serves one render's media from under `root`, with its fonts, and the files and stored media its
+/// bindings point names to.
 pub struct LocalMediaStore {
     root: PathBuf,
     assets: Arc<dyn AssetResolver>,
+    bindings: MediaBindings,
     explain_missing_sources: bool,
     pub(super) video_options: FfmpegResolverOptions,
     pub(super) gpu: GpuSettings,
@@ -57,6 +58,7 @@ impl LocalMediaStore {
         Self {
             root,
             assets: Arc::new(NoAssets),
+            bindings: MediaBindings::default(),
             explain_missing_sources: false,
             video_options,
             gpu: config.gpu.clone(),
@@ -77,7 +79,7 @@ impl LocalMediaStore {
         self
     }
 
-    /// Resolves `asset:` sources from `assets`. Without one, they don't resolve.
+    /// Resolves names bound to stored media from `assets`. Without one, they don't resolve.
     pub fn with_assets(mut self, assets: Arc<dyn AssetResolver>) -> Self {
         self.assets = assets;
         self
@@ -87,16 +89,35 @@ impl LocalMediaStore {
         &*self.assets
     }
 
-    /// The file `source` names: the asset it references, which must be of kind `kind` and is
-    /// named by its id, or a path under the root, which is named by the file's metadata when it
+    /// Looks up each name `bindings` binds, as a source or a font family, at its file under the
+    /// root instead, with the root's rules for paths, or at its asset in the asset store.
+    pub fn with_bindings(mut self, bindings: MediaBindings) -> Self {
+        self.bindings = bindings;
+        self
+    }
+
+    /// The file under the root `source` names: the one bound to it, or the path it is.
+    fn local_path(&self, source: &str, kinds: &[AssetKind]) -> Result<PathBuf, MediaError> {
+        let path = self.bindings.path(source);
+        resolve_local_path_with_root(path, &self.root).map_err(|error| {
+            let error = match self.bindings.file(source) {
+                Some(file) => error.context(format!("`{source}` is bound to `{file}`")),
+                None => error,
+            };
+            local_path_failure(source, kinds, &error, self.explain_missing_sources).into()
+        })
+    }
+
+    /// The file `source` names: the stored media it is bound to, which must be of kind `kind` and
+    /// is named by its id, or a file under the root, which is named by the file's metadata when it
     /// is opened. An image's path is found the first time only.
     fn stored_source(
         &self,
         source: &str,
         kind: AssetKind,
     ) -> Result<(String, Option<MediaIdentity>), MediaError> {
-        if let Some(id) = asset_id(source) {
-            return match resolve_asset(&*self.assets, id, kind)? {
+        if let Some(id) = self.bindings.asset(source) {
+            return match resolve_bound_asset(&*self.assets, source, id, &[kind])? {
                 Asset::Image(path)
                 | Asset::Video(path)
                 | Asset::Audio(path)
@@ -106,7 +127,7 @@ impl LocalMediaStore {
                     let identity = asset_identity(id, [&path]);
                     Ok((path.to_string_lossy().to_string(), Some(identity)))
                 }
-                Asset::Font(_) => unreachable!("resolve_asset returns the kind it is asked for"),
+                Asset::Font(_) => unreachable!("fonts resolve as fonts only"),
             };
         }
         if kind == AssetKind::Image
@@ -116,11 +137,10 @@ impl LocalMediaStore {
         {
             return Ok((path.clone(), None));
         }
-        let path = resolve_local_path_with_root(source, &self.root)
-            .map(|path| path.to_string_lossy().to_string())
-            .map_err(|error| {
-                local_path_failure(source, &[kind], &error, self.explain_missing_sources)
-            })?;
+        let path = self
+            .local_path(source, &[kind])?
+            .to_string_lossy()
+            .to_string();
         if kind == AssetKind::Image {
             (self.image_paths.write())
                 .unwrap_or_else(PoisonError::into_inner)
@@ -129,16 +149,20 @@ impl LocalMediaStore {
         Ok((path, None))
     }
 
-    /// The fonts `font_family` names: the font asset it references, or the family's files.
+    /// The fonts `font_family` names: the stored font or file bound to it, or the family's files.
     fn resolved_font(&self, font_family: &str) -> Result<Option<ResolvedFont>, MediaError> {
-        if let Some(id) = asset_id(font_family) {
-            return match resolve_asset(&*self.assets, id, AssetKind::Font)? {
+        if let Some(id) = self.bindings.asset(font_family) {
+            return match resolve_bound_asset(&*self.assets, font_family, id, &[AssetKind::Font])? {
                 Asset::Font(files) => {
                     let identity = asset_identity(id, &files);
                     Ok(Some(ResolvedFont::new(font_family, identity, files)))
                 }
-                _ => unreachable!("resolve_asset returns the kind it is asked for"),
+                _ => unreachable!("a font binding resolves only to a font"),
             };
+        }
+        if self.bindings.file(font_family).is_some() {
+            let file = self.local_path(font_family, &[AssetKind::Font])?;
+            return Ok(self.fonts.resolve(font_family, || Some(file)));
         }
         Ok(self.fonts.resolve(font_family, || {
             resolve_local_path_with_root(font_family, &self.root).ok()
@@ -204,6 +228,58 @@ impl LocalMediaStore {
     }
 }
 
+/// The media a host has uploaded before a render, under the names its bindings
+/// bind to assets. The media it fetches when the render starts, which `staged` names, and files
+/// under a media root aren't there yet, and fail to resolve.
+pub(super) struct UploadedMedia<'a> {
+    store: LocalMediaStore,
+    staged: &'a (dyn Fn(&str) -> bool + Sync),
+}
+
+impl<'a> UploadedMedia<'a> {
+    pub(super) fn new(
+        staged: &'a (dyn Fn(&str) -> bool + Sync),
+        assets: Arc<dyn AssetResolver>,
+        bindings: MediaBindings,
+        config: &RenderConfig,
+    ) -> Self {
+        let config = RenderConfig {
+            hardware_decode: false,
+            ..config.clone()
+        };
+        // Only uploaded media resolves, so no file under the root is read.
+        let root = config.temp_dir.clone().unwrap_or_else(std::env::temp_dir);
+        let store = LocalMediaStore::new(root, &config)
+            .with_assets(assets)
+            .with_bindings(bindings);
+        Self { store, staged }
+    }
+}
+
+impl std::fmt::Debug for UploadedMedia<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadedMedia")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MediaStore for UploadedMedia<'_> {
+    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
+        let details = if (self.staged)(source) {
+            "media from the manifest is fetched when the render starts, after its timing is \
+             read; upload it as an asset to read it in a timing expression"
+        } else if self.store.bindings.asset(source).is_none() {
+            "only uploaded assets can be read before the render starts"
+        } else {
+            return self.store.resolve(source, kind);
+        };
+        Err(MediaFailure::not_found(source, details)
+            .wanting(&[kind])
+            .into())
+    }
+}
+
 /// A file opened once per store, and its identity when it was opened.
 type Opened<T> = (MediaIdentity, Arc<T>);
 
@@ -249,6 +325,10 @@ impl<T: VideoFrameResolver> VideoFrameResolver for Written<T> {
         self.inner.metadata()
     }
 
+    fn exact_fps(&self) -> f64 {
+        self.inner.exact_fps()
+    }
+
     fn enqueue_frame(&self, frame: u32) -> Result<(), MediaError> {
         self.inner
             .enqueue_frame(frame)
@@ -269,6 +349,10 @@ impl<T: VideoFrameResolver> VideoFrameResolver for Written<T> {
 }
 
 impl<T: AudioResolver> AudioResolver for Written<T> {
+    fn duration_seconds(&self) -> Option<f64> {
+        self.inner.duration_seconds()
+    }
+
     fn resolve_range(
         &self,
         start_sample: u64,
@@ -333,18 +417,18 @@ pub fn is_enabled_flag(value: &str) -> bool {
     )
 }
 
-/// An `asset:` reference must be in the asset store, and a path must name a file under the root
-/// as a render finds it, which is not opened.
+/// A name bound to stored media must be in the asset store, and a name bound to a file or a path
+/// must name a file under the root as a render finds it, which is not opened.
 impl SourceChecker for LocalMediaStore {
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
-        if let Some(id) = asset_id(source) {
-            return resolve_asset_of(&*self.assets, id, kinds).map(drop);
+        if let Some(id) = self.bindings.asset(source) {
+            return resolve_bound_asset(&*self.assets, source, id, kinds).map(drop);
         }
-        resolve_local_path_with_root(source, &self.root)
-            .map(drop)
-            .map_err(|error| {
-                local_path_failure(source, kinds, &error, self.explain_missing_sources).into()
-            })
+        self.local_path(source, kinds).map(drop)
+    }
+
+    fn checks_font(&self, family: &str) -> bool {
+        self.bindings.asset(family).is_some()
     }
 }
 
@@ -395,6 +479,10 @@ impl MediaStore for LocalMediaStore {
 
     fn text_session(&self) -> Option<&TextSession> {
         Some(&self.text)
+    }
+
+    fn requires_font(&self, family: &str) -> bool {
+        self.bindings.asset(family).is_some()
     }
 }
 
@@ -558,7 +646,7 @@ mod tests {
         audio::AudioResolver,
         error::MediaReason,
         expr::{Expression, ExpressionContext},
-        media::{EnvironmentFile, FontResolver, ModelFile, ResolverKind, resolve_as},
+        media::{EnvironmentFile, FontResolver, MediaBinding, ModelFile, ResolverKind, resolve_as},
     };
 
     use super::*;
@@ -593,30 +681,17 @@ mod tests {
         struct Rules {
             cases: Vec<Case>,
         }
-        #[derive(Debug)]
-        struct OneModel(PathBuf);
-        impl AssetResolver for OneModel {
-            fn resolve(&self, id: &str) -> Option<Asset> {
-                (id == "logo").then(|| Asset::Model(self.0.clone()))
-            }
-        }
-
         let rules: Rules =
             serde_json::from_str(include_str!("../../tests/fixtures/source-rules.json")).unwrap();
         for case in rules.cases {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("root");
             std::fs::create_dir_all(root.join("clips")).unwrap();
-            let mut store = LocalMediaStore::new(root.clone(), &RenderConfig::default());
-            if case.provided {
-                if asset_id(&case.source).is_some() {
-                    let file = dir.path().join("stored.glb");
-                    std::fs::write(&file, b"glTF").unwrap();
-                    store = store.with_assets(Arc::new(OneModel(file)));
-                } else if !case.source.contains("://") || case.source.starts_with("file://") {
-                    let path = case.source.trim_start_matches("file://");
-                    std::fs::write(root.join(path), b"glTF").unwrap();
-                }
+            let store = LocalMediaStore::new(root.clone(), &RenderConfig::default());
+            if case.provided && (!case.source.contains("://") || case.source.starts_with("file://"))
+            {
+                let path = case.source.trim_start_matches("file://");
+                std::fs::write(root.join(path), b"glTF").unwrap();
             }
             let code = store
                 .resolve(&case.source, AssetKind::Model)
@@ -885,9 +960,10 @@ mod tests {
                 ("one", Asset::Model(stored.clone())),
                 ("two", Asset::Model(stored.clone())),
                 ("face", Asset::Font(vec![stored.clone()])),
-            ]))));
-        let model = |id: &str| identity(&store, &format!("asset:{id}"), AssetKind::Model);
-        let font = || identity(&store, "asset:face", AssetKind::Font);
+            ]))))
+            .with_bindings(bound(&["one", "two", "face"]));
+        let model = |id: &str| identity(&store, id, AssetKind::Model);
+        let font = || identity(&store, "face", AssetKind::Font);
         let (one, face) = (model("one"), font());
         assert_ne!(model("two"), one);
         // A file the asset store holds doesn't change under its id, so it isn't looked at.
@@ -909,6 +985,75 @@ mod tests {
         assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
         let other = resolver::<dyn FontResolver>(&store, "other").err().unwrap();
         assert_eq!(other.code(), "media.not_found");
+    }
+
+    #[test]
+    fn a_bound_name_resolves_and_checks_as_its_file_under_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("clips")).unwrap();
+        let root = root.canonicalize().unwrap();
+        image::RgbaImage::new(3, 3)
+            .save(root.join("clips/logo.png"))
+            .unwrap();
+        std::fs::write(root.join("clips/robot.glb"), b"glTF").unwrap();
+        std::fs::write(root.join("brand.ttf"), ROBOTO).unwrap();
+        std::fs::write(dir.path().join("outside.png"), b"").unwrap();
+        image::RgbaImage::new(5, 5)
+            .save_with_format(root.join("hero"), image::ImageFormat::Png)
+            .unwrap();
+        let bindings = MediaBindings::from_json(
+            r#"{
+                "hero": { "file": "clips/logo.png" },
+                "robot": { "file": "clips/robot.glb" },
+                "Brand": { "file": "brand.ttf" },
+                "missing": { "file": "clips/missing.png" },
+                "outside": { "file": "../outside.png" }
+            }"#,
+        )
+        .unwrap();
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
+            .with_bindings(bindings)
+            .explaining_missing_sources();
+
+        let image = resolver::<dyn ImageResolver>(&store, "hero").unwrap();
+        assert_eq!(
+            image.metadata().width,
+            3,
+            "the binding wins over a file named `hero`"
+        );
+        assert_eq!(
+            identity(&store, "hero", AssetKind::Image),
+            identity(&store, "clips/logo.png", AssetKind::Image)
+        );
+        let model = resolver::<ModelFile>(&store, "robot").unwrap();
+        assert_eq!(&*model.data().unwrap(), b"glTF");
+        let font = resolver::<dyn FontResolver>(&store, "Brand").unwrap();
+        assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
+        assert!(store.check_source("hero", &[AssetKind::Image]).is_ok());
+
+        let missing = store
+            .check_source("missing", &[AssetKind::Image])
+            .unwrap_err();
+        assert_eq!(missing.code(), "media.not_found");
+        assert!(
+            missing.to_string().starts_with(
+                "image `missing` not found: `missing` is bound to `clips/missing.png`"
+            ),
+            "{missing}"
+        );
+        let outside = resolver::<dyn ImageResolver>(&store, "outside")
+            .err()
+            .unwrap();
+        assert!(
+            outside.to_string().contains("parent traversal"),
+            "{outside}"
+        );
+        assert!(resolver::<dyn FontResolver>(&store, "missing").is_err());
+
+        let unbound = LocalMediaStore::new(root, &RenderConfig::default());
+        let image = resolver::<dyn ImageResolver>(&unbound, "hero").unwrap();
+        assert_eq!(image.metadata().width, 5);
     }
 
     #[test]
@@ -937,6 +1082,16 @@ mod tests {
 
     #[derive(Debug)]
     struct Assets(HashMap<&'static str, Asset>);
+
+    /// Each of `ids` bound, under its own name, to the stored media of that id.
+    fn bound(ids: &[&str]) -> MediaBindings {
+        MediaBindings::try_from(
+            ids.iter()
+                .map(|id| (id.to_string(), MediaBinding::Asset(id.to_string())))
+                .collect::<HashMap<_, _>>(),
+        )
+        .unwrap()
+    }
 
     impl AssetResolver for Assets {
         fn resolve(&self, id: &str) -> Option<Asset> {
@@ -967,11 +1122,13 @@ mod tests {
             eprintln!("ffmpeg CLI unavailable; skipping");
             return;
         }
-        let store =
-            LocalMediaStore::new(root.clone(), &RenderConfig::default()).with_assets(Arc::new(
-                Assets(HashMap::from([("voice", Asset::Audio(stored.clone()))])),
-            ));
-        for (source, file) in [("tone.wav", &plain), ("asset:voice", &stored)] {
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
+            .with_assets(Arc::new(Assets(HashMap::from([(
+                "voice",
+                Asset::Audio(stored.clone()),
+            )]))))
+            .with_bindings(bound(&["voice"]));
+        for (source, file) in [("tone.wav", &plain), ("voice", &stored)] {
             let resolver = resolver::<dyn AudioResolver>(&store, source).unwrap();
             resolver.resolve_range(0, 1024).unwrap();
             // The file goes away, as a truncated or replaced one would fail the next read.
@@ -987,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_sources_resolve_through_the_asset_store_wherever_it_keeps_them() {
+    fn bound_stored_media_resolves_through_the_asset_store_wherever_it_keeps_it() {
         let assets = tempfile::tempdir().unwrap();
         let image = assets.path().join("logo");
         std::fs::write(&image, b"not a png").unwrap();
@@ -999,65 +1156,245 @@ mod tests {
         std::fs::write(&sky, b"#?RADIANCE").unwrap();
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
-        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default()).with_assets(
-            Arc::new(Assets(HashMap::from([
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
+            .with_assets(Arc::new(Assets(HashMap::from([
                 ("logo", Asset::Image(image.clone())),
                 ("brand", Asset::Font(vec![font])),
                 ("fox", Asset::Model(fox)),
                 ("sky", Asset::Environment(sky)),
-            ]))),
-        );
+            ]))))
+            .with_bindings(bound(&["logo", "other", "brand", "fox", "sky"]));
         let image_error = |source: &str| match resolver::<dyn ImageResolver>(&store, source) {
             Ok(_) => panic!("{source} should not open"),
             Err(error) => error,
         };
 
-        let decode = image_error("asset:logo");
+        let decode = image_error("logo");
         assert_eq!(decode.code(), "media.decode");
-        assert!(decode.to_string().contains("asset:logo"), "{decode}");
-        assert_eq!(image_error("asset:other").code(), "media.not_found");
-        assert_eq!(image_error("asset:brand").code(), "media.wrong_kind");
+        assert!(decode.to_string().contains("`logo`"), "{decode}");
+        assert_eq!(image_error("other").code(), "media.not_found");
+        assert_eq!(image_error("brand").code(), "media.wrong_kind");
         let model = |source: &str| {
             store
                 .resolve(source, AssetKind::Model)
                 .map(|resolved| resolved.identity)
         };
-        assert!(model("asset:fox").is_ok());
-        assert_eq!(model("asset:logo").unwrap_err().code(), "media.wrong_kind");
-        let sky = resolver::<EnvironmentFile>(&store, "asset:sky").unwrap();
+        assert!(model("fox").is_ok());
+        assert_eq!(model("logo").unwrap_err().code(), "media.wrong_kind");
+        let sky = resolver::<EnvironmentFile>(&store, "sky").unwrap();
         assert_eq!(&*sky.data().unwrap(), b"#?RADIANCE");
-        let wrong_sky = resolver::<EnvironmentFile>(&store, "asset:fox")
-            .err()
-            .unwrap();
+        let wrong_sky = resolver::<EnvironmentFile>(&store, "fox").err().unwrap();
         assert_eq!(wrong_sky.code(), "media.wrong_kind");
-        let font = resolver::<dyn FontResolver>(&store, "asset:brand").unwrap();
+        let font = resolver::<dyn FontResolver>(&store, "brand").unwrap();
         assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
-        let wrong_font = resolver::<dyn FontResolver>(&store, "asset:logo")
-            .err()
-            .unwrap();
+        let wrong_font = resolver::<dyn FontResolver>(&store, "logo").err().unwrap();
         assert_eq!(wrong_font.code(), "media.wrong_kind");
 
         let big = assets.path().join("big");
         let file = std::fs::File::create(&big).unwrap();
         file.set_len(lumen_3d::model::MAX_MODEL_BYTES as u64 + 1)
             .unwrap();
-        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default()).with_assets(
-            Arc::new(Assets(HashMap::from([("big", Asset::Model(big))]))),
-        );
-        let too_large = resolver::<ModelFile>(&store, "asset:big").err().unwrap();
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
+            .with_assets(Arc::new(Assets(HashMap::from([(
+                "big",
+                Asset::Model(big),
+            )]))))
+            .with_bindings(bound(&["big"]));
+        let too_large = resolver::<ModelFile>(&store, "big").err().unwrap();
         assert_eq!(too_large.code(), "media.too_large");
         let failure = too_large.failure().unwrap();
-        assert_eq!(failure.source, "asset:big");
+        assert_eq!(failure.source, "big");
         assert!(matches!(
             failure.reason,
             MediaReason::TooLarge { limit, actual: Some(actual), .. }
                 if limit == lumen_3d::model::MAX_MODEL_BYTES as u64 && actual == limit + 1
         ));
 
-        let without_assets = LocalMediaStore::new(root, &RenderConfig::default());
-        let missing = resolver::<dyn FontResolver>(&without_assets, "asset:brand")
+        let without_assets =
+            LocalMediaStore::new(root, &RenderConfig::default()).with_bindings(bound(&["brand"]));
+        let missing = resolver::<dyn FontResolver>(&without_assets, "brand")
             .err()
             .unwrap();
         assert_eq!(missing.code(), "media.not_found");
+    }
+    /// Holds a video with sound, `talk`, and one without, `still`.
+    #[derive(Debug)]
+    struct Stored(HashMap<&'static str, Asset>);
+
+    impl AssetResolver for Stored {
+        fn resolve(&self, id: &str) -> Option<Asset> {
+            self.0.get(id).cloned()
+        }
+
+        fn video_has_audio(&self, id: &str) -> bool {
+            id == "talk"
+        }
+    }
+
+    #[test]
+    fn a_name_bound_to_an_asset_reads_as_it_and_a_video_with_sound_as_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let logo = root.join("stored-logo");
+        image::RgbaImage::new(3, 3)
+            .save_with_format(&logo, image::ImageFormat::Png)
+            .unwrap();
+        let brand = root.join("stored-brand");
+        std::fs::write(&brand, ROBOTO).unwrap();
+        let assets = Stored(HashMap::from([
+            ("logo", Asset::Image(logo.clone())),
+            ("brand", Asset::Font(vec![brand])),
+            ("talk", Asset::Video(root.join("talk"))),
+            ("still", Asset::Video(root.join("still"))),
+        ]));
+        let bindings = MediaBindings::try_from(HashMap::from(
+            [
+                ("hero", "logo"),
+                ("mark", "logo"),
+                ("Brand", "brand"),
+                ("interview", "talk"),
+                ("broll", "still"),
+                ("gone", "missing"),
+            ]
+            .map(|(name, id)| (name.to_string(), MediaBinding::Asset(id.to_string()))),
+        ))
+        .unwrap();
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
+            .with_assets(Arc::new(Stored(assets.0.clone())))
+            .with_bindings(bindings.clone());
+        let sources = crate::media::BoundSources {
+            assets: &assets,
+            bindings: &bindings,
+        };
+
+        assert_eq!(
+            identity(&store, "hero", AssetKind::Image),
+            identity(&store, "mark", AssetKind::Image)
+        );
+        let font = resolver::<dyn FontResolver>(&store, "Brand").unwrap();
+        assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
+        for checker in [&store as &dyn SourceChecker, &sources] {
+            assert!(checker.check_source("hero", &[AssetKind::Image]).is_ok());
+            assert!(
+                checker
+                    .check_source("interview", &[AssetKind::Video])
+                    .is_ok()
+            );
+            assert!(
+                checker
+                    .check_source("interview", &[AssetKind::Audio])
+                    .is_ok()
+            );
+            assert!(checker.checks_font("Brand") && !checker.checks_font("Inter"));
+
+            let silent = checker
+                .check_source("broll", &[AssetKind::Audio])
+                .unwrap_err();
+            assert_eq!(silent.code(), "media.wrong_kind");
+            assert!(
+                silent.to_string().contains("a video without sound"),
+                "{silent}"
+            );
+            let wrong = checker
+                .check_source("hero", &[AssetKind::Video])
+                .unwrap_err();
+            assert_eq!(wrong.failure().unwrap().source, "hero");
+            assert!(
+                wrong
+                    .to_string()
+                    .starts_with("`hero` is an image, not a video"),
+                "{wrong}"
+            );
+            let gone = checker
+                .check_source("gone", &[AssetKind::Image])
+                .unwrap_err();
+            assert_eq!(gone.code(), "media.not_found");
+            assert!(
+                gone.to_string()
+                    .contains("`gone` is bound to stored media `missing`"),
+                "{gone}"
+            );
+        }
+        assert!(
+            sources
+                .check_source("clips/a.png", &[AssetKind::Image])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn timing_expressions_read_media_metadata_through_the_store() {
+        let root = tempfile::tempdir().unwrap();
+        for (file, input, codec) in [
+            (
+                "clip.mp4",
+                "testsrc=size=32x16:rate=60000/1001:duration=1.001",
+                "libx264",
+            ),
+            ("tone.wav", "sine=frequency=440:duration=0.5", "pcm_s16le"),
+        ] {
+            let generated = std::process::Command::new("ffmpeg")
+                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+                .args(["-i", input, "-c", codec])
+                .arg(root.path().join(file))
+                .status();
+            if !matches!(generated, Ok(status) if status.success()) {
+                eprintln!("ffmpeg CLI unavailable; skipping timing metadata test");
+                return;
+            }
+        }
+        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
+        let video = crate::json::probe_media_timing(&store, "clip.mp4").unwrap();
+        assert_eq!(
+            (video.width, video.height, video.frames, video.fps),
+            (Some(32), Some(16), Some(60), Some(60000.0 / 1001.0))
+        );
+        let audio = crate::json::probe_media_timing(&store, "tone.wav").unwrap();
+        assert!(
+            audio.frames.is_none() && (audio.duration_seconds.unwrap() - 0.5).abs() < 1e-3,
+            "{audio:?}"
+        );
+
+        let document = |duration_frames: &str| {
+            serde_json::json!({
+                "timeline": { "fps": 60000.0 / 1001.0, "duration_frames": duration_frames },
+                "render_settings": { "width": 32, "height": 16 },
+                "audio": {
+                    "tracks": [{ "id": "a" }],
+                    "clips": [{
+                        "id": "tone", "source_id": "tone.wav", "track_id": "a", "start_ms": 0,
+                        "duration_ms": "=round(media_duration('tone.wav') * 1000)"
+                    }]
+                },
+                "nodes": [],
+                "connections": []
+            })
+        };
+        // The video's rate at full precision, so its whole frames come to a whole number.
+        let rounded_up = document("=ceil(media_duration('clip.mp4') * fps)");
+        let resolved = crate::json::resolve_timing_from_store(&rounded_up, &store).unwrap();
+        assert_eq!(resolved["timeline"]["duration_frames"], 60);
+        assert_eq!(resolved["audio"]["clips"][0]["duration_ms"], 500);
+
+        let missing = document("=media_frames('missing.mp4')");
+        let error = crate::json::resolve_timing_from_store(&missing, &store).unwrap_err();
+        assert!(error.to_string().contains("not found"), "{error}");
+
+        // A server reads only uploaded media before the render starts.
+        let staged = |name: &str| name == "tone.wav";
+        let error = super::super::resolve_uploaded_timing(
+            &document("=media_frames('clip.mp4')"),
+            &staged,
+            Arc::new(NoAssets),
+            &MediaBindings::default(),
+            &RenderConfig::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("only uploaded assets")
+                && error.contains("fetched when the render starts"),
+            "{error}"
+        );
     }
 }

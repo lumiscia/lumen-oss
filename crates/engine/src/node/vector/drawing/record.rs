@@ -7,7 +7,7 @@ use foldhash::HashMap;
 
 use super::build::{DRAWING_SHADER, Keeping, build};
 use super::collect::{Source, collect};
-use super::text::{literal_text_errors, shape_text};
+use super::text::shape_text;
 use super::tiles::tile_lists;
 use super::{
     Fill2d, Instance2d, Merge2d, Offset2d, Path2d, Render2d, Shadow2d, Shape2d, Stroke2d, Switch2d,
@@ -115,17 +115,6 @@ impl RecordNode for Text2d {
 
     fn record(&self, _: &mut FrameCx<'_>) -> crate::Result<Raster> {
         Err(not_a_raster::<Text2d>(self.id, "geometry"))
-    }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        let params = &self.params;
-        let lengths = [
-            ("font_size", &params.font_size, false),
-            ("max_width", &params.max_width, false),
-            ("letter_spacing", &params.letter_spacing, true),
-            ("line_height", &params.line_height, false),
-        ];
-        literal_text_errors(Some(&params.font_weight), &lengths, "pixels")
     }
 
     fn literal_font_families(&self) -> Vec<(String, &str)> {

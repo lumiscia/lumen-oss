@@ -84,20 +84,27 @@ space holds per render: templates follow the root.
   `lumen_srgb_to_linear` and `lumen_linear_to_srgb`. Its colour uniforms arrive in the working
   space.
 
-## Asset references
+## Asset names
 
-A source field can name a file in the host's asset store as `asset:<id>`: `media_in`'s `source`,
-`model_3d`'s `source`, `render_3d`'s `environment_map`, an audio clip's `source_id`, and a text
-node's or span's `font_family`. The prefix is a scheme, so it can't be mistaken for a relative
-path. Each asset has a kind, image, video, audio, font, model or environment, and a reference
-must name one of the kind its field reads. An id only resolves on the host that issued it.
+A composition names the media it reads and leaves the host to bind each name: `media_in`'s
+`source`, `model_3d`'s `source`, `render_3d`'s `environment_map`, `color_grade`'s `lut_source`,
+an audio clip's `source_id`, and a text node's or span's `font_family`. A name the host doesn't
+bind is a path, or a family, as usual. The bindings stay outside the composition, as
+`MediaBindings`: `lumen --assets` binds names to files, and `lumen-server`'s `assets` binds them to
+uploaded media by id, so the same composition renders on every host.
 
-A host gives the engine its store as an `AssetResolver`, and its `MediaStore` resolves references
-with `media::resolve_asset`:
+A composition never holds a host's stored media id. A source or font family written `asset:<id>`,
+or starting with the reserved `lumen:`, fails to build as `node.invalid_param` (or `audio.invalid`
+for an audio clip), and `media::source_name_problem` says why. `media::binding_name_problem` is
+the rule every host applies to the names it binds: not empty, not an expression and not reserved.
+
+A host gives the engine its store as an `AssetResolver`, and binds names to it with
+`MediaBinding::Asset(id)`:
 
 ```rust
 pub trait AssetResolver: Send + Sync + Debug {
     fn resolve(&self, id: &str) -> Option<Asset>;
+    fn video_has_audio(&self, id: &str) -> bool; // defaults to false
 }
 
 pub enum Asset {
@@ -105,13 +112,20 @@ pub enum Asset {
     Video(PathBuf),
     Audio(PathBuf),
     Font(Vec<PathBuf>), // one family; weight and style choose among its faces
+    Model(PathBuf),
+    Environment(PathBuf),
+    Lut(PathBuf),
 }
 ```
 
+A bound name must resolve to media of a kind its use reads, or to a video with sound where audio
+is read; otherwise it fails as `media.not_found` or `media.wrong_kind`, naming the name. A text
+family bound to stored media never falls back to another font.
+
 Fonts load into the text session of the job's store, under the name the composition uses, such
-as `asset:<id>` or a `media` alias. Faces that don't carry that name answer to it in place of their
-own, so a font asset or a renamed file shapes as asked, and can't be picked by its internal family
-name instead of another font of that name.
+as a bound name or a `media` alias. Faces that don't carry that name answer to it in place of
+their own, so a bound font or a renamed file shapes as asked, and can't be picked by its internal
+family name instead of another font of that name.
 
 ## Shaders
 
@@ -144,7 +158,7 @@ each node's shader without reading its source again.
 ## Supplying media
 
 A host gives a render its media through one method, `MediaStore::resolve(source, kind)`. `source`
-is what the composition wrote (a path, an alias, `asset:<id>`, or a font family) and `kind` is the
+is what the composition wrote (a path, a bound name or a font family) and `kind` is the
 `AssetKind` the use reads it as. The store answers with a `ResolvedMedia`: an `identity` and a
 `MediaResolver`, which holds the kind's resolver trait object (`ImageResolver`,
 `VideoFrameResolver`, `AudioResolver` or `FontResolver`; a model, environment map or LUT is a
@@ -168,7 +182,7 @@ write that changes its length or modification time gives a new identity. A write
 keeps both, such as one within the file system's timestamp resolution or with the time set back,
 keeps the old identity, and renders keep the old bytes. A host that knows when its bytes change,
 from immutable uploads, content hashes or version counters, should use `of_key` instead;
-lumen-server names `asset:` sources by their asset id this way.
+lumen-server names bound uploads by their id this way.
 
 An image is decoded and uploaded once per identity and size. A `media_in` raster covers its
 image's size at the render scale, and most nodes read a raster's texels as its pixels, so an
@@ -283,6 +297,13 @@ on an equal-power curve, `sin(π/2 · t)`, so a fade-out overlapping a fade-in k
 the two clips steady; on a clip shorter than both, the two multiply. Every clip also ramps over its
 first and last 384 samples, and where a window cuts it, so it never clicks.
 
+A clip's `speed` (1 by default) is the source time it plays per second, resampling so pitch
+follows. `loop_ms` repeats that many milliseconds of source from `source_start_ms` until the clip
+ends, reading from the loop's end on into its start. `reverse` plays the source range backwards:
+the loop, or else the `duration_ms × speed` the clip covers. Fades stay in the clip's own time.
+`pan`, from -1 to 1, pans as the Web Audio stereo panner pans a stereo source: towards one side,
+that side's channel takes in the other on an equal-power curve, so a centred clip is unchanged.
+
 `audio::plan` evaluates gains and clip timing every 512 samples, with gains moving linearly in
 between, into segments that `audio::AudioMixer` plays. The browser preview plays the same plan, so
 both mix alike. A prop a clip sets by expression is evaluated at each of those points, in the time
@@ -362,7 +383,7 @@ pub struct Diagnostic {
 
 ```rust
 let fonts = |family: &str| my_fonts.contains(family);
-let sources = lumen_engine::media::AssetSources(&my_assets);
+let sources = lumen_engine::media::BoundSources { assets: &my_assets, bindings: &my_bindings };
 for diagnostic in lumen_engine::json::check(&json, Some(&fonts), Some(&sources)) {
     eprintln!("{} at {}: {}", diagnostic.code, diagnostic.path, diagnostic.message);
 }
@@ -394,9 +415,18 @@ a render raises at most 32 warnings per composition.
 
 `Composition::media_dependencies()` lists what a parsed composition needs from its host before it
 renders, without rendering it: every distinct source its nodes and audio clips name as written (a
-path, a URL, an alias or `asset:<id>`), the kinds of media each use reads, and where it is used,
-in the root or in a template. A source an expression computes is listed under `dynamic` instead,
-and the font families text nodes name as literals under `fonts`.
+path, a URL or a name the host binds), the kinds of media each use reads, and where it is used,
+in the root or in a template, and the font families text nodes name as literals under `fonts`.
+
+Every source is named before the render starts: a media param or audio clip `source_id` holds a
+name, or, in a template, a bare `=prop('name')` of an asset prop the template declares as
+`{ "type": "asset", "kind": "image" }`. An expression that would pick media per frame is
+rejected; a `switch` between nodes that each name one source does that instead. Asset props have
+no default, so every clip that plays the template binds each one to a name or forwards an asset
+prop of the same kind. The inventory lists a bound name at the clip, at `props.<name>`, read as
+the kinds the template's uses read it, and lists each clip once however often it plays. A
+`video` prop can also be an audio clip's source, read as audio. `dynamic` stays in the inventory
+for compatibility and is always empty.
 
 ```rust
 let composition = lumen_engine::json::parse(&json)?;
@@ -439,9 +469,9 @@ wherever they are written. A graph nested more than 48 nodes deep is
 `render.too_deeply_nested` at the first node past the limit, as rendering reports it.
 
 Passing a `SourceChecker` also checks each source a source field holds as a literal, without
-opening it. `AssetSources` checks each `asset:` reference against the host's asset store: one the
-store doesn't have is `media.not_found`, and one of another kind is `media.wrong_kind`.
-`LocalMediaStore` checks those and also finds each path under its media root as a render does, so
+opening it. `BoundSources` checks each name the host binds to stored media against its asset
+store: one the store doesn't have is `media.not_found`, and one of another kind is
+`media.wrong_kind`. `LocalMediaStore` checks those and also finds each path under its media root as a render does, so
 a missing file, or a path outside the root, is `media.not_found`. Rendering raises the same
 errors.
 
@@ -503,6 +533,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `node.unsupported`                   | error    | check         | A node needs what this build of the engine was built without: any 3D node, without the `3d` feature.                                                                                                                                                                                                                                         |
 | `graph.duplicate_node_id`            | error    | check         | Two nodes of one graph share an id.                                                                                                                                                                                                                                                                                                          |
 | `connection.invalid_from_port`       | error    | check         | A connection's `from_port` names a port its source node doesn't have.                                                                                                                                                                                                                                                                        |
+| `connection.invalid_matte`           | error    | check         | A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel.                                                                                        |
 | `connection.missing_source_node`     | error    | check         | A connection or input reads a node that doesn't exist.                                                                                                                                                                                                                                                                                       |
 | `connection.missing_target_node`     | error    | check         | A connection writes to a node that doesn't exist.                                                                                                                                                                                                                                                                                            |
 | `connection.unknown_port`            | error    | check         | A connection writes to an input its node doesn't have.                                                                                                                                                                                                                                                                                       |
@@ -529,8 +560,8 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `property.invalid_type`              | error    | render        | An expression gave a param a value of the wrong type.                                                                                                                                                                                                                                                                                        |
 | `expression.parse`                   | error    | render        | An expression built at render time doesn't parse.                                                                                                                                                                                                                                                                                            |
 | `expression.evaluate`                | error    | check, render | An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. |
-| `media.not_found`                    | error    | check, render | A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.                                                                                                                                                                                                                           |
-| `media.wrong_kind`                   | error    | check, render | A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.                                                                                                                                                                                       |
+| `media.not_found`                    | error    | check, render | A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have.                                                                                                                                                                                                                     |
+| `media.wrong_kind`                   | error    | check, render | A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read.                                                                                                                                                                                |
 | `media.unsupported`                  | error    | render        | A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font.                                                                                                            |
 | `media.too_large`                    | error    | render        | A media source is over a limit, in bytes, pixels or counts, or is bigger than the device can hold. The limit and, when known, the actual value are in the failure.                                                                                                                                                                           |
 | `media.decode`                       | error    | render        | A media source is meant to be what the place reads but can't be read: it is corrupt, truncated or in no format the engine can identify.                                                                                                                                                                                                      |

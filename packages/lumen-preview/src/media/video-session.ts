@@ -1,11 +1,4 @@
-import {
-  ALL_FORMATS,
-  Input,
-  VideoSampleSink,
-  type InputVideoTrack,
-  type VideoSample,
-} from "mediabunny";
-
+import type { MediaIndex } from "./indexed-media.js";
 import {
   closeVideoFrame,
   createUprightVideoFrame,
@@ -13,64 +6,82 @@ import {
   isYuvVideoFrame,
 } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
-import { createInputSource } from "./source.js";
+import { openIndexedMedia } from "./indexed-media.js";
+import type { MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
 import type {
-  LumenMediaBridgeOptions,
   MediaSourceInput,
   VideoFrameMetadata,
   VideoFramePayload,
   VideoSourceRegistration,
 } from "./types.js";
+import { PictureDecoder, supportedDecoderConfig } from "./video-decoder.js";
+import { VideoPacketReader } from "./video-packets.js";
 
 /** Default byte budget for decoded video frames cached in the wasm media store. */
 export const DEFAULT_VIDEO_FRAME_CACHE_CAPACITY = 512 * 1024 * 1024;
-const MIN_SEQUENTIAL_FRAME_GAP = 24;
-const SEQUENTIAL_FRAME_GAP_SECONDS = 2;
+/** Chunks queued in a decoder ahead of what it has taken. */
+const MAX_DECODE_QUEUE = 8;
+
+type Rotation = 0 | 90 | 180 | 270;
 
 type VideoSetup = {
-  colorSpace: VideoColorSpaceInit;
-  input: Input;
-  track: InputVideoTrack;
-  sink: VideoSampleSink;
+  config: VideoDecoderConfig;
+  alpha: boolean;
+  /** The container's colour tags, which can leave some out. */
+  colorSpace: VideoColorSpaceInit | undefined;
+  /** The container's display size before rotation, when its pixels aren't square. */
+  displaySize: [number, number] | null;
+  index: MediaIndex;
+  packets: VideoPacketReader;
+  rotation: Rotation;
   timeline: VideoTimeline;
 };
 
-type PendingFrameRequest = {
-  frame: number;
-  timestamp: number;
-};
-
-type SequentialDecodeState = {
-  currentSample: VideoSample | null;
-  iterator: AsyncGenerator<VideoSample, void, unknown>;
-  lastFrame: number;
-  nextSample: VideoSample | null;
+/** A decoder fed packets in decode order from a key packet on. */
+type DecodeCursor = {
+  decoder: PictureDecoder;
+  /** The key packet decoding started from. */
+  start: number;
+  /** The next packet to feed. */
+  next: number;
+  /** Flushed, so it can't take another packet until it restarts. */
+  drained: boolean;
+  /** The picture shown last, which a later frame can show again. */
+  shown: { frame: VideoFrame; timestamp: number } | null;
 };
 
 export class VideoSession {
+  private readonly abort = new AbortController();
+  private cursor: DecodeCursor | null = null;
   private disposed = false;
-  private input: Input | null = null;
+  private readonly recoveryStarts = new Map<number, number>();
   private operationQueue = Promise.resolve();
-  private sequentialDecodeState: SequentialDecodeState | null = null;
   private setupPromise: Promise<VideoSetup> | null = null;
 
   constructor(
     private readonly streamId: string,
     private readonly registration: VideoSourceRegistration,
-    private readonly options: Required<LumenMediaBridgeOptions>,
+    private readonly options: MediaSourceDefaults,
     /** Whether the target takes YUV planes, so frames are sent unrotated. */
     private readonly yuvPlanes = false,
   ) {}
 
   /**
    * Cancels reads straight away, because a decode holding the queue may be stalled on one. Its
-   * samples are dropped once that decode has unwound.
+   * pictures and the index are freed once that decode has unwound.
    */
   dispose(): void {
+    if (this.disposed) {
+      return;
+    }
     this.disposed = true;
-    this.input?.dispose();
-    void this.serialize(async () => this.resetSequentialDecodeState());
+    this.abort.abort();
+    void this.serialize(async () => {
+      this.closeCursor();
+      const setup = await this.setupPromise?.catch(() => null);
+      setup?.index.free();
+    });
   }
 
   async loadMetadata(): Promise<VideoFrameMetadata> {
@@ -87,36 +98,33 @@ export class VideoSession {
       }
 
       const setup = await this.ensureSetup();
-      const pending: PendingFrameRequest[] = [];
+      const { frameCount } = setup.timeline.metadata;
+      const requested = dedupeFrameNumbers(frames).filter(
+        (frame) => frame >= 0 && frame < frameCount,
+      );
 
-      for (const frame of dedupeFrameNumbers(frames)) {
-        if (frame < 0 || frame >= setup.timeline.metadata.frameCount) {
-          continue;
-        }
-
-        pending.push({
-          frame,
-          timestamp: setup.timeline.timestampForFrame(frame),
-        });
-      }
-
-      if (pending.length === 0) {
-        return results;
-      }
-
+      let activeFrame: number | undefined;
       try {
-        if (this.shouldUseSequentialDecode(setup, pending)) {
-          await this.decodeFramesSequential(setup, pending, results);
-        } else {
-          this.resetSequentialDecodeState();
-          await this.decodeFramesRandomAccess(setup, pending, results);
+        for (const frame of requested) {
+          activeFrame = frame;
+          const picture = await this.decodeFrame(setup, frame);
+          results.set(frame, this.createPayload(picture, setup));
         }
         return results;
       } catch (error) {
+        this.closeCursor();
         for (const payload of results.values()) {
           payload.videoFrame.close();
         }
-        throw error;
+        throw toMediaError(
+          "decode_failed",
+          this.streamId,
+          activeFrame === undefined
+            ? `video frames failed to decode for "${this.streamId}"`
+            : `video frame ${activeFrame} failed to decode for "${this.streamId}"`,
+          error,
+          { wanted: ["video"] },
+        );
       }
     });
   }
@@ -130,49 +138,80 @@ export class VideoSession {
   }
 
   private async createSetup(): Promise<VideoSetup> {
-    let input: Input | undefined;
+    let index: MediaIndex | undefined;
     try {
-      if (this.disposed) {
+      this.throwIfDisposed();
+      const opened = await openIndexedMedia(
+        this.registration.source,
+        this.options,
+        this.abort.signal,
+      );
+      index = opened.index;
+      this.throwIfDisposed();
+
+      const formats = this.registration.formats ?? this.options.formats;
+      if (formats && !formats.includes(opened.format)) {
         throw new LumenMediaError(
-          "source_not_registered",
-          `video source "${this.streamId}" was removed`,
-          { sourceId: this.streamId },
+          "unsupported_container",
+          `video source "${this.streamId}" is ${opened.format === "mp4" ? "an MP4" : "a WebM"} file, which its formats leave out`,
+          { sourceId: this.streamId, wanted: ["video"] },
         );
       }
-      input = new Input({
-        formats: this.registration.formats ?? this.options.formats,
-        source: createInputSource(this.registration.source, {
-          blobCacheBytes: this.options.blobCacheBytes,
-          urlCacheBytes: this.options.urlCacheBytes,
-        }),
-      });
-      this.input = input;
 
-      const track = await this.resolveTrack(input);
-      if (!(await track.canDecode())) {
+      const timeline = createVideoTimeline({
+        fps: normalizeFps(this.registration.fps),
+        index,
+        mimeType: `video/${opened.format}`,
+        streamId: this.streamId,
+      });
+      const { track } = this.registration;
+      if (track !== undefined && track !== "primary" && track !== timeline.metadata.trackId) {
+        throw new LumenMediaError(
+          "track_not_found",
+          `video source "${this.streamId}" does not contain video track ${track}`,
+          { sourceId: this.streamId, wanted: ["video"] },
+        );
+      }
+
+      const alpha = index.alpha();
+      const description = index.config(false);
+      const colorSpace = containerColorSpace(index);
+      const displaySize = containerDisplaySize(index);
+      const config = await supportedDecoderConfig({
+        codec: index.codec(false),
+        codedWidth: index.width(),
+        codedHeight: index.height(),
+        ...(description.length > 0 && { description }),
+        // A partial colour space would replace the bitstream's tags with blanks.
+        ...(colorSpace && isComplete(colorSpace) && { colorSpace }),
+        ...(displaySize && {
+          displayAspectWidth: displaySize[0],
+          displayAspectHeight: displaySize[1],
+        }),
+        // Alpha is merged into software-decoded I420 pictures.
+        ...(alpha && { hardwareAcceleration: "prefer-software" }),
+      });
+      if (!config) {
         throw new LumenMediaError(
           "track_not_decodable",
           `video source "${this.streamId}" cannot be decoded in this browser`,
           { sourceId: this.streamId, wanted: ["video"] },
         );
       }
-
-      const timeline = await createVideoTimeline({
-        fps: normalizeFps(this.registration.fps),
-        mimeType: await input.getMimeType().catch(() => null),
-        streamId: this.streamId,
-        track,
-      });
+      this.throwIfDisposed();
 
       return {
-        colorSpace: await track.getColorSpace(),
-        input,
-        track,
-        sink: new VideoSampleSink(track),
+        config,
+        alpha,
+        colorSpace,
+        displaySize,
+        index,
+        packets: new VideoPacketReader(index, opened.source),
+        rotation: toRotation(index.rotation()),
         timeline,
       };
     } catch (error) {
-      input?.dispose();
+      index?.free();
       throw toMediaError(
         "decode_failed",
         this.streamId,
@@ -183,251 +222,157 @@ export class VideoSession {
     }
   }
 
-  private async resolveTrack(input: Input): Promise<InputVideoTrack> {
-    if (this.registration.track === undefined || this.registration.track === "primary") {
-      const track = await input.getPrimaryVideoTrack();
-      if (!track) {
-        const sound = await input.getPrimaryAudioTrack().catch(() => null);
-        throw new LumenMediaError(
-          "no_video_track",
-          `video source "${this.streamId}" does not contain a video track`,
-          { sourceId: this.streamId, wanted: ["video"], ...(sound ? { found: "audio" } : {}) },
-        );
-      }
-      return track;
+  /**
+   * Decodes on from where the last frame left off when that reaches `frame` without passing a
+   * key packet, and otherwise restarts at the key packet before it.
+   */
+  private async decodeFrame(setup: VideoSetup, frame: number, retries = 0): Promise<VideoFrame> {
+    const { first: sync, target } = setup.timeline.seekFrame(frame);
+    const first = this.recoveryStarts.get(sync) ?? sync;
+    const { packets } = setup;
+    const timestamp = packets.timestamp(target);
+
+    let cursor = this.cursor;
+    if (cursor?.shown?.timestamp === timestamp) {
+      return cursor.shown.frame.clone();
+    }
+    if (
+      !cursor ||
+      first < cursor.start ||
+      first > cursor.next ||
+      (cursor.shown && timestamp < cursor.shown.timestamp) ||
+      (cursor.drained && target >= cursor.next)
+    ) {
+      cursor = this.restart(setup, first);
     }
 
-    const tracks = await input.getVideoTracks();
-    const track = tracks.find((candidate) => candidate.id === this.registration.track);
-    if (!track) {
+    const { decoder } = cursor;
+    let best: VideoFrame | null = null;
+    try {
+      for (;;) {
+        this.throwIfDisposed();
+        const ready = decoder.peek();
+        if (ready !== undefined && ready <= timestamp) {
+          const picture = await decoder.take();
+          best?.close();
+          best = picture;
+          if (ready === timestamp) {
+            break;
+          }
+        } else if (ready !== undefined) {
+          // The decoder skipped the target, so the picture before it stays on screen.
+          break;
+        } else if (cursor.next < packets.count && decoder.queueSize < MAX_DECODE_QUEUE) {
+          decoder.decode(await packets.read(cursor.next));
+          cursor.next += 1;
+        } else if (cursor.next < packets.count) {
+          await decoder.wait(this.abort.signal);
+        } else if (!cursor.drained) {
+          cursor.drained = true;
+          await decoder.flush();
+        } else {
+          break;
+        }
+      }
+    } catch (error) {
+      best?.close();
+      // Some H.264 sync packets are recovery points in an open GOP. A browser may
+      // require an IDR. Try two earlier sync samples before falling back to packet zero.
+      if (
+        cursor.start > 0 &&
+        setup.config.codec.startsWith("avc1") &&
+        !this.disposed &&
+        error instanceof DOMException &&
+        ["EncodingError", "DataError"].includes(error.name)
+      ) {
+        const earlier = retries < 2 ? (setup.index.previousSync(cursor.start) ?? 0) : 0;
+        this.recoveryStarts.set(sync, this.recoveryStarts.get(earlier) ?? earlier);
+        this.closeCursor();
+        return this.decodeFrame(setup, frame, retries + 1);
+      }
+      throw error;
+    }
+
+    if (!best) {
       throw new LumenMediaError(
-        "track_not_found",
-        `video source "${this.streamId}" does not contain video track ${this.registration.track}`,
+        "frame_unavailable",
+        `video frame ${frame} is unavailable for "${this.streamId}"`,
+        { sourceId: this.streamId },
+      );
+    }
+    cursor.shown?.frame.close();
+    cursor.shown = { frame: best, timestamp: best.timestamp };
+    return best.clone();
+  }
+
+  private restart(setup: VideoSetup, first: number): DecodeCursor {
+    const cursor = this.cursor;
+    if (cursor) {
+      cursor.shown?.frame.close();
+      cursor.decoder.reset();
+      Object.assign(cursor, { start: first, next: first, drained: false, shown: null });
+      return cursor;
+    }
+    this.cursor = {
+      decoder: new PictureDecoder(setup.config, setup.alpha),
+      start: first,
+      next: first,
+      drained: false,
+      shown: null,
+    };
+    return this.cursor;
+  }
+
+  private closeCursor(): void {
+    const cursor = this.cursor;
+    this.cursor = null;
+    cursor?.shown?.frame.close();
+    cursor?.decoder.close();
+  }
+
+  /**
+   * The engine turns and stretches YUV planes itself. Anything else is drawn upright at its
+   * display size here, because a copy of the frame's pixels keeps its visible size.
+   */
+  private createPayload(videoFrame: VideoFrame, setup: VideoSetup): VideoFramePayload {
+    const { colorSpace, rotation } = setup;
+    const tags = colorSpace ? { sourceColorSpace: colorSpace } : {};
+    const [shownWidth, shownHeight] = setup.displaySize ?? [
+      videoFrame.displayWidth,
+      videoFrame.displayHeight,
+    ];
+    const sideways = rotation === 90 || rotation === 270;
+    const width = Math.max(1, sideways ? shownHeight : shownWidth);
+    const height = Math.max(1, sideways ? shownWidth : shownHeight);
+    if (this.yuvPlanes && isYuvVideoFrame(videoFrame)) {
+      return createVideoFramePayload(videoFrame, width, height, { ...tags, rotation });
+    }
+    const visible = videoFrame.visibleRect ?? {
+      width: videoFrame.codedWidth,
+      height: videoFrame.codedHeight,
+    };
+    if (rotation === 0 && visible.width === width && visible.height === height) {
+      return createVideoFramePayload(videoFrame, width, height, tags);
+    }
+    try {
+      return createVideoFramePayload(
+        createUprightVideoFrame(videoFrame, rotation, width, height),
+        width,
+        height,
+      );
+    } finally {
+      closeVideoFrame(videoFrame);
+    }
+  }
+
+  private throwIfDisposed(): void {
+    if (this.disposed) {
+      throw new LumenMediaError(
+        "source_not_registered",
+        `video source "${this.streamId}" was removed`,
         { sourceId: this.streamId, wanted: ["video"] },
       );
     }
-
-    return track;
-  }
-
-  private createPayloadFromSample(sample: VideoSample, setup: VideoSetup): VideoFramePayload {
-    const { metadata } = setup.timeline;
-    const width = Math.max(1, Math.round(sample.displayWidth ?? metadata.width));
-    const height = Math.max(1, Math.round(sample.displayHeight ?? metadata.height));
-    const retainedSample = sample.clone();
-    try {
-      const videoFrame = retainedSample.toVideoFrame();
-      // The engine rotates YUV planes itself; anything else, and flipped frames, are turned
-      // upright here.
-      if (this.yuvPlanes && isYuvVideoFrame(videoFrame) && !sample.flip) {
-        return createVideoFramePayload(videoFrame, width, height, {
-          sourceColorSpace: setup.colorSpace,
-          rotation: sample.rotation,
-        });
-      }
-      if (sample.rotation !== 0 || sample.flip) {
-        closeVideoFrame(videoFrame);
-        return createVideoFramePayload(
-          createUprightVideoFrame(sample, width, height),
-          width,
-          height,
-        );
-      }
-      return createVideoFramePayload(videoFrame, width, height, {
-        sourceColorSpace: setup.colorSpace,
-      });
-    } finally {
-      retainedSample.close();
-    }
-  }
-
-  private async decodeFramesRandomAccess(
-    setup: VideoSetup,
-    pending: PendingFrameRequest[],
-    results: Map<number, VideoFramePayload>,
-  ): Promise<void> {
-    let index = 0;
-    let activeFrame: number | undefined;
-
-    try {
-      for await (const sample of setup.sink.samplesAtTimestamps(
-        pending.map((request) => request.timestamp),
-      )) {
-        const request = pending[index];
-        index += 1;
-        if (!request) {
-          sample?.close();
-          continue;
-        }
-        activeFrame = request.frame;
-
-        if (!sample) {
-          throw new LumenMediaError(
-            "frame_unavailable",
-            `video frame ${request.frame} is unavailable for "${this.streamId}"`,
-            { sourceId: this.streamId },
-          );
-        }
-
-        try {
-          results.set(request.frame, this.createPayloadFromSample(sample, setup));
-        } finally {
-          sample.close();
-          activeFrame = undefined;
-        }
-      }
-    } catch (error) {
-      throw toMediaError(
-        "decode_failed",
-        this.streamId,
-        activeFrame === undefined
-          ? `video frames failed to decode for "${this.streamId}"`
-          : `video frame ${activeFrame} failed to decode for "${this.streamId}"`,
-        error,
-        { wanted: ["video"] },
-      );
-    }
-
-    for (const request of pending.slice(index)) {
-      if (!results.has(request.frame)) {
-        throw new LumenMediaError(
-          "frame_unavailable",
-          `video frame ${request.frame} is unavailable for "${this.streamId}"`,
-          { sourceId: this.streamId },
-        );
-      }
-    }
-  }
-
-  private async decodeFramesSequential(
-    setup: VideoSetup,
-    pending: PendingFrameRequest[],
-    results: Map<number, VideoFramePayload>,
-  ): Promise<void> {
-    let activeFrame: number | undefined;
-
-    try {
-      const state = await this.ensureSequentialDecodeState(setup, pending[0]?.timestamp ?? 0);
-      for (const request of pending) {
-        activeFrame = request.frame;
-        const sample = await this.readSequentialSample(state, request.timestamp);
-        if (!sample) {
-          throw new LumenMediaError(
-            "frame_unavailable",
-            `video frame ${request.frame} is unavailable for "${this.streamId}"`,
-            { sourceId: this.streamId },
-          );
-        }
-
-        results.set(request.frame, this.createPayloadFromSample(sample, setup));
-        state.lastFrame = request.frame;
-        activeFrame = undefined;
-      }
-    } catch (error) {
-      this.resetSequentialDecodeState();
-      throw toMediaError(
-        "decode_failed",
-        this.streamId,
-        activeFrame === undefined
-          ? `video frames failed to decode for "${this.streamId}"`
-          : `video frame ${activeFrame} failed to decode for "${this.streamId}"`,
-        error,
-        { wanted: ["video"] },
-      );
-    }
-  }
-
-  private async ensureSequentialDecodeState(
-    setup: VideoSetup,
-    startTimestamp: number,
-  ): Promise<SequentialDecodeState> {
-    if (this.sequentialDecodeState) {
-      return this.sequentialDecodeState;
-    }
-
-    const iterator = setup.sink.samples(startTimestamp);
-    let currentSample: VideoSample | null = null;
-    try {
-      currentSample = await this.readNextSequentialSample(iterator);
-      const nextSample = await this.readNextSequentialSample(iterator);
-      const state: SequentialDecodeState = {
-        currentSample,
-        iterator,
-        lastFrame: -1,
-        nextSample,
-      };
-
-      this.sequentialDecodeState = state;
-      return state;
-    } catch (error) {
-      currentSample?.close();
-      void iterator.return(undefined);
-      throw error;
-    }
-  }
-
-  private async readNextSequentialSample(
-    iterator: AsyncGenerator<VideoSample, void, unknown>,
-  ): Promise<VideoSample | null> {
-    const result = await iterator.next();
-    return result.done ? null : result.value;
-  }
-
-  /** The last sample to start by `targetTimestamp`, or the first one if none does. */
-  private async readSequentialSample(
-    state: SequentialDecodeState,
-    targetTimestamp: number,
-  ): Promise<VideoSample | null> {
-    let currentSample = state.currentSample;
-    if (!currentSample) {
-      return null;
-    }
-
-    while (state.nextSample && state.nextSample.timestamp <= targetTimestamp) {
-      currentSample.close();
-      state.currentSample = state.nextSample;
-      state.nextSample = await this.readNextSequentialSample(state.iterator);
-      currentSample = state.currentSample;
-      if (!currentSample) {
-        return null;
-      }
-    }
-
-    return currentSample;
-  }
-
-  private resetSequentialDecodeState(): void {
-    const state = this.sequentialDecodeState;
-    this.sequentialDecodeState = null;
-    if (!state) {
-      return;
-    }
-
-    state.currentSample?.close();
-    state.nextSample?.close();
-    void state.iterator.return(undefined);
-  }
-
-  private shouldUseSequentialDecode(setup: VideoSetup, pending: PendingFrameRequest[]): boolean {
-    const firstRequest = pending[0];
-    if (!firstRequest) {
-      return false;
-    }
-
-    const state = this.sequentialDecodeState;
-    if (!state) {
-      return true;
-    }
-
-    if (firstRequest.frame <= state.lastFrame) {
-      return false;
-    }
-
-    const maxGapFrames = Math.max(
-      MIN_SEQUENTIAL_FRAME_GAP,
-      Math.ceil(setup.timeline.metadata.fps * SEQUENTIAL_FRAME_GAP_SECONDS),
-    );
-    return firstRequest.frame - state.lastFrame <= maxGapFrames;
   }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -444,13 +389,40 @@ export function createVideoRegistration(
   source: MediaSourceInput,
   options: Omit<VideoSourceRegistration, "source"> = {},
 ): VideoSourceRegistration {
-  return {
-    ...options,
-    formats: options.formats ?? ALL_FORMATS,
-    source,
-  };
+  return { ...options, source };
 }
 
 export function dedupeFrameNumbers(frames: Iterable<number>): number[] {
   return [...new Set(frames)].sort((left, right) => left - right);
+}
+
+/** The container's colour tags, leaving out the ones it doesn't give. */
+function containerColorSpace(index: MediaIndex): VideoColorSpaceInit | undefined {
+  const primaries = index.colorPrimaries() as VideoColorPrimaries | undefined;
+  const transfer = index.colorTransfer() as VideoTransferCharacteristics | undefined;
+  const matrix = index.colorMatrix() as VideoMatrixCoefficients | undefined;
+  const fullRange = index.fullRange();
+  const colorSpace: VideoColorSpaceInit = {
+    ...(primaries && { primaries }),
+    ...(transfer && { transfer }),
+    ...(matrix && { matrix }),
+    ...(fullRange !== undefined && { fullRange }),
+  };
+  return Object.keys(colorSpace).length > 0 ? colorSpace : undefined;
+}
+
+function isComplete(colorSpace: VideoColorSpaceInit): boolean {
+  const { primaries, transfer, matrix, fullRange } = colorSpace;
+  return !!primaries && !!transfer && !!matrix && fullRange !== undefined;
+}
+
+function containerDisplaySize(index: MediaIndex): [number, number] | null {
+  const width = index.displayWidth();
+  const height = index.displayHeight();
+  const square = width === index.width() && height === index.height();
+  return square || width <= 0 || height <= 0 ? null : [width, height];
+}
+
+function toRotation(degrees: number): Rotation {
+  return degrees === 90 || degrees === 180 || degrees === 270 ? degrees : 0;
 }

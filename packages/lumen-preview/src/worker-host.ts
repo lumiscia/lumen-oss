@@ -1,3 +1,10 @@
+import {
+  LUMEN_AUDIO_CHANNELS,
+  LUMEN_AUDIO_SAMPLE_RATE,
+  type AudioChunkMessage,
+  type AudioMixerMessage,
+} from "./audio-protocol.js";
+import { probeAudio } from "./media/indexed-media.js";
 import type {
   Diagnostic,
   DiagnosticCode,
@@ -6,13 +13,13 @@ import type {
 } from "@lumiscia/lumen-types";
 import { epochNow, type PreviewClock } from "./clock.js";
 import {
+  bindAssets,
   previewDependencies,
   samePreviewMediaInput,
   type PreviewMediaEntry,
   type PreviewMediaInput,
 } from "./media/dependencies.js";
 import { toMediaError } from "./media/errors.js";
-import { fromMediaMessageEntry, type PreviewMediaMessageEntry } from "./media/formats.js";
 import { MediaLifecycle, type MediaEntryState, type MediaLoader } from "./media/lifecycle.js";
 import {
   createLumenPreviewRuntime,
@@ -40,8 +47,9 @@ export interface LumenPreviewWorkerHostOptions {
   previewBindings: LumenPreviewBindings;
 }
 
-/** A call to one of the engine's functions that reads a composition without loading it. */
+/** A read-only call to the worker. */
 export type LumenPreviewEngineCall =
+  | { blob: Blob; kind: "audio-index" }
   | { compositionJson: string; fonts: string[] | null; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
@@ -54,6 +62,8 @@ export interface LumenPreviewEngineCallError {
 }
 
 export type LumenPreviewWorkerCommand =
+  | AudioMixerMessage
+  | { type: "cancel-audio-index"; requestId: number }
   | {
       logLevel: LumenLogLevel;
       lookaheadCount: number;
@@ -66,17 +76,20 @@ export type LumenPreviewWorkerCommand =
       type: "attach-canvas";
     }
   | {
+      /** New or changed assets, which the worker reads as fonts or media by the composition's use. */
+      assets: readonly (readonly [name: string, entry: PreviewMediaEntry])[];
       /** Where playback is. The first render follows it, and so do clock changes during the load. */
       clock: PreviewClock;
       compositionJson: string;
       /** New or changed fonts. A source can be large, so one the worker has isn't sent again. */
       fonts: readonly (readonly [family: string, source: MediaSourceInput])[];
-      /** Every family and id this load uses, including those sent by earlier loads. */
+      /** Every name, family and id this load uses, including those sent by earlier loads. */
+      keepAssets: readonly string[];
       keepFonts: readonly string[];
       keepMedia: readonly string[];
       loadId: number;
       /** New or changed media, as with `fonts`. */
-      media: readonly (readonly [source: string, entry: PreviewMediaMessageEntry])[];
+      media: readonly (readonly [source: string, entry: PreviewMediaEntry])[];
       type: "load";
     }
   | {
@@ -124,6 +137,7 @@ export type LumenPreviewWorkerCommand =
     };
 
 export type LumenPreviewWorkerEvent =
+  | AudioChunkMessage
   | {
       type: "ready";
     }
@@ -133,7 +147,9 @@ export type LumenPreviewWorkerEvent =
       type: "startup-failed";
     }
   | {
-      audioTimelineJson: string | null;
+      /** The revision of the audio plan the worker mixes from, or null for a silent composition. */
+      audioRevision: number | null;
+      bindMs?: number;
       fps: number;
       height: number;
       loadId: number;
@@ -151,6 +167,8 @@ export type LumenPreviewWorkerEvent =
     }
   | {
       actualFps: number;
+      bindMs?: number;
+      prepareMs?: number;
       frame: number;
       loadId: number;
       renderMs: number;
@@ -219,7 +237,7 @@ type PreviewWorkerScope = typeof globalThis & {
     type: "message",
     listener: (event: MessageEvent<LumenPreviewWorkerCommand>) => void,
   ): void;
-  postMessage(message: LumenPreviewWorkerEvent): void;
+  postMessage(message: LumenPreviewWorkerEvent, transfer?: Transferable[]): void;
 };
 
 type WorkerNavigator = Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
@@ -230,7 +248,9 @@ export function createLumenPreviewWorkerHost({
   previewBindings,
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
+  const probes = new Map<number, AbortController>();
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
+  const assets = new Map<string, PreviewMediaEntry>();
   const fonts = new Map<string, MediaSourceInput>();
   const media = new Map<string, PreviewMediaEntry>();
   const playbackFps = new PlaybackFpsMeter();
@@ -264,9 +284,18 @@ export function createLumenPreviewWorkerHost({
     // resizing clears the canvas, which would drop the frame held while that frame loads.
     canvasSize: { height: number; width: number } | null;
     durationFrames: number;
+    bindMs: number;
+    lastPrepareMs: number;
     lastRenderMs: number;
     loadId: number;
-  } = { canvasSize: null, durationFrames: 0, lastRenderMs: 0, loadId: 0 };
+  } = {
+    canvasSize: null,
+    durationFrames: 0,
+    bindMs: 0,
+    lastPrepareMs: 0,
+    lastRenderMs: 0,
+    loadId: 0,
+  };
 
   const runner = new PreviewRunner<ReturnType<typeof setTimeout>>(
     {
@@ -313,12 +342,15 @@ export function createLumenPreviewWorkerHost({
           type: "render-failed",
         });
       },
-      onFrame: (frame, seekId, renderMs) => {
+      onFrame: (frame, seekId, renderMs, prepareMs) => {
+        composition.lastPrepareMs = prepareMs ?? composition.lastPrepareMs;
         composition.lastRenderMs = renderMs ?? composition.lastRenderMs;
         scope.postMessage({
           actualFps: playbackFps.sample(frame, host.clock.rate > 0),
           frame,
           loadId: composition.loadId,
+          bindMs: composition.bindMs,
+          prepareMs: composition.lastPrepareMs,
           renderMs: composition.lastRenderMs,
           seekId,
           type: "frame",
@@ -371,12 +403,16 @@ export function createLumenPreviewWorkerHost({
         requireLifecycle().clear();
         requireController().clear();
         // The page sends every source again for its next load.
+        assets.clear();
         fonts.clear();
         media.clear();
         break;
+      case "cancel-audio-index":
+        probes.get(message.requestId)?.abort();
+        break;
       case "engine-call":
         scope.postMessage({
-          ...callEngine(message.call),
+          ...(await callEngine(message.call, message.requestId)),
           requestId: message.requestId,
           type: "engine-call-settled",
         });
@@ -385,6 +421,28 @@ export function createLumenPreviewWorkerHost({
         audioRequests.get(message.requestId)?.(message.failure);
         audioRequests.delete(message.requestId);
         break;
+      case "set-audio-source":
+        requireController().setAudioSource(message.id, message.samples);
+        break;
+      case "remove-audio-source":
+        requireController().removeAudioSource(message.id);
+        break;
+      case "mix-audio": {
+        const samples = requireController().mixAudio(message.pieces, message.frames);
+        scope.postMessage(
+          {
+            channelCount: LUMEN_AUDIO_CHANNELS,
+            frames: message.frames,
+            generation: message.generation,
+            sampleRate: LUMEN_AUDIO_SAMPLE_RATE,
+            samples,
+            startSample: message.startSample,
+            type: "chunk",
+          },
+          [samples.buffer as ArrayBuffer],
+        );
+        break;
+      }
       case "clock":
         followClock(message.clock);
         host.playbackRevision = message.revision;
@@ -549,10 +607,25 @@ export function createLumenPreviewWorkerHost({
     scope.postMessage({ type: "ready" });
   }
 
-  function callEngine(
+  async function callEngine(
     call: LumenPreviewEngineCall,
-  ): Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result"> {
+    requestId: number,
+  ): Promise<
+    Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result">
+  > {
     try {
+      if (call.kind === "audio-index") {
+        const abort = new AbortController();
+        probes.set(requestId, abort);
+        try {
+          return {
+            error: null,
+            result: await probeAudio(call.blob, previewBindings.MediaIndexer, abort.signal),
+          };
+        } finally {
+          probes.delete(requestId);
+        }
+      }
       return { error: null, result: engineResult(call) };
     } catch (error) {
       if (isEngineTrap(error)) {
@@ -566,7 +639,7 @@ export function createLumenPreviewWorkerHost({
     }
   }
 
-  function engineResult(call: LumenPreviewEngineCall): unknown {
+  function engineResult(call: Exclude<LumenPreviewEngineCall, { kind: "audio-index" }>): unknown {
     switch (call.kind) {
       case "check":
         return previewBindings.check(call.compositionJson, call.fonts);
@@ -587,21 +660,27 @@ export function createLumenPreviewWorkerHost({
     runner.unload();
     followClock(message.clock);
     composition.lastRenderMs = 0;
+    composition.lastPrepareMs = 0;
+    const bindStart = performance.now();
     playbackFps.reset();
+    replaceEntries(assets, message.keepAssets, message.assets);
     replaceEntries(fonts, message.keepFonts, message.fonts);
-    replaceEntries(
-      media,
-      message.keepMedia,
-      message.media.map(([source, entry]) => [source, fromMediaMessageEntry(entry)]),
-    );
+    replaceEntries(media, message.keepMedia, message.media);
 
     try {
       // A composition the engine rejects fails before any media is fetched. It becomes the one
       // renders draw only once everything but its audio is in, as a render still in flight draws
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
-      activeLifecycle.sync(previewDependencies(inventory, media, fonts));
-      const failure = await activeLifecycle.settled(({ kind }) => kind !== "audio");
+      const bound = bindAssets(inventory, assets, media, fonts);
+      const required = previewDependencies(inventory, bound.media, bound.fonts);
+      activeLifecycle.sync(required);
+      const timing = new Set(Object.keys(inventory.timing ?? {}));
+      // Picture metadata supplies the duration of a movie even when its sound is still loading.
+      for (const dep of required) if (dep.kind === "video") timing.delete(dep.source);
+      const failure = await activeLifecycle.settled(
+        ({ kind, source }) => kind !== "audio" || timing.has(source),
+      );
       if (!isCurrent()) {
         return;
       }
@@ -611,8 +690,10 @@ export function createLumenPreviewWorkerHost({
       }
       activeController.loadComposition(message.compositionJson);
       composition.canvasSize = outputSize(activeController);
+      composition.bindMs = performance.now() - bindStart;
       scope.postMessage({
-        audioTimelineJson: activeController.audioTimeline() ?? null,
+        audioRevision: activeController.planAudio() ?? null,
+        bindMs: composition.bindMs,
         fps: activeController.fps(),
         height: activeController.height(),
         loadId: composition.loadId,

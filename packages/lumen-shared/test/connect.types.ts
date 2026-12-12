@@ -70,7 +70,7 @@ composition.addNode({ type: "merge_3d", inputs: { objects: [box, render] } });
 
 const model = composition.addNode({
   type: "model_3d",
-  params: { source: "asset:tv", texture_material: "screen", animation: "Idle" },
+  params: { source: "tv", texture_material: "screen", animation: "Idle" },
   inputs: { texture: background },
 });
 composition.addNode({ type: "merge_3d", inputs: { objects: [model, plane] } });
@@ -78,7 +78,10 @@ composition.addNode({ type: "merge_3d", inputs: { objects: [model, plane] } });
 composition.addNode({ type: "model_3d", inputs: { texture: group } });
 
 composition.addNode({ type: "merge", inputs: { base: render.out.color, mask: render.out.depth } });
-composition.addNode({ type: "opacity", inputs: { source: nodes.render_3d().out.normal } });
+composition.addNode({
+  type: "opacity",
+  inputs: { source: nodes.render_3d({ scene: group }).out.normal },
+});
 composition.connect(render.out.depth, output, { toPort: "source" });
 // @ts-expect-error render_3d has no `roughness` output
 void render.out.roughness;
@@ -91,7 +94,9 @@ void nodes.shape_3d().out;
 // @ts-expect-error render_3d's `depth` is a raster, not a scene
 composition.addNode({ type: "merge_3d", inputs: { objects: [render.out.depth] } });
 const depthSource: NodeSource<"raster"> = render.out.depth;
-const either = composition.addNode(Math.random() > 0.5 ? nodes.render_3d() : nodes.background());
+const either = composition.addNode(
+  Math.random() > 0.5 ? nodes.render_3d({ scene: group }) : nodes.background(),
+);
 if (either.type === "render_3d") {
   void either.out.depth;
 } else {
@@ -119,3 +124,40 @@ const missingOutput: NodeOutputName = "roughness";
 // @ts-expect-error background names no `depth` output
 const exactOutput: NodeOutputName<"background"> = "depth";
 void [anyOutput, unionOutput, unionKind, missingOutput, exactOutput];
+
+// A `render_3d` names each matte its `mattes` lists, for a `mask` with a `mask_mode`.
+const products = nodes.render_3d({ scene: group, mattes: ["product", "floor"] });
+composition.addNode({
+  type: "merge",
+  inputs: { base: products.out.color, overlay: background, mask: products.mattes.product },
+});
+nodes.lens_blur({ source: products.out.color, mask: products.mattes.floor });
+// @ts-expect-error `mattes` lists no `shadow`
+void products.mattes.shadow;
+// @ts-expect-error a matte read by name feeds only a `mask`
+composition.addNode({ type: "merge", inputs: { base: products.mattes.product } });
+// @ts-expect-error opacity has no `mask_mode` to read a matte by name with
+composition.addNode({ type: "opacity", inputs: { source: products.mattes.product } });
+// @ts-expect-error a render without `mattes` names none
+void nodes.render_3d({ scene: group }).mattes.product;
+// @ts-expect-error shape_3d has no mattes
+void nodes.shape_3d().mattes;
+
+const hero = composition.addNode({
+  type: "render_3d",
+  params: { mattes: ["hero"] },
+  inputs: { scene: group },
+});
+composition.connect(hero.mattes.hero, merge, { toPort: "mask" });
+// @ts-expect-error a matte read by name feeds only a `mask`
+composition.connect(hero.mattes.hero, merge, { toPort: "base" });
+// @ts-expect-error `mattes` lists no `villain`
+void hero.mattes.villain;
+const addedProducts = composition.addNode(products);
+composition.connect(addedProducts.mattes.floor, merge, { toPort: "mask" });
+// @ts-expect-error `mattes` lists no `hero`
+void addedProducts.mattes.hero;
+// @ts-expect-error a render without `mattes` names none
+void render.mattes.product;
+const listed: string[] = ["any"];
+void nodes.render_3d({ scene: group, mattes: listed }).mattes.whatever;

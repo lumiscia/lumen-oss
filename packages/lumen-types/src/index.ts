@@ -6,3 +6,5 @@ export * from "./generated/api.js";
 export * from "./composition-source.js";
 export * from "./node-spec.js";
 export * from "./values.js";
+export * from "./assets.js";
+export * from "./render-config.js";

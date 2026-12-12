@@ -44,7 +44,7 @@ describe("LumenPreviewSession: loading", () => {
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     expect(loadId).not.toBe(failedLoad);
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -68,7 +68,7 @@ describe("LumenPreviewSession: loading", () => {
 
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -207,6 +207,47 @@ describe("LumenPreviewSession: loading", () => {
     expect(load?.keepFonts).toEqual(["Inter"]);
   });
 
+  it("sends assets like media, only when they change, and refuses a name passed twice", async () => {
+    const logo = new Blob(["i"], { type: "image/png" });
+    const onError = vi.fn();
+    const { session, worker } = await playable({
+      assets: { Brand: "fonts/brand.ttf", logo },
+      onError,
+    });
+    expect(worker.ofType("load").at(-1)?.assets).toEqual([
+      ["Brand", { source: "https://a.test/fonts/brand.ttf" }],
+      ["logo", { source: logo }],
+    ]);
+
+    const first = composition("first");
+    session.setInputs({
+      assets: { Brand: "fonts/brand.ttf", logo: { source: logo } },
+      composition: first,
+      onError,
+    });
+    expect(worker.ofType("load")).toHaveLength(1);
+
+    session.setInputs({
+      assets: { logo },
+      composition: first,
+      fonts: { Brand: "fonts/brand.ttf" },
+      onError,
+    });
+    const load = worker.ofType("load").at(-1);
+    expect(load?.assets).toEqual([]);
+    expect(load?.keepAssets).toEqual(["logo"]);
+    expect(load?.fonts).toEqual([["Brand", "https://a.test/fonts/brand.ttf"]]);
+
+    session.setInputs({ assets: { logo }, composition: first, media: { logo }, onError });
+    expect(worker.ofType("load")).toHaveLength(2);
+    expect(onError).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: "load_failed",
+        message: "`logo` is in both `assets` and `media`: pass it in one",
+      }),
+    );
+  });
+
   it("sends each media entry as given, with its URL made absolute, for the worker to match", async () => {
     const fox = new Blob(["glTF"]);
     const { worker } = await playable({
@@ -283,7 +324,7 @@ describe("LumenPreviewSession: loading", () => {
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     const media = {
       code: "media.wrong_kind" as const,
-      source: "asset:logo",
+      source: "logo",
       wanted: ["model" as const],
       found: "image" as const,
       at: { type: "node" as const, node: 3, param: "source" },
@@ -294,7 +335,7 @@ describe("LumenPreviewSession: loading", () => {
       diagnostics: [],
       loadId,
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
       type: "render-failed",
     });
 
@@ -302,7 +343,7 @@ describe("LumenPreviewSession: loading", () => {
       code: "render_failed",
       diagnostics: [],
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
     });
   });
 
@@ -335,7 +376,7 @@ describe("LumenPreviewSession: loading", () => {
     expect(preview.getSnapshot().errorCode).toBe("load_failed");
 
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 30,
       height: 16,
       loadId: first,
@@ -351,7 +392,7 @@ describe("LumenPreviewSession: loading", () => {
     const retry = worker.ofType("load").at(-1)?.loadId as number;
     expect(retry).toBeGreaterThan(first);
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 30,
       height: 16,
       loadId: retry,
@@ -426,7 +467,7 @@ describe("LumenPreviewSession: loading", () => {
     await attached;
     const loadId = nextWorker.ofType("load").at(-1)?.loadId as number;
     nextWorker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -471,7 +512,7 @@ describe("LumenPreviewSession: loading", () => {
     const currentLoad = (worker: FakeWorker) => worker.ofType("load").at(-1)?.loadId as number;
     const loaded = (worker: FakeWorker) =>
       worker.emit({
-        audioTimelineJson: null,
+        audioRevision: null,
         fps: 10,
         height: 720,
         loadId: currentLoad(worker),

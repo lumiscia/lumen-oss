@@ -16,11 +16,11 @@ describe("LumenPreviewSession: composition", () => {
     function loaded(
       worker: FakeWorker,
       totalFrames: number,
-      audioTimelineJson: string | null = audioTimeline(),
+      audioRevision: number | null = audioTimeline(),
       fps = 10,
     ) {
       worker.emit({
-        audioTimelineJson,
+        audioRevision,
         fps,
         height: 720,
         loadId: worker.ofType("load").at(-1)?.loadId as number,
@@ -255,7 +255,7 @@ describe("LumenPreviewSession: composition", () => {
       void preview.seek(150);
       session.setInputs({ composition: composition("third") });
       worker.emit({
-        audioTimelineJson: null,
+        audioRevision: null,
         fps: 10,
         height: 720,
         loadId: stale,

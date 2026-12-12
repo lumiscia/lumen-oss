@@ -5,16 +5,15 @@ import type {
   MediaLocation,
   MediaSourceKind,
 } from "@lumiscia/lumen-types";
-import type { InputFormat } from "mediabunny";
-
+import { sameFormats } from "./formats.js";
 import type { MediaDependency } from "./lifecycle.js";
 import { sameMediaInput } from "./source.js";
-import type { MediaSourceInput } from "./types.js";
+import type { MediaInputFormat, MediaSourceInput } from "./types.js";
 
 /** What the host passes for a source in `media`, with its source made absolute. */
 export interface PreviewMediaEntry {
   fps?: number | null;
-  formats?: InputFormat[];
+  formats?: readonly MediaInputFormat[];
   kind?: MediaSourceKind;
   source: MediaSourceInput;
   track?: number | "primary";
@@ -23,7 +22,7 @@ export interface PreviewMediaEntry {
 /** What a dependency loads: the host's source, with how to read it for a video. */
 export interface PreviewMediaInput {
   fps?: number | null;
-  formats?: InputFormat[];
+  formats?: readonly MediaInputFormat[];
   source: MediaSourceInput;
   track?: number | "primary";
 }
@@ -33,12 +32,9 @@ export type PreviewMediaDependency = MediaDependency<PreviewMediaInput>;
 /**
  * Why a source is refused whatever the host passes, as `lumen-server` refuses it before looking in
  * its media root: a remote URL, a URI scheme other than `file://`, an empty path or one that goes
- * up with `..`. Null for a source that is looked up, by its name in `media` or as an `asset:` id.
+ * up with `..`. Null for a source that is looked up by its name in `media`.
  */
 export function refusedSource(source: string): string | null {
-  if (source.startsWith("asset:")) {
-    return null;
-  }
   if (/^https?:\/\//i.test(source)) {
     return "remote media sources aren't read: name the source, and pass its URL in `media` under that name";
   }
@@ -81,7 +77,21 @@ export function previewDependencies(
     }
   };
 
-  for (const { source, uses } of inventory.media) {
+  for (const { source, uses, kinds: requested } of inventory.media) {
+    // A metadata-only source has no node or clip use to select a kind.
+    if (!uses.length) {
+      const entry = media.get(source);
+      const path = entry && sourceName(entry.source).split(/[?#]/, 1)[0];
+      const inferred =
+        path && /\.(wav|mp3|aac|flac|oga|ogg|m4a|opus)$/i.test(path)
+          ? "audio"
+          : path && /\.(png|webp|jpg|jpeg|avif|gif)$/i.test(path)
+            ? "image"
+            : "video";
+      const kind =
+        entryKind(entry, requested) ?? (requested.includes(inferred) ? inferred : requested[0]);
+      if (kind) add(source, kind, undefined, requested);
+    }
     for (const { at, kinds } of uses) {
       if (kinds.includes("audio")) {
         add(source, "audio", at, ["audio"]);
@@ -125,6 +135,34 @@ export function previewDependencies(
   return [...dependencies.values()];
 }
 
+/**
+ * `media` and `fonts` with each entry of `assets` added: as a font for a family the composition
+ * names, and as media otherwise or when it also names it as a source.
+ */
+export function bindAssets(
+  inventory: MediaInventory,
+  assets: ReadonlyMap<string, PreviewMediaEntry>,
+  media: ReadonlyMap<string, PreviewMediaEntry>,
+  fonts: ReadonlyMap<string, MediaSourceInput>,
+): { fonts: ReadonlyMap<string, MediaSourceInput>; media: ReadonlyMap<string, PreviewMediaEntry> } {
+  if (assets.size === 0) {
+    return { fonts, media };
+  }
+  const families = new Set(inventory.fonts.map(({ family }) => family));
+  const sources = new Set(inventory.media.map(({ source }) => source));
+  const boundMedia = new Map(media);
+  const boundFonts = new Map(fonts);
+  for (const [name, entry] of assets) {
+    if (families.has(name)) {
+      boundFonts.set(name, entry.source);
+    }
+    if (!families.has(name) || sources.has(name)) {
+      boundMedia.set(name, entry);
+    }
+  }
+  return { fonts: boundFonts, media: boundMedia };
+}
+
 export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMediaInput): boolean {
   return (
     sameMediaInput(left.source, right.source) &&
@@ -153,9 +191,7 @@ function dependency(
   if (!entry) {
     return fail({
       code: "media.not_found",
-      details: source.startsWith("asset:")
-        ? "the preview has no asset store: pass this asset's URL in `media` under its `asset:` id"
-        : "`media` has no entry by this name",
+      details: "`media` has no entry by this name",
     });
   }
   if (entry.kind !== undefined && !wanted.includes(entry.kind) && kind !== "audio") {
@@ -233,14 +269,4 @@ function sourceName(source: MediaSourceInput): string {
         : "";
   }
   return "";
-}
-
-function sameFormats(left: InputFormat[] | undefined, right: InputFormat[] | undefined): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (!left || !right || left.length !== right.length) {
-    return false;
-  }
-  return left.every((format, index) => format === right[index]);
 }

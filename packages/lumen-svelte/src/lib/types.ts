@@ -1,9 +1,21 @@
 /// <reference types="svelte" />
-import type { LumenPreviewSessionInputs, LumenRuntime } from "@lumiscia/lumen-preview";
+import type {
+  LumenPreviewComposition,
+  LumenPreviewSessionInputs,
+  LumenRuntime,
+  WithDeclaredAssets,
+} from "@lumiscia/lumen-preview";
 
 import type { LumenPreviewContext } from "./preview.svelte.js";
 
-export interface PlayerProps extends LumenPreviewSessionInputs {
+/**
+ * A `Player`'s props. A composition that declared its assets with `composition({ assets })` needs
+ * an `assets` entry for each of their names.
+ */
+export type PlayerProps<Composition extends LumenPreviewComposition = LumenPreviewComposition> =
+  WithDeclaredAssets<PlayerOptions, Composition>;
+
+export interface PlayerOptions extends LumenPreviewSessionInputs {
   preview: LumenPreviewContext;
   /**
    * The runtime files to load. Defaults to `runtime` from `@lumiscia/lumen-preview/urls`, or

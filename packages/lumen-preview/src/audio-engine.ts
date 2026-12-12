@@ -1,18 +1,13 @@
-import type { AudioPlan } from "@lumiscia/lumen-types";
-
 import { toMediaError, type LumenMediaError } from "./media/errors.js";
 import type { MediaSourceInput } from "./media/types.js";
-import { decodeStereo } from "./audio-decode.js";
-import { assetHint } from "./asset-hint.js";
-import { createModuleWorker } from "./module-worker.js";
 import {
   LUMEN_AUDIO_CHANNELS,
   LUMEN_AUDIO_SAMPLE_RATE,
+  type AudioChunkMessage,
   type AudioEngineTimeline,
+  type AudioMixerMessage,
   type AudioTimelineLength,
   type AudioPlaybackRange,
-  type AudioWorkerEventMessage,
-  type AudioWorkerMessage,
   type WorkletEventMessage,
   type WorkletMessage,
 } from "./audio-protocol.js";
@@ -25,15 +20,27 @@ export interface LumenAudioEngineOptions {
   /** Called when the position starts or stops moving, or jumps because the mix restarted. */
   onClockChange?: () => void;
   /**
-   * Called when the audio worklet or worker fails, or once when audio stops arriving mid-playback.
-   * The position keeps moving without it.
+   * Called when the audio worklet fails, or once when audio stops arriving mid-playback. The
+   * position keeps moving without it.
    */
   onError?: (message: string) => void;
 }
 
-/** The engine's options, with where its worker and worklet are served. */
+/**
+ * Where the mix is made: the preview worker, whose wasm holds the plan and the decoded sources and
+ * answers each `mix-audio` with a chunk for {@link LumenAudioEngine.receiveChunk}.
+ */
+export interface LumenAudioMixer {
+  postMessage(message: AudioMixerMessage, transfer?: Transferable[]): void;
+}
+
+/** The engine's options, with its mixer and where its worklet is served. */
 export interface LumenAudioEngineConfig extends LumenAudioEngineOptions {
-  workerUrl: string;
+  mixer: LumenAudioMixer;
+  probeAudio?: (
+    blob: Blob,
+    signal: AbortSignal,
+  ) => Promise<import("./audio-decode.js").AudioIndex | null>;
   workletUrl: string;
 }
 
@@ -85,11 +92,6 @@ export class LumenAudioEngine {
   // Every stop or restart bumps this, and async work or chunks from an older value are dropped.
   #generation = 0;
   #initialization: Promise<AudioWorkletNode | null> | null = null;
-  // Sources whose samples were in an audio worker that failed, or were decoded after it failed,
-  // which the next worker decodes again.
-  #lostSources = new Set<string>();
-  // Set while the last audio worker has failed, until a play starts the next one.
-  #mixerFailed = false;
   #muted = false;
   #node: AudioWorkletNode | null = null;
   #pausedMs = 0;
@@ -105,7 +107,6 @@ export class LumenAudioEngine {
   #timeline: AudioEngineTimeline | null = null;
   #timelineKey: string | null = null;
   #volume = 1;
-  #worker: Worker | null = null;
   readonly #options: LumenAudioEngineConfig;
 
   constructor(options: LumenAudioEngineConfig) {
@@ -113,27 +114,31 @@ export class LumenAudioEngine {
   }
 
   /**
-   * Replaces the timeline with the plan the engine made for a newly loaded composition, which
-   * plays over `length`. An identical timeline leaves playback running. A different one stops it
-   * and parks at 0, so the caller plays or seeks to where the video is. Returns whether the
-   * timeline changed.
+   * Replaces the timeline with the plan the mixer made for a newly loaded composition, by its
+   * revision, which plays over `length`. Null is a composition without sound. An identical
+   * timeline leaves playback running. A different one stops it and parks at 0, so the caller plays
+   * or seeks to where the video is. Returns whether the timeline changed.
    */
-  loadAudioTimeline(planJson: null): boolean;
-  loadAudioTimeline(planJson: string | null, length: AudioTimelineLength): boolean;
-  loadAudioTimeline(planJson: string | null, length?: AudioTimelineLength): boolean {
-    const key = planJson === null ? null : JSON.stringify([planJson, length]);
+  loadAudioTimeline(revision: null): boolean;
+  loadAudioTimeline(revision: number | null, length: AudioTimelineLength): boolean;
+  loadAudioTimeline(revision: number | null, length?: AudioTimelineLength): boolean {
+    const key = revision === null ? null : JSON.stringify([revision, length]);
     if (key === this.#timelineKey) {
       return false;
     }
     this.#halt();
     this.#pausedMs = 0;
     this.#timelineKey = key;
-    this.#timeline =
-      planJson === null || length === undefined
-        ? null
-        : { ...(JSON.parse(planJson) as AudioPlan), ...length };
-    this.#worker?.postMessage({ type: "set-timeline", timeline: this.#timeline });
+    this.#timeline = revision === null || length === undefined ? null : { revision, ...length };
     return true;
+  }
+
+  /** Passes a chunk the mixer made to the worklet, unless it is from before the last restart. */
+  receiveChunk(chunk: AudioChunkMessage): void {
+    const node = this.#node;
+    if (node && chunk.generation === this.#generation) {
+      this.#post(node, chunk, [chunk.samples.buffer as ArrayBuffer]);
+    }
   }
 
   /**
@@ -146,10 +151,9 @@ export class LumenAudioEngine {
     if (this.#disposed) {
       return;
     }
-    const failure = await this.#startSourceLoad(id, source, this.#sources.get(id)).failure;
-    if (failure) {
-      throw failure;
-    }
+    const entry = this.#startSourceLoad(id, source, this.#sources.get(id));
+    const failure = await entry.failure;
+    if (failure) throw failure;
   }
 
   /** Drops the samples of `id`, whose clips then play silent. */
@@ -165,7 +169,6 @@ export class LumenAudioEngine {
     replaced: AudioSourceEntry | undefined,
   ): AudioSourceEntry {
     replaced?.abort.abort();
-    this.#lostSources.delete(id);
     const entry: AudioSourceEntry = {
       abort: new AbortController(),
       failure: Promise.resolve(null),
@@ -179,16 +182,19 @@ export class LumenAudioEngine {
 
   async #loadSource(id: string, entry: AudioSourceEntry): Promise<LumenMediaError | null> {
     try {
-      const samples = await decodeStereo(entry.source, entry.abort.signal);
+      const { decodeStereo } = await import("./audio-decode.js");
+      if (entry.abort.signal.aborted) return null;
+      const samples = await decodeStereo(
+        entry.source,
+        entry.abort.signal,
+        this.#options.probeAudio,
+      );
       if (this.#sources.get(id) !== entry) {
         return null;
       }
-      if (this.#mixerFailed) {
-        this.#lostSources.add(id);
-        return null;
-      }
-      this.#lostSources.delete(id);
-      this.#postWorker({ type: "set-source", id, samples }, [samples.buffer as ArrayBuffer]);
+      this.#options.mixer.postMessage({ type: "set-audio-source", id, samples }, [
+        samples.buffer as ArrayBuffer,
+      ]);
       entry.mixed = true;
     } catch (error) {
       if (this.#sources.get(id) !== entry) {
@@ -246,7 +252,6 @@ export class LumenAudioEngine {
     }
     const positionMs = this.currentTimeMs();
     this.#range = range;
-    this.#worker?.postMessage({ type: "set-range", range });
     this.#pausedMs = this.#fitMs(this.#pausedMs);
     if (this.#audioAbandoned && this.#playback) {
       // The elapsed time counted under the old range must not be read again under the new one.
@@ -392,8 +397,6 @@ export class LumenAudioEngine {
     this.#gain = null;
     this.#initialization = null;
     this.#clearSources();
-    this.#worker?.terminate();
-    this.#worker = null;
     void this.#context?.close();
     this.#context = null;
   }
@@ -451,19 +454,18 @@ export class LumenAudioEngine {
   }
 
   #hasClips(): boolean {
-    return (this.#timeline?.segments.length ?? 0) > 0;
+    return this.#timeline !== null;
   }
 
   /** Returns whether the mix changed. */
   #removeSource(id: string): boolean {
     const entry = this.#sources.get(id);
     this.#sources.delete(id);
-    this.#lostSources.delete(id);
     entry?.abort.abort();
     if (!entry?.mixed) {
       return false;
     }
-    this.#postWorker({ type: "remove-source", id });
+    this.#options.mixer.postMessage({ type: "remove-audio-source", id });
     return true;
   }
 
@@ -472,7 +474,6 @@ export class LumenAudioEngine {
       entry.abort.abort();
     }
     this.#sources.clear();
-    this.#lostSources.clear();
   }
 
   #ensureWorklet(): Promise<AudioWorkletNode | null> {
@@ -572,55 +573,6 @@ export class LumenAudioEngine {
     node.port.postMessage(message, transfer);
   }
 
-  #ensureAudioWorker(): Worker {
-    if (this.#worker) {
-      return this.#worker;
-    }
-
-    const { workerUrl } = this.#options;
-    const worker = createModuleWorker(workerUrl);
-    worker.onmessage = (event: MessageEvent<AudioWorkerEventMessage>) => {
-      const node = this.#node;
-      if (!node || event.data.generation !== this.#generation) {
-        return;
-      }
-      this.#post(node, event.data, [event.data.samples.buffer as ArrayBuffer]);
-    };
-    // Without a mixer no chunk ever arrives, so stop holding the video. The next worker, which only
-    // the next play starts, is sent every source again.
-    worker.onerror = (event) => {
-      const message = `the audio worker failed at ${workerUrl}: ${event.message}. ${assetHint(workerUrl)}`;
-      console.error("[LumenAudioEngine]", message);
-      this.#halt();
-      worker.terminate();
-      this.#worker = null;
-      this.#mixerFailed = true;
-      for (const [id, entry] of this.#sources) {
-        if (entry.mixed) {
-          this.#lostSources.add(id);
-        }
-        entry.mixed = false;
-      }
-      this.#options.onError?.(message);
-      this.#options.onClockChange?.();
-    };
-    worker.postMessage({ type: "set-timeline", timeline: this.#timeline });
-    worker.postMessage({ type: "set-range", range: this.#range });
-    this.#worker = worker;
-    this.#mixerFailed = false;
-    for (const id of this.#lostSources) {
-      const entry = this.#sources.get(id);
-      if (entry) {
-        this.#startSourceLoad(id, entry.source, entry);
-      }
-    }
-    return worker;
-  }
-
-  #postWorker(message: AudioWorkerMessage, transfer: Transferable[] = []): void {
-    this.#ensureAudioWorker().postMessage(message, transfer);
-  }
-
   /** Wrapped round a looping range, or held inside one that isn't. */
   #fitMs(ms: number): number {
     const range = this.#range ?? this.#wholeTimeline();
@@ -644,6 +596,10 @@ export class LumenAudioEngine {
   }
 
   #queueChunks(fromSample: number): void {
+    const timeline = this.#timeline;
+    if (!timeline) {
+      return;
+    }
     const firstChunk =
       Math.floor(Math.max(0, fromSample) / LUMEN_AUDIO_CHUNK_FRAMES) * LUMEN_AUDIO_CHUNK_FRAMES;
     for (const startSample of this.#queuedChunkStarts) {
@@ -662,16 +618,83 @@ export class LumenAudioEngine {
         continue;
       }
       this.#queuedChunkStarts.add(startSample);
-      this.#postWorker({
-        type: "request-chunk",
-        generation: this.#generation,
-        startSample,
-        chunkFrames: LUMEN_AUDIO_CHUNK_FRAMES,
-      });
+      const pieces = playbackPieces(timeline, this.#range, startSample, LUMEN_AUDIO_CHUNK_FRAMES);
+      this.#options.mixer.postMessage(
+        {
+          type: "mix-audio",
+          frames: LUMEN_AUDIO_CHUNK_FRAMES,
+          generation: this.#generation,
+          pieces,
+          startSample,
+        },
+        [pieces.buffer],
+      );
     }
   }
 }
 
 function msToLumenAudioSample(ms: number): number {
   return Math.floor((Math.max(0, ms) * LUMEN_AUDIO_SAMPLE_RATE) / MS_PER_SECOND);
+}
+
+/**
+ * The runs of the timeline that playback samples `[startSample, startSample + frames)` play, as
+ * `mix-audio` takes them. Playback sample `startSample` is a position in the timeline that keeps
+ * counting past the end of `range`: a looping range repeats, and one that doesn't is silent from
+ * its end. Without `range` the whole timeline loops.
+ */
+export function playbackPieces(
+  length: AudioTimelineLength,
+  range: AudioPlaybackRange | null,
+  startSample: number,
+  frames: number,
+): Float64Array {
+  const durationMs = (length.durationFrames / length.fps) * MS_PER_SECOND;
+  const startMs = range ? range.startMs : 0;
+  const endMs = range ? range.endMs : durationMs;
+  const loop = range ? range.loop : true;
+  const rangeStart = (startMs * LUMEN_AUDIO_SAMPLE_RATE) / MS_PER_SECOND;
+  const rangeSamples =
+    Number.isFinite(endMs) && endMs > startMs
+      ? ((endMs - startMs) * LUMEN_AUDIO_SAMPLE_RATE) / MS_PER_SECOND
+      : Number.POSITIVE_INFINITY;
+  const firstSample = Math.floor(rangeStart);
+  const endSample = Math.floor(rangeStart + rangeSamples);
+
+  const pieces: number[] = [];
+  let outputFrame = 0;
+  while (outputFrame < frames) {
+    const sample = startSample + outputFrame;
+    let timelineStart: number;
+    let pieceFrames: number;
+    if (loop) {
+      const [loopStart, loopEnd] = loopBounds(sample, rangeStart, rangeSamples);
+      timelineStart = firstSample + sample - loopStart;
+      pieceFrames = Math.min(frames - outputFrame, loopEnd - sample);
+    } else if (sample >= endSample) {
+      break;
+    } else if (sample < firstSample) {
+      outputFrame += Math.min(frames - outputFrame, firstSample - sample);
+      continue;
+    } else {
+      timelineStart = sample;
+      pieceFrames = Math.min(frames - outputFrame, endSample - sample);
+    }
+    pieces.push(outputFrame, timelineStart, pieceFrames);
+    outputFrame += pieceFrames;
+  }
+  return Float64Array.from(pieces);
+}
+
+// Loop k covers playback samples [floor(start + k * length), floor(start + (k + 1) * length)), so a
+// fractional loop length stays in phase with the millisecond clock across repetitions.
+function loopBounds(sample: number, start: number, length: number): [number, number] {
+  if (!Number.isFinite(length)) {
+    return [0, Number.POSITIVE_INFINITY];
+  }
+  let loop = Math.floor((sample - start) / length);
+  if (sample >= Math.floor(start + (loop + 1) * length)) {
+    loop += 1;
+  }
+  return [Math.floor(start + loop * length), Math.floor(start + (loop + 1) * length)];
 }

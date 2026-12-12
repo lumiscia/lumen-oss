@@ -128,7 +128,15 @@ pub(crate) fn expand_struct_delegate(
                     .as_ref()
                     .map_or_else(|| quote!(None), |media| quote!(Some(#media)));
                 let def = property_def_tokens(&meta.property, &meta.ty, media);
-                quote!(defs.push(#def);)
+                let replaced = &meta.property.replaces;
+                quote! {
+                    #(assert!(
+                        <Self as ::lumen_engine::node::NodeParams>::is_property(#replaced),
+                        "`replaces` names `{}`, which is not a param of this struct",
+                        #replaced,
+                    );)*
+                    defs.push(#def);
+                }
             }
         }
     });
@@ -209,6 +217,25 @@ pub(crate) fn expand_struct_delegate(
         } else {
             quote!(::lumen_engine::node::DelegateEvaluable::from_json_value(value, &path))
         };
+        let parsed = match meta.property.constraints.bounds_tokens() {
+            Some(bounds) => quote! {
+                #parsed.and_then(|value| {
+                    ::lumen_engine::node::check_literal_bounds(&value, &#bounds, &path)
+                        .map(|()| value)
+                })
+            },
+            None => parsed,
+        };
+        let replaced = &meta.property.replaces;
+        let replaces = (!replaced.is_empty()).then(|| {
+            quote! {
+                if let Some(error) =
+                    ::lumen_engine::node::replaced_params_error(fields, #name, &[#(#replaced),*])
+                {
+                    errors.push((#name, error));
+                }
+            }
+        });
         quote! {
             if let Some(value) = fields.get(#name) {
                 let path = ::lumen_engine::node::field_path(path, #name);
@@ -217,6 +244,7 @@ pub(crate) fn expand_struct_delegate(
                     Err(error) => errors.push((#name, error)),
                 }
             }
+            #replaces
         }
     });
     let media_sources = metas.iter().zip(&media_params).map(|(meta, media)| {

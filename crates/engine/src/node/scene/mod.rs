@@ -475,8 +475,8 @@ pub struct ImagePlane3d {
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Model3dParams {
-    /// A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media`
-    /// alias, or `asset:<id>` for a model asset of the host's.
+    /// A binary glTF (`.glb`) file with its buffers and images inside it: a path, or a name the
+    /// host binds to a model.
     #[meta(role = "source_id")]
     #[media(model)]
     pub source: String,
@@ -974,7 +974,9 @@ pub struct Render3dParams {
     /// and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take
     /// a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`
     /// holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`
-    /// warning when the `matte` output is drawn.
+    /// warning when the `matte` output is drawn. A connection with `matte` reads one by name into
+    /// the `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as
+    /// `render.mattes.title` does in TypeScript.
     #[meta()]
     pub mattes: MatteNames,
     /// Distance from the camera, in world units, that `depth` output maps to 0. 0 uses the
@@ -1015,8 +1017,8 @@ pub struct Render3dParams {
     #[meta(min = 0, step = 0.1)]
     pub environment: f64,
     /// An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all
-    /// around in place of the studio: a path or `media` alias, or `asset:<id>` for an environment
-    /// map asset of the host's. Its centre is the view along -Z, with +X to its right and +Y at
+    /// around in place of the studio: a path, or a name the host binds to an environment map.
+    /// Its centre is the view along -Z, with +X to its right and +Y at
     /// its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and
     /// negative pixels are read as black. While a map lights a scene without lights, it gets no
     /// default ones. Empty uses the studio.

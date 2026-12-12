@@ -272,7 +272,7 @@ export class Transport {
    * timeline, seeks both. Returns the frame the preview is on, given the one it showed before.
    */
   load(
-    { audioTimelineJson, fps, totalFrames }: Timeline & { audioTimelineJson: string | null },
+    { audioRevision, fps, totalFrames }: Timeline & { audioRevision: number | null },
     shownFrame: number,
   ): number {
     // Read against the previous timeline, before the audio can be told about the new one.
@@ -282,7 +282,7 @@ export class Transport {
     const timeline = { fps, totalFrames };
     this.timeline = timeline;
     const audioChanged =
-      this.audio?.loadAudioTimeline(audioTimelineJson, {
+      this.audio?.loadAudioTimeline(audioRevision, {
         durationFrames: totalFrames,
         fps,
       }) ?? false;

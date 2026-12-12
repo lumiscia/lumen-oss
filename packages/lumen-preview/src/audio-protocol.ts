@@ -1,8 +1,6 @@
-// Types and literals shared by `audio-engine.ts`, `audio-worker.ts` and `audio-worklet.ts`. The
-// worker and the worklet are served as standalone scripts, so they import only types from here and
-// declare their own copies of the constants, typed against these.
-
-import type { AudioPlan } from "@lumiscia/lumen-types";
+// Types and literals shared by `audio-engine.ts`, the preview worker that mixes, and
+// `audio-worklet.ts`. The worklet is served as a standalone script, so it imports only types from
+// here and declares its own copies of the constants, typed against these.
 
 export const LUMEN_AUDIO_SAMPLE_RATE = 48_000;
 export const LUMEN_AUDIO_CHANNELS = 2;
@@ -13,8 +11,11 @@ export interface AudioTimelineLength {
   fps: number;
 }
 
-/** What the engine planned for a composition's audio over its timeline, which the mixer loops. */
-export type AudioEngineTimeline = AudioPlan & AudioTimelineLength;
+/**
+ * The audio plan the preview worker holds for the loaded composition, by the revision it gave it,
+ * and the timeline it plays over, which playback loops.
+ */
+export type AudioEngineTimeline = AudioTimelineLength & { revision: number };
 
 /** The part of the timeline that plays, `endMs` exclusive. It repeats when `loop` is set. */
 export interface AudioPlaybackRange {
@@ -23,7 +24,7 @@ export interface AudioPlaybackRange {
   startMs: number;
 }
 
-/** Interleaved samples the worker mixed for `startSample` onwards, which the worklet plays. */
+/** Interleaved samples the mixer mixed for `startSample` onwards, which the worklet plays. */
 export type AudioChunkMessage = {
   channelCount: number;
   frames: number;
@@ -71,31 +72,26 @@ export type WorkletEventMessage =
       type: "position";
     };
 
-/** From the engine to the worker. */
-export type AudioWorkerMessage =
+/** From the engine to the mixer, which holds the plan and the decoded sources in wasm. */
+export type AudioMixerMessage =
   | {
       id: string;
-      type: "remove-source";
+      type: "remove-audio-source";
     }
   | {
       id: string;
+      /** Interleaved stereo at {@link LUMEN_AUDIO_SAMPLE_RATE}, held until replaced or removed. */
       samples: Float32Array;
-      type: "set-source";
+      type: "set-audio-source";
     }
   | {
-      range: AudioPlaybackRange | null;
-      type: "set-range";
-    }
-  | {
-      timeline: AudioEngineTimeline | null;
-      type: "set-timeline";
-    }
-  | {
-      chunkFrames: number;
+      frames: number;
       generation: number;
+      /**
+       * Three numbers for each run of the timeline the chunk plays: the chunk frame it starts at,
+       * the timeline sample it starts from, and its frames. The rest of the chunk is silent.
+       */
+      pieces: Float64Array;
       startSample: number;
-      type: "request-chunk";
+      type: "mix-audio";
     };
-
-/** From the worker to the engine. */
-export type AudioWorkerEventMessage = AudioChunkMessage;

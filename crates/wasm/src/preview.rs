@@ -1,23 +1,25 @@
-use std::cell::{Ref, RefCell, RefMut};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    collections::{HashMap, HashSet},
+};
 
 use lumen_engine::{
+    audio::{AudioPlan, PlanMixer},
     composition::Composition,
     media::{
-        AssetKind, ChromaSubsampling, ColorPrimaries, Rotation, TransferFunction, VideoMetadata,
-        YuvChroma, YuvColor, YuvFormat, YuvFrame, YuvLayout, YuvMatrix, YuvPlane,
-        collect_frame_requirements,
+        AssetKind, ChromaSubsampling, ColorPrimaries, FrameRequirements, Rotation,
+        TransferFunction, VideoFrameRequirement, VideoMetadata, YuvChroma, YuvColor, YuvFormat,
+        YuvFrame, YuvLayout, YuvMatrix, YuvPlane, collect_frame_requirements,
     },
 };
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use crate::{
     install_panic_hook,
     media::{WasmMediaStore, file_kind},
     renderer::{SubmittedWorkDone, SurfaceCompositionRenderer},
-    utils::{
-        composition_json_to_composition, js_error, js_parse_error, raw_frame_from_rgba,
-        validate_rgba_len,
-    },
+    utils::{js_error, js_parse_error, raw_frame_from_rgba, validate_rgba_len},
 };
 
 fn parse_file_kind(name: &str) -> Result<AssetKind, JsValue> {
@@ -26,6 +28,25 @@ fn parse_file_kind(name: &str) -> Result<AssetKind, JsValue> {
             "unknown file kind `{name}`, expected `model`, `environment` or `lut`"
         ))
     })
+}
+
+/// Composition frames decoded ahead of the playhead unless `setLookahead` says otherwise.
+const DEFAULT_LOOKAHEAD_FRAMES: u32 = 8;
+
+/// The frames `start..end` a playback covers. One that loops wraps round to `start`.
+#[derive(Debug, Clone, Copy)]
+struct PlaybackRange {
+    start: u32,
+    end: u32,
+    looping: bool,
+}
+
+/// The media missing for the playhead's frame, then for each frame of the decode-ahead window in
+/// the order it plays, leaving out what an earlier entry already names.
+#[derive(Debug, Default, Serialize)]
+struct FramePlan {
+    now: FrameRequirements,
+    ahead: Vec<FrameRequirements>,
 }
 
 /// The GPU device is created once per controller and kept across composition and media changes.
@@ -47,6 +68,10 @@ struct PreviewState {
     current_frame: u32,
     /// Kept across loads and `clear`.
     render_scale: f32,
+    /// Kept across loads and `clear`.
+    lookahead: u32,
+    /// Kept across loads and `clear`. Without one, lookahead wraps round the timeline.
+    playback_range: Option<PlaybackRange>,
 }
 
 impl Default for PreviewState {
@@ -62,6 +87,8 @@ impl Default for PreviewState {
             fps: 30.0,
             current_frame: 0,
             render_scale: 1.0,
+            lookahead: DEFAULT_LOOKAHEAD_FRAMES,
+            playback_range: None,
         }
     }
 }
@@ -109,6 +136,64 @@ impl PreviewState {
         self.composition.is_some()
     }
 
+    /// The frames played after the playhead, as far as the lookahead reaches: wrapped round a
+    /// looping range or the whole timeline, and stopping at the end of a range that doesn't loop.
+    fn decode_ahead_frames(&self) -> impl Iterator<Item = u32> + '_ {
+        let current = i64::from(self.current_frame);
+        let (start, end, looping) = match self.playback_range {
+            Some(range) => (i64::from(range.start), i64::from(range.end), range.looping),
+            None => (0, i64::from(self.duration_frames), true),
+        };
+        // The playhead is already in the plan. Visit each other frame at most once.
+        let first = (current + 1).max(start);
+        let remaining = if looping {
+            end - start - i64::from((start..end).contains(&current))
+        } else {
+            end - first
+        };
+        (0..remaining.min(i64::from(self.lookahead))).map(move |offset| {
+            let position = first + offset;
+            if position >= end {
+                (start + (position - start).rem_euclid(end - start)) as u32
+            } else {
+                position as u32
+            }
+        })
+    }
+
+    /// What to load for the playhead and decode ahead of it. Records the window's video frames in
+    /// the media store, so eviction keeps them. A frame whose requirements can't be collected yet
+    /// ends the window.
+    fn plan(&self, media: &WasmMediaStore) -> Result<FramePlan, JsValue> {
+        let composition = self
+            .composition
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("composition not loaded"))?;
+        let mut planned = Planned::default();
+        let now = collect_frame_requirements(composition, media, self.current_frame)
+            .map_err(|error| js_error(&error))?;
+        let now = planned.missing(media, now);
+        let mut window: HashMap<String, HashMap<u32, u32>> = HashMap::new();
+        let mut ahead = Vec::new();
+        for (step, frame) in (1..).zip(self.decode_ahead_frames()) {
+            let Ok(requirements) = collect_frame_requirements(composition, media, frame) else {
+                break;
+            };
+            for video in &requirements.videos {
+                let frames = window.entry(video.stream_id.clone()).or_default();
+                for frame in &video.frames {
+                    frames.entry(*frame).or_insert(step);
+                }
+            }
+            let missing = planned.missing(media, requirements);
+            if !missing.images.is_empty() || !missing.videos.is_empty() {
+                ahead.push(missing);
+            }
+        }
+        media.set_decode_ahead(window).map_err(JsValue::from_str)?;
+        Ok(FramePlan { now, ahead })
+    }
+
     fn invalidate_renderer(&mut self) {
         if let GpuSlot::Ready(renderer) = &mut self.gpu {
             renderer.invalidate();
@@ -124,10 +209,66 @@ impl PreviewState {
     }
 }
 
+/// What a plan already names, so each image and video frame is loaded once.
+#[derive(Default)]
+struct Planned {
+    images: HashSet<String>,
+    videos: HashSet<(String, u32)>,
+}
+
+impl Planned {
+    /// `requirements` without what the store holds or the plan already names.
+    fn missing(
+        &mut self,
+        media: &WasmMediaStore,
+        requirements: FrameRequirements,
+    ) -> FrameRequirements {
+        let images = requirements
+            .images
+            .into_iter()
+            .filter(|image| !media.has_image(image) && self.images.insert(image.clone()))
+            .collect();
+        let videos = requirements
+            .videos
+            .into_iter()
+            .filter_map(|video| {
+                let frames: Vec<u32> = video
+                    .frames
+                    .into_iter()
+                    .filter(|frame| {
+                        !media.has_video_frame(&video.stream_id, *frame)
+                            && self.videos.insert((video.stream_id.clone(), *frame))
+                    })
+                    .collect();
+                (!frames.is_empty()).then_some(VideoFrameRequirement {
+                    stream_id: video.stream_id,
+                    frames,
+                })
+            })
+            .collect();
+        FrameRequirements { images, videos }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type PreviewSource = Vec<f32>;
+#[cfg(target_arch = "wasm32")]
+use crate::audio::PreviewSource;
+
+/// The loaded composition's audio plan and the sources it plays, which the page decodes and sends.
+/// Kept apart from [`PreviewState`], so mixing never waits on a render that holds it.
+#[derive(Default)]
+struct PreviewAudio {
+    mixer: PlanMixer<PreviewSource>,
+    /// Counts the plans the mixer has been given that differ from the one before.
+    revision: u32,
+}
+
 #[wasm_bindgen]
 pub struct LumenPreviewController {
     state: RefCell<PreviewState>,
     media: WasmMediaStore,
+    audio: RefCell<PreviewAudio>,
 }
 
 #[wasm_bindgen]
@@ -138,13 +279,31 @@ impl LumenPreviewController {
         Self {
             state: RefCell::new(PreviewState::default()),
             media: WasmMediaStore::default(),
+            audio: RefCell::default(),
         }
     }
 
     #[wasm_bindgen(js_name = "loadComposition")]
     pub fn load_composition(&self, composition_json: &str) -> Result<(), JsValue> {
-        let composition = composition_json_to_composition(composition_json)
-            .map_err(|error| js_parse_error(&error))?;
+        use lumen_engine::json::{self, MediaTiming};
+        let root = json::read_document(composition_json).map_err(|e| js_parse_error(&e))?;
+        let inputs = json::timing_media(&root).map_err(|e| js_parse_error(&e))?;
+        let mut metadata = std::collections::BTreeMap::new();
+        for name in inputs {
+            if let Some(info) = self.media.timing(&name) {
+                metadata.insert(name, info);
+            } else if let Some(samples) = self.audio_mut()?.mixer.source(&name) {
+                metadata.insert(
+                    name,
+                    MediaTiming {
+                        duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
+                        ..MediaTiming::default()
+                    },
+                );
+            }
+        }
+        let resolved = json::resolve_timing(&root, &metadata).map_err(|e| js_parse_error(&e))?;
+        let composition = json::parse_value(&resolved).map_err(|e| js_parse_error(&e))?;
 
         self.update_state(|state| state.install_composition(composition))?;
         let state = self.state()?;
@@ -159,19 +318,89 @@ impl LumenPreviewController {
         Ok(())
     }
 
-    /// What the loaded composition's audio plays over its timeline, as the JSON of an
-    /// [`AudioPlan`], or `None` when it has no audio.
-    #[wasm_bindgen(js_name = "audioTimeline")]
-    pub fn audio_timeline(&self) -> Result<Option<String>, JsValue> {
-        let state = self.state()?;
-        let Some(composition) = state.composition.as_ref().filter(|c| c.has_audio()) else {
-            return Ok(None);
+    /// Plans the loaded composition's audio over its whole timeline for `mixAudio`, and returns
+    /// the plan's revision, which changes only when the plan does, or `undefined` when the
+    /// composition makes no sound.
+    #[wasm_bindgen(js_name = "planAudio")]
+    pub fn plan_audio(&self) -> Result<Option<u32>, JsValue> {
+        let plan = match self.state()?.composition.as_ref() {
+            Some(composition) if composition.has_audio() => {
+                lumen_engine::audio::preview_plan(composition, Some(&self.media))
+                    .map_err(|error| js_error(&error))?
+            }
+            _ => AudioPlan::default(),
         };
-        let plan = lumen_engine::audio::preview_plan(composition, Some(&self.media))
-            .map_err(|error| js_error(&error))?;
-        serde_json::to_string(&plan)
-            .map(Some)
-            .map_err(|e| JsValue::from_str(&e.to_string()))
+        let mut audio = self.audio_mut()?;
+        if audio.mixer.set_plan(plan) {
+            audio.revision = audio.revision.wrapping_add(1);
+        }
+        Ok((!audio.mixer.plan().segments.is_empty()).then_some(audio.revision))
+    }
+
+    /// Holds `samples`, decoded interleaved stereo at 48 kHz, as the audio source `id`, which
+    /// `mixAudio` reads from then on.
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen(js_name = "setAudioSource")]
+    pub fn set_audio_source(
+        &self,
+        id: String,
+        samples: js_sys::Float32Array,
+    ) -> Result<(), JsValue> {
+        self.audio_mut()?
+            .mixer
+            .set_source(id, PreviewSource::new(samples));
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_audio_source(&self, id: String, samples: Vec<f32>) -> Result<(), JsValue> {
+        self.audio_mut()?.mixer.set_source(id, samples);
+        Ok(())
+    }
+
+    /// Drops the audio source `id`, whose clips then play silent.
+    #[wasm_bindgen(js_name = "removeAudioSource")]
+    pub fn remove_audio_source(&self, id: &str) -> Result<(), JsValue> {
+        self.audio_mut()?.mixer.remove_source(id);
+        Ok(())
+    }
+
+    /// `frames` frames of the planned audio, interleaved stereo and clamped to `[-1, 1]`.
+    /// `pieces` holds three numbers for each run of the timeline to play: the output frame it
+    /// starts at, the timeline sample it starts from, and its frames. The rest is silent.
+    #[wasm_bindgen(js_name = "mixAudio")]
+    pub fn mix_audio(&self, pieces: &[f64], frames: u32) -> Result<Vec<f32>, JsValue> {
+        let frames = frames as usize;
+        let whole = |value: f64| {
+            // Up to `Number.MAX_SAFE_INTEGER`, so the sum of two fits.
+            (value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0)
+                .then_some(value as u64)
+        };
+        let (runs, []) = pieces.as_chunks::<3>() else {
+            return Err(JsValue::from_str("mixAudio pieces come in threes"));
+        };
+        let runs = runs
+            .iter()
+            .map(|run| {
+                let [at, start, count] = run.map(whole);
+                match (at, start, count) {
+                    (Some(at), Some(start), Some(count)) if at + count <= frames as u64 => {
+                        Some([at, start, count])
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                JsValue::from_str(&format!(
+                    "mixAudio pieces must be whole numbers of at least 0 that fit in {frames} frames"
+                ))
+            })?;
+        let audio = self
+            .audio
+            .try_borrow()
+            .map_err(|_| JsValue::from_str("preview audio is busy"))?;
+        Ok(audio.mixer.mix_pieces(&runs, frames))
     }
 
     #[wasm_bindgen(js_name = "setLogLevel")]
@@ -181,9 +410,11 @@ impl LumenPreviewController {
         Ok(())
     }
 
-    /// Unloads the composition and media and destroys the GPU device.
+    /// Unloads the composition, its audio plan and media, and destroys the GPU device. Audio
+    /// sources stay until they are removed.
     pub fn clear(&self) -> Result<(), JsValue> {
         self.update_state(PreviewState::clear)?;
+        self.audio_mut()?.mixer = PlanMixer::default();
         self.change_media(WasmMediaStore::clear)
     }
 
@@ -271,6 +502,47 @@ impl LumenPreviewController {
         let requirements = collect_frame_requirements(composition, &self.media, frame)
             .map_err(|error| js_error(&error))?;
         serde_json::to_string(&requirements).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// What the playhead's frame needs that isn't loaded, then what each frame of the
+    /// decode-ahead window adds, as the JSON of `{ now, ahead }`: `now` is the frame requirements
+    /// to load before rendering, and `ahead` the requirements to load next, in order. The media
+    /// store keeps the window's frames over others when it evicts.
+    #[wasm_bindgen(js_name = "planFrames")]
+    pub fn plan_frames(&self) -> Result<String, JsValue> {
+        let plan = self.state()?.plan(&self.media)?;
+        serde_json::to_string(&plan).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// How many composition frames after the playhead `planFrames` decodes ahead: 8 by default,
+    /// and none for a count that isn't above 0.
+    #[wasm_bindgen(js_name = "setLookahead")]
+    pub fn set_lookahead(&self, frames: f64) -> Result<(), JsValue> {
+        self.state_mut()?.lookahead = if frames.is_finite() && frames >= 1.0 {
+            frames.min(f64::from(u32::MAX)) as u32
+        } else {
+            0
+        };
+        Ok(())
+    }
+
+    /// Limits the decode-ahead window to the frames `start..end`, wrapping round to `start` when
+    /// `looping` and stopping at `end` otherwise.
+    #[wasm_bindgen(js_name = "setPlaybackRange")]
+    pub fn set_playback_range(&self, start: u32, end: u32, looping: bool) -> Result<(), JsValue> {
+        self.state_mut()?.playback_range = Some(PlaybackRange {
+            start,
+            end,
+            looping,
+        });
+        Ok(())
+    }
+
+    /// Lets the decode-ahead window wrap round the whole timeline again.
+    #[wasm_bindgen(js_name = "clearPlaybackRange")]
+    pub fn clear_playback_range(&self) -> Result<(), JsValue> {
+        self.state_mut()?.playback_range = None;
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = "removeImageSource")]
@@ -454,7 +726,7 @@ impl LumenPreviewController {
         width: u32,
         height: u32,
         frame_count: u32,
-        fps: f32,
+        fps: f64,
     ) -> Result<(), JsValue> {
         if width == 0 || height == 0 {
             return Err(JsValue::from_str("video dimensions must be > 0"));
@@ -466,9 +738,9 @@ impl LumenPreviewController {
             width,
             height,
             frame_count,
-            fps,
+            fps: fps as f32,
         };
-        self.change_media(|media| media.set_video_metadata(stream_id.to_string(), metadata))?;
+        self.change_media(|media| media.set_video_metadata(stream_id.to_string(), metadata, fps))?;
         self.reset_renderer()
     }
 }
@@ -490,6 +762,12 @@ impl LumenPreviewController {
         self.state
             .try_borrow()
             .map_err(|_| JsValue::from_str("preview controller is busy"))
+    }
+
+    fn audio_mut(&self) -> Result<RefMut<'_, PreviewAudio>, JsValue> {
+        self.audio
+            .try_borrow_mut()
+            .map_err(|_| JsValue::from_str("preview audio is busy"))
     }
 
     fn state_mut(&self) -> Result<RefMut<'_, PreviewState>, JsValue> {
@@ -850,13 +1128,13 @@ mod tests {
     }
 
     #[test]
-    fn audio_timeline_is_the_plan_of_the_engine_parsed_audio() {
+    fn mix_audio_plays_the_loaded_plan_from_the_sources_it_holds() {
         let controller = controller(8);
-        assert_eq!(controller.audio_timeline().expect("no composition"), None);
+        assert_eq!(controller.plan_audio().expect("no composition"), None);
         controller
             .load_composition(COMPOSITION_JSON)
             .expect("load composition");
-        assert_eq!(controller.audio_timeline().expect("no audio"), None);
+        assert_eq!(controller.plan_audio().expect("no audio"), None);
 
         let mut composition: serde_json::Value =
             serde_json::from_str(COMPOSITION_JSON).expect("composition json");
@@ -866,7 +1144,7 @@ mod tests {
                 "id": "intro",
                 "source_id": "song",
                 "track_id": "music",
-                "start_ms": 33,
+                "start_ms": 1000,
                 "duration_ms": 1500,
                 "source_start_ms": 250
             }]
@@ -874,36 +1152,41 @@ mod tests {
         controller
             .load_composition(&composition.to_string())
             .expect("load composition with audio");
+        let revision = controller.plan_audio().expect("plan").expect("sound");
+        controller
+            .load_composition(&composition.to_string())
+            .expect("load the same composition");
+        assert_eq!(controller.plan_audio().expect("plan"), Some(revision));
+        composition["audio"]["clips"][0]["id"] = serde_json::json!("renamed");
+        controller
+            .load_composition(&composition.to_string())
+            .expect("rename");
+        assert_eq!(controller.plan_audio().expect("rename"), Some(revision));
 
-        let timeline: serde_json::Value = serde_json::from_str(
-            &controller
-                .audio_timeline()
-                .expect("audio timeline")
-                .expect("composition has audio"),
-        )
-        .expect("timeline json");
-        assert_eq!(
-            timeline,
-            serde_json::json!({
-                "voices": [{
-                    "sourceId": "song",
-                    "sourceStart": 12_000.0,
-                    "duration": 72_000.0,
-                    "fadeIn": 0.0,
-                    "fadeOut": 0.0,
-                }],
-                "segments": [{
-                    "voice": 0,
-                    "start": 1_584,
-                    "frames": 72_000,
-                    "position": 0.0,
-                    "step": 1.0,
-                    "from": 0.0,
-                    "to": 72_000.0,
-                    "gain": [0.5, 0.5],
-                }],
-            })
+        // Source sample n is n / 1e6 on the left and its negative on the right.
+        let samples: Vec<f32> = (0..96_000)
+            .flat_map(|n| [n as f32 / 1e6, -(n as f32) / 1e6])
+            .collect();
+        controller
+            .set_audio_source("song".to_string(), samples)
+            .expect("set source");
+        // Sample 1 s + 0.5 s plays source sample 0.25 s + 0.5 s at half gain, after a gap.
+        let mixed = controller.mix_audio(&[2.0, 72_000.0, 2.0], 4).expect("mix");
+        let expected = 36_000.0 / 1e6 * 0.5;
+        assert_eq!(mixed[..4], [0.0; 4]);
+        assert!((mixed[4] - expected).abs() < 1e-6, "{mixed:?}");
+        assert!((mixed[5] + expected).abs() < 1e-6, "{mixed:?}");
+
+        controller.remove_audio_source("song").expect("remove");
+        assert!(
+            controller
+                .mix_audio(&[0.0, 72_000.0, 4.0], 4)
+                .expect("mix")
+                .iter()
+                .all(|sample| *sample == 0.0)
         );
+        controller.clear().expect("clear");
+        assert_eq!(controller.plan_audio().expect("cleared"), None);
     }
 
     #[test]
@@ -934,6 +1217,7 @@ mod tests {
         let controller = LumenPreviewController {
             state: RefCell::new(PreviewState::default()),
             media: WasmMediaStore::default(),
+            audio: RefCell::default(),
         };
         controller
             .media
@@ -944,7 +1228,7 @@ mod tests {
 
     fn register(controller: &LumenPreviewController, stream_id: &str, fps: f32) {
         controller
-            .set_video_metadata(stream_id, 1, 1, 200, fps)
+            .set_video_metadata(stream_id, 1, 1, 200, f64::from(fps))
             .expect("set metadata");
     }
 
@@ -1177,5 +1461,89 @@ mod tests {
         upload_one(&controller, "b", 15);
 
         assert!(ready_at_playhead(&controller));
+    }
+
+    fn window(controller: &LumenPreviewController, frame: u32) -> Vec<u32> {
+        controller.set_frame(frame).expect("seek");
+        controller
+            .state()
+            .expect("state")
+            .decode_ahead_frames()
+            .collect()
+    }
+
+    #[test]
+    fn decode_ahead_wraps_round_a_loop_and_stops_at_the_end_of_a_range_that_does_not() {
+        let controller = controller(8);
+        controller
+            .load_composition(&COMPOSITION_JSON.replace("200", "10"))
+            .expect("load composition");
+        controller.set_lookahead(4.0).expect("lookahead");
+        assert_eq!(window(&controller, 7), [8, 9, 0, 1], "the timeline wraps");
+
+        controller.set_lookahead(6.0).expect("lookahead");
+        controller.set_playback_range(2, 6, false).expect("range");
+        assert_eq!(window(&controller, 3), [4, 5]);
+        controller.set_playback_range(2, 6, true).expect("range");
+        assert_eq!(window(&controller, 3), [4, 5, 2]);
+        controller
+            .set_lookahead(f64::from(u32::MAX))
+            .expect("lookahead");
+        assert_eq!(window(&controller, 5), [2, 3, 4]);
+
+        controller.set_lookahead(-1.0).expect("lookahead");
+        assert_eq!(window(&controller, 3), [] as [u32; 0]);
+    }
+
+    fn plan(controller: &LumenPreviewController) -> serde_json::Value {
+        serde_json::from_str(&controller.plan_frames().expect("plan")).expect("plan json")
+    }
+
+    #[test]
+    fn a_plan_names_each_missing_frame_once_in_the_order_it_plays() {
+        let controller = controller(1 << 20);
+        register(&controller, "a", 15.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(3.0).expect("lookahead");
+        upload_one(&controller, "a", 0);
+        upload_one(&controller, "b", 2);
+
+        // At half the rate, `a` shows each of its frames for two composition frames.
+        assert_eq!(
+            plan(&controller),
+            serde_json::json!({
+                "now": { "images": [], "videos": [{ "streamId": "b", "frames": [0] }] },
+                "ahead": [
+                    { "images": [], "videos": [{ "streamId": "b", "frames": [1] }] },
+                    { "images": [], "videos": [{ "streamId": "a", "frames": [1] }] },
+                    { "images": [], "videos": [{ "streamId": "b", "frames": [3] }] },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn eviction_keeps_the_planned_window_over_frames_behind_the_playhead() {
+        // Room for four frames.
+        let controller = controller(16);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(1.0).expect("lookahead");
+        upload(&controller.media, 0);
+        controller.set_frame(1).expect("seek");
+        upload(&controller.media, 1);
+        plan(&controller);
+
+        upload(&controller.media, 2);
+        assert!(controller.media.has_video_frame("a", 2));
+        assert!(controller.media.has_video_frame("b", 2));
+        assert!(!controller.media.has_video_frame("a", 0));
+        assert!(!controller.media.has_video_frame("b", 0));
     }
 }

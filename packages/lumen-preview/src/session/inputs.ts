@@ -1,8 +1,10 @@
 import type { LumenComposition } from "@lumiscia/lumen-types";
 
 import { samePreviewMediaInput, type PreviewMediaEntry } from "../media/dependencies.js";
+import { checkMediaFormats } from "../media/formats.js";
 import type { MediaSourceInput } from "../media/index.js";
 import type {
+  LumenPreviewAssets,
   LumenPreviewComposition,
   LumenPreviewFonts,
   LumenPreviewMedia,
@@ -11,6 +13,7 @@ import type {
 
 /** Everything a load needs, ready to compare against the last one and send to the worker. */
 export interface ResolvedPreviewInputs {
+  assets: ReadonlyMap<string, PreviewMediaEntry>;
   compositionJson: string | null;
   fonts: ReadonlyMap<string, MediaSourceInput>;
   media: ReadonlyMap<string, PreviewMediaEntry>;
@@ -20,19 +23,50 @@ export function resolvePreviewInputs(
   composition: LumenPreviewComposition | null | undefined,
   media: LumenPreviewMedia = {},
   fonts: LumenPreviewFonts = {},
+  assets: LumenPreviewAssets = {},
 ): ResolvedPreviewInputs {
+  for (const name of Object.keys(assets)) {
+    checkAssetName(name, media, fonts);
+  }
   return {
+    assets: resolveMedia(assets),
     compositionJson: serializeComposition(composition),
     fonts: new Map(
       Object.entries(fonts).map(([family, source]) => [family, absoluteSource(source)]),
     ),
-    media: new Map(
-      Object.entries(media).map(([source, value]) => {
-        const entry = mediaEntry(value);
-        return [source, { ...entry, source: absoluteSource(entry.source) }];
-      }),
-    ),
+    media: resolveMedia(media),
   };
+}
+
+function resolveMedia(media: LumenPreviewMedia): Map<string, PreviewMediaEntry> {
+  return new Map(
+    Object.entries(media).map(([source, value]) => {
+      const entry = mediaEntry(value);
+      checkMediaFormats(source, entry.formats);
+      return [source, { ...entry, source: absoluteSource(entry.source) }];
+    }),
+  );
+}
+
+/**
+ * Refuses a name no host binds, with the engine's `binding_name_problem` message, or one another
+ * input already passes.
+ */
+function checkAssetName(name: string, media: LumenPreviewMedia, fonts: LumenPreviewFonts): void {
+  if (name.trim() === "") {
+    throw new Error("a bound name must not be empty");
+  }
+  if (/^(?:=|asset:|lumen:)/.test(name)) {
+    throw new Error(`\`${name}\` can't be bound: use a plain source name`);
+  }
+  for (const [input, entries] of [
+    ["media", media],
+    ["fonts", fonts],
+  ] as const) {
+    if (Object.hasOwn(entries, name)) {
+      throw new Error(`\`${name}\` is in both \`assets\` and \`${input}\`: pass it in one`);
+    }
+  }
 }
 
 export function sameMediaEntry(left: PreviewMediaEntry, right: PreviewMediaEntry): boolean {

@@ -1,0 +1,17 @@
+{
+  "composition": {
+    "nodes": [
+      { "id": 1, "type": "media_in", "params": { "source": "asset:m_1" } },
+      { "id": 2, "type": "media_in", "params": { "source": "asset:m_2" } },
+      { "id": 3, "type": "media_in", "params": { "source": "asset:m_3" } },
+      { "id": 4, "type": "media_in", "params": { "source": "asset:logo" } }
+    ],
+    "connections": []
+  },
+  "media": { "logo": "https://example.com/logo.png" },
+  "assets": {
+    "interview": { "media": "m_1" },
+    "a": { "media": "m_2" },
+    "b": { "media": "m_2" }
+  }
+}

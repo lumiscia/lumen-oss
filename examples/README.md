@@ -10,7 +10,7 @@ The compositions are written with `nodes`, one function per node kind, and every
 - `compositions/` (`composition.ts` in `node`) builds each `Composition` from components.
 - `components/` holds the pieces they share, such as `footage` for a video that fills the frame and `title` for a line of type.
 - `theme.ts` holds the frame size, frame rate, length, colours and fonts.
-- `media.ts` names the media the compositions read and where they load from. `node` has none: it uploads the clip and passes its `asset:` source in.
+- `media.ts` names the media the compositions read and where they load from. `node` has none: it uploads the clip and binds the upload to the name `clip` when it renders.
 
 From the repository root:
 

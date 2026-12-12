@@ -7,7 +7,7 @@ Windows is a basic development target for the TypeScript workspace and pure Rust
 The Windows CI job runs on `windows-latest` and checks:
 
 - TypeScript package builds, with `@lumiscia/lumen-preview` built without the entry points that load the generated WASM bindings.
-- Pure Rust crates: `lumen-engine`, `lumen-engine-gpu`, `lumen-generators`, `lumen-engine-macros`, `lumen-engine-text`, and `lumen-engine-3d`.
+- Pure Rust crates: `lumen-engine`, `lumen-engine-gpu`, `lumen-generators`, `lumen-engine-macros`, `lumen-engine-media`, `lumen-engine-text`, and `lumen-engine-3d`.
 
 This coverage is intended to catch path separator issues, shell portability problems in package scripts, and cross-platform compile regressions in the core schema/model crates.
 
@@ -27,7 +27,7 @@ pnpm install
 pnpm --filter '@lumiscia/lumen-preview^...' build
 pnpm --filter @lumiscia/lumen-preview build:runtime
 pnpm -r --filter './packages/*' --filter '!@lumiscia/lumen-preview' build
-cargo check -p lumen-engine -p lumen-engine-gpu -p lumen-generators -p lumen-engine-macros -p lumen-engine-text -p lumen-engine-3d
+cargo check -p lumen-engine -p lumen-engine-gpu -p lumen-generators -p lumen-engine-macros -p lumen-engine-media -p lumen-engine-text -p lumen-engine-3d
 ```
 
 ## Known Gaps

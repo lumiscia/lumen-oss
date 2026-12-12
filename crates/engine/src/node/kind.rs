@@ -324,6 +324,27 @@ node_kinds! {
     Render3d(scene::Render3d),
 }
 
+impl NodeKind {
+    /// The names a `render_3d` gives the channels of its `matte` output; `None` for other kinds.
+    pub(crate) fn matte_names(&self) -> Option<&[String]> {
+        match self {
+            #[cfg(feature = "3d")]
+            Self::Render3d(render) => Some(&render.params.mattes.0),
+            _ => None,
+        }
+    }
+
+    /// The `mask_mode` that picks the channel the node's `mask` input reads; `None` for kinds
+    /// without one.
+    pub(crate) fn mask_mode_mut(&mut self) -> Option<&mut compositing::merge::MaskModeDelegate> {
+        match self {
+            Self::Merge(merge) => Some(&mut merge.params.mask_mode),
+            Self::LensBlur(blur) => Some(&mut blur.params.mask_mode),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Deferred, NodeKind};

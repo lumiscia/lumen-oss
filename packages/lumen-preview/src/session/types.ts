@@ -1,9 +1,13 @@
-import type { LumenComposition, MediaSourceKind } from "@lumiscia/lumen-types";
-import type { InputFormat } from "mediabunny";
+import type {
+  AssetNameRecord,
+  DeclaredAssetName,
+  LumenComposition,
+  MediaSourceKind,
+} from "@lumiscia/lumen-types";
 
 import type { LumenAudioEngineOptions } from "../audio-engine.js";
 import type { LumenLogLevel } from "../runtime.js";
-import type { MediaSourceInput } from "../media/index.js";
+import type { MediaInputFormat, MediaSourceInput } from "../media/index.js";
 import type { LumenPreviewRange } from "../playback-range.js";
 import type { LumenPreviewContext, LumenPreviewError } from "../preview.js";
 import type { LumenPreviewStatsCallback, LumenPreviewTimeUpdateCallback } from "./stats.js";
@@ -20,11 +24,11 @@ export type LumenPreviewMediaKind = MediaSourceKind;
 export interface LumenPreviewMediaEntry {
   /** The rate source frames are numbered at, for a video. Defaults to the stream's own rate. */
   fps?: number | null;
-  /** The input formats to try for a video, instead of all of them. */
-  formats?: InputFormat[];
+  /** Limit the video to these container formats. */
+  formats?: readonly MediaInputFormat[];
   /**
-   * Needed only for a source that only an expression names, when its blob's type doesn't say. A
-   * kind the composition doesn't read the source as fails as `media.wrong_kind`.
+   * Disambiguates the source when a node can read several kinds. An incompatible kind
+   * fails as `media.wrong_kind`.
    */
   kind?: LumenPreviewMediaKind;
   source: MediaSourceInput;
@@ -35,15 +39,44 @@ export interface LumenPreviewMediaEntry {
 /**
  * The media of each source the composition names, under the source as written: a name or path such
  * as `media_in.source`, `model_3d.source`, `render_3d.environment_map` or an audio clip's
- * `source_id` holds, or an `asset:<id>`. Entries the composition doesn't name aren't loaded,
- * unless an expression computes a source.
+ * `source_id` holds. Entries the composition doesn't name aren't loaded.
  */
 export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | LumenPreviewMediaEntry>>;
+
+/**
+ * The file each name the composition uses binds to, kept outside the composition: a source such as
+ * `media_in.source` holds, or a font family. The composition says which: a name it uses as a font
+ * family is read as a font, and any other as media. Each value is what `media` takes. A name may not
+ * also be in `media` or `fonts`, nor be empty, an `asset:` or `lumen:` reference or start with `=`.
+ * `Name` limits it to those names, each required.
+ */
+export type LumenPreviewAssets<Name extends string = string> = AssetNameRecord<
+  Name,
+  MediaSourceInput | LumenPreviewMediaEntry
+>;
+
+/**
+ * `Options` for `Composition`: one that declared its assets with `composition({ assets })` needs
+ * an `assets` entry for each of their names, and no other.
+ */
+export type WithDeclaredAssets<
+  Options extends LumenPreviewSessionInputs,
+  Composition extends LumenPreviewComposition,
+> = Omit<Options, "assets" | "composition"> & {
+  composition?: Composition | null | undefined;
+} & DeclaredAssetsInput<DeclaredAssetName<Composition>>;
+
+type DeclaredAssetsInput<Name extends string> = string extends Name
+  ? { assets?: LumenPreviewAssets | undefined }
+  : [Name] extends [never]
+    ? { assets?: LumenPreviewAssets<never> | undefined }
+    : { assets: LumenPreviewAssets<Name> };
 
 /** Bytes or a URL for each font family the composition names. */
 export type LumenPreviewFonts = Readonly<Record<string, MediaSourceInput>>;
 
 export interface LumenPreviewSessionInputs {
+  assets?: LumenPreviewAssets | undefined;
   composition?: LumenPreviewComposition | null | undefined;
   fonts?: LumenPreviewFonts | undefined;
   /**
@@ -109,7 +142,6 @@ export interface LumenRuntimeFile {
 export interface LumenRuntime {
   worker: LumenRuntimeFile;
   wasm: LumenRuntimeFile;
-  audioWorker: LumenRuntimeFile;
   audioWorklet: LumenRuntimeFile;
 }
 

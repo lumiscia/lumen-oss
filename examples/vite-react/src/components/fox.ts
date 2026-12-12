@@ -1,4 +1,4 @@
-import { nodes as n, vec3, type Expr, type NodeValue } from "@lumiscia/lumen-shared";
+import { expressions as e, nodes as n, type Expr, type NodeValue } from "@lumiscia/lumen-shared";
 
 import { orbit } from "./orbit.js";
 
@@ -12,6 +12,6 @@ export function fox(source: string, angle: Expr<number>): NodeValue<"scene"> {
     animation: "Walk",
     scale: [0.01, 0.01, 0.01],
     position: orbit(angle, 2.9, -0.8),
-    rotation: vec3(0, angle.mul(180 / Math.PI).add(90), 0),
+    rotation: e.vec3(0, angle.mul(180 / Math.PI).add(90), 0),
   });
 }

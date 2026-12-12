@@ -73,16 +73,36 @@ class FakeController {
   #composition: string | null = null;
   #frame = 0;
   #scale = 1;
-  audioTimeline() {
+  audioSources = new Map<string, Float32Array>();
+  planAudio() {
     return undefined;
+  }
+  /** Plays each source's first sample at each frame its pieces cover, to show what it was given. */
+  mixAudio(pieces: Float64Array, frames: number) {
+    const output = new Float32Array(frames * 2);
+    for (let at = 0; at < pieces.length; at += 3) {
+      for (
+        let frame = pieces[at] ?? 0;
+        frame < (pieces[at] ?? 0) + (pieces[at + 2] ?? 0);
+        frame++
+      ) {
+        for (const samples of this.audioSources.values()) {
+          output[frame * 2] = (output[frame * 2] ?? 0) + (samples[0] ?? 0);
+        }
+      }
+    }
+    return output;
+  }
+  removeAudioSource(id: string) {
+    this.audioSources.delete(id);
+  }
+  setAudioSource(id: string, samples: Float32Array) {
+    this.audioSources.set(id, samples);
   }
   clear() {
     for (const ids of Object.values(stored)) {
       ids.clear();
     }
-  }
-  currentFrame() {
-    return this.#frame;
   }
   durationFrames() {
     return 30;
@@ -90,21 +110,18 @@ class FakeController {
   fps() {
     return 30;
   }
-  frameRequirements(frame: number) {
+  planFrames() {
     const videos = (framesOf.get(this.#composition ?? "") ?? []).map((streamId) => ({
-      frames: [frame],
+      frames: [this.#frame],
       streamId,
     }));
-    return JSON.stringify({ images: [], videos });
+    return JSON.stringify({ ahead: [], now: { images: [], videos } });
   }
   hasFile(kind: FileMediaKind, id: string) {
     return stored[kind].has(id);
   }
   hasImage(id: string) {
     return stored.image.has(id);
-  }
-  hasVideoFrame() {
-    return false;
   }
   height() {
     return this.#composition === "B" ? 2 : 1;
@@ -138,6 +155,9 @@ class FakeController {
     stored.image.add(id);
   }
   setLogLevel() {}
+  setLookahead() {}
+  setPlaybackRange() {}
+  clearPlaybackRange() {}
   setRenderScale(scale: number) {
     this.#scale = scale;
   }
@@ -199,9 +219,11 @@ let receive: (data: LumenPreviewWorkerCommand) => void = () => {};
 
 function load(loadId: number, compositionJson: string, media: string[] = []) {
   receive({
+    assets: [],
     clock: { atEpochMs: 0, originMs: 0, rate: 0 },
     compositionJson,
     fonts: [],
+    keepAssets: [],
     keepFonts: [],
     keepMedia: media,
     loadId,
@@ -315,6 +337,53 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(calls.slice(3)).toEqual(["model fox", "load B"]);
     expect(drawn.at(-1)).toBe("B");
+  });
+
+  it("leaves standalone audio to Web Audio without a video index", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    receive({
+      type: "engine-call",
+      requestId: 7,
+      call: { kind: "audio-index", blob: new Blob(["RIFF....WAVE"]) },
+    });
+    await settle();
+    expect(sent).toContainEqual({
+      type: "engine-call-settled",
+      requestId: 7,
+      error: null,
+      result: null,
+    });
+  });
+
+  it("mixes chunks from the audio sources it holds, sending the samples back", async () => {
+    await startWorker();
+    const transfers: Transferable[][] = [];
+    vi.stubGlobal("postMessage", (event: LumenPreviewWorkerEvent, transfer: Transferable[]) => {
+      sent.push(event);
+      transfers.push(transfer);
+    });
+    const mix = (generation: number) =>
+      receive({
+        frames: 4,
+        generation,
+        pieces: new Float64Array([1, 0, 2]),
+        startSample: 12_000,
+        type: "mix-audio",
+      });
+    receive({ id: "a", samples: new Float32Array([0.25, 0.25]), type: "set-audio-source" });
+    mix(3);
+    receive({ id: "a", type: "remove-audio-source" });
+    mix(4);
+    await settle();
+
+    const chunks = sent.filter((event) => event.type === "chunk");
+    expect(chunks.map(({ generation, samples }) => [generation, Array.from(samples)])).toEqual([
+      [3, [0, 0, 0.25, 0, 0.25, 0, 0, 0]],
+      [4, [0, 0, 0, 0, 0, 0, 0, 0]],
+    ]);
+    expect(chunks[0]).toMatchObject({ channelCount: 2, frames: 4, startSample: 12_000 });
+    expect(transfers.at(-1)).toEqual([chunks[1]?.samples.buffer]);
   });
 
   it("answers engine calls without loading or drawing anything", async () => {
@@ -490,9 +559,11 @@ describe("createLumenPreviewWorkerHost", () => {
     needs("B", [["clip", "video"]]);
     framesOf.set("B", ["clip"]);
     receive({
+      assets: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: 0, rate: 1 },
       compositionJson: "B",
       fonts: [],
+      keepAssets: [],
       keepFonts: [],
       keepMedia: ["clip"],
       loadId: 2,
@@ -512,6 +583,11 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(drawn.at(-1)).toBe("B");
     expect(testCanvas).toEqual({ height: 2, width: 2 });
+    expect(sent.find((event) => event.type === "frame" && event.loadId === 2)).toMatchObject({
+      bindMs: 0,
+      prepareMs: 150,
+      renderMs: 150,
+    });
     expect(sent.filter((event) => event.type === "waiting").at(-1)).toMatchObject({
       waiting: false,
     });
@@ -582,9 +658,11 @@ describe("createLumenPreviewWorkerHost", () => {
     await startWorker();
     needs("A", [["logo", "image"]]);
     receive({
+      assets: [],
       clock: { atEpochMs: 0, originMs: 0, rate: 0 },
       compositionJson: "A",
       fonts: [["Inter", "https://a.test/inter.ttf"]],
+      keepAssets: [],
       keepFonts: ["Inter"],
       keepMedia: ["logo"],
       loadId: 1,
@@ -601,9 +679,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // Loads that count on the worker still having what it was sent before the unload.
     const reload = (loadId: number, compositionJson: string) =>
       receive({
+        assets: [],
         clock: { atEpochMs: 0, originMs: 0, rate: 0 },
         compositionJson,
         fonts: [],
+        keepAssets: [],
         keepFonts: ["Inter"],
         keepMedia: ["logo"],
         loadId,
@@ -620,6 +700,70 @@ describe("createLumenPreviewWorkerHost", () => {
       loadId: 4,
       media: { code: "media.not_found", source: "logo" },
     });
+  });
+
+  it("reads each asset as a font or as media by how the composition uses its name", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    inventories.set("A", {
+      dynamic: [],
+      fonts: [{ family: "Brand", uses: [] }],
+      media: [
+        {
+          kinds: ["image"],
+          source: "logo",
+          uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: ["image"] }],
+        },
+      ],
+    });
+    receive({
+      assets: [
+        ["Brand", { source: "https://a.test/brand.ttf" }],
+        ["logo", { source: "https://a.test/logo" }],
+        ["unused", { source: "https://a.test/unused" }],
+      ],
+      clock: { atEpochMs: 0, originMs: 0, rate: 0 },
+      compositionJson: "A",
+      fonts: [],
+      keepAssets: ["Brand", "logo", "unused"],
+      keepFonts: [],
+      keepMedia: [],
+      loadId: 1,
+      media: [],
+      type: "load",
+    });
+    await settle();
+
+    expect(
+      lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
+    ).toEqual(["image logo ready", "font Brand ready"]);
+    expect(drawn).toEqual(["A"]);
+  });
+
+  it("waits only for sound used to calculate duration and reuses a settled source", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [
+      ["song", "audio"],
+      ["other", "audio"],
+    ]);
+    Object.assign(inventories.get("A")!, { timing: { song: ["video", "audio"] } });
+    load(1, "A", ["song", "other"]);
+    await settle();
+    expect(drawn).toEqual([]);
+    const request = sent.find((event) => event.type === "audio-source" && event.source === "song");
+    if (request?.type !== "audio-source") throw new Error("missing song");
+    receive({
+      failure: null,
+      requestId: request.requestId,
+      type: "audio-source-settled",
+    });
+    await settle();
+    expect(drawn).toEqual(["A"]);
+    load(2, "A", ["song", "other"]);
+    await settle();
+    expect(calls.filter((call) => call === "load A")).toHaveLength(2);
+    expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(2);
   });
 
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {
@@ -665,9 +809,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // 30 fps: frame 10 starts at 333 ms.
     const startMs = (10 * 1_000) / 30;
     receive({
+      assets: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: startMs, rate: 1 },
       compositionJson: "A",
       fonts: [],
+      keepAssets: [],
       keepFonts: [],
       keepMedia: [],
       loadId: 1,

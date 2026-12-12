@@ -75,11 +75,14 @@ fn check(args: &CheckArgs) -> Result<bool> {
     let raw = args.source.read_composition()?;
     let media_store = args.source.media_store()?.explaining_missing_sources();
     let known_font = |family: &str| media_store.resolve(family, AssetKind::Font).is_ok();
-    let report = CheckReport::new(lumen_engine::json::check(
-        &raw,
-        Some(&known_font),
-        Some(&media_store),
-    ));
+    let resolved = lumen_engine::json::read_document(&raw).and_then(|root| {
+        lumen_engine::json::resolve_timing_from_store(&root, &media_store)
+            .map(|resolved| resolved.into_owned())
+    });
+    let report = CheckReport::new(match resolved {
+        Ok(root) => lumen_engine::json::check_value(&root, Some(&known_font), Some(&media_store)),
+        Err(error) => error.into_diagnostics(),
+    });
     let diagnostics = &report.diagnostics;
     match args.format {
         Format::Json => println!("{}", serde_json::to_string(&report)?),
@@ -158,10 +161,16 @@ fn run(args: &RenderArgs) -> Result<()> {
     )
 }
 
+/// The composition `source` names, with its timing expressions resolved from the metadata of the
+/// media they read.
 fn load_composition(source: &SourceArgs) -> Result<Composition> {
     let raw = source.read_composition()?;
-
-    lumen_engine::json::parse(&raw)
+    let media_store = source.media_store()?.explaining_missing_sources();
+    lumen_engine::json::read_document(&raw)
+        .and_then(|root| {
+            let root = lumen_engine::json::resolve_timing_from_store(&root, &media_store)?;
+            lumen_engine::json::parse_value(&root)
+        })
         .with_context(|| format!("failed to parse composition {}", source.composition_name()))
 }
 
@@ -281,6 +290,19 @@ fn print_node_timing(report: &RenderReport) {
         width(|node| node.node.to_string().len()),
         width(|node| node.kind.len()),
         width(|node| node.template.as_deref().map_or(0, str::len)),
+    );
+    let graph = &report.frame_graph;
+    let stats = &graph.recorder;
+    println!(
+        "gpu resources peak_frame_bytes={} peak_unshared_bytes={} retained_bytes={} textures_created={} programs_created={} bind_group_hits={} bind_group_misses={} external_copies={}",
+        stats.peak_frame_bytes,
+        stats.peak_unshared_bytes,
+        graph.retained_bytes,
+        stats.textures_created,
+        stats.programs_created,
+        stats.bind_group_hits,
+        stats.bind_group_misses,
+        stats.external_copies,
     );
     println!("bind by node (ms per frame, top {NODES_PRINTED})");
     for node in shown {

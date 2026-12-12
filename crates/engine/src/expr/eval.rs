@@ -520,6 +520,11 @@ impl Op {
                 | BuiltinFn::Spring
                 | BuiltinFn::PathPoint
                 | BuiltinFn::PathAngle
+                | BuiltinFn::MediaDuration
+                | BuiltinFn::MediaWidth
+                | BuiltinFn::MediaHeight
+                | BuiltinFn::MediaFps
+                | BuiltinFn::MediaFrames
                 | BuiltinFn::InQuad
                 | BuiltinFn::OutQuad
                 | BuiltinFn::InOutQuad

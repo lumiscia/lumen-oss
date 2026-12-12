@@ -8,9 +8,11 @@
 //!
 //! - `evaluate` — one param of a node, evaluated at a frame
 //! - `property` — the JSON forms params share: a leading `=`, whole numbers and colors
+//! - `timing` — timing expressions of media metadata, resolved before a composition loads
 
 mod evaluate;
 mod property;
+mod timing;
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
@@ -23,11 +25,8 @@ use serde_json::json;
 use serde_json::{Number, Value};
 
 use crate::node::count_read_problem;
-#[cfg(feature = "3d")]
-use crate::node::scene::Instance3d;
-use crate::node::vector::drawing::Instance2d;
 use crate::{
-    audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
+    audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack, FadeCurve},
     composition::{
         BlendSpace, Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind,
         RenderSettings, Scene, TimelineSettings,
@@ -40,8 +39,8 @@ use crate::{
     expr::FunctionScope,
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
-    media::{AssetKind, Found, MediaLocation, SourceChecker, asset_id},
-    node::{Node, NodeId, NodeKind, OutputPort},
+    media::{AssetKind, Found, MediaLocation, SourceChecker},
+    node::{Deferred, Node, NodeId, NodeKind, OutputPort, compositing::merge::MaskModeDelegate},
 };
 
 pub use evaluate::{EvaluateRequest, evaluate_param};
@@ -50,6 +49,10 @@ pub(crate) use property::{
     reject_expression,
 };
 pub use property::{parse_color, try_parse_color};
+pub use timing::{
+    MediaTiming, TimingPreflight, probe_media_timing, resolve_timing, resolve_timing_from_store,
+    timing_inputs, timing_media, timing_preflight,
+};
 
 const DEFAULT_FPS: f64 = 30.0;
 
@@ -195,16 +198,72 @@ impl MetadataJson {
 struct TimelineJson {
     #[serde(default, deserialize_with = "present")]
     fps: Option<f64>,
-    #[serde(deserialize_with = "whole_u32")]
-    duration_frames: u32,
+    #[serde(deserialize_with = "whole_u32_or_timing")]
+    duration_frames: TimingJson,
 }
 
 impl TimelineJson {
-    fn settings(&self, default_fps: f64) -> TimelineSettings {
+    /// The settings, adding an error to `errors` for a timing expression left in it.
+    fn settings(
+        &self,
+        default_fps: f64,
+        scene: SceneKind,
+        errors: &mut Vec<LumenError>,
+    ) -> TimelineSettings {
+        let duration_frames =
+            self.duration_frames
+                .whole("/timeline/duration_frames", scene, errors);
         TimelineSettings {
             fps: self.fps.unwrap_or(default_fps),
-            duration_frames: self.duration_frames,
+            duration_frames: u32::try_from(duration_frames).expect("read as a u32"),
         }
+    }
+}
+
+/// Which scene a value is read in. Only the root's values can be timing expressions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SceneKind {
+    Root,
+    Template,
+}
+
+/// A whole number, or a timing expression that [`resolve_timing`] replaces with one before the
+/// composition loads.
+enum TimingJson {
+    Whole(u64),
+    Expr(String),
+}
+
+impl TimingJson {
+    /// The number, or 1 after adding an error to `errors` for a timing expression, which a
+    /// composition can't hold.
+    fn whole(&self, pointer: &str, scene: SceneKind, errors: &mut Vec<LumenError>) -> u64 {
+        let source = match self {
+            Self::Whole(whole) => return *whole,
+            Self::Expr(source) => source,
+        };
+        let quoted = crate::expr::quoted_source(source, "");
+        let details = match scene {
+            SceneKind::Root => format!(
+                "`{}`: the timing expression `={quoted}` is read from media metadata before the \
+                 composition loads; resolve it with `resolve_timing` first",
+                dotted(pointer)
+            ),
+            SceneKind::Template => format!(
+                "`{}`: a timing expression such as `={quoted}` is only read at the root, not in a \
+                 template",
+                dotted(pointer)
+            ),
+        };
+        errors.push(
+            DocumentError::Invalid {
+                at: At::default(),
+                pointer: pointer.to_string(),
+                details,
+            }
+            .into(),
+        );
+        1
     }
 }
 
@@ -219,9 +278,11 @@ impl TimelineJson {
             "properties": {
                 "fps": { "type": "number", "exclusiveMinimum": 0 },
                 "duration_frames": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 4294967295u32
+                    "description": "Length in frames. At the root it can be a timing expression, such as `=ceil(media_duration('intro.mp4') * fps)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1, "maximum": 4294967295u32 },
+                        { "$ref": "#/$defs/expression" }
+                    ]
                 }
             },
             "additionalProperties": false
@@ -324,9 +385,80 @@ impl TemplateJson {
 #[serde(deny_unknown_fields)]
 struct PropDefJson {
     #[serde(rename = "type")]
-    kind: PropKind,
+    kind: PropTypeJson,
+    /// The kind of media an `asset` prop holds.
+    #[serde(rename = "kind", default, deserialize_with = "present")]
+    asset: Option<AssetPropKindJson>,
     #[serde(default, deserialize_with = "present")]
     default: Option<Value>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum PropTypeJson {
+    String,
+    Number,
+    Color,
+    Vec2,
+    Vec3,
+    Asset,
+}
+
+/// The kinds of media an asset prop can hold, which [`crate::composition::ASSET_PROP_KINDS`] lists.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum AssetPropKindJson {
+    Image,
+    Video,
+    Audio,
+    Model,
+    Environment,
+    Lut,
+}
+
+impl AssetPropKindJson {
+    fn kind(self) -> AssetKind {
+        match self {
+            Self::Image => AssetKind::Image,
+            Self::Video => AssetKind::Video,
+            Self::Audio => AssetKind::Audio,
+            Self::Model => AssetKind::Model,
+            Self::Environment => AssetKind::Environment,
+            Self::Lut => AssetKind::Lut,
+        }
+    }
+}
+
+impl PropDefJson {
+    /// The declared kind, or the field at fault and why: an `asset` prop names the `kind` of
+    /// media it holds and has no default, and other props have no `kind`.
+    fn kind(&self) -> Result<PropKind, (&'static str, String)> {
+        let kind = match (self.kind, self.asset) {
+            (PropTypeJson::Asset, Some(asset)) => PropKind::Asset(asset.kind()),
+            (PropTypeJson::Asset, None) => {
+                return Err((
+                    "type",
+                    "an asset prop names the `kind` of media it holds".to_string(),
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(("kind", "only an asset prop has a `kind`".to_string()));
+            }
+            (PropTypeJson::String, None) => PropKind::String,
+            (PropTypeJson::Number, None) => PropKind::Number,
+            (PropTypeJson::Color, None) => PropKind::Color,
+            (PropTypeJson::Vec2, None) => PropKind::Vec2,
+            (PropTypeJson::Vec3, None) => PropKind::Vec3,
+        };
+        if matches!(kind, PropKind::Asset(_)) && self.default.is_some() {
+            return Err((
+                "default",
+                "an asset prop has no default; each clip that plays the template binds it"
+                    .to_string(),
+            ));
+        }
+        Ok(kind)
+    }
 }
 
 #[cfg(feature = "metadata")]
@@ -342,13 +474,29 @@ impl PropDefJson {
         };
         json!({
             "x-lumen-type": "CompositionPropDeclaration",
-            "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0].",
+            "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind.",
             "oneOf": [
                 declaration("string", json!({ "type": "string" })),
                 declaration("number", json!({ "type": "number" })),
                 declaration("color", json!({ "$ref": "#/$defs/color" })),
                 declaration("vec2", json!({ "$ref": "#/$defs/vec2" })),
-                declaration("vec3", json!({ "$ref": "#/$defs/vec3" }))
+                declaration("vec3", json!({ "$ref": "#/$defs/vec3" })),
+                {
+                    "type": "object",
+                    "required": ["type", "kind"],
+                    "properties": {
+                        "type": { "const": "asset" },
+                        "default": {
+                            "description": "An asset prop has no default; each clip that plays the template binds it.",
+                            "not": {}
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": crate::composition::ASSET_PROP_KINDS.map(AssetKind::name)
+                        }
+                    },
+                    "additionalProperties": false
+                }
             ]
         })
     }
@@ -376,6 +524,10 @@ struct ConnectionJson {
     #[serde(deserialize_with = "whole_u64")]
     to_node: u64,
     to_port: String,
+    /// A name the source `render_3d` lists in `mattes`, whose channel of its `matte` output the
+    /// target's `mask` reads.
+    #[serde(default, deserialize_with = "present")]
+    matte: Option<String>,
 }
 
 #[cfg(feature = "metadata")]
@@ -392,7 +544,12 @@ impl ConnectionJson {
                     "type": "string"
                 },
                 "to_node": { "type": "integer", "minimum": 0 },
-                "to_port": { "type": "string" }
+                "to_port": { "type": "string" },
+                "matte": {
+                    "description": "Reads one matte of a `render_3d`'s `matte` output by a name its `mattes` lists, with `from_port` `matte`, into the `mask` of a `merge` or `lens_blur`. It sets the target's `mask_mode` to the name's channel, `red`, `green`, `blue` or `alpha` by its place in `mattes`; a target that sets `mask_mode` to another channel, or a name `mattes` doesn't list, fails the composition when it loads.",
+                    "type": "string",
+                    "minLength": 1
+                }
             },
             "additionalProperties": false
         })
@@ -474,8 +631,8 @@ struct AudioClipJson {
     track_id: String,
     #[serde(deserialize_with = "whole_u64")]
     start_ms: u64,
-    #[serde(deserialize_with = "whole_u64")]
-    duration_ms: u64,
+    #[serde(deserialize_with = "whole_u64_or_timing")]
+    duration_ms: TimingJson,
     #[serde(default, deserialize_with = "whole_u64")]
     source_start_ms: u64,
     #[serde(default)]
@@ -484,6 +641,22 @@ struct AudioClipJson {
     fade_in_ms: u64,
     #[serde(default, deserialize_with = "whole_u64")]
     fade_out_ms: u64,
+    #[serde(default)]
+    fade_in_curve: FadeCurve,
+    #[serde(default)]
+    fade_out_curve: FadeCurve,
+    #[serde(default = "unit_speed")]
+    speed: f64,
+    #[serde(default)]
+    reverse: bool,
+    #[serde(default, deserialize_with = "some_whole_u64")]
+    loop_ms: Option<u64>,
+    #[serde(default)]
+    pan: f64,
+}
+
+fn unit_speed() -> f64 {
+    1.0
 }
 
 #[cfg(feature = "metadata")]
@@ -495,27 +668,69 @@ impl AudioClipJson {
             "required": ["id", "source_id", "track_id", "start_ms", "duration_ms"],
             "properties": {
                 "id": { "type": "string" },
-                "source_id": { "type": "string" },
+                "source_id": {
+                    "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
+                    "type": "string"
+                },
                 "track_id": { "type": "string" },
                 "name": { "type": "string" },
                 "start_ms": { "type": "integer", "minimum": 0 },
-                "duration_ms": { "type": "integer", "minimum": 1 },
+                "duration_ms": {
+                    "description": "Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1 },
+                        { "$ref": "#/$defs/expression" }
+                    ]
+                },
                 "source_start_ms": { "type": "integer", "minimum": 0 },
                 "gain": GainJson::schema(),
                 "fade_in_ms": {
-                    "description": "Milliseconds the clip rises from silence over at its start, on an equal-power curve.",
+                    "description": "Milliseconds the clip rises from silence over at its start, on `fade_in_curve`.",
                     "type": "integer",
                     "minimum": 0
                 },
                 "fade_out_ms": {
-                    "description": "Milliseconds the clip falls to silence over at its end, on an equal-power curve.",
+                    "description": "Milliseconds the clip falls to silence over at its end, on `fade_out_curve`.",
                     "type": "integer",
                     "minimum": 0
+                },
+                "fade_in_curve": { "$ref": "#/$defs/audioFadeCurve" },
+                "fade_out_curve": { "$ref": "#/$defs/audioFadeCurve" },
+                "speed": {
+                    "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                },
+                "reverse": {
+                    "description": "Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set.",
+                    "type": "boolean"
+                },
+                "loop_ms": {
+                    "description": "Milliseconds of source from `source_start_ms` that repeat until the clip ends.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "pan": {
+                    "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
                 }
             },
             "additionalProperties": false
         })
     }
+}
+
+#[cfg(feature = "metadata")]
+fn fade_curve_schema() -> Value {
+    json!({
+        "x-lumen-type": "AudioFadeCurve",
+        "description": "A fade's shape, `equal_power` by default: `sin` of the way through it, which keeps the loudness of a crossfade between different sounds. `linear`, and `s_curve`, which eases in and out, keep the level of a crossfade between two takes of the same sound. A clip fading out while another fades in, over the same time on the same curve, crossfades into it.",
+        "type": "string",
+        "enum": ["equal_power", "linear", "s_curve"],
+        "default": "equal_power"
+    })
 }
 
 /// A gain as the document holds it: a number of at least 0, or an `=expression` parsed once
@@ -603,8 +818,21 @@ fn dotted(pointer: &str) -> String {
     path
 }
 
-/// The audio timeline, adding the expressions that don't parse to `errors`.
-fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimeline {
+/// The audio timeline of `scene`, adding the expressions that don't parse to `errors`.
+fn audio_timeline(
+    audio: &AudioJson,
+    scene: SceneKind,
+    errors: &mut Vec<LumenError>,
+) -> AudioTimeline {
+    let sources = (audio.clips.iter().enumerate())
+        .map(|(index, clip)| audio_source(&clip.source_id, index, errors))
+        .collect::<Vec<_>>();
+    let durations = (audio.clips.iter().enumerate())
+        .map(|(index, clip)| {
+            let pointer = format!("/audio/clips/{index}/duration_ms");
+            clip.duration_ms.whole(&pointer, scene, errors)
+        })
+        .collect::<Vec<_>>();
     let mut gain = |gain: &GainJson, pointer: String| {
         gain.gain(pointer).unwrap_or_else(|error| {
             errors.push(error);
@@ -625,20 +853,56 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
     let clips = audio
         .clips
         .iter()
+        .zip(sources)
+        .zip(durations)
         .enumerate()
-        .map(|(index, clip)| AudioClip {
+        .map(|(index, ((clip, source_id), duration_ms))| AudioClip {
             id: clip.id.clone(),
-            source_id: clip.source_id.clone(),
+            source_id,
             track_id: clip.track_id.clone(),
             start_ms: clip.start_ms,
-            duration_ms: clip.duration_ms,
+            duration_ms,
             source_start_ms: clip.source_start_ms,
             gain: gain(&clip.gain, format!("/audio/clips/{index}/gain")),
             fade_in_ms: clip.fade_in_ms,
             fade_out_ms: clip.fade_out_ms,
+            fade_in_curve: clip.fade_in_curve,
+            fade_out_curve: clip.fade_out_curve,
+            speed: clip.speed,
+            reverse: clip.reverse,
+            loop_ms: clip.loop_ms,
+            pan: clip.pan,
         })
         .collect();
     AudioTimeline { tracks, clips }
+}
+
+/// An audio clip's `source_id`: a name, or an `=expression` that validation narrows to a bare
+/// prop read. An expression that doesn't parse is added to `errors`.
+fn audio_source(source: &str, index: usize, errors: &mut Vec<LumenError>) -> Deferred<String> {
+    match classify_string(source) {
+        Some(StringParam::Expression(expression)) => {
+            match crate::expr::Expression::parse(expression) {
+                Ok(parsed) => Deferred::Expr(Box::new(parsed)),
+                Err(error) => {
+                    let error = error.to_string();
+                    let quoted = crate::expr::quoted_source(expression, &error);
+                    let pointer = format!("/audio/clips/{index}/source_id");
+                    errors.push(
+                        DocumentError::Invalid {
+                            at: At::default(),
+                            details: format!("`{}`: `={quoted}`: {error}", dotted(&pointer)),
+                            pointer,
+                        }
+                        .into(),
+                    );
+                    Deferred::Value(String::new())
+                }
+            }
+        }
+        Some(StringParam::EscapedLiteral(text)) => Deferred::Value(text.to_string()),
+        None => Deferred::Value(source.to_string()),
+    }
 }
 
 /// An optional key that must hold a value when it is there, so `null` fails as the schema says.
@@ -656,6 +920,38 @@ fn whole_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error
 /// Reads a `u64`, accepting whole floats such as `1.0` like JSON Schema does.
 pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     whole(deserializer, u64::MAX)
+}
+
+/// Reads a whole `u32`, or an `=expression` for timing.
+fn whole_u32_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
+    whole_or_timing(deserializer, u64::from(u32::MAX))
+}
+
+/// Reads a whole `u64`, or an `=expression` for timing.
+fn whole_u64_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
+    whole_or_timing(deserializer, u64::MAX)
+}
+
+fn whole_or_timing<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    max: u64,
+) -> Result<TimingJson, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::String(text) => match classify_string(&text) {
+            Some(StringParam::Expression(source)) => Ok(TimingJson::Expr(source.to_string())),
+            _ => Err(D::Error::custom(format!(
+                "must be a whole number from 0 to {max} or an `=expression`, got \"{text}\""
+            ))),
+        },
+        value => whole(value, max)
+            .map(TimingJson::Whole)
+            .map_err(D::Error::custom),
+    }
+}
+
+/// Reads an optional `u64` that must hold a whole number when it is there.
+fn some_whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    whole_u64(deserializer).map(Some)
 }
 
 /// Reads a whole number from 0 to `max`.
@@ -696,6 +992,7 @@ pub fn schema_defs() -> Vec<(&'static str, Value)> {
         ("audio", AudioJson::schema()),
         ("audioTrack", AudioTrackJson::schema()),
         ("audioClip", AudioClipJson::schema()),
+        ("audioFadeCurve", fade_curve_schema()),
     ]
 }
 
@@ -742,7 +1039,12 @@ impl std::error::Error for ParseError {}
 
 /// Parse a JSON string into a [`Composition`].
 pub fn parse(json: &str) -> Result<Composition, ParseError> {
-    parse_value(&read_json(json).map_err(|error| ParseError::new(&Value::Null, vec![error]))?)
+    parse_value(&read_document(json)?)
+}
+
+/// Reads a JSON document, skipping a UTF-8 byte-order mark at its start, as [`parse`] does.
+pub fn read_document(json: &str) -> Result<Value, ParseError> {
+    read_json(json).map_err(|error| ParseError::new(&Value::Null, vec![error]))
 }
 
 /// Parse a [`serde_json::Value`] into a [`Composition`].
@@ -752,10 +1054,10 @@ pub fn parse_value(root: &Value) -> Result<Composition, ParseError> {
 
 /// Everything wrong with a composition that can be told without rendering it: its errors, or the
 /// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
-/// `sources` checks the media sources and `asset:` font families the composition holds as
-/// literals, such as [`crate::media::AssetSources`] for a host's asset store; without them, fonts
-/// and sources aren't checked. Values set by expressions, and anything that only rendering finds,
-/// aren't covered.
+/// `sources` checks the media sources and bound font families the composition holds as literals,
+/// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
+/// them, fonts and sources aren't checked. Values set by expressions, and anything that only
+/// rendering finds, aren't covered.
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
@@ -790,7 +1092,10 @@ pub fn check_composition(
         source_errors(composition, root, sources)
     });
     if let Some(known_font) = known_font {
-        diagnostics.extend(font_fallbacks(composition, root, known_font));
+        let checked = |family: &str| sources.is_some_and(|sources| sources.checks_font(family));
+        diagnostics.extend(font_fallbacks(composition, root, &|family| {
+            checked(family) || known_font(family)
+        }));
     }
     diagnostics.truncate(MAX_DIAGNOSTICS);
     diagnostics
@@ -834,12 +1139,14 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
                 .into(),
             ]
         })?;
-    let timeline = document.timeline.settings(DEFAULT_FPS);
+    let mut errors = Vec::new();
+    let timeline = document
+        .timeline
+        .settings(DEFAULT_FPS, SceneKind::Root, &mut errors);
     let render_settings = document.render_settings.settings();
 
     let function_scope = FunctionScope::enter(&document.functions)
         .map_err(|error| vec![DocumentError::Function { error }.into()])?;
-    let mut errors = Vec::new();
     let mut graph = build_nodes(&document.nodes, &mut errors);
     let mut templates = BTreeMap::new();
     for (name, template) in &document.compositions {
@@ -869,15 +1176,25 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
     let audio = document
         .audio
         .as_ref()
-        .map(|audio| audio_timeline(audio, &mut errors));
+        .map(|audio| audio_timeline(audio, SceneKind::Root, &mut errors));
     drop(function_scope);
     end_phase(&mut errors)?;
 
-    connect(&mut graph, &document.connections, &mut errors);
+    connect(
+        &mut graph,
+        &document.nodes,
+        &document.connections,
+        &mut errors,
+    );
     for (name, template) in &document.compositions {
         let mut template_errors = Vec::new();
         let graph = &mut templates.get_mut(name).expect("built above").scene.graph;
-        connect(graph, &template.connections, &mut template_errors);
+        connect(
+            graph,
+            &template.nodes,
+            &template.connections,
+            &mut template_errors,
+        );
         errors.extend(
             template_errors
                 .into_iter()
@@ -997,22 +1314,6 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
                 continue;
             }
         };
-        let copies_conflict = match &node_kind {
-            NodeKind::Instance2d(_) => params.and_then(Instance2d::copies_conflict),
-            #[cfg(feature = "3d")]
-            NodeKind::Instance3d(_) => params.and_then(Instance3d::copies_conflict),
-            _ => None,
-        };
-        if let Some(details) = copies_conflict {
-            errors.push(
-                DocumentError::InvalidParam {
-                    at: At::param(id, "copies"),
-                    details,
-                }
-                .into(),
-            );
-            continue;
-        }
         if let NodeKind::Instance2d(instance) = &node_kind
             && let Some((param, details)) = instance.data_read_problem()
         {
@@ -1059,13 +1360,36 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
 }
 
 /// Writes each connection into its target node, adding the ones that can't be made to `errors`.
+/// `nodes` are the graph's nodes as the document writes them.
 fn connect(
     graph: &mut Graph,
+    nodes: &[Object<NodeJson>],
     connections: &[Object<ConnectionJson>],
     errors: &mut Vec<LumenError>,
 ) {
     for (index, connection) in connections.iter().enumerate() {
         let from_node = NodeId::new(connection.from_node);
+        let to_node = NodeId::new(connection.to_node);
+        let to_port = &connection.to_port;
+        if let Some(name) = &connection.matte
+            && let Err(details) = read_matte_by_name(graph, nodes, connection, name)
+        {
+            errors.push(
+                DocumentError::Connection {
+                    at: At::default(),
+                    index,
+                    from_node,
+                    to_node,
+                    to_port: to_port.clone(),
+                    error: Box::new(GraphValidationError::InvalidMatte {
+                        at: At::node(to_node),
+                        details,
+                    }),
+                }
+                .into(),
+            );
+            continue;
+        }
         // A missing source node is the connection's error, which `connect` reports.
         let source = graph.nodes.get(&from_node);
         let from_port = match (&connection.from_port, source) {
@@ -1087,8 +1411,6 @@ fn connect(
             },
             _ => OutputPort::DEFAULT,
         };
-        let to_node = NodeId::new(connection.to_node);
-        let to_port = &connection.to_port;
         let connected = graph.connect(Connection {
             from_node,
             from_port,
@@ -1111,6 +1433,86 @@ fn connect(
     }
 }
 
+/// The `mask_mode` each channel of a `render_3d`'s `matte` output is read by, in channel order.
+const MATTE_CHANNEL_MODES: [(&str, MaskModeDelegate); 4] = [
+    ("red", MaskModeDelegate::Red),
+    ("green", MaskModeDelegate::Green),
+    ("blue", MaskModeDelegate::Blue),
+    ("alpha", MaskModeDelegate::Alpha),
+];
+
+/// Sets the `mask_mode` of the target of `connection`, which reads matte `name` of its source, to
+/// the channel the source's `mattes` gives the name, or says why it can't. The packed `matte`
+/// output stays as it is; only the target's choice of channel follows the name.
+fn read_matte_by_name(
+    graph: &mut Graph,
+    nodes: &[Object<NodeJson>],
+    connection: &ConnectionJson,
+    name: &str,
+) -> Result<(), String> {
+    let from_node = NodeId::new(connection.from_node);
+    let to_node = NodeId::new(connection.to_node);
+    let names = match graph.nodes.get(&from_node) {
+        // A missing node is the error the connection reports once it is made.
+        None => return Ok(()),
+        Some(source) => source.matte_names().ok_or_else(|| {
+            format!(
+                "matte `{name}` is read by name from a `render_3d`, and node {from_node} is a \
+                 `{}`",
+                source.kind_name()
+            )
+        })?,
+    };
+    if connection.from_port.as_deref() != Some("matte") {
+        return Err(format!(
+            "matte `{name}` is a channel of the `matte` output, so `from_port` must be `matte`"
+        ));
+    }
+    let channel = names
+        .iter()
+        .position(|listed| listed == name)
+        .ok_or_else(|| {
+            let listed: Vec<_> = names.iter().map(|listed| format!("`{listed}`")).collect();
+            match listed.is_empty() {
+                true => format!("node {from_node} lists no `mattes`, so it has no matte `{name}`"),
+                false => format!(
+                    "node {from_node} has no matte `{name}`; its `mattes` are {}",
+                    listed.join(", ")
+                ),
+            }
+        })?;
+    let (mode_name, mode) = &MATTE_CHANNEL_MODES[channel];
+    let written = graph
+        .position(to_node)
+        .and_then(|position| nodes[position].params.as_ref())
+        .and_then(|params| params.get("mask_mode"));
+    let Some(target) = graph.nodes.get_mut(&to_node) else {
+        return Ok(());
+    };
+    let kind = target.kind_name();
+    let mask_mode = match (connection.to_port.as_str(), target.mask_mode_mut()) {
+        ("mask", Some(mask_mode)) => mask_mode,
+        _ => {
+            return Err(format!(
+                "a matte read by name feeds the `mask` of a node with a `mask_mode`, such as \
+                 `merge` or `lens_blur`, not `{}` of a `{kind}`",
+                connection.to_port
+            ));
+        }
+    };
+    if let Some(written) = written
+        && written.as_str() != Some(mode_name)
+    {
+        return Err(format!(
+            "matte `{name}` is the {mode_name} channel of node {from_node}'s `matte` output, \
+             and node {to_node} sets `mask_mode` to {written}; leave `mask_mode` out or set it \
+             to `{mode_name}`"
+        ));
+    }
+    *mask_mode = mode.clone();
+    Ok(())
+}
+
 fn build_template(
     template: &TemplateJson,
     root_timeline: &TimelineSettings,
@@ -1119,7 +1521,7 @@ fn build_template(
 ) -> CompositionTemplate {
     let timeline = template.timeline.as_ref().map_or_else(
         || root_timeline.clone(),
-        |timeline| timeline.settings(root_timeline.fps),
+        |timeline| timeline.settings(root_timeline.fps, SceneKind::Template, errors),
     );
     let render_settings = template
         .render_settings
@@ -1127,8 +1529,20 @@ fn build_template(
         .map_or_else(|| root_settings.clone(), |settings| settings.settings());
     let mut props = BTreeMap::new();
     for (name, def) in &template.props {
+        let kind = def.kind().unwrap_or_else(|(field, details)| {
+            errors.push(
+                GraphValidationError::InvalidSettings {
+                    at: At::default(),
+                    field: format!("/props/{}/{field}", crate::diagnostic::escape(name)),
+                    details: format!("prop `{name}`: {details}"),
+                }
+                .into(),
+            );
+            PropKind::String
+        });
         let default = match &def.default {
-            Some(value) => def.kind.literal(value).unwrap_or_else(|error| {
+            Some(_) if matches!(kind, PropKind::Asset(_)) => kind.zero(),
+            Some(value) => kind.literal(value).unwrap_or_else(|error| {
                 errors.push(
                     GraphValidationError::InvalidSettings {
                         at: At::default(),
@@ -1137,17 +1551,11 @@ fn build_template(
                     }
                     .into(),
                 );
-                def.kind.zero()
+                kind.zero()
             }),
-            None => def.kind.zero(),
+            None => kind.zero(),
         };
-        props.insert(
-            name.clone(),
-            PropDef {
-                kind: def.kind,
-                default,
-            },
-        );
+        props.insert(name.clone(), PropDef { kind, default });
     }
     CompositionTemplate {
         scene: Scene {
@@ -1159,12 +1567,12 @@ fn build_template(
         audio: template
             .audio
             .as_ref()
-            .map(|audio| audio_timeline(audio, errors)),
+            .map(|audio| audio_timeline(audio, SceneKind::Template, errors)),
     }
 }
 
-/// An error for each media source, and each `asset:` font family, held as a literal that `sources`
-/// finds missing or of another kind than the place using it reads.
+/// An error for each media source, and each font family `sources` checks, held as a literal that
+/// `sources` finds missing or of another kind than the place using it reads.
 fn source_errors(
     composition: &Composition,
     root: &Value,
@@ -1174,10 +1582,10 @@ fn source_errors(
     crate::media::walk_media(composition, &mut |found| {
         let (source, kinds, at) = match found {
             Found::Media { source, kinds, at } => (source, kinds, at),
-            Found::Font { family, at } if asset_id(family).is_some() => {
+            Found::Font { family, at } if sources.checks_font(family) => {
                 (family, vec![AssetKind::Font], MediaLocation::Node(at))
             }
-            Found::Font { .. } | Found::Dynamic { .. } => return,
+            Found::Font { .. } => return,
         };
         if let Err(error) = sources.check_source(source, &kinds) {
             let error = LumenError::from(error).media_used_as(&kinds, || at);
@@ -1188,8 +1596,7 @@ fn source_errors(
 }
 
 /// A warning for each family a text node names as a literal that `known_font` can't resolve. The
-/// bundled family always resolves, and asset references are checked against the asset store
-/// instead.
+/// bundled family always resolves, and a family checked as a source is an error instead.
 fn font_fallbacks(
     composition: &Composition,
     root: &Value,
@@ -1200,10 +1607,7 @@ fn font_fallbacks(
         let Found::Font { family, at } = found else {
             return;
         };
-        if family == lumen_text::DEFAULT_FONT_FAMILY
-            || asset_id(family).is_some()
-            || known_font(family)
-        {
+        if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(family) {
             return;
         }
         let warning = Warning {

@@ -19,7 +19,10 @@ use std::{
     },
 };
 
-use crate::{composition::Composition, media::AssetResolver};
+use crate::{
+    composition::Composition,
+    media::{AssetResolver, BoundSources, MediaBindings},
+};
 use lumen_ffmpeg::{
     AudioEncoderConfig, QualityConfig, QualityRequest, VideoEncoderChoice, check_audio_encoder,
 };
@@ -126,8 +129,10 @@ pub struct RenderOptions {
     /// The encoders to try, for a video output only. `None` resolves the built-in presets with
     /// [`resolve_encoder`].
     pub encoder: Option<VideoEncoderChoice>,
-    /// Where `asset:` sources resolve. Without one, they don't.
+    /// Where names `bindings` binds to stored media resolve. Without one, they don't.
     pub assets: Option<Arc<dyn AssetResolver>>,
+    /// The files and assets names the composition uses as sources are bound to.
+    pub bindings: MediaBindings,
     /// The most glyph, stroke and decoration instances one text node may draw. `None` keeps
     /// [`crate::gpu::DEFAULT_MAX_TEXT_GLYPHS`].
     pub max_text_glyphs: Option<usize>,
@@ -192,20 +197,40 @@ fn resolve_encoder_with(
 
 /// What [`crate::json::check`] finds in `payload`, with fonts resolved as a render with
 /// `config` resolves them: from its font directory, the system, or the media `staged` says the
-/// render will stage under that name. `asset:` references resolve in `assets`.
+/// render will stage under that name. Names `bindings` binds to stored media resolve in `assets`.
 pub fn check_composition(
     payload: &serde_json::Value,
     staged: &dyn Fn(&str) -> bool,
     assets: &dyn AssetResolver,
+    bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> CheckReport {
     let fonts = FontCatalog::without_media(config.font_dir());
-    let known_font = |family: &str| staged(family) || fonts.resolve(family, || None).is_some();
+    let known_font = |family: &str| {
+        staged(family)
+            || bindings.asset(family).is_some()
+            || fonts.resolve(family, || None).is_some()
+    };
     CheckReport::new(crate::json::check_value(
         payload,
         Some(&known_font),
-        Some(&crate::media::AssetSources(assets)),
+        Some(&BoundSources { assets, bindings }),
     ))
+}
+
+/// `payload` with its timing expressions resolved from the metadata of the uploaded media they
+/// read through the supplied bindings. Media that
+/// `staged` names is fetched only when the render starts, after its timing is read, so a timing
+/// expression reading it fails, as does one reading a name that isn't uploaded.
+pub fn resolve_uploaded_timing<'a>(
+    payload: &'a serde_json::Value,
+    staged: &(dyn Fn(&str) -> bool + Sync),
+    assets: Arc<dyn AssetResolver>,
+    bindings: &MediaBindings,
+    config: &RenderConfig,
+) -> Result<std::borrow::Cow<'a, serde_json::Value>, crate::json::ParseError> {
+    let store = media::UploadedMedia::new(staged, assets, bindings.clone(), config);
+    crate::json::resolve_timing_from_store(payload, &store)
 }
 
 /// The composition `payload` describes. A payload that isn't one fails with

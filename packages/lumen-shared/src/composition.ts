@@ -1,5 +1,6 @@
 import {
   lumenSchemaVersion,
+  type AssetRefRecord,
   type CompositionNode,
   type CompositionTemplate,
   type Connection,
@@ -10,9 +11,12 @@ import {
   type NodeKind,
 } from "@lumiscia/lumen-types";
 
-import { Expr, type FunctionDefinition } from "./expression.js";
+import { assetAlias, lowerAssetParams } from "./asset-params.js";
+import { isAssetRef } from "./assets.js";
+import { nodesRead, resolve } from "./expression-core.js";
+import { Expr, literal, round, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
-import { isNodeOutput, withOutputs } from "./output.js";
+import { isNodeOutput, withAccessors } from "./output.js";
 import type {
   AudioClipOptions,
   AudioTrackOptions,
@@ -21,11 +25,14 @@ import type {
   CompositionOptions,
   ConnectOptions,
   ConnectSource,
+  MatteNamesOf,
+  MatteSource,
   NodeInput,
   NodeReference,
   NodeSource,
   RenderSettingsInput,
   TimelineInput,
+  WithMattes,
   WithOuts,
 } from "./types.js";
 
@@ -84,12 +91,30 @@ export function templateJSON(composition: Composition): LumenComposition {
   return serializeTemplate(composition);
 }
 
-/** Every node or node value `node` reads, in port order. */
-function sourcesOf(node: NodeInput): NodeSource[] {
+/**
+ * Every node or node value `node` reads: through its ports in port order, then through its
+ * params' expressions in param order.
+ */
+function readsOf(node: NodeInput): NodeSource[] {
   const inputs = (node.inputs ?? {}) as Readonly<
     Record<string, NodeSource | readonly NodeSource[]>
   >;
-  return Object.values(inputs).flat().map(sourceNode);
+  const reads = Object.values(inputs).flat().map(sourceNode);
+  // Params are plain data, so a stack of the objects and arrays still to look in finds every
+  // expression in them.
+  const pending: unknown[] = [node.params];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value instanceof Expr) {
+      reads.push(...(nodesRead(value) as NodeSource[]));
+      continue;
+    }
+    const members = Array.isArray(value) ? value : isPlainObject(value) ? Object.values(value) : [];
+    for (let index = members.length - 1; index >= 0; index -= 1) {
+      pending.push(members[index]);
+    }
+  }
+  return reads;
 }
 
 /** The node `source` reads, whichever of its outputs that is. */
@@ -97,9 +122,17 @@ function sourceNode(source: NodeSource): NodeSource {
   return isNodeOutput(source) ? (source.node as NodeSource) : source;
 }
 
-/** The `from_port` of a connection reading `source`; the default `output` needs none. */
-function fromPort(source: NodeSource): Pick<Connection, "from_port"> {
-  return isNodeOutput(source) && source.output !== "output" ? { from_port: source.output } : {};
+/**
+ * The `from_port` of a connection reading `source`, which the default `output` needs none of,
+ * and the `matte` of one reading a matte by name.
+ */
+function fromPort(source: NodeSource): Pick<Connection, "from_port" | "matte"> {
+  if (!isNodeOutput(source) || source.output === "output") {
+    return {};
+  }
+  return source.matte === undefined
+    ? { from_port: source.output }
+    : { from_port: source.output, matte: source.matte };
 }
 
 /** Captures what `composition`, a template's built nodes, has registered so far. */
@@ -111,7 +144,9 @@ export function captureClipTemplate(
   return { name, template, ...dependenciesOf(composition) };
 }
 
-export class Composition {
+export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
+  /** The assets `assets` declared, by alias. None reach the JSON. */
+  readonly assets: Assets;
   readonly #compositions = new Map<string, ClipTemplate>();
   readonly #connections: Connection[] = [];
   readonly #functions = new Map<string, FunctionDefinition>();
@@ -137,7 +172,8 @@ export class Composition {
     serializeTemplate = (composition) => composition.#serialize();
   }
 
-  constructor(options: CompositionOptions = {}) {
+  constructor(options: CompositionOptions<Assets> = {}) {
+    this.assets = declaredAssets(options.assets) as Assets;
     this.#audio = options.audio && {
       ...options.audio,
       clips: options.audio.clips.map((clip) => ({ ...clip })),
@@ -157,9 +193,12 @@ export class Composition {
    * of a node value, such as `{ ...render, params }`, is a new node description without outputs of
    * its own: read its outputs from the node `addNode` returns for it. A clip
    * returns a reference that outputs what its template does. A reference has the `out` of a node
-   * value of its kind.
+   * value of its kind, and a `render_3d`'s has the `mattes` its `mattes` param lists.
    */
   addNode<TClip extends ClipValue>(node: TClip): CompositionNode<"clip"> & ClipReferenceTo<TClip>;
+  addNode<const TNode extends NodeInput<"render_3d"> & { readonly type: "render_3d" }>(
+    node: TNode,
+  ): WithMattes<MatteNamesOf<TNode>, WithOuts<"render_3d", CompositionNode<"render_3d">>>;
   addNode<TKind extends NodeKind>(
     node: NodeInput<TKind> & { readonly type: TKind },
   ): TKind extends NodeKind ? WithOuts<TKind, CompositionNode<TKind>> : never;
@@ -224,11 +263,13 @@ export class Composition {
         continue;
       }
       if (reading.has(node)) {
-        throw new Error(`A \`${node.type}\` node value reads itself through its inputs.`);
+        throw new Error(
+          `A \`${node.type}\` node value reads itself through its inputs or expressions.`,
+        );
       }
       reading.add(node);
       top.expanded = true;
-      const values = sourcesOf(node).filter((source) => this.#isValue(source));
+      const values = readsOf(node).filter((source) => this.#isValue(source));
       for (const value of values.reverse()) {
         stack.push({ node: value as NodeInput, expanded: false });
       }
@@ -249,7 +290,7 @@ export class Composition {
       if (node.id !== undefined) {
         ids.add(node.id);
       }
-      for (const source of sourcesOf(node)) {
+      for (const source of readsOf(node)) {
         if (this.#isValue(source)) {
           pending.push(source as NodeInput);
         }
@@ -294,10 +335,12 @@ export class Composition {
     if (shader !== undefined) {
       this.#addShader(shader);
     }
-    const nextNode = withOutputs({
+    const nextNode = withAccessors({
       ...input,
       id,
-      ...(input.params === undefined ? {} : { params: lower(input.params) }),
+      ...(input.params === undefined
+        ? {}
+        : { params: this.#lower(lowerAssetParams(input.type, input.params)) }),
     } as CompositionNode);
 
     // Everything that can throw is above, so a failed addition adds nothing for this node.
@@ -397,6 +440,39 @@ export class Composition {
     return id;
   }
 
+  /**
+   * The id an expression reads `node` by: a node of this composition, or the one an added node
+   * value became.
+   */
+  #readId = (node: object): number => this.#sourceId(node as NodeSource);
+
+  /**
+   * `value` with every `Expr` in its plain objects and arrays turned into its `=...` string, or
+   * into the literal a `vec2(..)` or `vec3(..)` of plain numbers stands for.
+   */
+  #lower(value: unknown): unknown {
+    if (isAssetRef(value)) {
+      throw new TypeError(`Asset "${value.name}" is in a param that doesn't read assets.`);
+    }
+    if (value instanceof Expr) {
+      return literalOf(value) ?? resolve(value, this.#readId);
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry) => this.#lower(entry));
+    }
+    if (isPlainObject(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, this.#lower(entry)]),
+      );
+    }
+    return value;
+  }
+
+  /** A gain may read nodes of this composition, and node values it has added. */
+  #audioGain(gain: number | Expr<number>): number | ExpressionString {
+    return gain instanceof Expr ? resolve(gain, this.#readId) : gain;
+  }
+
   /** A node handle must come from this composition. Ids are the engine's to check. */
   #ownedNodeId(node: number | { readonly id: number }): number {
     if (typeof node !== "number" && owners.get(node) !== this) {
@@ -433,7 +509,9 @@ export class Composition {
     TKind extends NodeKind,
     TPort extends NodeInputPortName<TKind> = NodeInputPortName<TKind>,
   >(
-    from: ConnectSource<NodeInputPortKind<NoInfer<TKind>, NoInfer<TPort>>>,
+    from:
+      | ConnectSource<NodeInputPortKind<NoInfer<TKind>, NoInfer<TPort>>>
+      | MatteSource<NoInfer<TKind>, NoInfer<TPort>>,
     to: number | { readonly id: number; readonly type?: TKind },
     options: ConnectOptions<NoInfer<TKind>, TPort>,
   ): this {
@@ -458,13 +536,42 @@ export class Composition {
       durationSeconds,
       offsetSeconds,
       gain,
-      fadeInSeconds,
       fadeOutSeconds,
+      fadeInCurve,
+      fadeOutCurve,
+      crossfadeSeconds,
+      speed,
+      reverse,
+      loopSeconds,
+      pan,
       id,
       name,
     } = options;
     const trackId = options.trackId ?? defaultAudioTrackId;
     const audio = this.#audio ?? { clips: [], tracks: [] };
+    let clips = audio.clips;
+    let fadeInSeconds = options.fadeInSeconds;
+    if (crossfadeSeconds !== undefined) {
+      if (fadeInSeconds !== undefined) {
+        throw new Error("An audio clip takes `crossfadeSeconds` or `fadeInSeconds`, not both.");
+      }
+      const previous = clips.map((clip) => clip.track_id).lastIndexOf(trackId);
+      if (previous === -1) {
+        throw new Error(
+          `An audio clip crossfades from the clip added before it on track \`${trackId}\`, which has none.`,
+        );
+      }
+      fadeInSeconds = crossfadeSeconds;
+      clips = clips.map((clip, index) =>
+        index === previous
+          ? {
+              ...clip,
+              fade_out_ms: milliseconds(crossfadeSeconds),
+              ...(fadeInCurve === undefined ? {} : { fade_out_curve: fadeInCurve }),
+            }
+          : clip,
+      );
+    }
     const taken = new Set(audio.clips.map((clip) => clip.id));
     let number = audio.clips.filter((clip) => clip.track_id === trackId).length + 1;
     while (taken.has(`${trackId}-clip-${number}`)) {
@@ -473,18 +580,31 @@ export class Composition {
     this.#audio = {
       ...audio,
       clips: [
-        ...audio.clips,
+        ...clips,
         {
-          duration_ms: milliseconds(durationSeconds),
+          duration_ms:
+            durationSeconds instanceof Expr
+              ? round(durationSeconds.mul(1000)).toString()
+              : milliseconds(durationSeconds),
           ...(fadeInSeconds === undefined ? {} : { fade_in_ms: milliseconds(fadeInSeconds) }),
+          ...(fadeInCurve === undefined ? {} : { fade_in_curve: fadeInCurve }),
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
+          ...(fadeOutCurve === undefined ? {} : { fade_out_curve: fadeOutCurve }),
           id: id ?? `${trackId}-clip-${number}`,
+          ...(loopSeconds === undefined ? {} : { loop_ms: milliseconds(loopSeconds) }),
+          ...(pan === undefined ? {} : { pan }),
+          ...(reverse === undefined ? {} : { reverse }),
           ...(name === undefined ? {} : { name }),
-          source_id: source,
+          source_id: isAssetRef(source)
+            ? assetAlias(source, ["audio", "video"], "An audio clip")
+            : typeof source === "string"
+              ? literal(source)
+              : source.toString(),
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
+          ...(speed === undefined ? {} : { speed }),
           start_ms: milliseconds(startSeconds),
           track_id: trackId,
-          ...(gain === undefined ? {} : { gain: audioGain(gain) }),
+          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
         },
       ],
       tracks: audio.tracks.some((track) => track.id === trackId)
@@ -511,7 +631,7 @@ export class Composition {
           ...(muted === undefined ? {} : { muted }),
           ...(name === undefined ? {} : { name }),
           ...(solo === undefined ? {} : { solo }),
-          ...(gain === undefined ? {} : { gain: audioGain(gain) }),
+          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
         },
       ],
     };
@@ -565,21 +685,21 @@ export class Composition {
   }
 }
 
-/**
- * Turns every `Expr` in plain objects and arrays into its `=...` string, or into the literal a
- * `vec2(..)` or `vec3(..)` of plain numbers stands for.
- */
-function lower(value: unknown): unknown {
-  if (value instanceof Expr) {
-    return literalOf(value) ?? value.toString();
+/** A frozen copy of `assets`, each entry a reference under its own alias. */
+function declaredAssets(assets: AssetRefRecord | undefined): AssetRefRecord {
+  const declared: Record<string, AssetRefRecord[string]> = Object.create(null);
+  for (const [key, ref] of Object.entries(assets ?? {})) {
+    if (!isAssetRef(ref)) {
+      throw new TypeError(`\`assets.${key}\` must be a reference from \`defineAssets\`.`);
+    }
+    if (ref.name !== key) {
+      throw new TypeError(
+        `\`assets.${key}\` is the asset "${ref.name}"; declare it under its own name.`,
+      );
+    }
+    declared[key] = ref;
   }
-  if (Array.isArray(value)) {
-    return value.map(lower);
-  }
-  if (isPlainObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, lower(entry)]));
-  }
-  return value;
+  return Object.freeze(declared);
 }
 
 function isPlainObject(value: unknown): value is object {
@@ -620,7 +740,7 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   if ("duration_frames" in input) {
     throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
   }
-  const { durationFrames, durationSeconds, fps = defaultTimeline.fps, ...rest } = input;
+  const { durationFrames, durationSeconds, duration, fps = defaultTimeline.fps, ...rest } = input;
   const unknown = Object.entries(rest).find(([, value]) => value !== undefined)?.[0];
   if (unknown !== undefined) {
     throw new TypeError(
@@ -634,6 +754,16 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   }
   if (!isFrameRate(fps)) {
     throw new TypeError(`\`fps\` in \`timeline\` must be ${frameRates}, got ${fps}.`);
+  }
+  if (duration !== undefined) {
+    if (
+      !(duration instanceof Expr) ||
+      durationFrames !== undefined ||
+      durationSeconds !== undefined
+    ) {
+      throw new TypeError("Pass duration as a frame expression on its own.");
+    }
+    return { duration_frames: duration.toString(), fps };
   }
   const frames =
     durationSeconds === undefined
@@ -661,10 +791,6 @@ export function isFrameCount(frames: unknown): boolean {
 /** Whether the engine takes `fps` as a timeline's rate: a number that is a positive `f32`. */
 export function isFrameRate(fps: unknown): boolean {
   return typeof fps === "number" && Math.fround(fps) > 0 && fps <= 3.4028234663852886e38;
-}
-
-function audioGain(gain: number | Expr<number>): number | ExpressionString {
-  return gain instanceof Expr ? gain.toString() : gain;
 }
 
 /** Audio times are whole milliseconds on the wire, whatever the composition's fps. */

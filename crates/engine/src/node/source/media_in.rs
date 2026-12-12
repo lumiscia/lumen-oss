@@ -66,7 +66,7 @@ pub struct MediaInParams {
     /// Type of external media source.
     #[meta(name = "Media type")]
     pub kind: MediaInSourceKind,
-    /// External media source: a path or `media` alias, or `asset:<id>` for an asset of the host's.
+    /// External media source: a path, or a name the host binds to media.
     #[meta(role = "source_id")]
     #[media(image, video, by = kind)]
     pub source: String,

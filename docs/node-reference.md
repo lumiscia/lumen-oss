@@ -50,7 +50,7 @@ Params:
 - **`loop_mode`** (`"clamp"` | `"repeat"` | `"ping_pong"`; default `"clamp"`) Behavior when playback leaves the source range.
 - **`range_end`** (integer, at least 0) First source frame past the range; the source's end when unset.
 - **`range_start`** (integer, at least 0; default `0`) First source frame to include.
-- **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path or `media` alias, or `asset:<id>` for an asset of the host's.
+- **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path, or a name the host binds to media.
 - **`speed`** (number; default `1`) Playback speed multiplier.
 
 ## `text`
@@ -67,7 +67,7 @@ Params:
 - **`color`** ([paint](#type-paint); default `[255,255,255,255]`) Text color, and that of spans without their own.
 - **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at hundreds of pixels can be; MSDF glyphs take less of it.
 - **`fit`** (`"none"` | `"shrink"`; default `"none"`; literal only) Whether the text shrinks to fit `max_width`, `max_lines` and `max_height` without breaking a word, before any lines are dropped. Every font size, letter spacing, `line_height`, baseline shift, paragraph spacing, decoration size and stroke width scales by the largest factor up to 1 that fits.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `16`) Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
@@ -366,7 +366,7 @@ Params:
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"top"`; literal only) Which point of the text sits at `position` vertically: the top of its first line, its middle, or the bottom of its last line. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`content`** (string; default `"Text"`) Text to outline, in one style. Line breaks start new lines. Whitespace has no outline, and glyphs that their font draws from colour or bitmap tables, such as emoji, have none either and are left out with a `font.no_outlines` warning. A node outlines at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and one glyph's outline has at most 4096 commands; more is a render error.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
@@ -486,7 +486,7 @@ Params:
 
 - **`interpolation`** (`"nearest"` | `"linear"`; default `"linear"`) Sampling filter used when reading LUT data.
 - **`lut`** (string; default `"identity"`) An inline 1D LUT: `rgb1d:` and RGB stops separated by `;`, each three numbers from 0 to 1, such as `rgb1d:0,0,0;0.2,0.1,0.3;1,1,1`; or `identity`. A value outside 0..1 is an error: divide 0..255 values by 255. Set either this or `lut_source`.
-- **`lut_source`** (string; media: lut; default `""`) A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path or `media` alias, or `asset:<id>` for an asset of the host's. Tables up to 129 points per axis and 64 MiB are read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are not supported. Empty uses `lut`; setting both is an error.
+- **`lut_source`** (string; media: lut; default `""`) A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path, or a name the host binds to a LUT. Tables up to 129 points per axis and 64 MiB are read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are not supported. Empty uses `lut`; setting both is an error.
 - **`strength`** (number, 0 to 1; default `1`) Blend amount for the LUT transform.
 
 ## `corner_pin`
@@ -750,7 +750,7 @@ Inputs:
 Params:
 
 - **`aperture`** (number, at least 0; default `4`) How fast the blur grows past `focus_range`: a pixel `aperture × (|depth - focus| - focus_range)` of the way to `radius`, up to all of it. Higher is a shallower depth of field.
-- **`aperture_blades`** (integer, 0 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_blades`** (integer, 0 or 3 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
 - **`aperture_rotation`** (number; default `0`) Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
 - **`focus`** (number, 0 to 1; default `0.5`) The depth that stays sharp, in the depth raster's 0 to 1 range. For a `render_3d`'s `depth`, 0 is at its `depth_near` and 1 at its `depth_far`, so a distance in world units is `(distance - depth_near) / (depth_far - depth_near)`. Unused without `depth`.
 - **`focus_range`** (number, 0 to 1; default `0.05`) How far either side of `focus`, in the same range, depth stays sharp.
@@ -1063,11 +1063,11 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
+- **`duration`** (number, -1 or at least 0; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
-- **`speed`** (number; default `1`) Playback rate of the content; must be greater than 0.
+- **`speed`** (number, above 0; default `1`) Playback rate of the content; must be greater than 0.
 - **`start`** (number; default `0`) Frame the clip starts at, in this composition's frames.
 
 ## `merge`
@@ -1127,7 +1127,7 @@ Category: scene. Output: scene.
 
 Params:
 
-- **`aperture_blades`** (integer, 0 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_blades`** (integer, 0 or 3 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
 - **`aperture_rotation`** (number; default `0`) Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
 - **`f_stop`** (number, at least 0; default `0`) Aperture of the lens as an f-number, which blurs what is nearer or farther than `focus_distance` as a camera does: lower is blurrier. The aperture is the focal length over this, for a full-frame (36 × 24 mm) camera with this `fov` and world units in metres. 0 is a pinhole, which keeps everything sharp. `render_3d`'s `dof_samples` sets how smooth the blur is. An orthographic projection ignores it.
 - **`far`** (number, at least 0; default `1000`) Farthest distance drawn, in world units.
@@ -1156,13 +1156,13 @@ Inputs:
 Params:
 
 - **`bevel_segments`** (integer, 0 to 16; default `4`) Steps of the bevel's quarter-round profile, up to 16: 1 is a flat 45° chamfer, and 0 is no bevel.
-- **`bevel_size`** (number, at least 0; default `0`) How far the bevel rounds off the outline's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. Where the outline is too thin or too tightly curved for the bevel it gets the widest one that fits.
-- **`depth`** (number, at least 0; default `0.25`) Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces +Z at half of it. 0 is flat.
+- **`bevel_size`** (number, 0 to 1000000; default `0`) How far the bevel rounds off the outline's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. Where the outline is too thin or too tightly curved for the bevel it gets the widest one that fits.
+- **`depth`** (number, 0 to 1000000; default `0.25`) Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces +Z at half of it. 0 is flat.
 - **`matte`** (string; default `""`) The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.
 - **`position`** ([number, number, number]; default `[0,0,0]`) Position in world units along X, Y and Z, in the parent's space.
 - **`rotation`** ([number, number, number]; default `[0,0,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
-- **`units_per_pixel`** (number, at least 0; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
+- **`units_per_pixel`** (number, 0 to 1000000; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
 
 ## `image_plane_3d`
 
@@ -1231,7 +1231,7 @@ Params:
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
 - **`segments`** (integer, 3 to 512; default `48`) Steps around the axis for a whole turn, from 3 to 512; a `sweep` of less than 360° has proportionally fewer. The surface is shaded smoothly around the axis, so a few dozen look round.
 - **`sweep`** (number, 0 to 360; default `360`) How far around the axis the profile turns, in degrees, from 0 to 360, starting on +X and turning towards -Z. Under 360 leaves an open wedge with no end caps; 0 draws nothing.
-- **`units_per_pixel`** (number, at least 0; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
+- **`units_per_pixel`** (number, 0 to 1000000; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
 
 ## `light_3d`
 
@@ -1334,7 +1334,7 @@ Params:
 - **`receive_shadows`** (boolean; default `true`) Darkens where shadows fall on its lit surfaces.
 - **`rotation`** ([number, number, number]; default `[0,0,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
-- **`source`** (string; media: model; default `""`) A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media` alias, or `asset:<id>` for a model asset of the host's.
+- **`source`** (string; media: model; default `""`) A binary glTF (`.glb`) file with its buffers and images inside it: a path, or a name the host binds to a model.
 - **`texture_material`** (string; default `""`) The material, by name, whose surfaces show the `texture` input instead, unlit. A model's materials are listed in the `materials` of its upload's `metadata` on a host that takes uploads, and by `modelInfo` in the browser bindings.
 - **`variant`** (string; default `""`) The `KHR_materials_variants` variant, by name, whose materials its primitives take, such as another fabric for the same chair; empty takes the file's default materials. A name the model lacks draws those too, with a `scene.model_variant_unknown` warning listing the variants it has.
 
@@ -1401,13 +1401,13 @@ Params:
 - **`environment`** (number, at least 0; default `1`) Brightness of the light from all around that surfaces reflect and are lit by: the `environment_map` when one is set, and otherwise a built-in studio of softboxes. 0 turns it off.
 - **`environment_background`** (boolean; default `false`) Shows the environment map behind the scene, through the exposure and tone mapping but not the fog, which makes the output opaque. Shadow catchers darken it.
 - **`environment_background_blur`** (number, 0 to 1; default `0`) How blurred the background is, as a surface of this roughness reflects it: 0 is sharp.
-- **`environment_map`** (string; media: environment; default `""`) An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all around in place of the studio: a path or `media` alias, or `asset:<id>` for an environment map asset of the host's. Its centre is the view along -Z, with +X to its right and +Y at its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and negative pixels are read as black. While a map lights a scene without lights, it gets no default ones. Empty uses the studio.
+- **`environment_map`** (string; media: environment; default `""`) An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all around in place of the studio: a path, or a name the host binds to an environment map. Its centre is the view along -Z, with +X to its right and +Y at its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and negative pixels are read as black. While a map lights a scene without lights, it gets no default ones. Empty uses the studio.
 - **`environment_rotation`** (number; default `0`) Turn of the environment map about +Y in degrees, as a yaw turns an object.
 - **`exposure`** (number; default `0`) Exposure adjustment in stops before tone mapping.
 - **`fog_color`** ([color](#type-color); default `[255,255,255,255]`) Colour surfaces fade to with distance.
 - **`fog_density`** (number, at least 0; default `0`) How quickly surfaces fade into the fog: the fraction of their colour left after `d` world units is e^(-density * d). 0 turns fog off.
 - **`height`** (integer, 0 to 4294967295; default `0`; literal only) Output height in pixels. Use 0 to match the composition height.
-- **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn.
+- **`mattes`** ([matteNames](#type-mattenames); default `[]`; literal as a whole) The matte names whose objects' coverage the `matte` output holds, in its red, green, blue and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d` holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused` warning when the `matte` output is drawn. A connection with `matte` reads one by name into the `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as `render.mattes.title` does in TypeScript.
 - **`output`** (`"color"` | `"depth"` | `"normal"` | `"matte"` | `"light"` | `"albedo"`; default `"color"`; literal only) What the default `output` holds: the lit scene, its depth, its normals, its mattes, the light reaching it or its albedo. The `color`, `depth`, `normal`, `matte`, `light` and `albedo` outputs each hold one whatever this is, and one `render_3d` draws all that are read with one walk of the scene, the colour and mattes with one draw of it.
 - **`supersample`** (integer, 1 to 4; default `2`) Renders this many times wider and taller, then averages down, to antialias edges. Shading costs about its square, soft shadows far less: the samples of a pixel share its shadow filter.
 - **`tone_mapping`** (`"none"` | `"aces"` | `"agx"`; default `"none"`; literal only) How light brighter than white is brought into range.
@@ -1459,7 +1459,7 @@ Params:
 - **`bevel_size`** (number, 0 to 1000000; default `0`) How far the bevel rounds off each glyph's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the widest one that fits it, so at regular weights bevels past about 0.04 of the font size stop growing on most glyphs.
 - **`content`** (string; default `"Text"`) Text to extrude, in one style. Line breaks start new lines. Whitespace is not drawn, and glyphs that their font draws from colour or bitmap tables, such as emoji, have no outline and are left out with a `font.no_outlines` warning. A node extrudes at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and at most 4000000 vertices and 12000000 indices; more is a render error. One glyph builds from an outline of at most 4096 commands, 64 contours and 8192 flattened points, and takes at most 262144 vertices and 786432 indices, and 3072 points where it is bevelled; a font with a glyph past any of these fails the render rather than the glyph being left out.
 - **`depth`** (number, 0 to 1000000; default `0.25`) Thickness along Z in world units, centred on `position`, so the front faces +Z at half of it. 0 is flat.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
@@ -1624,7 +1624,7 @@ No other fields.
 
 Matte names, one for each channel of a `render_3d`'s `matte` output in turn: red, green, blue and alpha. Each is a literal, listed once.
 
-Value: array of string, at most 4 items.
+Value: array of string, at most 4 items, each listed once.
 
 ### Type `paint`
 

@@ -7,8 +7,11 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use lumen_engine::render::{self, RenderPlan, check_composition};
-use lumen_engine::{composition::Composition, media::AssetResolver};
+use lumen_engine::render::{self, RenderConfig, RenderPlan, check_composition};
+use lumen_engine::{
+    composition::Composition,
+    media::{AssetResolver, BoundSources, MediaBindings},
+};
 use lumen_ffmpeg::{BitDepth, EncodeCodec, QualityRequest};
 use lumen_server_api::{
     CheckReport, CheckRequest, CreateRenderResponse, ErrorCode, Health, RenderRequest,
@@ -17,9 +20,10 @@ use lumen_server_api::{
 use tokio::{io::AsyncReadExt, sync::OwnedSemaphorePermit};
 
 use crate::{
-    Artifact, RenderJob, RenderJobError, RenderRecord, RenderStatus, current_timestamp,
-    execute_render_job, input_hash, new_render_id, validate_media_manifest,
-    wire::{check_report, render_output, render_scale},
+    Artifact, RenderJob, RenderJobError, RenderRecord, RenderStatus, asset_bindings,
+    assets::JobAssets,
+    current_timestamp, execute_render_job, input_hash, new_render_id, validate_media_manifest,
+    wire::{check_report, render_output},
 };
 
 use super::{
@@ -71,15 +75,17 @@ pub(super) async fn create_render(
     }
     validate_media_manifest(&input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
-    let render_scale = render_scale(input.scale)
+    let bindings = asset_bindings(&input.assets, &input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
-    // Resolving leases each asset, so the sweep keeps it until the render ends.
+    // Resolving leases each asset, so the sweep keeps it until the render ends. Only the assets
+    // the composition uses resolve, whatever else `assets` binds.
     let assets = Arc::new(state.assets.job_assets());
-    let (input, composition) = tokio::task::spawn_blocking({
+    let config = state.render_config.clone();
+    let (input, bindings, composition) = tokio::task::spawn_blocking({
         let assets = Arc::clone(&assets);
         move || {
-            let composition = load_composition(&input.composition, assets.as_ref());
-            (input, composition)
+            let composition = load_composition(&input, assets, &bindings, &config);
+            (input, bindings, composition)
         }
     })
     .await
@@ -103,9 +109,13 @@ pub(super) async fn create_render(
             ..QualityRequest::default()
         },
         default_encoder: QualityRequest::default().with_env_encoder().encoder,
+        scale: input.scale,
     };
     let RenderPlan {
-        output, encoder, ..
+        output,
+        encoder,
+        scale: render_scale,
+        ..
     } = render::plan(
         &composition,
         &request,
@@ -126,6 +136,7 @@ pub(super) async fn create_render(
         input_hash(
             &input.composition,
             &input.media,
+            &input.assets,
             encoder.as_ref(),
             &output,
             render_scale,
@@ -153,6 +164,7 @@ pub(super) async fn create_render(
         sequence_limits,
         max_text_glyphs,
         assets,
+        bindings,
         destination,
     };
     state
@@ -177,17 +189,33 @@ pub(super) async fn create_render(
         .into_response())
 }
 
+/// The request's composition, with its timing expressions resolved from the uploaded media they
+/// read.
 fn load_composition(
-    value: &serde_json::Value,
-    assets: &dyn AssetResolver,
+    input: &RenderRequest,
+    assets: Arc<JobAssets>,
+    bindings: &MediaBindings,
+    config: &RenderConfig,
 ) -> Result<Composition, ApiError> {
-    let composition = lumen_engine::json::parse_value(value)
+    let staged = |name: &str| input.media.contains_key(name);
+    let value = render::resolve_uploaded_timing(
+        &input.composition,
+        &staged,
+        Arc::clone(&assets) as Arc<dyn AssetResolver>,
+        bindings,
+        config,
+    )
+    .map_err(|error| ApiError::invalid_composition(&error))?;
+    let composition = lumen_engine::json::parse_value(&value)
         .map_err(|error| ApiError::invalid_composition(&error))?;
     let asset_errors = lumen_engine::json::check_composition(
         &composition,
-        value,
+        &value,
         None,
-        Some(&lumen_engine::media::AssetSources(assets)),
+        Some(&BoundSources {
+            assets: assets.as_ref(),
+            bindings,
+        }),
     );
     if asset_errors.iter().any(|diagnostic| diagnostic.is_error()) {
         return Err(ApiError::invalid_diagnostics(&asset_errors));
@@ -211,7 +239,7 @@ impl FromRequestParts<AppState> for CheckAdmission {
 }
 
 /// What is wrong with a composition, without rendering it. Fonts resolve as a render's would,
-/// counting the manifest's media, and `asset:` references resolve in the media store.
+/// counting the manifest's media, and bound names resolve in the media store.
 pub(super) async fn check_render(
     State(state): State<AppState>,
     CheckAdmission(admission): CheckAdmission,
@@ -219,6 +247,8 @@ pub(super) async fn check_render(
 ) -> Result<Json<CheckReport>, ApiError> {
     let Json(input) = input?;
     validate_media_manifest(&input.media)
+        .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    let bindings = asset_bindings(&input.assets, &input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
     // Held until the check ends, even when the client leaves first.
     let slot = Arc::clone(&state.check_slots)
@@ -228,12 +258,20 @@ pub(super) async fn check_render(
     let (assets, config) = (state.assets, state.render_config);
     let report = tokio::task::spawn_blocking(move || {
         let _held = (admission, slot);
-        check_composition(
+        let staged = |name: &str| input.media.contains_key(name);
+        let assets: Arc<dyn AssetResolver> = Arc::new(assets);
+        match render::resolve_uploaded_timing(
             &input.composition,
-            &|name| input.media.contains_key(name),
-            &assets,
+            &staged,
+            Arc::clone(&assets),
+            &bindings,
             &config,
-        )
+        ) {
+            Ok(composition) => {
+                check_composition(&composition, &staged, assets.as_ref(), &bindings, &config)
+            }
+            Err(error) => render::CheckReport::new(error.into_diagnostics()),
+        }
     })
     .await
     .map_err(|error| {

@@ -1626,6 +1626,7 @@ dependencies = [
  "lumen-engine-ffmpeg",
  "lumen-engine-gpu",
  "lumen-engine-macros",
+ "lumen-engine-media",
  "lumen-engine-text",
  "lyon_path",
  "lyon_tessellation",
@@ -1674,6 +1675,7 @@ dependencies = [
  "cudarc",
  "ffmpeg-sys-next",
  "libc",
+ "lumen-engine-media",
  "objc2",
  "objc2-core-foundation",
  "objc2-core-video",
@@ -1707,6 +1709,10 @@ dependencies = [
  "quote",
  "syn 3.0.9",
 ]
+
+[[package]]
+name = "lumen-engine-media"
+version = "0.7.1"
 
 [[package]]
 name = "lumen-engine-text"
@@ -1783,6 +1789,7 @@ dependencies = [
  "lumen-engine",
  "lumen-engine-3d",
  "lumen-engine-gpu",
+ "lumen-engine-media",
  "serde",
  "serde_json",
  "tracing",

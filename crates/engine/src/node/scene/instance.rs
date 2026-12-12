@@ -1,10 +1,9 @@
 //! `instance_3d`: many placed copies of one scene.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{InstanceCopies, InstanceCopy, Placement3d};
 use crate::expr::ExpressionContext;
-use crate::node::instance_count::copies_conflict;
 use crate::node::{Deferred, DelegateEvalContext, NodeId, NodeParams, OutputRef, ParamValue};
 pub use crate::node::{InstanceCount, MAX_INSTANCES};
 
@@ -35,7 +34,7 @@ pub struct Instance3dParams {
     /// scale 1 and a white tint. The list can't hold expressions and holds at most 100000
     /// copies. An empty list places none of its own. When it has copies, `count`, `position`,
     /// `rotation`, `scale` and `tint` must not be set, and `check` fails if they are.
-    #[meta()]
+    #[meta(replaces(count, position, rotation, scale, tint))]
     pub copies: InstanceCopies,
     /// The matte, by a name `render_3d`'s `mattes` lists, of every object inside it that names
     /// none of its own, for that render's `matte` output. Empty passes on the matte of the
@@ -101,12 +100,6 @@ pub struct Instance3d {
 }
 
 impl Instance3d {
-    /// What is wrong with a node whose JSON `params` set `copies` beside params that it replaces,
-    /// if anything is.
-    pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
-        copies_conflict(params, &["count", "position", "rotation", "scale", "tint"])
-    }
-
     /// Whether each copy has a value of its own for `param`.
     pub(crate) fn is_per_copy(param: &str) -> bool {
         matches!(param, "position" | "rotation" | "scale" | "tint")

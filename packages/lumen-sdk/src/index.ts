@@ -1,5 +1,5 @@
-export * from "@lumiscia/lumen-shared";
-export { Lumen, assetSource } from "./client.js";
+export { Lumen } from "./client.js";
+export { AssetUploadError } from "./assets.js";
 export { LumenError } from "./errors.js";
 export type { LumenErrorFields } from "./errors.js";
 export { outputFile } from "./output.js";
@@ -22,17 +22,30 @@ export type {
   WebhookHeaders,
 } from "./webhooks.js";
 export type {
-  AssetSource,
+  AssetBindingOptions,
+  AssetBindingValue,
+  AssetRefSet,
+  CheckOptions,
   CreateUrlMediaOptions,
+  FailedAssetUpload,
   FailedRender,
   LumenOptions,
   QualityPreset,
   Render,
+  RenderConfig,
+  RenderAssetBindings,
   RenderMediaManifest,
   RenderOptions,
   RenderProgress,
+  RenderSettings,
   RenderStatus,
   SucceededRender,
+  UploadAssetFile,
+  UploadAssetFiles,
+  UploadAssetsOptions,
+  UploadAssetsProgress,
+  UploadAssetsResult,
+  UploadedAsset,
   UploadMediaBody,
   UploadMediaOptions,
   WaitForRenderOptions,

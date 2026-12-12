@@ -101,9 +101,9 @@ importers:
 
   examples/3d:
     dependencies:
-      '@lumiscia/lumen-sdk':
+      '@lumiscia/lumen-shared':
         specifier: workspace:*
-        version: link:../../packages/lumen-sdk
+        version: link:../../packages/lumen-shared
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -114,6 +114,9 @@ importers:
       '@lumiscia/lumen-sdk':
         specifier: workspace:*
         version: link:../../packages/lumen-sdk
+      '@lumiscia/lumen-shared':
+        specifier: workspace:*
+        version: link:../../packages/lumen-shared
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -200,9 +203,6 @@ importers:
       '@lumiscia/lumen-types':
         specifier: workspace:*
         version: link:../lumen-types
-      mediabunny:
-        specifier: ^1.62.1
-        version: 1.62.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -238,13 +238,13 @@ importers:
 
   packages/lumen-sdk:
     dependencies:
-      '@lumiscia/lumen-shared':
-        specifier: workspace:*
-        version: link:../lumen-shared
       '@lumiscia/lumen-types':
         specifier: workspace:*
         version: link:../lumen-types
     devDependencies:
+      '@lumiscia/lumen-shared':
+        specifier: workspace:*
+        version: link:../lumen-shared
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.5
@@ -299,6 +299,16 @@ importers:
         version: 22.20.5
 
   tooling/generate-types:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
+
+  tooling/migrate:
+    dependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -1014,12 +1024,6 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
-  '@types/dom-mediacapture-transform@0.1.11':
-    resolution: {integrity: sha512-Y2p+nGf1bF2XMttBnsVPHUWzRRZzqUoJAKmiP10b5umnO6DDrWI0BrGDJy1pOHoOULVmGSfFNkQrAlC5dcj6nQ==}
-
-  '@types/dom-webcodecs@0.1.13':
-    resolution: {integrity: sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==}
-
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
@@ -1328,9 +1332,6 @@ packages:
 
   mdn-data@2.27.1:
     resolution: {integrity: sha512-9Yubnt3e8A0OKwxYSXyhLymGW4sCufcLG6VdiDdUGVkPhpqLxlvP5vl1983gQjJl3tqbrM731mjaZaP68AgosQ==}
-
-  mediabunny@1.62.1:
-    resolution: {integrity: sha512-lYzeerDwo9QLhBCipqQDXOSV7InvaIFplllZQviPO5rPwH+IUr8M1uvumk1olIUgMRGkPiInRriv25WFErUgMw==}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -2132,12 +2133,6 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
-  '@types/dom-mediacapture-transform@0.1.11':
-    dependencies:
-      '@types/dom-webcodecs': 0.1.13
-
-  '@types/dom-webcodecs@0.1.13': {}
-
   '@types/estree@1.0.9': {}
 
   '@types/node@22.20.5':
@@ -2413,11 +2408,6 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   mdn-data@2.27.1: {}
-
-  mediabunny@1.62.1:
-    dependencies:
-      '@types/dom-mediacapture-transform': 0.1.11
-      '@types/dom-webcodecs': 0.1.13
 
   mri@1.2.0: {}
 

@@ -43,6 +43,7 @@ hash_leaf!(
     crate::expr::GlobalVar,
     crate::expr::BuiltinFn,
     crate::expr::NamedEasing,
+    crate::media::AssetKind,
 );
 
 impl StructuralHash for f32 {
