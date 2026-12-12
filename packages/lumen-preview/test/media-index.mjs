@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { LumenMediaError } from "../dist/media/errors.js";
+import { openIndexedMedia } from "../dist/media/indexed-media.js";
+
 const fixtures = new URL("../../../crates/media/tests/fixtures/", import.meta.url);
 const STRIDE = 7;
 
@@ -19,14 +22,20 @@ function indexFile(MediaIndexer, bytes, chunk) {
   }
 }
 
-/** [pts in µs, size, pos, key] per packet, in file order. */
+/** [pts in µs, size, pos, key, discard] per packet, in file order. */
 function probed(name, stream) {
   return readFileSync(new URL(`${name}.${stream}.csv`, fixtures), "utf8")
     .trim()
     .split("\n")
     .map((line) => {
       const [pts, size, pos, flags] = line.split(",");
-      return [Math.round(Number(pts) * 1e6), Number(size), Number(pos), flags.startsWith("K")];
+      return [
+        Math.round(Number(pts) * 1e6),
+        Number(size),
+        Number(pos),
+        flags[0] === "K",
+        flags[1] === "D",
+      ];
     });
 }
 
@@ -40,6 +49,15 @@ const opus = { ...fourSeconds, codec: "opus", first: -6_500 };
 // frames, fps, coded and display size, rotation, colour, audio. A dropped frame holds the one
 // before it.
 const expected = {
+  // The cut keeps pictures at 9, 76 and 142 ms; a frame between them holds the earlier one.
+  "short.mp4": {
+    frames: 5,
+    fps: 30,
+    size: [64, 36, 64, 36],
+    color: untagged,
+    audio: { ...aac, duration: 14_000 },
+    shows: [8_984, 8_984, 75_651, 75_651, 142_318],
+  },
   "avc.mp4": { frames: 120, fps: 30, size: [64, 36, 64, 36], color: untagged, audio: primedAac },
   "noedit.mp4": { frames: 120, fps: 30, size: [64, 36, 64, 36], color: untagged, audio: aac },
   // The sound starts half a second before the picture, which is the origin.
@@ -86,7 +104,8 @@ const expected = {
   "long.webm": { frames: 1800, fps: 30, size: [64, 36, 64, 36], color: bt709 },
 };
 
-function checkPackets(name, packets, stream, origin) {
+/** Compares every packet's byte range, sync flag and time, allowing `slack` µs. */
+function checkPackets(name, packets, stream, origin, slack) {
   const rows = probed(name, stream);
   assert.equal(packets.length, rows.length * STRIDE, `${name} ${stream} packet count`);
   const blockHeader = name.endsWith(".webm") ? 4 : 0;
@@ -97,10 +116,11 @@ function checkPackets(name, packets, stream, origin) {
       [pos + blockHeader, size],
       `${name} ${stream} packet ${i} range`,
     );
-    if (stream === "v") {
-      assert.ok(Math.abs(time - (pts - origin)) <= 1, `${name} packet ${i} time ${time}`);
-      assert.equal(sync === 1, key, `${name} packet ${i} sync`);
-    }
+    assert.equal(sync === 1, key, `${name} ${stream} packet ${i} sync`);
+    assert.ok(
+      Math.abs(time - (pts - origin)) <= slack,
+      `${name} ${stream} packet ${i} at ${time} µs, ffprobe ${pts - origin} µs`,
+    );
   });
 }
 
@@ -125,9 +145,16 @@ function checkMovie(name, index, whole) {
   const count = index.packetCount(false);
   const video = index.writeBatch(false, 0, count);
   assert.deepEqual(video, whole.writeBatch(false, 0, count), `${name} video against whole file`);
-  // The index starts both tracks at the first picture; FFmpeg keeps the container's times.
-  const origin = Math.min(...probed(name, "v").map(([pts]) => pts));
-  checkPackets(name, video, "v", origin);
+  // The index starts both tracks at the first picture shown; FFmpeg keeps the container's times.
+  const origin = Math.min(
+    ...probed(name, "v")
+      .filter(([, , , , discard]) => !discard)
+      .map(([pts]) => pts),
+  );
+  // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps. FFmpeg
+  // moves that picture to zero and leaves the sound where the edit puts it.
+  const lead = name === "short.mp4" ? 1e6 * (138 / 15360) : 0;
+  checkPackets(name, video, "v", origin - lead, 1);
   for (let i = 0; i < count; i++) {
     const [alphaStart, alphaEnd] = video.slice(i * STRIDE + 5, (i + 1) * STRIDE);
     assert.equal(alphaEnd > alphaStart, want.alpha ?? false, `${name} packet ${i} alpha`);
@@ -141,7 +168,7 @@ function checkMovie(name, index, whole) {
     assert.ok(first <= target && target < count, `${name} seek ${frame}`);
     assert.equal(video[first * STRIDE + 4], 1, `${name} seek ${frame} starts on a sync packet`);
     const shown = frame - (want.dropped?.(frame) ? 1 : 0);
-    const time = (shown * 1e6) / want.fps;
+    const time = want.shows?.[frame] ?? (shown * 1e6) / want.fps;
     assert.ok(
       Math.abs(video[target * STRIDE + 2] - time) <= 1000,
       `${name} frame ${frame} shows ${video[target * STRIDE + 2]} µs, expected ${time}`,
@@ -158,19 +185,13 @@ function checkMovie(name, index, whole) {
   const n = index.packetCount(true);
   const audio = index.writeBatch(true, 0, n);
   assert.deepEqual(audio, whole.writeBatch(true, 0, n), `${name} audio against whole file`);
-  checkPackets(name, audio, "a", origin);
+  // WebM block times are whole milliseconds; the index counts Opus samples.
+  checkPackets(name, audio, "a", origin, name.endsWith(".webm") ? 500 : 1);
   assert.equal(index.codec(true), want.audio.codec, name);
   assert.equal(index.channels(), want.audio.channels, name);
   assert.equal(index.sampleRate(), want.audio.sampleRate, name);
   assert.equal(index.audioStart(), want.audio.start, name);
   assert.equal(index.duration(true), want.audio.duration, name);
-  // WebM block times are whole milliseconds; the index counts Opus samples.
-  const first = probed(name, "a")[0][0] - origin;
-  const slack = name.endsWith(".webm") ? 1000 : 1;
-  assert.ok(
-    Math.abs(audio[2] - first) <= slack,
-    `${name} first audio at ${audio[2]}, not ${first}`,
-  );
   // AAC priming and Opus pre-skip come before the first sample.
   if (want.audio.first !== undefined) assert.equal(audio[2], want.audio.first, name);
 }
@@ -194,15 +215,19 @@ for (const variant of ["lumen_wasm", "lumen_wasm_2d"]) {
       name,
     );
   }
-  // src/media/indexed-media.ts turns these messages into `no_video_track` and
-  // `unsupported_container`.
-  for (const [name, message] of [
-    ["sound.mp4", /^invalid media container: missing video track$/],
-    ["sound.webm", /^invalid media container: missing video track$/],
-    ["vp8.webm", /^unsupported media: /],
+  // The indexer's errors as the preview reports them.
+  const defaults = { MediaIndexer, blobCacheBytes: 1 << 20, urlCacheBytes: 1 << 20 };
+  for (const [name, code] of [
+    ["sound.mp4", "no_video_track"],
+    ["sound.webm", "no_video_track"],
+    ["vp8.webm", "unsupported_container"],
   ]) {
     const bytes = readFileSync(new URL(name, fixtures));
-    assert.throws(() => indexFile(MediaIndexer, bytes, bytes.length), { message }, name);
+    await assert.rejects(
+      openIndexedMedia(bytes, defaults, new AbortController().signal),
+      (error) => error instanceof LumenMediaError && error.code === code,
+      name,
+    );
   }
 
   for (const name of Object.keys(expected)) {

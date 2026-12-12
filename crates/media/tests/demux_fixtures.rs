@@ -21,58 +21,110 @@ fn open(name: &str, data: &[u8]) -> Movie {
     movie.unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// pts in seconds, size, pos and key flag per packet in file order, as ffprobe read them.
-fn probed(name: &str, stream: char) -> Vec<(f64, u64, u64, bool)> {
+/// One packet as ffprobe read it.
+struct Row {
+    seconds: f64,
+    size: u64,
+    pos: u64,
+    key: bool,
+    discard: bool,
+}
+
+/// The packets of one stream in file order.
+fn probed(name: &str, stream: char) -> Vec<Row> {
     let path = fixtures().join(format!("{name}.{stream}.csv"));
     fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
         .lines()
         .map(|line| {
             let c: Vec<_> = line.split(',').collect();
-            (
-                c[0].parse().unwrap(),
-                c[1].parse().unwrap(),
-                c[2].parse().unwrap(),
-                c[3].starts_with('K'),
-            )
+            Row {
+                seconds: c[0].parse().unwrap(),
+                size: c[1].parse().unwrap(),
+                pos: c[2].parse().unwrap(),
+                key: c[3].starts_with('K'),
+                discard: c[3].get(1..2) == Some("D"),
+            }
         })
         .collect()
 }
 
-fn check_packets(name: &str, track: &Track, stream: char) {
+/// Compares every packet's byte range, key flag and time, allowing `slack` µs.
+fn check_packets(name: &str, track: &Track, stream: char, origin: f64, slack: i64) {
     let rows = probed(name, stream);
     assert_eq!(rows.len(), track.packets.len(), "{name} {stream}");
-    // WebM tracks start at the first video block; FFmpeg keeps the raw block time.
-    let origin = if name.ends_with(".webm") && stream == 'v' {
-        rows[0].0
-    } else {
-        0.0
-    };
     let block_header = if name.ends_with(".webm") { 4 } else { 0 };
-    for (i, ((pts, size, pos, key), p)) in rows.into_iter().zip(&track.packets).enumerate() {
+    for (i, (row, p)) in rows.into_iter().zip(&track.packets).enumerate() {
         assert_eq!(
-            p.bytes.end - p.bytes.start,
-            size,
-            "{name} {stream} size {i}"
+            (p.bytes.start, p.bytes.end - p.bytes.start),
+            (row.pos + block_header, row.size),
+            "{name} {stream} range {i}"
         );
-        assert_eq!(
-            pos + block_header,
-            p.bytes.start,
-            "{name} {stream} offset {i}"
+        assert_eq!(row.key, p.key, "{name} {stream} key {i}");
+        let micros = ((row.seconds - origin) * 1e6).round() as i64;
+        assert!(
+            (track.micros(p.pts) - micros).abs() <= slack,
+            "{name} {stream} pts {i}: {} µs, ffprobe {micros} µs",
+            track.micros(p.pts)
         );
-        if stream == 'v' {
-            assert_eq!(
-                ((pts - origin) * 1e6).round() as i64,
-                track.micros(p.pts),
-                "{name} pts {i}"
-            );
-            assert_eq!(key, p.key, "{name} key {i}");
-        }
     }
 }
 
+/// Every committed CSV is compared with the index, and a fixture has an audio CSV exactly when
+/// it has sound.
 #[test]
-fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
+fn every_packet_matches_ffprobe() {
+    let mut compared = Vec::new();
+    for name in [
+        "avc.mp4",
+        "noedit.mp4",
+        "late.mp4",
+        "open.mp4",
+        "vfr.mp4",
+        "rounded.mp4",
+        "short.mp4",
+        "rotated.mp4",
+        "ntsc.mp4",
+        "vp9.webm",
+        "alpha.webm",
+        "long.webm",
+    ] {
+        let movie = open(name, &fixture(name));
+        // The index starts both tracks at the first picture shown; FFmpeg keeps the container's
+        // times.
+        let origin = probed(name, 'v')
+            .iter()
+            .filter(|row| !row.discard)
+            .map(|row| row.seconds)
+            .fold(f64::INFINITY, f64::min);
+        // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps.
+        // FFmpeg moves that picture to zero and leaves the sound where the edit puts it.
+        let lead = if name == "short.mp4" {
+            138.0 / 15360.0
+        } else {
+            0.0
+        };
+        check_packets(name, &movie.video, 'v', origin - lead, 1);
+        compared.push(format!("{name}.v.csv"));
+        if let Some(audio) = &movie.audio {
+            // WebM block times are whole milliseconds; the index counts Opus samples.
+            let slack = if name.ends_with(".webm") { 500 } else { 1 };
+            check_packets(name, audio, 'a', origin, slack);
+            compared.push(format!("{name}.a.csv"));
+        }
+    }
+    let mut committed: Vec<_> = fs::read_dir(fixtures())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|file| file.ends_with(".csv"))
+        .collect();
+    committed.sort();
+    compared.sort();
+    assert_eq!(committed, compared);
+}
+
+#[test]
+fn tracks_and_seeks_match_the_fixtures() {
     for name in [
         "avc.mp4",
         "vfr.mp4",
@@ -89,7 +141,6 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
                 && webm::open(&data[..data.len() / 2]).is_err()
         );
         let video = &movie.video;
-        check_packets(name, video, 'v');
         assert_eq!(video.alpha, name == "alpha.webm");
         assert_eq!(video.rotation, if name == "rotated.mp4" { 270 } else { 0 });
         // (numerator, denominator) of the frame rate, and the frame count.
@@ -165,7 +216,6 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
             continue;
         }
         let audio = movie.audio.as_ref().unwrap();
-        check_packets(name, audio, 'a');
         assert_eq!((audio.channels, audio.sample_rate), (1, 48_000), "{name}");
         assert_eq!(audio.micros(audio.duration), 4_000_000, "{name}");
         // AAC priming and Opus pre-skip come before the first sample.
@@ -272,7 +322,7 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
 fn picture_start_is_the_origin_for_both_tracks() {
     for name in ["late.mp4", "noedit.mp4", "open.mp4"] {
         let movie = open(name, &fixture(name));
-        let mut times: Vec<_> = probed(name, 'v').into_iter().map(|p| p.0).collect();
+        let mut times: Vec<_> = probed(name, 'v').iter().map(|row| row.seconds).collect();
         times.sort_by(f64::total_cmp);
         assert_eq!(movie.frames() as usize, times.len(), "{name}");
         for (frame, time) in times.iter().enumerate() {
@@ -286,7 +336,7 @@ fn picture_start_is_the_origin_for_both_tracks() {
         if name != "open.mp4" {
             let audio = movie.audio.unwrap();
             let pts = audio.micros(audio.packets[0].pts);
-            let first = probed(name, 'a')[0].0;
+            let first = probed(name, 'a')[0].seconds;
             assert!(
                 (pts as f64 - (first - times[0]) * 1e6).abs() <= 1.5,
                 "{name}"

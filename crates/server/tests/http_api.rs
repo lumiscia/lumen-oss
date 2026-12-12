@@ -1732,7 +1732,7 @@ fn media_url_imports_download_once_through_the_media_host_checks() {
 }
 
 #[test]
-fn timing_expressions_read_uploaded_media_before_the_render() {
+fn timing_expressions_read_uploaded_media_before_the_render_with_gpu() {
     let server = Server::start(&[]);
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
     let mut timed = solid_composition();
@@ -1742,7 +1742,9 @@ fn timing_expressions_read_uploaded_media_before_the_render() {
         server.check(&body),
         json!({ "ok": true, "diagnostics": [] })
     );
-    server.submit(&body);
+    if let Some((_, progress)) = render_outcome(&server, &body) {
+        assert_eq!(progress["status"], "succeeded", "{progress}");
+    }
 
     // Manifest media is fetched only once the render starts.
     let mut fetched = solid_composition();
@@ -1868,7 +1870,7 @@ fn bound(names: &[(&str, &str)]) -> Value {
 }
 
 #[test]
-fn renders_and_checks_read_names_bound_to_uploaded_media() {
+fn renders_and_checks_read_names_bound_to_uploaded_media_with_gpu() {
     let server = Server::start(&[]);
     let dir = tempfile::tempdir().expect("fixture directory");
     let (talk, silent) = (dir.path().join("talk.mp4"), dir.path().join("silent.mp4"));
@@ -1901,7 +1903,9 @@ fn renders_and_checks_read_names_bound_to_uploaded_media() {
             server.check(&body),
             json!({ "ok": true, "diagnostics": [] })
         );
-        server.submit(&body);
+        if let Some((_, progress)) = render_outcome(&server, &body) {
+            assert_eq!(progress["status"], "succeeded", "{progress}");
+        }
     }
     let unbound = server.check(&json!({ "composition": text_composition("Brand") }));
     assert_eq!(
