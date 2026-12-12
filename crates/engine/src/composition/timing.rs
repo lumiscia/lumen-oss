@@ -46,7 +46,7 @@ pub(super) fn timing_problems(
     // The props of each template that its timing params read.
     let mut timing_props: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (template, nodes, placements) in &scenes {
-        for (index, _, placement) in placements {
+        for (index, placement) in placements {
             for (key, value) in placement.timing() {
                 let Some(Deferred::Expr(expression)) = value else {
                     continue;
@@ -210,13 +210,13 @@ fn timing_bindings<'a>(
     bindings
 }
 
-/// The clips of `audio` that place a composition, with their index and id.
-fn placements(audio: Option<&AudioTimeline>) -> Vec<(usize, &str, &CompositionAudio)> {
+/// The clips of `audio` that place a composition, with their index.
+fn placements(audio: Option<&AudioTimeline>) -> Vec<(usize, &CompositionAudio)> {
     (audio
         .into_iter()
         .flat_map(|audio| audio.clips.iter().enumerate()))
     .filter_map(|(index, clip)| match &clip.content {
-        AudioContent::Composition(placement) => Some((index, clip.id.as_str(), placement)),
+        AudioContent::Composition(placement) => Some((index, placement)),
         AudioContent::Media(_) => None,
     })
     .collect()
@@ -225,11 +225,11 @@ fn placements(audio: Option<&AudioTimeline>) -> Vec<(usize, &str, &CompositionAu
 /// The audio clips among `placements` that bind a prop the template they place reads in its
 /// timing to an expression, with the clip's index, the prop and the expression.
 fn audio_timing_bindings<'a>(
-    placements: &[(usize, &'a str, &'a CompositionAudio)],
+    placements: &[(usize, &'a CompositionAudio)],
     timing_props: &BTreeMap<&str, BTreeSet<String>>,
 ) -> Vec<(usize, &'a CompositionAudio, &'a str, &'a Expression)> {
     let mut bindings = Vec::new();
-    for &(index, _, placement) in placements {
+    for &(index, placement) in placements {
         let Some(props) = timing_props.get(placement.composition.as_str()) else {
             continue;
         };
