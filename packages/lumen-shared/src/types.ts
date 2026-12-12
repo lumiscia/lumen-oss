@@ -18,6 +18,7 @@ import type {
   RenderSettings,
   TextContent,
   TextSpan,
+  TextString,
   Vec2,
   Vec3,
   nodeInputPorts,
@@ -229,6 +230,9 @@ type TextSpanInput = {
     : ExpressionInput<TextSpan[K]>;
 };
 
+/** Whether `T` carries `TextString`'s brand, which any string is assignable to both ways. */
+type IsTextString<T> = Exclude<keyof TextString, keyof string> extends keyof T ? true : false;
+
 /** The `Expr` a param of type `T` takes. A vec3 param takes `vec3(..)`, never a colour. */
 type ParamExpr<T> = [T] extends [boolean]
   ? Expr<boolean>
@@ -239,7 +243,9 @@ type ParamExpr<T> = [T] extends [boolean]
       : [T] extends [Vec3]
         ? Expr<Vec3Value>
         : [T] extends [string]
-          ? Expr<string>
+          ? IsTextString<T> extends true
+            ? TextExpr
+            : Expr<string>
           : [T] extends [TextContent]
             ? TextExpr
             : [T] extends [Color]

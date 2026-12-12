@@ -24,6 +24,7 @@ const valueTypes = [
   "ExpressionString",
   "ExpressionValue",
   "HexColor",
+  "TextString",
   "Vec2",
   "Vec3",
 ] as const;

@@ -32,7 +32,7 @@ pub struct Text3dParams {
     /// points, and takes at most 262144 vertices and 786432 indices, and 3072 points where it is
     /// bevelled; a font with a glyph past any of these fails the render rather than the glyph
     /// being left out.
-    #[meta(multiline, recommended_rows = 4)]
+    #[meta(role = "text", multiline, recommended_rows = 4)]
     pub content: String,
     /// Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers
     /// to falls back as a `text` node's does.

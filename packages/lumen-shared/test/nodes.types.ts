@@ -48,6 +48,20 @@ n.background({ source: glow });
 // @ts-expect-error media_output takes no params
 n.media_output({ source: glow, opacity: 1 });
 
+// Outlined and extruded text show a numeric expression's value, as `text` does.
+declare const label: string;
+n.text_2d({ content: frame });
+n.text_3d({ content: frame });
+n.text_2d({ content: label });
+n.text_3d({ content: "=frame" });
+composition.addNode({ type: "text_2d", params: { content: frame.mul(2) } });
+// @ts-expect-error text_2d content takes a string or an expression, not an object
+n.text_2d({ content: { text: "a" } });
+// @ts-expect-error text_3d content takes no spans
+n.text_3d({ content: [{ text: "a" }] });
+// @ts-expect-error a font family takes a string expression, not a numeric one
+n.text_2d({ font_family: frame });
+
 const scene = n.merge_3d({ objects: [n.shape_3d({ shape: "box" }), box, n.light_3d()] });
 const sceneValue: NodeValue<"scene"> = scene;
 const raster: NodeSource<"raster"> = n.render_3d({ scene, width: 480 });
