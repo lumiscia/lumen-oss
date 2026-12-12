@@ -265,6 +265,8 @@ fn opus_head() -> Vec<u8> {
 }
 
 struct WebmSpec {
+    segment_ms: Option<f64>,
+    omit_relative: bool,
     unknown_sizes: bool,
     video_codec: &'static [u8],
     track_extra: Vec<u8>,
@@ -274,6 +276,8 @@ struct WebmSpec {
 impl Default for WebmSpec {
     fn default() -> Self {
         Self {
+            segment_ms: None,
+            omit_relative: false,
             unknown_sizes: false,
             video_codec: b"V_VP9",
             track_extra: Vec::new(),
@@ -296,14 +300,22 @@ impl Default for WebmSpec {
 fn webm_file(spec: &WebmSpec) -> Vec<u8> {
     use ebml::{el, uint};
     let header = el(0x1a45_dfa3, &[&el(0x4282, &[b"webm"])]);
-    let info = el(0x1549_a966, &[&uint(0x2a_d7b1, 1_000_000)]);
+    let duration = spec
+        .segment_ms
+        .map(|ms| el(0x4489, &[&ms.to_be_bytes()]))
+        .unwrap_or_default();
+    let info = el(0x1549_a966, &[&uint(0x2a_d7b1, 1_000_000), &duration]);
     let video = el(
         0xae,
         &[
             &uint(0xd7, 1),
             &uint(0x83, 1),
             &el(0x86, &[spec.video_codec]),
-            &uint(0x23_e383, 33_333_333),
+            &if spec.segment_ms.is_none() {
+                uint(0x23_e383, 33_333_333)
+            } else {
+                vec![]
+            },
             &el(0xe0, &[&uint(0xb0, 16), &uint(0xba, 16), &uint(0x53c0, 1)]),
             &spec.track_extra,
         ],
@@ -377,7 +389,15 @@ fn webm_file(spec: &WebmSpec) -> Vec<u8> {
                 &uint(0xb3, time),
                 &el(
                     0xb7,
-                    &[&uint(0xf7, 1), &uint(0xf1, cluster), &uint(0xf0, relative)],
+                    &[
+                        &uint(0xf7, 1),
+                        &uint(0xf1, cluster),
+                        &if spec.omit_relative {
+                            vec![]
+                        } else {
+                            uint(0xf0, relative)
+                        },
+                    ],
                 ),
             ],
         )
@@ -475,6 +495,25 @@ fn mp4_leading_pictures_start_at_an_earlier_sync_sample() {
         Some(Seek {
             first: 2,
             target: 2
+        })
+    );
+}
+
+#[test]
+fn open_gop_cut_does_not_select_unavailable_leading_pictures() {
+    let spec = iso::Spec::video(vec![
+        (1, 10, 20, true),
+        (1, 10, -10, false),
+        (1, 10, -10, false),
+    ]);
+    let movie = mp4::open(&iso::file(&[spec])).unwrap();
+    assert_eq!(movie.video.packets.len(), 3);
+    assert_eq!(movie.video.presentation().collect::<Vec<_>>(), [0]);
+    assert_eq!(
+        movie.seek_frame(0),
+        Some(Seek {
+            first: 0,
+            target: 0
         })
     );
 }
@@ -673,6 +712,25 @@ fn webm_streams_unknown_sizes_one_need_at_a_time() {
         let streamed = reader.finish().unwrap();
         assert_eq!(streamed.video.packets, full.video.packets);
         assert_eq!(streamed.audio.unwrap().packets, full.audio.unwrap().packets);
+    }
+}
+
+#[test]
+fn webm_sparse_seeks_without_relative_positions_or_default_durations() {
+    let file = webm_file(&WebmSpec {
+        omit_relative: true,
+        segment_ms: Some(180.0),
+        ..WebmSpec::default()
+    });
+    let mut cued = webm::Cued::new(&file, file.len() as u64).unwrap();
+    let at = cued.cues_offset() as usize;
+    cued.load_cues(&file[at..]).unwrap();
+    for (time, pts, duration) in [(40, 33, 34), (110, 67, 113)] {
+        let range = cued.range(time).unwrap();
+        let bytes = &file[range.start as usize..range.end as usize];
+        let packets = cued.window(time, range.start, bytes).unwrap();
+        let frame = packets.last().unwrap();
+        assert_eq!((frame.pts, frame.duration), (pts, duration));
     }
 }
 

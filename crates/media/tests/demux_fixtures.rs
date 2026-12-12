@@ -120,9 +120,13 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
                 "{name}"
             );
         }
+        assert_eq!(i64::from(movie.frames()), frames, "{name}");
+        assert!((movie.fps() - 30.0).abs() < 1e-5, "{name}");
+        assert_eq!(movie.seek_frame(movie.frames()), None);
         for frame in 0..frames {
             let time = (video.timescale as f64 * frame as f64 / 30.0).round() as i64;
             let seek = video.seek(time).unwrap();
+            assert_eq!(movie.seek_frame(frame as u32), Some(seek), "{name} {frame}");
             assert!(seek.first <= seek.target && video.packets[seek.first].key);
             let dropped = name == "vfr.mp4" && frame % 20 == 10;
             let expected = (frame - i64::from(dropped)) * 1_000_000 / 30;
@@ -205,4 +209,27 @@ fn streamed_and_cued_webm_match_the_full_index() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "needs tests/fixtures/generate.sh"]
+fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
+    let (_, bytes) = fixture("rounded.mp4");
+    let movie = mp4::open(&bytes).unwrap();
+    assert_eq!(movie.frames(), 120);
+    for frame in 0..movie.frames() {
+        let seek = movie.seek_frame(frame).unwrap();
+        let pts = movie.video.packets[seek.target].pts;
+        let shown = frame - u32::from(frame % 20 == 10);
+        assert!(
+            (movie.video.micros(pts) - i64::from(shown) * 1_000_000 / 30).abs() <= 1_000,
+            "frame {frame}"
+        );
+    }
+    let (_, bytes) = fixture("short.mp4");
+    let movie = mp4::open(&bytes).unwrap();
+    let audio = movie.audio.unwrap();
+    let packet = &audio.packets[audio.seek(0).unwrap().target];
+    assert!(packet.pts < 0 && packet.pts + i64::from(packet.duration) > 0);
+    assert!(audio.duration > 0);
 }

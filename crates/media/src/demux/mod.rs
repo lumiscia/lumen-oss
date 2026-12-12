@@ -7,12 +7,13 @@
 //! per call for a WASM boundary.
 //!
 //! Every reader rejects input outside its documented subset with [`Error::Unsupported`] instead
-//! of guessing. Track timelines start at zero. Packets with a negative timestamp, or one at or
-//! after [`Track::duration`], must be decoded but not presented: decoder preroll, AAC priming,
-//! Opus pre-skip and end padding.
+//! of guessing. Track timelines start at zero. Keep preroll packets for decoding. Clip decoded
+//! PCM to `[0, duration)` in track ticks, including the audible part of a packet that straddles
+//! either end of an edit.
 
 mod codec;
 pub mod mp4;
+mod playback;
 pub mod webm;
 
 #[cfg(test)]
@@ -108,6 +109,8 @@ pub struct Track {
     pub alpha: bool,
     /// The nominal frame duration in ticks: WebM DefaultDuration, or the shortest MP4 sample.
     pub frame_duration: Option<u32>,
+    /// WebM stores a nanosecond cadence even when timestamps use millisecond ticks.
+    default_ns: Option<u64>,
     /// Zero for video.
     pub channels: u32,
     pub sample_rate: u32,
@@ -131,6 +134,7 @@ impl Track {
             rotation: 0,
             alpha: false,
             frame_duration: None,
+            default_ns: None,
             channels: 0,
             sample_rate: 0,
             preroll: 0,
@@ -158,11 +162,19 @@ impl Track {
         if !first.key {
             return Err(Error::Invalid("track does not start with a sync packet"));
         }
-        let presented = |p: &Packet| (0..self.duration).contains(&p.pts);
         if self.codec.is_video() {
-            let mut order: Vec<u32> = (0..self.packets.len() as u32)
-                .filter(|&i| presented(&self.packets[i as usize]))
-                .collect();
+            // A cut can start at an open GOP whose leading pictures need an earlier sync
+            // packet. Retain them in decode order, but never select them for display.
+            let mut earliest_sync = first.pts;
+            let mut order = Vec::with_capacity(self.packets.len());
+            for (i, packet) in self.packets.iter().enumerate() {
+                if packet.key {
+                    earliest_sync = earliest_sync.min(packet.pts);
+                }
+                if (earliest_sync.max(0)..self.duration).contains(&packet.pts) {
+                    order.push(i as u32);
+                }
+            }
             order.sort_by_key(|&i| self.packets[i as usize].pts);
             self.order = order;
             if self.order.is_empty() {
@@ -172,7 +184,11 @@ impl Track {
             if self.packets.windows(2).any(|w| w[1].pts < w[0].pts) {
                 return Err(Error::Unsupported("audio timestamps out of order"));
             }
-            if !self.packets.iter().any(presented) {
+            if !self
+                .packets
+                .iter()
+                .any(|p| p.pts < self.duration && p.pts.saturating_add(i64::from(p.duration)) > 0)
+            {
                 return Err(Error::Invalid("no audio packet inside the presentation"));
             }
         }
@@ -251,12 +267,15 @@ impl Track {
 pub struct Movie {
     pub video: Track,
     pub audio: Option<Track>,
+    playback: playback::Playback,
 }
 
 impl Movie {
     fn new(video: Track, audio: Option<Track>) -> Result<Self> {
+        let video = video.finish()?;
         Ok(Self {
-            video: video.finish()?,
+            playback: playback::Playback::new(&video),
+            video,
             audio: audio.map(Track::finish).transpose()?,
         })
     }

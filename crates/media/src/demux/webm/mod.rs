@@ -535,6 +535,7 @@ impl Reader {
         let mut track = video.track;
         track.timescale = (NANOS / common) as u32;
         if video.default_ns > 0 {
+            track.default_ns = Some(video.default_ns);
             let ticks = rescale(video.default_ns as i64, track.timescale.into(), NANOS)?;
             track.frame_duration = u32::try_from(ticks).ok().filter(|&d| d > 0);
         }
@@ -668,8 +669,17 @@ impl Reader {
         Ok(())
     }
 
+    fn segment_end_ticks(&self) -> Option<i64> {
+        let step = self.video.as_ref()?.step;
+        self.info
+            .as_ref()?
+            .duration
+            .map(|d| (d * step as f64).round() as i64)
+    }
+
     /// Builds the index after [`Progress::Done`].
     pub fn finish(mut self) -> Result<Movie> {
+        let info_end = self.segment_end_ticks();
         let video = self.video.take().ok_or(Error::Missing("Cluster"))?;
         let mut track = video.track;
         let origin = track
@@ -677,11 +687,6 @@ impl Reader {
             .first()
             .ok_or(Error::Missing("video blocks"))?
             .pts;
-        let info_end = self
-            .info
-            .as_ref()
-            .and_then(|i| i.duration)
-            .map(|d| (d * video.step as f64).round() as i64);
         finish_video(&mut track, origin, info_end)?;
         let audio = match self.audio.take() {
             None => None,

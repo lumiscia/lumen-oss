@@ -27,6 +27,7 @@ pub struct Cued {
     clusters_end: u64,
     points: Vec<Cue>,
     origin: i64,
+    retry: Option<(i64, u64)>,
 }
 
 impl Cued {
@@ -56,6 +57,7 @@ impl Cued {
             clusters_end,
             points: Vec::new(),
             origin: 0,
+            retry: None,
         })
     }
 
@@ -160,7 +162,8 @@ impl Cued {
 
     /// The bytes to read for a seek to `time` ticks: from the cluster of the latest cue at or
     /// before `time` through the next cued block in a later cluster, or to the end of the
-    /// clusters. Without CueRelativePosition the range stops at that block's cluster.
+    /// clusters. Without CueRelativePosition read into the next cluster. After
+    /// [`Error::Truncated`], calling this again extends the same window through the next element.
     pub fn range(&self, time: i64) -> Result<Range<u64>> {
         if time < 0 {
             return Err(Error::Invalid("negative seek time"));
@@ -174,9 +177,16 @@ impl Cued {
         let end = self.points[at..]
             .iter()
             .find(|cue| cue.cluster > start)
-            .map_or(self.clusters_end, |cue| cue.block.unwrap_or(cue.cluster))
+            .map_or(self.clusters_end, |cue| {
+                cue.block
+                    .unwrap_or_else(|| cue.cluster.saturating_add(64 * 1024))
+            })
             .min(self.clusters_end);
-        Ok(start..end)
+        let retry = self
+            .retry
+            .filter(|&(t, _)| t == time)
+            .map_or(0, |(_, end)| end);
+        Ok(start..end.max(retry).min(self.clusters_end))
     }
 
     /// The packets from the last sync packet through the target at `time`, with file offsets.
@@ -187,7 +197,9 @@ impl Cued {
         if !(self.reader.segment.start..self.clusters_end).contains(&offset) {
             return Err(Error::Invalid("cue window outside the clusters"));
         }
-        let end = offset + data.len() as u64;
+        let end = offset
+            .checked_add(data.len() as u64)
+            .ok_or(Error::Truncated)?;
         let complete = end >= self.clusters_end
             || self.points.iter().any(|cue| {
                 cue.pts > time
@@ -197,12 +209,20 @@ impl Cued {
         self.reader.pos = offset;
         self.reader.cluster = None;
         self.state()?.track.packets.clear();
-        self.reader.feed(data)?;
+        self.retry = None;
+        let progress = self.reader.feed(data)?;
+        let info_end = self.reader.segment_end_ticks();
         let origin = self.origin;
         let track = &mut self.state()?.track;
         let mut packets = std::mem::take(&mut track.packets);
         let after = packets.partition_point(|p| p.pts.saturating_sub(origin) <= time);
         if after == packets.len() && !complete {
+            if let super::Progress::Need(bytes) = progress {
+                self.retry = Some((
+                    time,
+                    self.reader.position().saturating_add(bytes.max(64 * 1024)),
+                ));
+            }
             return Err(Error::Truncated);
         }
         let pts = packets
@@ -220,7 +240,12 @@ impl Cued {
             packets,
             ..track.clone()
         };
-        finish_video(&mut window, origin, None)?;
+        let final_end = if end >= self.clusters_end {
+            info_end
+        } else {
+            None
+        };
+        finish_video(&mut window, origin, final_end)?;
         window.packets.truncate(target + 1);
         window.packets.drain(..first);
         Ok(window.packets)

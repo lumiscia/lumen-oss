@@ -15,6 +15,8 @@ avc() {
 }
 avc -bf 3 -c:a aac -movflags +faststart generated/avc.mp4
 avc -vf "select='not(eq(mod(n,20),10))'" -fps_mode vfr -bf 3 -c:a aac generated/vfr.mp4
+avc -vf "select='not(eq(mod(n,20),10))'" -fps_mode vfr -bf 3 -enc_time_base:v 1/1000 -an generated/rounded.mp4
+"$ff" -hide_banner -loglevel error -y -ss 0.391 -i generated/avc.mp4 -t 0.010 -c copy generated/short.mp4
 # FFmpeg display rotations are counterclockwise.
 "$ff" -hide_banner -loglevel error -y -display_rotation 90 -i generated/avc.mp4 -map 0:v -c copy generated/rotated.mp4
 
