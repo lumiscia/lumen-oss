@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # KTX2 is left out: its transcoder adds about 350 KB to the brotli-compressed wasm.
 default = ["3d", "3d-meshopt", "3d-draco", "3d-webp"]
+demux = ["dep:lumen-media"]
 "3d" = ["lumen-engine/3d", "dep:lumen-3d"]
 "3d-draco" = ["3d", "lumen-engine/3d-draco"]
 "3d-meshopt" = ["3d", "lumen-engine/3d-meshopt"]
@@ -31,7 +32,7 @@ web-sys = { version = "0.3", features = [
 lumen-engine = { workspace = true }
 lumen-3d = { workspace = true, optional = true }
 lumen-gpu = { workspace = true }
-lumen-media = { workspace = true, features = ["demux"] }
+lumen-media = { workspace = true, optional = true, features = ["demux"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 tracing = "0.1.44"

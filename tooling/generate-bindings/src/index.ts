@@ -54,6 +54,7 @@ function buildWasm(features: string[]) {
     "--target-dir",
     targetDir,
     ...features,
+    ...(process.env.LUMEN_WASM_DEMUX === "1" ? ["--features", "demux"] : []),
   ]);
 }
 

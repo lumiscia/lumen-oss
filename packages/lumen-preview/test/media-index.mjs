@@ -1,4 +1,4 @@
-// Run after generating the media fixtures and both WASM variants.
+// Run after crates/media/tests/fixtures/generate.sh and LUMEN_WASM_DEMUX=1 just wasm-bindings-debug.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

@@ -1,3 +1,4 @@
+#[cfg(feature = "demux")]
 mod demux;
 mod log;
 mod media;
@@ -9,6 +10,7 @@ use std::sync::Once;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen::JsValue;
 
+#[cfg(feature = "demux")]
 pub use demux::{MediaIndex, MediaIndexer};
 pub use preview::LumenPreviewController;
 
