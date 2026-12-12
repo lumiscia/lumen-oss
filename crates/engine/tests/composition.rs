@@ -784,7 +784,7 @@ impl VideoFrameResolver for Video {
     }
 }
 
-/// The video frames `document`, its timing resolved from `media`, needs at each of `frames`, by
+/// The video frames `document`, with the metadata of `media`, needs at each of `frames`, by
 /// video name. Each of `media`'s videos is declared.
 fn predicted(
     document: &Value,
@@ -795,9 +795,7 @@ fn predicted(
     for (name, ..) in media.0 {
         document["assets"][*name] = json!("video");
     }
-    let resolved = lumen_engine::json::resolve_timing_from_store(&document, media)
-        .unwrap_or_else(|error| panic!("timing resolves: {error:#}"));
-    let composition = lumen_engine::json::parse_value(&resolved)
+    let composition = lumen_engine::json::parse_value_with_store(&document, media)
         .unwrap_or_else(|error| panic!("the document parses: {error:#}"));
     frames
         .map(|frame| {
@@ -1062,6 +1060,37 @@ fn seconds_on_an_ntsc_timeline_are_the_rate_playback_converts_by() {
     assert_eq!(
         predicted(&document, &MEDIA, 0..1),
         [vec![("v".to_string(), vec![30])]]
+    );
+}
+
+#[test]
+fn a_timing_param_reads_a_prop_each_clip_binds_to_metadata() {
+    const MEDIA: Videos = Videos(&[("film.mp4", 100, 30.0), ("shot", 100, 30.0)]);
+    let card = template(
+        30.0,
+        json!({
+            "film": { "type": "asset", "kind": "video" },
+            "len": { "type": "number", "default": 1 }
+        }),
+        json!([{ "id": 1, "type": "media_in", "params": {
+            "source": "=prop('film')", "range_end_frame": "=prop('len')", "on_end": "loop"
+        } }]),
+    );
+    let mut document = root(
+        30.0,
+        json!({ "card": card }),
+        json!({ "type": "clip", "params": {
+            "composition": "card",
+            "props": { "film": "film.mp4", "len": "=half(('shot'))" }
+        } }),
+    );
+    document["functions"] = json!({
+        "frames(name)": "media_frames(name)",
+        "half(name)": "frames(name) / 2"
+    });
+    assert_eq!(
+        predicted(&document, &MEDIA, 60..61),
+        [vec![("film.mp4".to_string(), vec![10])]]
     );
 }
 

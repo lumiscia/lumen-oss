@@ -5,16 +5,16 @@ mod expressions;
 mod nesting;
 mod timing;
 
-pub(crate) use assets::unused_assets;
+pub(crate) use assets::{MetadataRead, metadata_reads, unused_assets};
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     audio::AudioTimeline,
     error::{At, DocumentError, GraphValidationError, LumenError},
-    expr::{BuiltinFn, ExprNode, ExpressionValue},
+    expr::{BuiltinFn, ExprNode, Expression, ExpressionValue},
     graph::{Graph, TemplateOutputs},
-    media::AssetKind,
+    media::{AssetKind, AssetMetadata},
     node::{
         ClipPropValue, MediaValue, Node, NodeId, NodeKind, OutputPort, PortKind,
         compositing::{clip::Clip, switch::selectable_layers},
@@ -125,6 +125,13 @@ pub struct CompositionBuilder {
     /// `shader:<name>`.
     pub shaders: BTreeMap<String, String>,
     pub blend_space: BlendSpace,
+    /// The metadata of the assets the `media_*` builtins read, by name. `None` for a composition
+    /// checked without it, which never renders.
+    pub metadata: Option<AssetMetadata>,
+    /// The root's values that an expression set when the composition loaded, by JSON pointer:
+    /// `timeline.duration_frames` and audio clips' `duration_ms`. Kept for the assets they read.
+    #[structural_hash(skip)] // The values they gave are in the scene and the audio.
+    pub load_expressions: Vec<(String, Expression)>,
 }
 
 /// A reusable composition with its own canvas, timeline and props. Its node ids are its own, so
@@ -394,6 +401,16 @@ impl Composition {
         &self.parts.assets
     }
 
+    /// The metadata the `media_*` builtins read, or `None` for a composition checked without it.
+    pub fn metadata(&self) -> Option<&AssetMetadata> {
+        self.parts.metadata.as_ref()
+    }
+
+    /// The composition's parts.
+    pub(crate) fn parts(&self) -> &CompositionBuilder {
+        &self.parts
+    }
+
     /// Whether text in `family` must load it rather than fall back, as a family declared as a
     /// `font` asset must.
     pub(crate) fn requires_font(&self, family: &str) -> bool {
@@ -553,6 +570,8 @@ impl CompositionBuilder {
             compositions: BTreeMap::new(),
             shaders: BTreeMap::new(),
             blend_space: BlendSpace::default(),
+            metadata: Some(AssetMetadata::new()),
+            load_expressions: Vec::new(),
         }
     }
 
@@ -710,6 +729,7 @@ impl CompositionBuilder {
                 scene,
                 template.map(String::as_str),
                 &self.compositions,
+                self.metadata.as_ref(),
             ));
         }
         errors.extend(timing::timing_problems(&self.scene, &self.compositions));

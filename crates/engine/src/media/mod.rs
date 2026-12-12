@@ -14,6 +14,7 @@ mod failures;
 mod icc;
 mod identity;
 mod inventory;
+mod metadata;
 mod names;
 mod prediction;
 mod resolver;
@@ -37,6 +38,8 @@ pub use inventory::{
     FontDependency, MediaDependency, MediaInventory, MediaLocation, MediaUse, NodeParamAt,
 };
 pub(crate) use inventory::{Found, walk as walk_media};
+pub(crate) use metadata::has_value;
+pub use metadata::{AssetMetadata, MediaMetadata};
 pub use names::{binding_name_problem, source_name_problem};
 pub use prediction::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
 #[cfg(feature = "ffmpeg")]

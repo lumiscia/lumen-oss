@@ -260,9 +260,10 @@ fn held_values_hold_for_their_whole_step() {
     assert_eq!(frames_at(gate, 60.0), (36.0, 119.0));
     assert_eq!(frames_at(gate, 200.0), (120.0, f64::INFINITY));
 
+    // `floor` takes an argument within 1e-9 of 1 or 2 as it, a few millionths of a frame here.
     let (start, end) = frames_at("floor(time / 12)", 400.0);
     assert!(
-        (360.0..360.25).contains(&start) && (719.75..720.0).contains(&end),
+        (359.999..360.25).contains(&start) && (719.75..720.0).contains(&end),
         "{start}..{end}"
     );
 

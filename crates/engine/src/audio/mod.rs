@@ -378,12 +378,6 @@ impl AudioGain {
                 ExprNode::Builtin(builtin @ (BuiltinFn::TextWidth | BuiltinFn::TextHeight), _) => {
                     format!("measures text with `{}`", builtin.name())
                 }
-                ExprNode::Builtin(builtin, _) if builtin.reads_media() => {
-                    format!(
-                        "reads `{}`, which only timing expressions may",
-                        builtin.name()
-                    )
-                }
                 _ => return,
             };
             problem.get_or_insert(read);
@@ -391,7 +385,7 @@ impl AudioGain {
         let source = &expression.source;
         match problem {
             Some(read) => Some(format!(
-                "`={source}` {read}; an audio gain reads only `frame`, `time`, `fps`, `width`, `height` and props"
+                "`={source}` {read}; an audio gain reads only `frame`, `time`, `fps`, `width`, `height`, props and the `media_*` functions"
             )),
             None => crate::composition::prop_problem(expression, props),
         }

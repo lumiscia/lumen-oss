@@ -16,6 +16,7 @@ use crate::{
         MAX_EVALUATION_LEVELS, functions, scoped_global,
     },
     graph::Graph,
+    media::AssetMetadata,
     node::{ClipPropValue, Node, NodeKind, PropertyEval, PropertyRead},
 };
 
@@ -29,17 +30,19 @@ const GLYPH_PARAMS: [&str; 4] = [
 
 /// An error for the first problem of each param and clip prop, located at it, and of each node's
 /// other expressions nested inside a param, located at the node. `templates` declare the props
-/// a clip sets.
+/// a clip sets, and `metadata` is what the `media_*` calls read, or `None` in a check without it.
 pub(super) fn expression_problems(
     scene: &Scene,
     template: Option<&str>,
     templates: &BTreeMap<String, CompositionTemplate>,
+    metadata: Option<&AssetMetadata>,
 ) -> Vec<LumenError> {
     let graph = &scene.graph;
     let ctx = ExpressionContext {
         fps: scene.timeline.fps(),
         width: scene.render_settings.width,
         height: scene.render_settings.height,
+        metadata,
         ..ExpressionContext::default()
     };
     let mut reads = Reads {
@@ -359,11 +362,6 @@ fn unscoped_read(node: &NodeKind, param: Option<&str>, part: &ExprNode) -> Optio
                  lists `{name}` in its `data` holds, in its per-copy params"
             ))
         }
-        ExprNode::Builtin(builtin, args)
-            if builtin.reads_media() && !crate::json::timing::is_prop_read(args) =>
-        {
-            Some(crate::expr::media_read_outside_timing(*builtin))
-        }
         _ => None,
     }
 }
@@ -405,13 +403,19 @@ fn constant_failure(
     expression: &Expression,
     ctx: &ExpressionContext<'_>,
 ) -> Option<LumenError> {
-    if expression.is_frame_dependent()
-        || expression.reads_state()
-        || first_scoped_read(expression).is_some()
-    {
+    if !is_constant(expression, ctx) {
         return None;
     }
     node.evaluate_property(param, ctx)?.err()
+}
+
+/// Whether `expression` evaluates the same at every frame and can be evaluated at `ctx`, which
+/// has the metadata it reads unless the composition is checked without it.
+fn is_constant(expression: &Expression, ctx: &ExpressionContext<'_>) -> bool {
+    !(expression.is_frame_dependent()
+        || expression.reads_state()
+        || first_scoped_read(expression).is_some()
+        || (ctx.metadata.is_none() && crate::json::timing::reads_metadata(expression)))
 }
 
 /// Why the clip prop `expression`, declared by `def`, fails at every frame, when it reads nothing
@@ -421,10 +425,7 @@ fn constant_prop_failure(
     expression: &Expression,
     ctx: &ExpressionContext<'_>,
 ) -> Option<String> {
-    if expression.is_frame_dependent()
-        || expression.reads_state()
-        || first_scoped_read(expression).is_some()
-    {
+    if !is_constant(expression, ctx) {
         return None;
     }
     match expression.evaluate(ctx) {
