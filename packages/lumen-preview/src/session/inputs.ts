@@ -1,6 +1,7 @@
 import type { LumenComposition } from "@lumiscia/lumen-types";
 
 import { samePreviewMediaInput, type PreviewMediaEntry } from "../media/dependencies.js";
+import { checkMediaFormats } from "../media/formats.js";
 import type { MediaSourceInput } from "../media/index.js";
 import type {
   LumenPreviewComposition,
@@ -29,6 +30,7 @@ export function resolvePreviewInputs(
     media: new Map(
       Object.entries(media).map(([source, value]) => {
         const entry = mediaEntry(value);
+        checkMediaFormats(source, entry.formats);
         return [source, { ...entry, source: absoluteSource(entry.source) }];
       }),
     ),

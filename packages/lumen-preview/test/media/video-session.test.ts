@@ -1,14 +1,28 @@
-import { ALL_FORMATS } from "mediabunny";
+import { ALL_FORMATS, MP4, WEBM } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LumenMediaError } from "../../src/media/errors.js";
 import { errorMediaFailure } from "../../src/session/errors.js";
 import { DEFAULT_BLOB_CACHE_BYTES, DEFAULT_URL_CACHE_BYTES } from "../../src/media/source.js";
 import {
-  DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
   VideoSession,
   createVideoRegistration,
+  inputFormats,
 } from "../../src/media/video-session.js";
+import type { MediaInputFormat } from "../../src/media/types.js";
+
+describe("inputFormats", () => {
+  it("reads a video's format ids as Mediabunny's formats, and every format without any", () => {
+    expect(inputFormats("clip", ["mp4", "webm"])).toEqual([MP4, WEBM]);
+    expect(inputFormats("clip", undefined)).toBe(ALL_FORMATS);
+  });
+
+  it("refuses an id it doesn't know", () => {
+    expect(() => inputFormats("clip", ["mp5" as MediaInputFormat])).toThrow(
+      'video source "clip" lists an unknown format "mp5"',
+    );
+  });
+});
 
 /** Uses real Mediabunny against a network read that never answers. */
 describe("VideoSession disposal", () => {
@@ -17,8 +31,6 @@ describe("VideoSession disposal", () => {
   function createSession(): VideoSession {
     return new VideoSession("clip", createVideoRegistration("https://a.test/v.mp4", { fps: 10 }), {
       blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
-      formats: ALL_FORMATS,
-      frameCacheCapacity: DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
       urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
     });
   }
@@ -86,8 +98,6 @@ describe("VideoSession failures", () => {
       createVideoRegistration({ kind: "buffer", bytes }, { fps: 10 }),
       {
         blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
-        formats: ALL_FORMATS,
-        frameCacheCapacity: DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
         urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
       },
     );
