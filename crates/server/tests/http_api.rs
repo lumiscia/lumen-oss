@@ -1757,7 +1757,10 @@ fn timing_expressions_read_uploaded_media_before_the_render_with_gpu() {
     let checked = server.check(&body);
     assert_eq!(
         codes_and_paths(&checked["diagnostics"]),
-        [("media.not_found".to_string(), String::new())]
+        [(
+            "media.not_found".to_string(),
+            "/timeline/duration_frames".to_string()
+        )]
     );
     let message = checked["diagnostics"][0]["message"].as_str().unwrap();
     assert!(
@@ -2101,7 +2104,10 @@ fn bound_media_must_be_its_declared_kind_however_it_is_read() {
     timed["assets"] = json!({ "film": "video" });
     timed["timeline"]["duration_frames"] = json!("=ceil(media_duration('film') * fps)");
 
-    for (composition, path) in [(heard, "/audio/clips/0/source_id"), (timed, "")] {
+    for (composition, path) in [
+        (heard, "/audio/clips/0/source_id"),
+        (timed, "/timeline/duration_frames"),
+    ] {
         let body = json!({ "composition": composition, "assets": bound(&[("film", &tone)]) });
         let checked = server.check(&body);
         assert_eq!(checked["ok"], false, "{checked}");

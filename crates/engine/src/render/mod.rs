@@ -199,8 +199,8 @@ fn resolve_encoder_with(
     Ok(choice)
 }
 
-/// What [`crate::json::check`] finds in `payload`, with its timing expressions resolved as
-/// [`resolve_uploaded_timing`] resolves them and fonts as a render with `config` resolves them:
+/// What [`crate::json::check`] finds in `payload`, with the metadata its `media_*` calls read from
+/// the uploaded media `bindings` binds, and fonts as a render with `config` resolves them:
 /// from its font directory, the system, or the media `staged` says the render will stage under
 /// that name. Names `bindings` binds to stored media resolve in `assets`, and a source neither
 /// bound nor staged is missing.
@@ -233,8 +233,8 @@ pub fn checked_composition(
             || bindings.asset(family).is_some()
             || fonts.resolve(family, || None).is_some()
     };
-    let resolved = resolve_uploaded_timing(payload, staged, Arc::clone(&assets), bindings, config)?;
-    let composition = crate::json::parse_value(&resolved)?;
+    let store = media::UploadedMedia::new(staged, Arc::clone(&assets), bindings.clone(), config);
+    let composition = crate::json::parse_value_with_store(payload, &store)?;
     let diagnostics = crate::json::check_composition(
         &composition,
         payload,
@@ -246,21 +246,6 @@ pub fn checked_composition(
         }),
     );
     Ok((composition, diagnostics))
-}
-
-/// `payload` with its timing expressions resolved from the metadata of the uploaded media they
-/// read through the supplied bindings. Media that
-/// `staged` names is fetched only when the render starts, after its timing is read, so a timing
-/// expression reading it fails, as does one reading a name that isn't uploaded.
-pub fn resolve_uploaded_timing<'a>(
-    payload: &'a serde_json::Value,
-    staged: &(dyn Fn(&str) -> bool + Sync),
-    assets: Arc<dyn AssetResolver>,
-    bindings: &MediaBindings,
-    config: &RenderConfig,
-) -> Result<std::borrow::Cow<'a, serde_json::Value>, crate::json::ParseError> {
-    let store = media::UploadedMedia::new(staged, assets, bindings.clone(), config);
-    crate::json::resolve_timing_from_store(payload, &store)
 }
 
 /// The composition `payload` describes. A payload that isn't one fails with

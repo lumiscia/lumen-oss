@@ -14,7 +14,7 @@ const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
 /// Times meant to land on a frame, like seconds times a frame rate, miss it by a few `f64`
 /// rounding steps, each about 1e-10 of a frame or less over the first million frames (over nine
 /// hours at 30 fps).
-const FRAME_SNAP: f64 = 1e-9;
+pub const FRAME_SNAP: f64 = 1e-9;
 
 /// `frame`, or the whole frame it is within [`FRAME_SNAP`] of.
 pub fn snap_frame(frame: f64) -> f64 {

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ParseError, load, read_json};
+use super::{parse_value, read_json};
 use crate::expr::InstanceScope;
 use crate::{
     composition::{Composition, SceneId},
@@ -44,8 +44,7 @@ pub fn evaluate_param(
 ) -> Result<Value, Vec<Diagnostic>> {
     let root = read_json(composition_json)
         .map_err(|error| vec![Diagnostic::from_error(&error, &Value::Null)])?;
-    let composition =
-        load(&root).map_err(|errors| ParseError::new(&root, errors).into_diagnostics())?;
+    let composition = parse_value(&root).map_err(|error| error.into_diagnostics())?;
     evaluate(&composition, request).map_err(|error| vec![Diagnostic::from_error(&error, &root)])
 }
 

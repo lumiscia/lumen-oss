@@ -662,7 +662,7 @@
       "type": "object"
     },
     "MediaLocation": {
-      "description": "Where a composition names a source.",
+      "description": "Where a composition names a source or reads its metadata.",
       "oneOf": [
         {
           "$ref": "#/$defs/NodeParamAt",
@@ -699,6 +699,24 @@
             }
           },
           "required": ["type", "track", "clip", "index"],
+          "type": "object"
+        },
+        {
+          "description": "A value outside the nodes, in the root or in a template, such as\n`timeline.duration_frames` or an audio clip's `gain`.",
+          "properties": {
+            "pointer": {
+              "description": "The value's JSON pointer in its scene, such as `/audio/clips/0/gain`.",
+              "type": "string"
+            },
+            "template": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            }
+          },
+          "required": ["type", "pointer"],
           "type": "object"
         }
       ]
@@ -754,7 +772,7 @@
           "type": "integer"
         },
         "param": {
-          "description": "The param's path in the node's `params`, such as `source` or `content[1].font_family`.",
+          "description": "The param's path in the node's `params`, such as `source` or `content[1].font_family`,\nor empty for an expression nested in a param.",
           "type": "string"
         },
         "template": {

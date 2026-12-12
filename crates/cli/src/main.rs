@@ -76,8 +76,7 @@ fn check(args: &CheckArgs) -> Result<bool> {
     let media_store = args.source.media_store()?.explaining_missing_sources();
     let known_font = |family: &str| media_store.resolve(family, AssetKind::Font).is_ok();
     let checked = lumen_engine::json::read_document(&raw).and_then(|root| {
-        let resolved = lumen_engine::json::resolve_timing_from_store(&root, &media_store)?;
-        let composition = lumen_engine::json::parse_value(&resolved)?;
+        let composition = lumen_engine::json::parse_value_with_store(&root, &media_store)?;
         Ok(lumen_engine::json::check_composition(
             &composition,
             &root,
@@ -164,16 +163,12 @@ fn run(args: &RenderArgs) -> Result<()> {
     )
 }
 
-/// The composition `source` names, with its timing expressions resolved from the metadata of the
-/// media they read.
+/// The composition `source` names, with the metadata of the media its expressions read.
 fn load_composition(source: &SourceArgs) -> Result<Composition> {
     let raw = source.read_composition()?;
     let media_store = source.media_store()?.explaining_missing_sources();
     lumen_engine::json::read_document(&raw)
-        .and_then(|root| {
-            let root = lumen_engine::json::resolve_timing_from_store(&root, &media_store)?;
-            lumen_engine::json::parse_value(&root)
-        })
+        .and_then(|root| lumen_engine::json::parse_value_with_store(&root, &media_store))
         .with_context(|| format!("failed to parse composition {}", source.composition_name()))
 }
 

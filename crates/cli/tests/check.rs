@@ -9,12 +9,17 @@ use serde_json::{Value, json};
 
 fn check(composition: &Value, format: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("composition.json");
+    check_in(dir.path(), composition, format)
+}
+
+/// `lumen check` of `composition`, written into `dir`, which is also its media root.
+fn check_in(dir: &std::path::Path, composition: &Value, format: &[&str]) -> Output {
+    let path = dir.join("composition.json");
     std::fs::write(&path, composition.to_string()).expect("write composition");
     Command::new(env!("CARGO_BIN_EXE_lumen"))
         .args(["check", path.to_str().unwrap()])
         .args(format)
-        .args(["--media-root", dir.path().to_str().unwrap()])
+        .args(["--media-root", dir.to_str().unwrap()])
         .env_remove("LUMEN_FONT_DIR")
         .output()
         .expect("run lumen")
@@ -99,6 +104,39 @@ fn missing_media_and_stored_media_ids_are_errors() {
         assert_eq!(diagnostics[0]["code"], json!("media.not_found"));
         assert_eq!(diagnostics[0]["path"], json!("/nodes/0/params/source"));
     }
+}
+
+#[test]
+fn a_timing_value_reads_the_metadata_of_a_file_under_the_media_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let composition = json!({
+        "timeline": { "fps": 29.97, "duration_frames": "=media_frames('intro.mp4')" },
+        "render_settings": { "width": 16, "height": 16 },
+        "assets": { "intro.mp4": "video" },
+        "nodes": [{ "id": 1, "type": "background" }, { "id": 2, "type": "media_output" }],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    });
+    let output = check_in(dir.path(), &composition, &["--format", "json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let found: Vec<_> = (report["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter())
+    .map(|d| (d["code"].clone(), d["path"].clone()))
+    .collect();
+    assert_eq!(
+        found,
+        [(json!("media.not_found"), json!("/timeline/duration_frames"))]
+    );
+
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../media/tests/fixtures/ntsc.mp4"
+    );
+    std::fs::copy(fixture, dir.path().join("intro.mp4")).expect("copy the fixture");
+    let output = check_in(dir.path(), &composition, &["--format", "json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 
 #[test]
