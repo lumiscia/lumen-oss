@@ -1,9 +1,25 @@
 import type { AssetRef, Media } from "@lumiscia/lumen-types";
 
 import { LumenError } from "./errors.js";
-import type { UploadAssetFile, UploadMediaOptions } from "./types.js";
+import type {
+  FailedAssetUpload,
+  UploadedAsset,
+  UploadAssetFile,
+  UploadMediaOptions,
+} from "./types.js";
 
 export const defaultAssetConcurrency = 4;
+
+/** A batch finished with failures. Reuse successful uploads and retry only the failed keys. */
+export class AssetUploadError extends LumenError {
+  constructor(
+    readonly uploaded: Readonly<Record<string, UploadedAsset>>,
+    readonly failed: Readonly<Record<string, FailedAssetUpload>>,
+  ) {
+    super("asset_upload_failed", `Upload failed for ${Object.keys(failed).join(", ")}.`);
+    this.name = "AssetUploadError";
+  }
+}
 
 /** `uploadMedia`'s options for an asset's file, given as a bare body or with options. */
 export function uploadOptionsOf(
@@ -23,7 +39,7 @@ export function uploadOptionsOf(
  * Whether media is ready to use as `ref`: `true` once validated as its kind, `false` while the host
  * is still checking it. Throws when the host rejected it or validated it as another kind.
  */
-export function isReadyAs(media: Media, ref: AssetRef): boolean {
+export function isReadyAs(media: Media, ref: AssetRef): media is UploadedAsset {
   if (media.status === "rejected") {
     throw new LumenError(
       "media_rejected",
@@ -33,7 +49,7 @@ export function isReadyAs(media: Media, ref: AssetRef): boolean {
   if (media.status !== "validated") {
     return false;
   }
-  if (media.kind !== null && media.kind !== ref.kind) {
+  if (media.kind !== ref.kind) {
     throw new LumenError(
       "asset_kind_mismatch",
       `Asset "${ref.name}" is declared as ${ref.kind}, but the upload is ${media.kind}.`,

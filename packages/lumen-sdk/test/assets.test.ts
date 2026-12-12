@@ -1,9 +1,10 @@
 import type { AssetRef } from "@lumiscia/lumen-types";
 import { describe, expect, expectTypeOf, test } from "vitest";
 
+import { AssetUploadError } from "../src/assets.js";
 import { Lumen } from "../src/client.js";
 import { LumenError } from "../src/errors.js";
-import type { FailedAssetUpload, UploadAssetFiles, UploadedAsset } from "../src/types.js";
+import type { UploadAssetFiles, UploadedAsset } from "../src/types.js";
 
 const assets = {
   interview: { type: "asset", name: "interview", kind: "video" },
@@ -71,28 +72,14 @@ describe("Lumen uploadAssets", () => {
       logo: new File([new Uint8Array(3)], "logo.png"),
     });
 
-    expect(result.ok).toBe(true);
-    expect(result.failed).toEqual({});
-    expect(result.uploaded.interview).toMatchObject({
-      ref: assets.interview,
-      media: { id: "a.mp4", status: "validated", kind: "video" },
-      source: "asset:a.mp4",
-    });
-    expect(result.uploaded.logo?.source).toBe("asset:logo.png");
+    expect(result.interview).toMatchObject({ id: "a.mp4", status: "validated", kind: "video" });
+    expect(result.logo.id).toBe("logo.png");
+    expectTypeOf(result.interview).toEqualTypeOf<UploadedAsset<typeof assets.interview>>();
+    expectTypeOf(result.logo.kind).toEqualTypeOf<"image">();
     expect(host.requests.filter((request) => request.startsWith("GET")).sort()).toEqual([
       "GET /v1/media/a.mp4",
       "GET /v1/media/logo.png",
     ]);
-    if (result.ok) {
-      expectTypeOf(result.uploaded.interview).toEqualTypeOf<
-        UploadedAsset<typeof assets.interview>
-      >();
-      expectTypeOf(result.uploaded.logo.ref.kind).toEqualTypeOf<"image">();
-    } else {
-      expectTypeOf(result.failed.logo).toEqualTypeOf<
-        FailedAssetUpload<typeof assets.logo> | undefined
-      >();
-    }
   });
 
   test("never has more uploads in flight than its concurrency", async () => {
@@ -104,7 +91,7 @@ describe("Lumen uploadAssets", () => {
 
     const result = await host.lumen.uploadAssets(many, files, { concurrency: 2 });
 
-    expect(result.ok).toBe(true);
+    expect(Object.keys(result)).toHaveLength(5);
     expect(host.maxInFlight()).toBe(2);
   });
 
@@ -115,49 +102,60 @@ describe("Lumen uploadAssets", () => {
         : validated(id === "logo.png" ? "video" : "image"),
     );
 
-    const first = await host.lumen.uploadAssets(assets, {
+    await expect(
+      host.lumen.uploadAssets(assets, {
+        interview: file("a.mp4"),
+        logo: file("logo.png"),
+      }),
+    ).rejects.toMatchObject({
+      uploaded: {},
+      failed: {
+        interview: {
+          error: {
+            code: "media_rejected",
+            message: 'Asset "interview" was rejected: no video stream',
+          },
+        },
+        logo: {
+          ref: assets.logo,
+          error: { code: "asset_kind_mismatch" },
+          media: { id: "logo.png" },
+        },
+      },
+    });
+    const retry = await host.lumen.uploadAssets({ logo: assets.logo }, { logo: file("ok.png") });
+    expect(retry.logo.id).toBe("ok.png");
+  });
+
+  test("retains completed uploads if a validated response is missing its kind", async () => {
+    const host = fakeHost((id) =>
+      id === "a.mp4" ? validated("video") : { status: "validated", kind: null },
+    );
+    const batch = host.lumen.uploadAssets(assets, {
       interview: file("a.mp4"),
       logo: file("logo.png"),
     });
-
-    expect(first.ok).toBe(false);
-    expect(first.uploaded).toEqual({});
-    expect(first.failed.interview?.error).toMatchObject({
-      code: "media_rejected",
-      message: 'Asset "interview" was rejected: no video stream',
+    await expect(batch).rejects.toBeInstanceOf(AssetUploadError);
+    await expect(batch).rejects.toMatchObject({
+      uploaded: { interview: { id: "a.mp4" } },
+      failed: { logo: { error: { code: "asset_kind_mismatch" } } },
     });
-    expect(first.failed.logo).toMatchObject({
-      ref: assets.logo,
-      error: { code: "asset_kind_mismatch" },
-      media: { id: "logo.png" },
-    });
-
-    const retry = await host.lumen.uploadAssets({ logo: assets.logo }, { logo: file("ok.png") });
-    expect(retry.ok && retry.uploaded.logo.source).toBe("asset:ok.png");
   });
 
-  test("aborting fails the assets not yet ready with the reason and keeps the ready ones", async () => {
+  test("aborting rejects with the signal reason", async () => {
     const controller = new AbortController();
-    const host = fakeHost((id) => {
-      if (id === "logo.png") {
-        controller.abort(new Error("stop"));
-        return { status: "pending" };
-      }
-      return validated("video");
+    const host = fakeHost(() => {
+      controller.abort(new Error("stop"));
+      return { status: "pending" };
     });
-
-    const result = await host.lumen.uploadAssets(
-      assets,
-      { interview: file("a.mp4"), logo: file("logo.png") },
-      { concurrency: 1, signal: controller.signal },
-    );
-
-    expect(result.ok).toBe(false);
-    expect(result.uploaded.interview?.source).toBe("asset:a.mp4");
-    expect(result.failed.logo).toMatchObject({
-      error: new Error("stop"),
-      media: { id: "logo.png" },
-    });
+    await expect(
+      host.lumen.uploadAssets(
+        assets,
+        { interview: file("a.mp4"), logo: file("logo.png") },
+        { concurrency: 1, signal: controller.signal },
+      ),
+    ).rejects.toThrow("stop");
+    expect(host.requests.some((request) => request.includes("logo.png"))).toBe(false);
   });
 
   test("a missing file or a bad concurrency rejects before any request", async () => {

@@ -17,10 +17,13 @@ const assetKinds = {
 export function defineAssets<const Declarations extends AssetDeclarations>(
   declarations: Declarations,
 ): AssetRefs<Declarations> {
-  const refs: Record<string, AssetRef> = {};
+  const refs: Record<string, AssetRef> = Object.create(null);
   for (const [name, kind] of Object.entries(declarations)) {
-    if (name === "") {
+    if (name.trim() === "") {
       throw new TypeError("An asset alias must not be empty.");
+    }
+    if (/^(?:=|asset:|lumen:)/.test(name)) {
+      throw new TypeError(`Expected a plain asset name, got "${name}".`);
     }
     if (!Object.hasOwn(assetKinds, kind)) {
       throw new TypeError(`Asset "${name}" has unknown kind ${JSON.stringify(kind)}.`);

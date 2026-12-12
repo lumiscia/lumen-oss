@@ -1,4 +1,5 @@
 export { Lumen, assetSource } from "./client.js";
+export { AssetUploadError } from "./assets.js";
 export { LumenError } from "./errors.js";
 export type { LumenErrorFields } from "./errors.js";
 export { outputFile } from "./output.js";

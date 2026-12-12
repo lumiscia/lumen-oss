@@ -8,7 +8,13 @@ import type {
   Media,
 } from "@lumiscia/lumen-types";
 
-import { defaultAssetConcurrency, eachBounded, isReadyAs, uploadOptionsOf } from "./assets.js";
+import {
+  AssetUploadError,
+  defaultAssetConcurrency,
+  eachBounded,
+  isReadyAs,
+  uploadOptionsOf,
+} from "./assets.js";
 import { LumenError, errorFromResponse, isRecord, readDiagnostics } from "./errors.js";
 import { parseMedia, parsePart, parseUploadId, parseUploadTarget } from "./media.js";
 import { isTerminal, parseRender, renderError, resolveUrl } from "./render.js";
@@ -326,14 +332,13 @@ export class Lumen {
 
   /**
    * Uploads a file for each declared asset, `concurrency` at a time, and waits until the host has
-   * validated each as its declared kind. Resolves with what happened to each asset, and rejects
-   * only on invalid options; a failed asset leaves the others uploaded, so retry just the failed
-   * keys. Nothing here starts a render.
+   * validated each as its declared kind. An `AssetUploadError` retains the completed media and
+   * individual failures. Nothing here starts a render.
    *
    * ```ts
    * const assets = defineAssets({ interview: "video", logo: "image" });
-   * const result = await lumen.uploadAssets(assets, { interview: file, logo: { body, fileName } });
-   * if (result.ok) result.uploaded.interview.source; // `asset:<id>`
+   * const uploaded = await lumen.uploadAssets(assets, { interview: file, logo: { body, fileName } });
+   * const id = uploaded.interview.id;
    * ```
    */
   async uploadAssets<Refs extends AssetRefSet>(
@@ -351,13 +356,18 @@ export class Lumen {
     const refs: Readonly<Record<string, AssetRef>> = assets;
     const fileOf = files as Readonly<Record<string, UploadAssetFile | undefined>>;
     const keys = Object.keys(refs);
-    const missing = keys.find((key) => fileOf[key] === undefined);
-    if (missing !== undefined) {
-      throw new LumenError("invalid_upload", `No file was given for asset "${missing}".`);
+    signal?.throwIfAborted();
+    for (const key of keys) {
+      if (!Object.hasOwn(fileOf, key) || fileOf[key] === undefined) {
+        throw new LumenError("invalid_upload", `No file was given for asset "${key}".`);
+      }
+      if (refs[key]?.name !== key || refs[key]?.kind === "lut") {
+        throw new LumenError("invalid_upload", `Expected an uploadable asset named "${key}".`);
+      }
     }
 
-    const uploaded: Record<string, UploadedAsset> = {};
-    const failed: Record<string, FailedAssetUpload> = {};
+    const uploaded: Record<string, UploadedAsset> = Object.create(null);
+    const failed: Record<string, FailedAssetUpload> = Object.create(null);
     await eachBounded(keys, concurrency, async (key) => {
       const ref = refs[key] as AssetRef;
       let media: Media | undefined;
@@ -378,13 +388,16 @@ export class Lumen {
             delayMs = error.retryAfterMs ?? Math.min(delayMs * 2, maxReadyPollMs);
           }
         }
-        uploaded[key] = { ref, media, source: assetSource(media) };
+        uploaded[key] = media;
       } catch (error) {
         failed[key] = { ref, error, ...(media !== undefined ? { media } : {}) };
       }
     });
-    const ok = keys.every((key) => key in uploaded);
-    return { ok, uploaded, failed } as UploadAssetsResult<Refs>;
+    signal?.throwIfAborted();
+    if (Object.keys(failed).length > 0) {
+      throw new AssetUploadError(uploaded, failed);
+    }
+    return uploaded as UploadAssetsResult<Refs>;
   }
 
   /** Has the API fetch a file from a public URL, for renders to use. */
