@@ -443,9 +443,13 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   #addResolved(node: NodeInput, asInput: boolean, reserved: ReadonlySet<number>): CompositionNode {
     const {
       [shaderDefinition]: shader,
+      [clipDefinition]: made,
       inputs,
       ...input
-    } = node as NodeInput & { readonly [shaderDefinition]?: ShaderDefinition };
+    } = node as NodeInput & {
+      readonly [shaderDefinition]?: ShaderDefinition;
+      readonly [clipDefinition]?: AnyCompositionDefinition;
+    };
     const sources = Object.entries(
       (inputs ?? {}) as Readonly<Record<string, NodeSource | readonly NodeSource[]>>,
     ).map(([toPort, from]) => ({
@@ -467,7 +471,7 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     if (input.type === "clip") {
       this.#checkPlacement(
         (input.params as { readonly composition?: unknown } | undefined)?.composition,
-        (node as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
+        made,
       );
     }
     if (shader !== undefined) {

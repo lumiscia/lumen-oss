@@ -41,7 +41,11 @@ export type AssetBindingOptions<
     } & AssetsOption<Exclude<Name, NoInfer<Remote> | Font>, Exclude<Font, NoInfer<Remote>>>;
 
 type AssetsOption<Required extends string, Optional extends string> = [Required] extends [never]
-  ? { readonly assets?: { readonly [Key in Optional]?: AssetBindingValue } }
+  ? {
+      readonly assets?: [Optional] extends [never]
+        ? Readonly<Record<string, never>>
+        : { readonly [Key in Optional]?: AssetBindingValue };
+    }
   : {
       /** Uploaded media for each declared name `media` doesn't bind. */
       readonly assets: { readonly [Key in Required]: AssetBindingValue } & {

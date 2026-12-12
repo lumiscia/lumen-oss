@@ -299,6 +299,8 @@ describe("defineComposition", () => {
     );
     const film = composition({ compositions: [raster], root: raster.clip() });
     expect(Object.getOwnPropertySymbols(film.toJSON().nodes[0])).toEqual([]);
+    const outer = defineComposition({ name: "outer", compositions: [raster], root: raster.clip() });
+    expect(Object.getOwnPropertySymbols(outer.template.nodes[0])).toEqual([]);
     // A clip written by hand names its composition and nothing else.
     expect(() =>
       composition({ compositions: [raster], root: n.clip({ composition: "card" }) }),
