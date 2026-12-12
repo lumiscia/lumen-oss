@@ -71,3 +71,43 @@ fn browser_fixtures_match_native_packets_and_seek_grid() {
         assert!(movie.seek(movie.frames).is_none());
     }
 }
+
+#[test]
+#[ignore = "run packages/lumen-preview/spike/fixtures.sh first"]
+fn cued_cluster_matches_the_full_decode_window() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/lumen-preview/spike/generated");
+    for name in ["vp9.webm", "alpha.webm", "long.webm"] {
+        let data = fs::read(fixtures.join(name)).unwrap();
+        let full = webm::open(&data).unwrap();
+        let mut seek = webm::Seek::new(&data[..4096], data.len()).unwrap();
+        let element = |seek: &webm::Seek, offset| {
+            let len = seek.extent(offset, &data[offset..offset + 12]).unwrap();
+            &data[offset..offset + len]
+        };
+        let cues = element(&seek, seek.cues_offset);
+        assert!(seek.load_cues(&cues[..cues.len() - 1]).is_err());
+        seek.load_cues(cues).unwrap();
+        for frame in 0..full.frames {
+            let offset = seek.cluster_offset(frame).unwrap();
+            let cluster = element(&seek, offset);
+            assert!(seek.cluster_bound(frame) >= offset + cluster.len());
+            if frame == 0 {
+                assert!(seek.window(frame, &cluster[..cluster.len() - 1]).is_err());
+            }
+            let actual = seek.window(frame, cluster).unwrap();
+            let (key, target) = full.seek(frame).unwrap();
+            let expected = &full.video.packets[key..=target];
+            assert_eq!(expected.len(), actual.packets.len());
+            for (a, b) in actual.packets.iter().zip(expected) {
+                assert_eq!(a.pts, b.pts);
+                assert_eq!(a.key, b.key);
+                assert_eq!(a.bytes.start + offset..a.bytes.end + offset, b.bytes);
+                assert_eq!(
+                    a.alpha.as_ref().map(|r| r.start + offset..r.end + offset),
+                    b.alpha
+                );
+            }
+        }
+    }
+}

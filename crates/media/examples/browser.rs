@@ -67,20 +67,7 @@ impl Index {
             .packets
             .get(first..)
             .ok_or_else(|| JsError::new("bad packet index"))?;
-        let mut out = Vec::with_capacity(count.min(packets.len()) * 7);
-        for p in packets.iter().take(count) {
-            let alpha = p.alpha.clone().unwrap_or_default();
-            out.extend([
-                p.bytes.start as f64,
-                p.bytes.end as f64,
-                t.micros(p.pts) as f64,
-                t.micros(p.duration.into()) as f64,
-                u8::from(p.key) as f64,
-                alpha.start as f64,
-                alpha.end as f64,
-            ]);
-        }
-        Ok(out)
+        Ok(encode_batch(t, &packets[..count.min(packets.len())]))
     }
 
     pub fn seek(&self, frame: u32) -> Result<Vec<u32>, JsError> {
@@ -102,6 +89,73 @@ impl Index {
         } else {
             Ok(&self.0.video)
         }
+    }
+}
+
+fn encode_batch(t: &Track, packets: &[lumen_media::demux::Packet]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(packets.len() * 7);
+    for p in packets {
+        let alpha = p.alpha.clone().unwrap_or_default();
+        out.extend([
+            p.bytes.start as f64,
+            p.bytes.end as f64,
+            t.micros(p.pts) as f64,
+            t.micros(p.duration.into()) as f64,
+            u8::from(p.key) as f64,
+            alpha.start as f64,
+            alpha.end as f64,
+        ]);
+    }
+    out
+}
+
+#[wasm_bindgen]
+pub struct WebmSeek(webm::Seek);
+
+#[wasm_bindgen]
+impl WebmSeek {
+    #[wasm_bindgen(constructor)]
+    pub fn new(prefix: &[u8], file_len: usize) -> Result<Self, JsError> {
+        webm::Seek::new(prefix, file_len)
+            .map(Self)
+            .map_err(JsError::new)
+    }
+
+    pub fn width(&self) -> u32 {
+        self.0.video().width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.0.video().height
+    }
+
+    pub fn codec(&self) -> String {
+        self.0.video().codec.clone()
+    }
+
+    pub fn cues_offset(&self) -> usize {
+        self.0.cues_offset
+    }
+
+    pub fn extent(&self, offset: usize, header: &[u8]) -> Result<usize, JsError> {
+        self.0.extent(offset, header).map_err(JsError::new)
+    }
+
+    pub fn load_cues(&mut self, data: &[u8]) -> Result<(), JsError> {
+        self.0.load_cues(data).map_err(JsError::new)
+    }
+
+    pub fn cluster_offset(&self, frame: u32) -> Result<usize, JsError> {
+        self.0.cluster_offset(frame).map_err(JsError::new)
+    }
+
+    pub fn cluster_bound(&self, frame: u32) -> usize {
+        self.0.cluster_bound(frame)
+    }
+
+    pub fn window(&mut self, frame: u32, data: &[u8]) -> Result<Vec<f64>, JsError> {
+        let t = self.0.window(frame, data).map_err(JsError::new)?;
+        Ok(encode_batch(t, &t.packets))
     }
 }
 
