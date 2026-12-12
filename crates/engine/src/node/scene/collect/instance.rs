@@ -21,8 +21,8 @@ use crate::error::{LumenError, RenderError};
 use crate::expr::{ExpressionContext, InstanceEvaluator, InstanceScope};
 use crate::gpu::frame_graph::FrameCx;
 use crate::node::instance_count::at_instance;
-use crate::node::scene::{Instance3d, InstanceCopies, MAX_INSTANCES, Placement3d, Pose3d};
-use crate::node::{Deferred, DelegateEvalContext, Node, NodeId, ParamValue, required_input};
+use crate::node::scene::{Instance3d, MAX_INSTANCES, Placement3d, Pose3d};
+use crate::node::{Deferred, Node, NodeId, ParamValue, required_input};
 
 const _: () = assert!(MAX_INSTANCES as usize <= MAX_SCENE_NODES);
 
@@ -314,12 +314,7 @@ impl Collected {
         parent: Mat4,
         matte: Option<u8>,
     ) -> crate::Result<()> {
-        let expr = cx.expr();
-        let ctx = DelegateEvalContext::new(node.id, &expr);
-        let count = match literal_copies(node) {
-            Some(copies) => copies.0.len() as u32,
-            None => ctx.eval_field("count", &node.params.count)?.0,
-        };
+        let count = node.count(&cx.expr())?;
         if count == 0 {
             return Ok(());
         }
@@ -618,14 +613,6 @@ pub(super) fn rebased(skin: &PosedSkin, world: Mat4, joint_base: usize) -> Posed
     }
 }
 
-/// The list `node` places its copies from, if it has any copies in it.
-fn literal_copies(node: &Instance3d) -> Option<&InstanceCopies> {
-    match &node.params.copies {
-        Deferred::Value(copies) if !copies.0.is_empty() => Some(copies),
-        _ => None,
-    }
-}
-
 /// The placements and tints of `node`'s `count` copies: those kept from an earlier frame when its
 /// params don't read the frame, or evaluated, and whether frames draw them again.
 fn placements(
@@ -633,7 +620,7 @@ fn placements(
     node: &Instance3d,
     count: u32,
 ) -> crate::Result<(Arc<Placements>, bool)> {
-    let copies = literal_copies(node);
+    let copies = node.literal_copies();
     let keep = copies.is_some() || !node.is_frame_dependent();
     if keep && let Some(kept) = cx.kept_placements(node.id, count) {
         return Ok((kept, true));

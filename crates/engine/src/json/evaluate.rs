@@ -72,23 +72,39 @@ fn evaluate(composition: &Composition, request: &EvaluateRequest) -> crate::Resu
     if let Some(index) = request.instance
         && request.param != "count"
     {
-        let count = match node {
-            NodeKind::Instance2d(instances) => {
-                Some(instances.params.count.eval(request.node, "count", &ctx)?.0)
-            }
+        let instances = match node {
+            NodeKind::Instance2d(instances) => Some((
+                instances.count(&ctx)?,
+                crate::node::vector::drawing::Instance2d::is_per_copy(&request.param),
+            )),
             #[cfg(feature = "3d")]
-            NodeKind::Instance3d(instances) => {
-                Some(instances.params.count.eval(request.node, "count", &ctx)?.0)
-            }
+            NodeKind::Instance3d(instances) => Some((
+                instances.count(&ctx)?,
+                crate::node::scene::Instance3d::is_per_copy(&request.param),
+            )),
             _ => None,
         };
-        if let Some(count) = count {
+        if let Some((count, per_copy)) = instances {
+            if per_copy && index >= count {
+                return Err(RenderError::evaluating_node(
+                    node,
+                    format!("there is no copy {index}, as it places {count} copies"),
+                )
+                .into());
+            }
             ctx.instance = Some(InstanceScope { index, count });
         }
     }
-    if let NodeKind::Instance2d(instances) = node
-        && let Some(value) = instances.evaluate_copy_param(&request.param, &ctx)
-    {
+    let copy = match node {
+        NodeKind::Instance2d(instances) => instances.evaluate_copy_param(&request.param, &ctx),
+        #[cfg(feature = "3d")]
+        NodeKind::Instance3d(instances) => ctx
+            .instance
+            .and_then(|copy| instances.literal_copy_param(&request.param, copy.index))
+            .map(Ok),
+        _ => None,
+    };
+    if let Some(value) = copy {
         return value;
     }
     node.evaluate_property(&request.param, &ctx)
@@ -304,9 +320,107 @@ mod tests {
             evaluate_param(&json, &copy(3)).unwrap(),
             json!([6.0, 0.0, 4.0])
         );
+        let diagnostics = evaluate_param(&json, &copy(4)).unwrap_err();
+        assert_eq!(diagnostics[0].code, "render.node_evaluation");
+        assert!(
+            diagnostics[0].message.contains("no copy 4"),
+            "{diagnostics:?}"
+        );
         let diagnostics = evaluate_param(&json, &request(2, "position", 0.0)).unwrap_err();
         assert_eq!(diagnostics[0].code, "expression.evaluate");
         assert_eq!(diagnostics[0].path, "/nodes/1/params/position");
+    }
+
+    #[cfg(feature = "3d")]
+    #[test]
+    fn an_instance_3d_param_is_read_from_the_requested_literal_copy() {
+        let json = composition(
+            json!([
+                { "id": 1, "type": "shape_3d" },
+                {
+                    "id": 2,
+                    "type": "instance_3d",
+                    "params": { "copies": [{}, { "position": [2, 0, 1], "tint": "#ff8040" }] },
+                },
+                { "id": 3, "type": "render_3d" },
+                { "id": 4, "type": "media_output" },
+            ]),
+            json!([
+                connect(1, 2, "scene"),
+                connect(2, 3, "scene"),
+                connect(3, 4, "source")
+            ]),
+        );
+        let copy = |param, index| EvaluateRequest {
+            instance: Some(index),
+            ..request(2, param, 0.0)
+        };
+        assert_eq!(
+            evaluate_param(&json, &copy("position", 1)).unwrap(),
+            json!([2.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            evaluate_param(&json, &copy("tint", 1)).unwrap(),
+            json!([255, 128, 64, 255])
+        );
+        assert_eq!(
+            evaluate_param(&json, &copy("scale", 0)).unwrap(),
+            json!([1.0, 1.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn an_instance_2d_param_is_read_from_the_requested_literal_copy() {
+        let json = composition(
+            json!([
+                { "id": 1, "type": "shape_2d" },
+                { "id": 2, "type": "fill_2d" },
+                {
+                    "id": 3,
+                    "type": "instance_2d",
+                    "params": { "copies": [
+                        {},
+                        { "position": [40, 0] },
+                        { "position": [80, 0], "rotation": 45 },
+                    ] },
+                },
+                { "id": 4, "type": "render_2d" },
+                { "id": 5, "type": "media_output" },
+            ]),
+            json!([
+                connect(1, 2, "geometry"),
+                connect(2, 3, "drawing"),
+                connect(3, 4, "drawing"),
+                connect(4, 5, "source")
+            ]),
+        );
+        let copy = |param, index| {
+            evaluate_param(
+                &json,
+                &EvaluateRequest {
+                    instance: Some(index),
+                    ..request(3, param, 0.0)
+                },
+            )
+        };
+        assert_eq!(copy("position", 2).unwrap(), json!([80.0, 0.0]));
+        assert_eq!(copy("rotation", 2).unwrap(), json!(45.0));
+        assert_eq!(copy("rotation", 1).unwrap(), json!(0.0));
+        let diagnostics = copy("rotation", 3).unwrap_err();
+        assert_eq!(diagnostics[0].code, "render.node_evaluation");
+        assert_eq!(diagnostics[0].path, "/nodes/2");
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("there is no copy 3, as it places 3 copies"),
+            "{diagnostics:?}"
+        );
+        // A param that isn't per copy ignores the copy asked for, and an unknown one says so.
+        assert_eq!(copy("copies", 3).unwrap().as_array().map(Vec::len), Some(3));
+        assert_eq!(
+            copy("nothing", 3).unwrap_err()[0].code,
+            "node.unknown_param"
+        );
     }
 
     #[test]
