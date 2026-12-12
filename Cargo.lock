@@ -1789,6 +1789,7 @@ dependencies = [
  "lumen-engine",
  "lumen-engine-3d",
  "lumen-engine-gpu",
+ "lumen-engine-media",
  "serde",
  "serde_json",
  "tracing",
