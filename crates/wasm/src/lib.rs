@@ -15,7 +15,7 @@ pub use preview::LumenPreviewController;
 /// What is wrong with a composition, without loading or rendering it: an array of diagnostics,
 /// errors and warnings both. With `fonts`, the families the page can load, a text family outside
 /// them that isn't the bundled one is a `font.fallback` warning; without it, fonts aren't checked.
-/// `asset:` references aren't checked, since the page has no asset store to check them against.
+/// Sources aren't checked, since the page passes its media only when it loads the composition.
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen::JsValue {
     let known_font = |family: &str| fonts.iter().flatten().any(|font| font == family);

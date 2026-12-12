@@ -23,6 +23,7 @@ export type {
 } from "./media/index.js";
 export { LumenPreviewSession, mountPreview } from "./session/index.js";
 export type {
+  LumenPreviewAssets,
   LumenPreviewComposition,
   LumenPreviewFonts,
   LumenPreviewMedia,
@@ -30,6 +31,7 @@ export type {
   LumenPreviewMediaKind,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenPreviewStats,
   LumenPreviewStatsCallback,
   LumenPreviewTimeUpdate,

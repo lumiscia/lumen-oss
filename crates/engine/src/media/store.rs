@@ -81,9 +81,8 @@ impl ResolvedMedia {
     }
 }
 
-/// Where a render's media and fonts come from. A source or family may be an asset reference,
-/// `asset:<id>`, which a store with an asset store resolves with [`super::resolve_asset`] and any
-/// other store fails as `media.not_found`.
+/// Where a render's media and fonts come from, by the names the composition uses for them, which
+/// a store may bind to files or to media in an asset store.
 pub trait MediaStore: Send + Sync + Debug {
     /// `source` as media of `kind`, which is what the use reads it as. Video decode settings are
     /// the store's own. The engine asks again each frame a source is used, to learn whether its
@@ -91,7 +90,7 @@ pub trait MediaStore: Send + Sync + Debug {
     /// model and environment resolvers should read their bytes only when asked.
     ///
     /// A source this store doesn't have fails with `media.not_found`, which for a font family
-    /// that isn't an asset reference makes its text fall back to other fonts. One it has but
+    /// [`requires_font`](Self::requires_font) doesn't name makes its text fall back to other fonts. One it has but
     /// can't use as `kind` fails with why: `media.wrong_kind`, `media.unsupported`,
     /// `media.too_large` or `media.decode`.
     fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError>;
@@ -100,6 +99,12 @@ pub trait MediaStore: Send + Sync + Debug {
     /// family name returns its own; the default is a session shared across the process.
     fn text_session(&self) -> Option<&TextSession> {
         None
+    }
+
+    /// Whether text naming `family` must load it from this store rather than fall back to other
+    /// fonts, as a family the store binds to stored media must.
+    fn requires_font(&self, _family: &str) -> bool {
+        false
     }
 }
 

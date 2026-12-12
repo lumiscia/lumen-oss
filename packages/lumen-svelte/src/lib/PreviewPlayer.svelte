@@ -1,7 +1,7 @@
 <script lang="ts">
     import { untrack } from "svelte";
     import { mountPreview, type LumenPreviewSession, type LumenRuntime } from "@lumiscia/lumen-preview";
-    import type { PlayerProps } from "./types.js";
+    import type { PlayerOptions } from "./types.js";
 
     let {
         defaultRuntime,
@@ -11,7 +11,7 @@
         class: className,
         style,
         ...inputs
-    }: PlayerProps & { defaultRuntime: LumenRuntime } = $props();
+    }: PlayerOptions & { defaultRuntime: LumenRuntime } = $props();
 
     // By content, so a manifest rebuilt with the same files doesn't restart the preview.
     const runtimeKey = $derived(JSON.stringify(runtime ?? defaultRuntime));

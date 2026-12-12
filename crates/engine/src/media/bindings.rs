@@ -5,12 +5,11 @@ use std::{collections::HashMap, fmt};
 
 use serde::Deserialize;
 
-use super::{ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, SourceChecker, asset_id};
+use super::{Asset, AssetKind, AssetResolver, SourceChecker, binding_name_problem};
 use crate::error::{MediaError, MediaFailure};
 
 /// Where a host points the names a composition uses as sources and font families, such as
-/// `{ "interview": { "file": "clips/a.mp4" } }`. A name it doesn't bind keeps its usual meaning,
-/// and `asset:<id>` sources can't be bound.
+/// `{ "interview": { "file": "clips/a.mp4" } }`. A name it doesn't bind keeps its usual meaning.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "HashMap<String, MediaBinding>")]
 pub struct MediaBindings(HashMap<String, MediaBinding>);
@@ -21,13 +20,13 @@ pub struct MediaBindings(HashMap<String, MediaBinding>);
 pub enum MediaBinding {
     /// A file, found and checked as a source that is its path would be.
     File(String),
-    /// An asset in the host's store, by its id, read as an `asset:` reference to it would be,
-    /// except that a video with sound also reads as audio. Only a host builds these; JSON can't.
+    /// Media in the host's asset store, by its id, read as the kind it holds, and a video with
+    /// sound also as audio. Only a host builds these; JSON can't.
     #[serde(skip_deserializing)]
     Asset(String),
 }
 
-/// Bindings that name nothing, or that bind an `asset:` reference.
+/// Bindings with a name [`binding_name_problem`] refuses, or with an empty file path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidBindings(String);
 
@@ -44,13 +43,8 @@ impl TryFrom<HashMap<String, MediaBinding>> for MediaBindings {
 
     fn try_from(names: HashMap<String, MediaBinding>) -> Result<Self, Self::Error> {
         for (name, binding) in &names {
-            if name.trim().is_empty() {
-                return Err(InvalidBindings("a bound name must not be empty".into()));
-            }
-            if name.starts_with('=') || name.starts_with("lumen:") || asset_id(name).is_some() {
-                return Err(InvalidBindings(format!(
-                    "`{name}` can't be bound: use a plain source name"
-                )));
+            if let Some(problem) = binding_name_problem(name) {
+                return Err(InvalidBindings(problem));
             }
             if matches!(binding, MediaBinding::File(file) if file.is_empty()) {
                 return Err(InvalidBindings(format!(
@@ -98,7 +92,7 @@ pub(crate) fn resolve_bound_asset(
     id: &str,
     kinds: &[AssetKind],
 ) -> Result<Asset, MediaError> {
-    let bound = format!("`{name}` is bound to `{ASSET_SCHEME}{id}`");
+    let bound = format!("`{name}` is bound to stored media `{id}`");
     let Some(asset) = assets.resolve(id) else {
         let details = format!("{bound}, which this host doesn't have");
         return Err(MediaFailure::not_found(name, details).wanting(kinds).into());
@@ -117,8 +111,8 @@ pub(crate) fn resolve_bound_asset(
     Err(MediaFailure::wrong_kind(name, kinds, Some(kind), bound).into())
 }
 
-/// Checks `asset:` references, and names `bindings` binds to assets, against an asset store, and
-/// no other source.
+/// Checks the names `bindings` binds to stored media against an asset store, and no other
+/// source.
 #[derive(Debug, Clone, Copy)]
 pub struct BoundSources<'a> {
     pub assets: &'a dyn AssetResolver,
@@ -129,12 +123,12 @@ impl SourceChecker for BoundSources<'_> {
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
         match self.bindings.asset(source) {
             Some(id) => resolve_bound_asset(self.assets, source, id, kinds).map(drop),
-            None => AssetSources(self.assets).check_source(source, kinds),
+            None => Ok(()),
         }
     }
 
     fn checks_font(&self, family: &str) -> bool {
-        asset_id(family).is_some() || self.bindings.asset(family).is_some()
+        self.bindings.asset(family).is_some()
     }
 }
 
@@ -151,7 +145,6 @@ mod tests {
         assert_eq!(bindings.path("interview"), "clips/a.mp4");
         assert_eq!(bindings.file("Brand"), Some("brand.ttf"));
         assert_eq!(bindings.path("clips/b.mp4"), "clips/b.mp4");
-        assert_eq!(bindings.path("asset:abc"), "asset:abc");
         assert_eq!(MediaBindings::default().file("interview"), None);
     }
 

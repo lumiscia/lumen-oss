@@ -27,17 +27,28 @@ export interface PreviewMediaInput {
   track?: number | "primary";
 }
 
+/**
+ * One entry the host passes: under `name` in `media`, `fonts` or `assets`. A font's entry holds
+ * only its source.
+ */
+export interface PreviewInput extends PreviewMediaEntry {
+  name: string;
+  role: "asset" | "font" | "media";
+}
+
+/** Tells inputs apart: a name can be both in `media` and in `fonts`. */
+export function previewInputKey({ name, role }: PreviewInput): string {
+  return `${role}:${name}`;
+}
+
 export type PreviewMediaDependency = MediaDependency<PreviewMediaInput>;
 
 /**
  * Why a source is refused whatever the host passes, as `lumen-server` refuses it before looking in
  * its media root: a remote URL, a URI scheme other than `file://`, an empty path or one that goes
- * up with `..`. Null for a source that is looked up, by its name in `media` or as an `asset:` id.
+ * up with `..`. Null for a source that is looked up by its name in `media`.
  */
 export function refusedSource(source: string): string | null {
-  if (source.startsWith("asset:")) {
-    return null;
-  }
   if (/^https?:\/\//i.test(source)) {
     return "remote media sources aren't read: name the source, and pass its URL in `media` under that name";
   }
@@ -58,9 +69,7 @@ export function refusedSource(source: string): string | null {
  * The dependencies of a composition, from what the engine lists it needing and what the host
  * passes: one for each source and kind it is read as, and one for each font. The visual kinds of
  * one use are alternatives, of which the entry's kind picks; its audio, and the kinds of other
- * uses, are each needed. A source an expression computes can be any entry of `media`, so each
- * entry is also read as the kind such a use reads, unless its `kind` or blob type says it holds
- * another or a literal use already reads it as one of them.
+ * uses, are each needed.
  */
 export function previewDependencies(
   inventory: MediaInventory,
@@ -93,26 +102,6 @@ export function previewDependencies(
     }
   }
 
-  for (const { kinds, ...param } of inventory.dynamic) {
-    const at: MediaLocation = { type: "node", ...param };
-    for (const [source, entry] of media) {
-      const declared = entry.kind ?? sourceKind(entry.source);
-      if (declared !== undefined && !kinds.includes(declared)) {
-        continue;
-      }
-      const kind = declared ?? (kinds.length === 1 ? kinds[0] : undefined);
-      if (!kind && kinds.some((read) => dependencies.has(`${read}:${source}`))) {
-        continue;
-      }
-      if (!kind) {
-        throw new Error(
-          `media "${source}" needs a kind: an expression can name it, and its entry and source don't say what it holds`,
-        );
-      }
-      add(source, kind, at, kinds);
-    }
-  }
-
   for (const [family, source] of fonts) {
     dependencies.set(`font:${family}`, {
       key: `font:${family}`,
@@ -122,6 +111,31 @@ export function previewDependencies(
     });
   }
   return [...dependencies.values()];
+}
+
+/**
+ * The host's `media`, `fonts` and `assets` as `media` and `fonts`: an asset binds as a font for a
+ * family the composition names, and as media otherwise or when it also names it as a source.
+ */
+export function bindInputs(
+  inventory: MediaInventory,
+  inputs: Iterable<PreviewInput>,
+): { fonts: Map<string, MediaSourceInput>; media: Map<string, PreviewMediaEntry> } {
+  const families = new Set(inventory.fonts.map(({ family }) => family));
+  const sources = new Set(inventory.media.map(({ source }) => source));
+  const fonts = new Map<string, MediaSourceInput>();
+  const media = new Map<string, PreviewMediaEntry>();
+  for (const input of inputs) {
+    const { name, role } = input;
+    const family = families.has(name);
+    if (role === "font" || (role === "asset" && family)) {
+      fonts.set(name, input.source);
+    }
+    if (role === "media" || (role === "asset" && (!family || sources.has(name)))) {
+      media.set(name, input);
+    }
+  }
+  return { fonts, media };
 }
 
 export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMediaInput): boolean {
@@ -152,9 +166,7 @@ function dependency(
   if (!entry) {
     return fail({
       code: "media.not_found",
-      details: source.startsWith("asset:")
-        ? "the preview has no asset store: pass this asset's URL in `media` under its `asset:` id"
-        : "`media` has no entry by this name",
+      details: "`media` has no entry by this name",
     });
   }
   if (entry.kind !== undefined && !wanted.includes(entry.kind) && kind !== "audio") {

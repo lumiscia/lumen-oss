@@ -12,8 +12,8 @@ import {
   type LumenPreviewRange,
   type PlaybackSettings,
 } from "../playback-range.js";
+import type { PreviewInput } from "../media/dependencies.js";
 import type { MediaEntryState } from "../media/lifecycle.js";
-import { sameMediaInput } from "../media/source.js";
 import { assetHint } from "../asset-hint.js";
 import { invokeCallback } from "../callback.js";
 import { createModuleWorker } from "../module-worker.js";
@@ -45,6 +45,7 @@ import type {
   LumenPreviewComposition,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenRuntime,
   LumenRuntimeFile,
 } from "./types.js";
@@ -449,7 +450,8 @@ export class LumenPreviewSession {
   #syncInputs(live: Attachment): void {
     let next: ResolvedPreviewInputs;
     try {
-      next = resolvePreviewInputs(this.#inputs.composition, this.#inputs.media, this.#inputs.fonts);
+      const { assets, composition, fonts, media } = this.#inputs;
+      next = resolvePreviewInputs(composition, media, fonts, assets);
     } catch (error) {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
@@ -470,8 +472,7 @@ export class LumenPreviewSession {
       live.load &&
       previous &&
       previous.compositionJson === next.compositionJson &&
-      sameEntries(previous.media, next.media, sameMediaEntry) &&
-      sameEntries(previous.fonts, next.fonts, sameMediaInput)
+      sameInputs(previous.inputs, next.inputs)
     ) {
       live.load.inputs = next;
       return;
@@ -492,8 +493,7 @@ export class LumenPreviewSession {
       live.transport.unload();
       live.post({ loadId: load.id, type: "unload" });
       // The worker drops every source on unload, so the next load sends them all again.
-      live.sentFonts = new Map();
-      live.sentMedia = new Map();
+      live.sentInputs = new Map();
       this.#previewInternals.update({
         frame: 0,
         height: 0,
@@ -508,27 +508,18 @@ export class LumenPreviewSession {
       return;
     }
 
-    const media = [...next.media].filter(([source, entry]) => {
-      const sent = live.sentMedia.get(source);
-      return !sent || !sameMediaEntry(sent, entry);
-    });
-    const fonts = [...next.fonts].filter(([family, source]) => {
-      const sent = live.sentFonts.get(family);
-      return !sent || !sameMediaInput(sent, source);
-    });
     try {
       live.post({
+        changed: [...next.inputs]
+          .filter(([key, input]) => !sameInput(live.sentInputs.get(key), input))
+          .map(([, input]) => input),
         clock: live.transport.clock,
         compositionJson,
-        fonts,
-        keepFonts: [...next.fonts.keys()],
-        keepMedia: [...next.media.keys()],
+        keys: [...next.inputs.keys()],
         loadId: load.id,
-        media,
         type: "load",
       });
-      live.sentFonts = next.fonts;
-      live.sentMedia = next.media;
+      live.sentInputs = next.inputs;
     } catch (error) {
       // A source that can't cross to a worker, such as a Request, throws here.
       this.#loadFailed(live, load, error);
@@ -833,11 +824,15 @@ function isRenderScale(renderScale: number | undefined): renderScale is number {
   return renderScale !== undefined && Number.isFinite(renderScale) && renderScale > 0;
 }
 
-export function mountPreview(
+/**
+ * Mounts a preview session on `host`. A composition that declared assets needs an `assets` entry
+ * for each of their names.
+ */
+export function mountPreview<Composition extends LumenPreviewComposition = LumenPreviewComposition>(
   host: HTMLElement,
-  options: LumenPreviewSessionOptions,
+  options: WithDeclaredAssets<LumenPreviewSessionOptions, Composition>,
 ): LumenPreviewSession {
-  const session = new LumenPreviewSession(options);
+  const session = new LumenPreviewSession(options as LumenPreviewSessionOptions);
   void session.attach(host);
   return session;
 }
@@ -960,19 +955,15 @@ function startWorker(
   });
 }
 
-function sameEntries<T>(
-  left: ReadonlyMap<string, T>,
-  right: ReadonlyMap<string, T>,
-  same: (left: T, right: T) => boolean,
+function sameInput(left: PreviewInput | undefined, right: PreviewInput): boolean {
+  return left !== undefined && sameMediaEntry(left, right);
+}
+
+function sameInputs(
+  left: ReadonlyMap<string, PreviewInput>,
+  right: ReadonlyMap<string, PreviewInput>,
 ): boolean {
-  if (left.size !== right.size) {
-    return false;
-  }
-  for (const [key, value] of left) {
-    const other = right.get(key);
-    if (other === undefined || !same(value, other)) {
-      return false;
-    }
-  }
-  return true;
+  return (
+    left.size === right.size && [...left].every(([key, input]) => sameInput(right.get(key), input))
+  );
 }

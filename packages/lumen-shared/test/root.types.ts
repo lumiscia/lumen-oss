@@ -1,4 +1,13 @@
-import { composition, defineComposition, defineProps, nodes as n, prop } from "../src/index.js";
+import {
+  composition,
+  defineAssets,
+  defineComposition,
+  defineProps,
+  nodes as n,
+  prop,
+  type AssetRef,
+  type Composition,
+} from "../src/index.js";
 
 const props = defineProps({ title: prop.string(), size: prop.number(72) });
 const card = defineComposition({
@@ -21,3 +30,23 @@ defineComposition({ name: "card", root: n.text(), build: () => n.text() });
 composition({ root: 0 });
 // @ts-expect-error a declarative template has no pre-existing nodes
 defineComposition({ name: "empty", root: 0 });
+
+const media = defineAssets({ opening: "video", logo: "image" });
+const shot = defineProps({ shot: prop.asset("video") });
+const reel = defineComposition({
+  name: "reel",
+  props: shot,
+  root: n.media_in({ source: shot.shot }),
+});
+const declared = composition({
+  assets: media,
+  root: n.multimerge({
+    layers: [reel.clip({ props: { shot: media.opening } }), n.media_in({ source: media.logo })],
+  }),
+});
+const declaredRefs: { readonly opening: AssetRef<"opening", "video"> } = declared.assets;
+const loose: Composition = declared;
+const undeclared: Readonly<Record<string, AssetRef>> = composition({ root: n.text() }).assets;
+void [declaredRefs, loose, undeclared];
+// @ts-expect-error only declared aliases are there
+void declared.assets.closing;

@@ -774,8 +774,8 @@ fn a_font_staged_under_another_name_draws_as_under_its_own() {
     .rgba;
     assert_ne!(inter, roboto);
 
-    // As a `media` alias or an asset id names a file, whatever family its faces carry.
-    for name in ["brand", "asset:01JCA2QX"] {
+    // As a `media` alias or a bound name names a file, whatever family its faces carry.
+    for name in ["brand", "Bound Brand"] {
         let job = TestMedia::default().font(name, &format!("alias-{name}"), INTER.to_vec());
         let mut renderer = gpu.renderer();
         let pixels = render(&mut renderer, &composition(name), 0.0, &job).rgba;
@@ -796,7 +796,7 @@ fn a_node_family_every_span_overrides_is_not_loaded() {
     };
     let media = TestMedia::default();
     let expected = render(&mut gpu.renderer(), &spans("Roboto"), 0.0, &media).rgba;
-    let pixels = render(&mut gpu.renderer(), &spans("asset:missing"), 0.0, &media).rgba;
+    let pixels = render(&mut gpu.renderer(), &spans("Bound Missing"), 0.0, &media).rgba;
     assert!(pixels == expected);
 }
 

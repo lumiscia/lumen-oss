@@ -79,9 +79,9 @@ export type DiagnosticCode =
   | "expression.parse"
   /** An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails. */
   | "expression.evaluate"
-  /** A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have. */
+  /** A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have. */
   | "media.not_found"
-  /** A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read. */
+  /** A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read. */
   | "media.wrong_kind"
   /** A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font. */
   | "media.unsupported"
@@ -161,8 +161,8 @@ export const diagnosticCodes = [
   { code: "property.invalid_type", severity: "error", foundBy: "render", meaning: "An expression gave a param a value of the wrong type." },
   { code: "expression.parse", severity: "error", foundBy: "render", meaning: "An expression built at render time doesn't parse." },
   { code: "expression.evaluate", severity: "error", foundBy: "check, render", meaning: "An expression failed to evaluate. A check finds the failures every frame has: a read of a missing node or prop, reads outside `if()` arms and the right-hand side of a logical operator that go round in a loop or nest too deep, a global the param has no value for, and an expression or clip prop that reads nothing changing and fails." },
-  { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have." },
-  { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read." },
+  { code: "media.not_found", severity: "error", foundBy: "check, render", meaning: "A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have." },
+  { code: "media.wrong_kind", severity: "error", foundBy: "check, render", meaning: "A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read." },
   { code: "media.unsupported", severity: "error", foundBy: "render", meaning: "A media source is the right kind but in a format or with a feature the engine doesn't read: an unknown container or codec, BT.2020 constant-luminance video, a glTF using a required extension, a `.gltf` JSON file, a WOFF font." },
   { code: "media.too_large", severity: "error", foundBy: "render", meaning: "A media source is over a limit, in bytes, pixels or counts, or is bigger than the device can hold. The limit and, when known, the actual value are in the failure." },
   { code: "media.decode", severity: "error", foundBy: "render", meaning: "A media source is meant to be what the place reads but can't be read: it is corrupt, truncated or in no format the engine can identify." },
@@ -312,7 +312,7 @@ export interface EvaluateRequest {
 
 /**
  * A font family a text node names as a literal. A family is not a media source: the host
- * resolves it by name, falling back to its own fonts, unless it is written `asset:<id>`.
+ * resolves it by name, falling back to its own fonts, unless it binds the name to stored media.
  */
 export interface FontDependency {
   readonly family: string;
@@ -339,7 +339,7 @@ export interface MaterialInfo {
 }
 
 /**
- * A source the composition names as written (a path, a URL or an alias, or `asset:<id>`), with
+ * A source the composition names as written (a path, a URL or a name the host binds), with
  * each place it is used.
  */
 export interface MediaDependency {
@@ -371,7 +371,7 @@ export interface MediaFailure {
   readonly found?: AssetKind;
   /** For `media.too_large`, the limit, in the unit `details` names. */
   readonly limit?: number;
-  /** The source as the composition wrote it: a path, URL, alias or `asset:<id>`. */
+  /** The source as the composition wrote it: a path, URL or a name the host binds. */
   readonly source: string;
   /** The kinds the place using the source reads; empty when the host that failed doesn't know. */
   readonly wanted: readonly AssetKind[];

@@ -70,7 +70,7 @@ composition.addNode({ type: "merge_3d", inputs: { objects: [box, render] } });
 
 const model = composition.addNode({
   type: "model_3d",
-  params: { source: "asset:tv", texture_material: "screen", animation: "Idle" },
+  params: { source: "tv", texture_material: "screen", animation: "Idle" },
   inputs: { texture: background },
 });
 composition.addNode({ type: "merge_3d", inputs: { objects: [model, plane] } });

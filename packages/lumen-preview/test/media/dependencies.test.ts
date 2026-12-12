@@ -1,7 +1,11 @@
 import type { MediaInventory, MediaSourceKind } from "@lumiscia/lumen-types";
 import { describe, expect, it } from "vitest";
 
-import { previewDependencies, type PreviewMediaEntry } from "../../src/media/dependencies.js";
+import {
+  bindInputs,
+  previewDependencies,
+  type PreviewMediaEntry,
+} from "../../src/media/dependencies.js";
 // lumen-server checks the same cases against its media root and asset store.
 import rulesSource from "../../../../crates/engine/tests/fixtures/source-rules.json?raw";
 
@@ -9,12 +13,9 @@ type Rules = { cases: { source: string; provided: boolean; code: string | null }
 
 const rules = JSON.parse(rulesSource) as Rules;
 
-function inventory(
-  media: { source: string; kinds: MediaSourceKind[] }[],
-  dynamic: MediaSourceKind[][] = [],
-): MediaInventory {
+function inventory(media: { source: string; kinds: MediaSourceKind[] }[]): MediaInventory {
   return {
-    dynamic: dynamic.map((kinds, index) => ({ kinds, node: 10 + index, param: "source" })),
+    dynamic: [],
     fonts: [],
     media: media.map(({ kinds, source }) => ({
       kinds,
@@ -60,27 +61,22 @@ describe("previewDependencies", () => {
     });
   });
 
-  it("reads an entry named `.cube` as a LUT where an expression can name either kind", () => {
-    const dependencies = previewDependencies(
-      inventory([], [["environment", "lut"]]),
+  it("reads an entry named `.cube` as a LUT where a use can read either kind", () => {
+    const either: MediaSourceKind[] = ["environment", "lut"];
+    const kinds = previewDependencies(
+      inventory([
+        { kinds: either, source: "warm" },
+        { kinds: either, source: "dusk" },
+      ]),
       entries({
-        "warm.cube": { source: "https://a.test/warm.cube?v=2" },
-        "sky.hdr": { kind: "environment", source: "https://a.test/sky" },
+        // `.cube` counts in a URL's path, not in its query.
+        dusk: { source: "https://a.test/dusk.hdr?grade=warm.cube" },
+        warm: { source: "https://a.test/warm.cube?v=2" },
       }),
       new Map(),
     ).map(({ key }) => key);
 
-    expect(dependencies).toEqual(["lut:warm.cube", "environment:sky.hdr"]);
-  });
-
-  it("takes `.cube` from a URL's path, not from its query", () => {
-    const read = () =>
-      previewDependencies(
-        inventory([], [["environment", "lut"]]),
-        entries({ dusk: { source: "https://a.test/dusk.hdr?grade=warm.cube" } }),
-        new Map(),
-      );
-    expect(read).toThrow("needs a kind");
+    expect(kinds).toEqual(["lut:warm", "environment:dusk"]);
   });
 
   it("loads a source read as video and as audio once for each, and nothing unnamed", () => {
@@ -127,35 +123,32 @@ describe("previewDependencies", () => {
       failure: { code: "media.wrong_kind", found: "image", wanted: ["model"] },
     });
   });
+});
 
-  it("loads the entries only an expression can name, by the kind they say", () => {
-    const media = entries({
-      named: { source: "named.png" },
-      typed: { source: new Blob([], { type: "image/png" }) },
+describe("bindInputs", () => {
+  it("binds an asset the composition uses as a font family as a font, and any other as media", () => {
+    const used = {
+      ...inventory([{ kinds: ["image"], source: "Brand" }]),
+      fonts: [
+        { family: "Brand", uses: [] },
+        { family: "Body", uses: [] },
+      ],
+    };
+    const { fonts, media } = bindInputs(used, [
+      { name: "clip", role: "media", source: "https://a.test/clip" },
+      { name: "Inter", role: "font", source: "https://a.test/inter.ttf" },
+      // A name may be both media and a font.
+      { name: "Inter", role: "media", source: "https://a.test/inter.png" },
+      { name: "Body", role: "asset", source: "https://a.test/body.ttf" },
+      { name: "Brand", role: "asset", source: "https://a.test/brand" },
+      { kind: "image", name: "logo", role: "asset", source: "https://a.test/logo" },
+    ]);
+
+    expect(Object.fromEntries(fonts)).toEqual({
+      Body: "https://a.test/body.ttf",
+      Brand: "https://a.test/brand",
+      Inter: "https://a.test/inter.ttf",
     });
-    const dependencies = previewDependencies(
-      inventory([{ kinds: ["image"], source: "named" }], [["image", "video"]]),
-      media,
-      new Map(),
-    );
-    expect(dependencies.map(({ key }) => key)).toEqual(["image:named", "image:typed"]);
-
-    expect(() =>
-      previewDependencies(
-        inventory([], [["image", "video"]]),
-        entries({ untyped: { source: "x" } }),
-        new Map(),
-      ),
-    ).toThrow(/needs a kind/);
-  });
-
-  it("reads a source an audio clip names as video too, when an expression reads video", () => {
-    const dependencies = previewDependencies(
-      inventory([{ kinds: ["audio"], source: "clip.mp4" }], [["video"]]),
-      entries({ "clip.mp4": { source: "https://a.test/clip.mp4" } }),
-      new Map(),
-    );
-
-    expect(dependencies.map(({ key }) => key)).toEqual(["audio:clip.mp4", "video:clip.mp4"]);
+    expect([...media.keys()]).toEqual(["clip", "Inter", "Brand", "logo"]);
   });
 });

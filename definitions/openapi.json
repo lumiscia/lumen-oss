@@ -3,7 +3,7 @@
     "schemas": {
       "AssetBinding": {
         "additionalProperties": false,
-        "description": "What a name in a request's `assets` stands for. The composition reads the name as it would\nread `asset:<id>`, except that a video with sound can also be read as audio.",
+        "description": "What a name in a request's `assets` stands for: uploaded media, which the composition reads\nunder the name as the kind it holds, and a video with sound also as audio.",
         "properties": {
           "media": {
             "description": "The id of uploaded media, `m_` and 32 hex digits on `lumen-server`.",
@@ -361,7 +361,7 @@
         "type": "object"
       },
       "Media": {
-        "description": "Uploaded media. A composition uses it as `asset:<id>`.",
+        "description": "Uploaded media. A request binds a name the composition uses to it with `assets`.",
         "properties": {
           "contentType": {
             "type": "string"
@@ -2640,7 +2640,7 @@
       "name": "renders"
     },
     {
-      "description": "Uploaded files a composition uses as `asset:<id>`.",
+      "description": "Uploaded files a request binds to the names a composition uses.",
       "name": "media"
     },
     {
