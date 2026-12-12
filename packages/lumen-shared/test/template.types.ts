@@ -4,7 +4,8 @@ import { defineComposition, prop } from "../src/template.js";
 
 const titleCard = defineComposition({
   name: "title_card",
-  size: { width: 960, height: 360 },
+  render_settings: { width: 960, height: 360 },
+  timeline: { fps: 24, duration_seconds: 2 },
   props: {
     title: prop.string("Untitled"),
     accent: prop.color("#ee5b24"),
@@ -87,6 +88,7 @@ card.clip({ props: { photo: 1, reel: "b.mp4" } });
 card.clip({ props: { photo: uppercase("a.png"), reel: "b.mp4" } });
 defineComposition({
   name: "deck",
+  compositions: [card],
   props: { hero: prop.asset("image"), intro: prop.asset("video") },
   build(c, p) {
     c.addNode(card.clip({ props: { photo: p.hero, reel: p.intro } }));
@@ -105,3 +107,20 @@ defineComposition({
   build: (c: Composition) => c.addNode({ type: "background" }),
 });
 new Composition().addAudio({ source: "music.mp3", startSeconds: 0, durationSeconds: 1 });
+// @ts-expect-error a template's rate is in `timeline`
+defineComposition({ name: "rated", fps: 30, build: () => 0 });
+// @ts-expect-error a template's size is `render_settings`
+defineComposition({ name: "sized", size: { width: 1, height: 1 }, build: () => 0 });
+defineComposition({
+  name: "both",
+  // @ts-expect-error a timeline takes `duration_frames` or `duration_seconds`, not both
+  timeline: { duration_frames: 1, duration_seconds: 1 },
+  build: () => 0,
+});
+// @ts-expect-error `compositions` lists definitions
+defineComposition({ name: "listed", compositions: ["card"], build: () => 0 });
+const exposed: {
+  readonly name: string;
+  readonly props: { readonly photo: { readonly type: "asset"; readonly kind: "image" } };
+} = card;
+void exposed;

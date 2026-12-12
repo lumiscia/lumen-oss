@@ -17,7 +17,7 @@ describe("audio placement timing", () => {
       speed: 1.25,
     });
     const film = composition({
-      timeline: { fps: 24, duration: line.end.add(e.sec(1)) },
+      timeline: { fps: 24, duration_frames: line.end.add(e.sec(1)) },
       audio: [line],
       root: n.time_remap({ frame: line.sourceFrame, source: n.media_in({ source: "shot" }) }),
     }).toJSON();
@@ -41,7 +41,7 @@ describe("audio placement timing", () => {
     const video = assets["director's cut"];
     const dialogue = audioClip({ source: video, startSeconds: 2, offsetSeconds: 1, speed: 2 });
     const film = composition({
-      timeline: { duration: e.max(dialogue.end, assets.music.duration) },
+      timeline: { duration_frames: e.max(dialogue.end, assets.music.duration_frames) },
       root: n.media_in({ source: video }),
       audio: [dialogue],
     }).toJSON();
@@ -52,7 +52,7 @@ describe("audio placement timing", () => {
       JSON.stringify({ type: "asset", name: "director's cut", kind: "video" }),
     );
     // @ts-expect-error static images have no duration
-    void assets.logo.duration;
+    void assets.logo.duration_frames;
     // @ts-expect-error audio has no picture dimensions
     void assets.music.width;
   });

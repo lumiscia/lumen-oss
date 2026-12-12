@@ -417,6 +417,25 @@ impl Composition {
         &self.parts.compositions
     }
 
+    /// The templates in `compositions` that nothing in the root or in any template places, in
+    /// name order.
+    pub(crate) fn unused_templates(&self) -> Vec<&str> {
+        let mut unplaced: std::collections::BTreeSet<&str> =
+            self.parts.compositions.keys().map(String::as_str).collect();
+        let graphs = std::iter::once(&self.parts.scene.graph).chain(
+            self.parts
+                .compositions
+                .values()
+                .map(|template| &template.scene.graph),
+        );
+        for graph in graphs {
+            for name in placed_templates(graph) {
+                unplaced.remove(name);
+            }
+        }
+        unplaced.into_iter().collect()
+    }
+
     /// The root graph's `media_output` node.
     pub(crate) fn output(&self) -> NodeId {
         self.output
@@ -933,13 +952,7 @@ impl CompositionBuilder {
 
     /// The templates the clips of template `name` play, in order.
     fn used_templates(&self, name: &str) -> std::vec::IntoIter<&str> {
-        let mut used = self.compositions[name]
-            .scene
-            .graph
-            .nodes
-            .values()
-            .filter_map(|node| as_clip(node)?.template_name())
-            .collect::<Vec<_>>();
+        let mut used = placed_templates(&self.compositions[name].scene.graph).collect::<Vec<_>>();
         used.sort_unstable();
         used.dedup();
         used.into_iter()
@@ -996,6 +1009,14 @@ fn settings_problems(scene: &Scene) -> Vec<(String, String)> {
 /// props, every node's inputs, params, literal values and expression sources, and its shaders.
 fn fingerprint(composition: &CompositionBuilder) -> u64 {
     crate::fingerprint::fingerprint(composition)
+}
+
+/// The names of the templates `graph` places: those its `clip` nodes play.
+fn placed_templates(graph: &Graph) -> impl Iterator<Item = &str> {
+    graph
+        .nodes
+        .values()
+        .filter_map(|node| as_clip(node)?.template_name())
 }
 
 fn as_clip(node: &NodeKind) -> Option<&Clip> {

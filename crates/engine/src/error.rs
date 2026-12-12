@@ -1252,6 +1252,10 @@ pub enum WarningKind {
     #[code("asset.unused")]
     #[error("asset `{name}` is declared, but nothing reads it")]
     AssetUnused { name: String },
+    /// A template `compositions` holds that nothing places.
+    #[code("composition.unused")]
+    #[error("composition `{name}` is registered, but nothing places it")]
+    CompositionUnused { name: String },
 }
 
 impl WarningKind {
@@ -1265,7 +1269,7 @@ impl WarningKind {
             Self::ModelPrimitivesSkipped { .. } | Self::ModelVariantUnknown { .. } => {
                 Some("model_3d")
             }
-            Self::AssetUnused { .. } => None,
+            Self::AssetUnused { .. } | Self::CompositionUnused { .. } => None,
         }
     }
 
@@ -1275,7 +1279,9 @@ impl WarningKind {
             Self::FontFallback { family } => Some(family),
             Self::UnsupportedColor { media, .. } => Some(media),
             Self::ImageReduced { image, .. } => Some(image),
-            Self::MatteUnused { name } | Self::AssetUnused { name } => Some(name),
+            Self::MatteUnused { name }
+            | Self::AssetUnused { name }
+            | Self::CompositionUnused { name } => Some(name),
             Self::NoOutlines { .. }
             | Self::ShadowLimit { .. }
             | Self::ModelPrimitivesSkipped { .. }

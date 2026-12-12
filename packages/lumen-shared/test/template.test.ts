@@ -9,9 +9,8 @@ const fadeIn = fn("fade_in(start)", (start: Num) => tween(0, 1, start, 10));
 
 const titleCard = defineComposition({
   name: "title_card",
-  size: { width: 960, height: 360 },
-  fps: 24,
-  duration: 120,
+  render_settings: { width: 960, height: 360 },
+  timeline: { fps: 24, duration_frames: 120 },
   props: { title: prop.string("Untitled"), index: prop.number(1), accent: prop.color() },
   build(c, p) {
     c.addFunction(fadeIn);
@@ -24,7 +23,7 @@ const titleCard = defineComposition({
 
 describe("defineComposition", () => {
   test("emits the template and a clip per use with its own timing and props", () => {
-    const root = new Composition();
+    const root = new Composition({ compositions: [titleCard] });
     root.addNode(titleCard.clip({ start_frame: 10, props: { title: "Shapes", index: 2 } }));
     root.addNode({
       ...titleCard.clip({
@@ -93,7 +92,7 @@ describe("defineComposition", () => {
   test("carries the template's own audio, which each clip plays in its own time", () => {
     const whoosh = defineComposition({
       name: "whoosh",
-      duration: 30,
+      timeline: { duration_frames: 30 },
       props: { level: prop.number(1) },
       build: (composition, { level }) => {
         composition.addAudio({
@@ -105,7 +104,7 @@ describe("defineComposition", () => {
         return composition.addNode({ type: "background" });
       },
     });
-    const root = new Composition();
+    const root = new Composition({ compositions: [whoosh] });
     root.addNode(whoosh.clip());
     root.addNode(whoosh.clip({ start_frame: 30, reverse: true, props: { level: 0.5 } }));
 
@@ -124,36 +123,180 @@ describe("defineComposition", () => {
     });
   });
 
-  test("registers nested templates and rejects a second template of the same name", () => {
+  test("registers the definitions a composition lists and those they list in turn", () => {
     const strip = defineComposition({
       name: "strip",
+      compositions: [titleCard],
       build: (c) => c.addNode(titleCard.clip({ props: { title: "Nested" } })),
     });
-    const root = new Composition();
-    root.addNode(strip.clip());
+    const root = composition({ compositions: [strip], root: strip.clip() });
     expect(Object.keys(root.toJSON().compositions ?? {})).toEqual(["strip", "title_card"]);
+    expect(root.compositions).toEqual({ strip, title_card: titleCard });
+    expect(Object.isFrozen(root.compositions)).toBe(true);
+    expect(root.toJSON().functions).toEqual({ "fade_in(start)": "tween(0, 1, start, 10)" });
     expect(strip.template.timeline).toBeUndefined();
 
+    const listed = composition({ compositions: [titleCard], root: n.background() });
+    expect(Object.keys(listed.toJSON().compositions ?? {})).toEqual(["title_card"]);
+  });
+
+  test("exposes a definition's name, props, template, assets and compositions", () => {
+    const assets = defineAssets({ logo: "image" });
+    const props = defineProps({ title: prop.string("Untitled") });
+    const card = defineComposition({
+      name: "card",
+      assets: { logo: assets.logo },
+      compositions: [titleCard],
+      props,
+      root: n.merge({ base: n.media_in({ source: assets.logo }), overlay: titleCard.clip() }),
+    });
+    expect(card.name).toBe("card");
+    expect(card.props).toEqual({ title: { type: "string", default: "Untitled" } });
+    expect(card.template.nodes.map((node) => node.type)).toEqual([
+      "media_in",
+      "clip",
+      "merge",
+      "media_output",
+    ]);
+    expect(card.assets).toEqual({ logo: assets.logo });
+    expect(card.compositions).toEqual({ title_card: titleCard });
+    expect(Object.isFrozen(card)).toBe(true);
+  });
+
+  test("rejects a clip of a composition that the root or the definition does not list", () => {
+    expect(() => composition({ root: titleCard.clip() })).toThrow(
+      "A clip in the root places composition `title_card`, which the root does not list; add it to the `compositions` of the root.",
+    );
+    expect(() => new Composition().addNode(titleCard.clip())).toThrow("the root does not list");
+    expect(() =>
+      defineComposition({ name: "strip", build: (c) => c.addNode(titleCard.clip()) }),
+    ).toThrow(
+      "A clip in `strip` places composition `title_card`, which `strip` does not list; add it to the `compositions` of `strip`.",
+    );
+    expect(() => defineComposition({ name: "strip", root: titleCard.clip() })).toThrow(
+      "which `strip` does not list",
+    );
+    const strip = defineComposition({
+      name: "strip",
+      compositions: [titleCard],
+      root: titleCard.clip(),
+    });
+    // Listing `strip` registers `title_card`, but only `strip` lists it.
+    expect(() =>
+      composition({
+        compositions: [strip],
+        root: n.merge({ base: strip.clip(), overlay: titleCard.clip() }),
+      }),
+    ).toThrow("which the root does not list");
+  });
+
+  test("rejects two definitions of one name and a definition that reaches itself", () => {
     const impostor = defineComposition({
       name: "title_card",
       build: (c) => c.addNode({ type: "background" }),
     });
-    expect(() => root.addNode(impostor.clip())).toThrow("Composition `title_card` already exists.");
-    expect(() => defineComposition({ name: "x", fps: 30, build: () => 0 })).toThrow(
-      "Composition `x` sets `fps` without a `duration`.",
+    expect(() =>
+      composition({ compositions: [titleCard, impostor], root: n.background() }),
+    ).toThrow("Two different compositions are named `title_card`.");
+    const strip = defineComposition({
+      name: "strip",
+      compositions: [impostor],
+      root: n.background(),
+    });
+    expect(() => new Composition({ compositions: [titleCard, strip] })).toThrow(
+      "Two different compositions are named `title_card`.",
     );
-    expect(() => defineComposition({ name: "x", duration: 0, build: () => 0 })).toThrow(
-      "Composition `x`'s `duration` must be a whole number of frames from 1 to 4294967295, got 0.",
+
+    const inner = defineComposition({ name: "loop", root: n.background() });
+    const middle = defineComposition({
+      name: "middle",
+      compositions: [inner],
+      root: n.background(),
+    });
+    expect(() =>
+      defineComposition({ name: "loop", compositions: [middle], root: n.background() }),
+    ).toThrow(
+      "Composition `loop` reaches itself through `compositions`: `loop` → `middle` → `loop`.",
+    );
+    expect(() => composition({ compositions: [{ ...titleCard }], root: n.background() })).toThrow(
+      "`compositions` takes definitions from `defineComposition`.",
+    );
+  });
+
+  test("declares the assets of the root and of every registered definition", () => {
+    const assets = defineAssets({ logo: "image", music: "audio", reel: "video" });
+    const badge = defineComposition({
+      name: "badge",
+      assets: { logo: assets.logo },
+      root: n.media_in({ source: assets.logo }),
+    });
+    const card = defineComposition({
+      name: "card",
+      assets: { reel: assets.reel },
+      compositions: [badge],
+      root: n.merge({ base: n.media_in({ source: assets.reel }), overlay: badge.clip() }),
+    });
+    expect(card.assets).toEqual({ reel: assets.reel, logo: assets.logo });
+    const film = composition({
+      assets: { music: assets.music, logo: assets.logo },
+      compositions: [card],
+      root: card.clip(),
+    });
+    expect(film.assets).toEqual({ music: assets.music, logo: assets.logo, reel: assets.reel });
+    expect(film.toJSON().assets).toEqual({ music: "audio", logo: "image", reel: "video" });
+
+    const other = defineAssets({ logo: "video" });
+    expect(() => composition({ assets: other, compositions: [card], root: card.clip() })).toThrow(
+      'Asset "logo" is declared as video by the root and as image by `card`.',
+    );
+    expect(() =>
+      defineComposition({
+        name: "deck",
+        assets: other,
+        compositions: [badge],
+        root: n.background(),
+      }),
+    ).toThrow('Asset "logo" is declared as video by `deck` and as image by `badge`.');
+  });
+
+  test("takes the root's timeline and render_settings keys", () => {
+    const ntsc = defineComposition({
+      name: "ntsc",
+      render_settings: { width: 640, height: 360 },
+      timeline: { fps: 29.97, duration_seconds: 1001.001 },
+      root: n.background(),
+    });
+    expect(ntsc.template.render_settings).toEqual({ width: 640, height: 360 });
+    // The exact 30000/1001 rate makes 30000.03 frames; 29.97 would make 30000.
+    expect(ntsc.template.timeline).toEqual({ duration_frames: 30_001, fps: 29.97 });
+    const inherited = defineComposition({
+      name: "inherited",
+      timeline: { duration_frames: 45 },
+      root: n.background(),
+    });
+    expect(inherited.template.timeline).toEqual({ duration_frames: 45 });
+
+    expect(() =>
+      defineComposition({ name: "x", timeline: { fps: 30 }, root: n.background() }),
+    ).toThrow("The `timeline` of composition `x` needs `duration_frames` or `duration_seconds`.");
+    expect(() =>
+      defineComposition({ name: "x", timeline: { duration_seconds: 2 }, root: n.background() }),
+    ).toThrow(
+      "The `timeline` of composition `x` needs `fps` to turn `duration_seconds` into frames.",
+    );
+    expect(() =>
+      defineComposition({ name: "x", timeline: { duration_frames: 0 }, root: n.background() }),
+    ).toThrow(
+      "`duration_frames` in `timeline` of composition `x` must be a whole number of frames from 1 to 4294967295, got 0.",
     );
   });
 
   test("registers nothing when a template's function clashes with the composition's", () => {
-    const root = new Composition().addFunction(
-      fn("fade_in(start)", (start: Num) => start as never),
-    );
-
-    expect(() => root.addNode(titleCard.clip())).toThrow("Function `fade_in` already exists.");
-    expect(root.toJSON().compositions).toBeUndefined();
+    const clashing = fn("fade_in(start)", (start: Num) => start as never);
+    expect(() => {
+      const root = new Composition({ compositions: [titleCard] });
+      root.addFunction(clashing);
+    }).toThrow("Function `fade_in` already exists.");
   });
 
   test("binds a declared asset to a template root and keeps the alias in the clip", () => {
@@ -164,7 +307,10 @@ describe("defineComposition", () => {
       props,
       root: n.media_in({ source: props.mark }),
     });
-    const film = composition({ root: card.clip({ props: { mark: assets.logo } }) });
+    const film = composition({
+      compositions: [card],
+      root: card.clip({ props: { mark: assets.logo } }),
+    });
     expect(film.toJSON().nodes[0]?.params).toMatchObject({ props: { mark: "logo" } });
     // @ts-expect-error A video cannot bind an image prop.
     expect(() => card.clip({ props: { mark: assets.film } })).toThrow("image");
@@ -181,10 +327,11 @@ describe("defineComposition", () => {
     });
     const deck = defineComposition({
       name: "deck",
+      compositions: [card],
       props: { hero: prop.asset("image") },
       build: (c, { hero }) => c.addNode(card.clip({ props: { photo: hero, reel: "=intro.mp4" } })),
     });
-    const root = new Composition();
+    const root = new Composition({ compositions: [deck] });
     root.addNode(deck.clip({ props: { hero: "hero.png" } }));
     const json = root.toJSON();
 

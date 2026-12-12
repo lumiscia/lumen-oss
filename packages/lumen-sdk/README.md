@@ -10,7 +10,7 @@ pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 import { Composition } from "@lumiscia/lumen-shared";
 import { Lumen } from "@lumiscia/lumen-sdk";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } });
+const composition = new Composition({ timeline: { duration_seconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
 const title = composition.addNode({
   type: "text",
@@ -29,7 +29,7 @@ The graph can also be written as nested node values, with the same node names an
 ```ts
 import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
   n.merge({
     base: n.background({ paint: [24, 28, 36, 255] }),
     overlay: n.text({ content: "Hello, Lumen", font_size: 120, position: [96, 480] }),

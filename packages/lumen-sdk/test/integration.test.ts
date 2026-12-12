@@ -117,8 +117,8 @@ describeIntegration("a Lumen API host, through the SDK", () => {
       const assets = defineAssets({ clip: "video" });
       const composition = new Composition({
         assets,
-        renderSettings: { width: 64, height: 64 },
-        timeline: { fps: 24, durationFrames: 1 },
+        render_settings: { width: 64, height: 64 },
+        timeline: { fps: 24, duration_frames: 1 },
       });
       const clip = composition.addNode({
         type: "media_in",
@@ -175,13 +175,13 @@ function tinyComposition(): Composition {
     metadata: {
       name: "SDK integration test",
     },
-    renderSettings: {
+    render_settings: {
       width: size,
       height: size,
     },
     timeline: {
       fps: 24,
-      durationFrames: 1,
+      duration_frames: 1,
     },
   });
   const background = composition.addNode({
@@ -197,7 +197,7 @@ function tinyComposition(): Composition {
   });
 
   composition.connect(background, output, {
-    toPort: "source",
+    to_port: "source",
   });
 
   return composition;

@@ -9,7 +9,7 @@ pnpm add @lumiscia/lumen-shared
 ```ts
 import { Composition } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } });
+const composition = new Composition({ timeline: { duration_seconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
 const title = composition.addNode({
   type: "text",
@@ -26,7 +26,7 @@ The same graph can be written as node values. `nodes` has one function per node 
 ```ts
 import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
   n.merge({
     base: n.background({ paint: [24, 28, 36, 255] }),
     overlay: n.text({ content: "Hello, Lumen", font_size: 120, position: [96, 480] }),
@@ -45,7 +45,7 @@ Render the composition with `@lumiscia/lumen-sdk`, the `lumen` CLI or the browse
 ```ts
 import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
   n.merge({
     base: n.background({ paint: [24, 28, 36, 255] }),
     overlay: n.text({
@@ -63,7 +63,7 @@ Each builtin is also a camelCase named export, as `textWidth`, `outExpo` and `in
 
 ## Reusing a title card
 
-`composition({ root })` builds a renderable composition from its final raster. Use `defineComposition` for a template, then place it with `.clip()`. This example shows each title for 30 frames.
+`composition({ root })` builds a renderable composition from its final raster. Use `defineComposition` for a template, list it in `compositions`, then place it with `.clip()`. This example shows each title for 30 frames.
 
 ```ts
 import {
@@ -77,13 +77,14 @@ import {
 const props = defineProps({ title: prop.string("Untitled") });
 const card = defineComposition({
   name: "card",
-  duration: 30,
+  timeline: { duration_frames: 30 },
   props,
   root: n.text({ content: props.title, font_size: 96 }),
 });
 
 const film = composition({
-  timeline: { fps: 30, durationFrames: 60 },
+  compositions: [card],
+  timeline: { fps: 30, duration_frames: 60 },
   root: n.multimerge({
     layers: [
       card.clip({ props: { title: "First" } }),
@@ -113,8 +114,7 @@ const assets = defineAssets({ opening: "video", closing: "video" });
 const props = defineProps({ shot: prop.asset("video") });
 const card = defineComposition({
   name: "card",
-  duration: 30,
-  fps: 30,
+  timeline: { fps: 30, duration_frames: 30 },
   props,
   root: n.media_in({ source: props.shot }),
   audio: [{ source: props.shot, startSeconds: 0, durationSeconds: 1 }],
@@ -122,7 +122,8 @@ const card = defineComposition({
 
 const film = composition({
   assets,
-  timeline: { fps: 30, durationFrames: 60 },
+  compositions: [card],
+  timeline: { fps: 30, duration_frames: 60 },
   root: n.multimerge({
     layers: [
       card.clip({ props: { shot: assets.opening } }),
@@ -151,7 +152,7 @@ const assets = defineAssets({ interview: "video" });
 const dialogue = audioClip({ source: assets.interview, offsetSeconds: 1, speed: 1.25 });
 const film = composition({
   assets,
-  timeline: { fps: 30, duration: e.ceil(dialogue.end) },
+  timeline: { fps: 30, duration_frames: e.ceil(dialogue.end) },
   root: n.time_remap({
     source: n.media_in({ source: assets.interview }),
     frame: dialogue.sourceFrame,
@@ -164,7 +165,7 @@ The engine resolves metadata once the host binds the file. The timeline takes wh
 
 An audio placement exposes `start`, `duration`, `end` and `elapsed` in composition frames, `active` as a boolean and `progress` from zero to one. `sourceTime` is in seconds. `sourceFrame` applies the same trim, speed, loop and direction on the composition grid. Connecting it to `time_remap` is optional. A plain `media_in` keeps its own timing controls.
 
-A video reference exposes `frames` and `fps` on the source grid, `duration` on the composition grid, and `durationSeconds`. Images and video have `width` and `height`. Standalone audio has the two duration properties. On the server, upload files before using their metadata. Remote URLs in a render's `media` map are fetched too late to determine its duration.
+A video reference exposes `frames` and `fps` on the source grid, `duration_frames` on the composition grid, and `duration_seconds`. Images and video have `width` and `height`. Standalone audio has the two duration properties. On the server, upload files before using their metadata. Remote URLs in a render's `media` map are fetched too late to determine its duration.
 
 ## Audio
 
@@ -173,7 +174,7 @@ A video reference exposes `frames` and `fps` on the source grid, `duration` on t
 ```ts
 import { Composition, time, when } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 10 } });
+const composition = new Composition({ timeline: { duration_seconds: 10 } });
 composition
   .addAudioTrack({ id: "music", gain: when(time.gte(2).and(time.lt(6)), 0.25, 1) })
   .addAudio({
@@ -220,7 +221,7 @@ import { Composition, defineComposition, prop } from "@lumiscia/lumen-shared";
 
 const whoosh = defineComposition({
   name: "whoosh",
-  duration: 30,
+  timeline: { duration_frames: 30 },
   props: { level: prop.number(1) },
   build: (composition, { level }) => {
     composition.addAudio({
@@ -233,7 +234,10 @@ const whoosh = defineComposition({
   },
 });
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } });
+const composition = new Composition({
+  compositions: [whoosh],
+  timeline: { duration_seconds: 3 },
+});
 const first = composition.addNode(whoosh.clip());
 const second = composition.addNode(whoosh.clip({ start_frame: 45, props: { level: 0.5 } }));
 const merged = composition.addNode({ type: "merge", inputs: { base: first, overlay: second } });
@@ -247,7 +251,7 @@ The scene nodes (`shape_3d`, `model_3d`, `camera_3d`, `light_3d`, `merge_3d`, `r
 ```ts
 import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
   n.render_3d({
     scene: n.merge_3d({
       objects: [
