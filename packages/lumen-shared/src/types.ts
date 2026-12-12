@@ -618,6 +618,7 @@ export interface AudioClipOptions extends AudioMixOptions {
   readonly pan?: number;
   readonly id?: string;
   readonly name?: string;
+  readonly composition?: never;
 }
 
 /**
@@ -630,6 +631,7 @@ export type CompositionAudioOptions = Omit<
 > &
   AudioMixOptions & {
     readonly composition: string;
+    readonly source?: never;
     /** Silence once the range runs out, `hide` or `hold`, or the range again, `loop`. */
     readonly on_end?: "hide" | "hold" | "loop";
     readonly id?: string;

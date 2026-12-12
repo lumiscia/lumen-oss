@@ -216,15 +216,17 @@ composition.addAudio({
 A template can have its own sound. A `clip` node of the template is silent; the sound plays where an audio clip places the template, timed in frames like a clip: `start_frame`, `duration_frames`, the range and `on_end` (`hide`, `hold` or `loop`). `place` returns both, over the same frames. Template sound has no speed, reverse or ping-pong, so reading `audio` from such a placement throws:
 
 ```ts
-import { Composition, defineComposition, prop } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, defineComposition, prop } from "@lumiscia/lumen-shared";
 
+const sounds = defineAssets({ whoosh: "audio" });
 const whoosh = defineComposition({
   name: "whoosh",
+  assets: sounds,
   timeline: { duration_frames: 30 },
   props: { level: prop.number(1) },
   build: (composition, { level }) => {
     composition.addAudio({
-      source: "whoosh.wav",
+      source: sounds.whoosh,
       start_seconds: 0,
       duration_seconds: 0.5,
       gain: level,

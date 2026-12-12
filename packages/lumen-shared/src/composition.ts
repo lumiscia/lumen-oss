@@ -656,8 +656,13 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       id,
       name,
     } = options;
+    if (options.composition !== undefined && options.source !== undefined) {
+      throw new TypeError("An audio clip plays a media `source` or a `composition`, not both.");
+    }
     const content =
-      "composition" in options ? this.#placedAudio(options) : this.#mediaAudio(options);
+      options.composition !== undefined
+        ? this.#placedAudio(options as CompositionAudioOptions)
+        : this.#mediaAudio(options as AudioClipOptions);
     const audio = this.#audio ?? { clips: [], tracks: [] };
     let clips = audio.clips;
     let fade_in_seconds = options.fade_in_seconds;

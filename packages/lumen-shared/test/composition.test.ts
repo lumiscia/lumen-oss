@@ -495,6 +495,15 @@ describe("Composition audio", () => {
         fade_in_seconds: 0.5,
       }),
     ).toThrow("not both");
+    expect(() =>
+      // @ts-expect-error a clip plays a source or a composition
+      composition.addAudio({
+        source: "tone",
+        start_seconds: 5,
+        duration_seconds: 1,
+        composition: "child",
+      }),
+    ).toThrow("a media `source` or a `composition`, not both");
   });
 
   test("declares the track a clip plays on, numbers default ids, and allows overlap", () => {
