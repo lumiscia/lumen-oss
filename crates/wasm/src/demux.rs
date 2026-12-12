@@ -214,14 +214,83 @@ impl MediaIndex {
         self.0.video.height
     }
 
+    /// Display width before rotation, after the container's pixel aspect ratio. One side of the
+    /// coded size grows to reach that ratio; square pixels keep the coded size.
+    #[wasm_bindgen(js_name = displayWidth)]
+    pub fn display_width(&self) -> u32 {
+        self.0.video.display_width
+    }
+
+    /// Display height before rotation, after the container's pixel aspect ratio.
+    #[wasm_bindgen(js_name = displayHeight)]
+    pub fn display_height(&self) -> u32 {
+        self.0.video.display_height
+    }
+
     /// Clockwise display rotation in degrees: 0, 90, 180 or 270.
     pub fn rotation(&self) -> u32 {
         self.0.video.rotation
     }
 
+    /// The container's colour primaries as a WebCodecs `VideoColorPrimaries`. Undefined when the
+    /// container leaves them unspecified or names primaries WebCodecs has no value for.
+    #[wasm_bindgen(js_name = colorPrimaries)]
+    pub fn color_primaries(&self) -> Option<String> {
+        let name = match self.0.video.color.primaries? {
+            1 => "bt709",
+            5 => "bt470bg",
+            6 => "smpte170m",
+            9 => "bt2020",
+            12 => "smpte432",
+            _ => return None,
+        };
+        Some(name.into())
+    }
+
+    /// The container's transfer characteristics as a WebCodecs `VideoTransferCharacteristics`,
+    /// or undefined.
+    #[wasm_bindgen(js_name = colorTransfer)]
+    pub fn color_transfer(&self) -> Option<String> {
+        let name = match self.0.video.color.transfer? {
+            1 => "bt709",
+            6 => "smpte170m",
+            8 => "linear",
+            13 => "iec61966-2-1",
+            16 => "pq",
+            18 => "hlg",
+            _ => return None,
+        };
+        Some(name.into())
+    }
+
+    /// The container's matrix coefficients as a WebCodecs `VideoMatrixCoefficients`, or undefined.
+    #[wasm_bindgen(js_name = colorMatrix)]
+    pub fn color_matrix(&self) -> Option<String> {
+        let name = match self.0.video.color.matrix? {
+            0 => "rgb",
+            1 => "bt709",
+            5 => "bt470bg",
+            6 => "smpte170m",
+            9 => "bt2020-ncl",
+            _ => return None,
+        };
+        Some(name.into())
+    }
+
+    /// Whether the container tags samples as full range. Undefined when it leaves range out.
+    #[wasm_bindgen(js_name = fullRange)]
+    pub fn full_range(&self) -> Option<bool> {
+        self.0.video.color.full_range
+    }
+
     /// Video packets may carry a VP9 alpha stream.
     pub fn alpha(&self) -> bool {
         self.0.video.alpha
+    }
+
+    #[wasm_bindgen(js_name = unsupportedAudio)]
+    pub fn unsupported_audio(&self) -> Option<String> {
+        self.0.unsupported_audio.map(str::to_owned)
     }
 
     #[wasm_bindgen(js_name = hasAudio)]
@@ -251,7 +320,14 @@ impl MediaIndex {
         Ok(self.track(audio)?.config.clone())
     }
 
-    /// End of presentation in microseconds. Trim decoded PCM to [0, duration), including
+    /// First playable audio time in microseconds after an empty edit.
+    #[wasm_bindgen(js_name = audioStart)]
+    pub fn audio_start(&self) -> Result<f64, JsError> {
+        let track = self.track(true)?;
+        Ok(track.micros(track.start) as f64)
+    }
+
+    /// End of presentation in microseconds. Trim decoded PCM to [audioStart, duration), including
     /// packets that overlap either boundary.
     pub fn duration(&self, audio: bool) -> Result<f64, JsError> {
         let track = self.track(audio)?;
@@ -283,16 +359,15 @@ impl MediaIndex {
         self.0.seek_frame(frame).map(seek_pair)
     }
 
-    /// `[first, target]`: decode audio packets `first..=target`, decoder preroll included, to
-    /// reach the packet playing at `time` microseconds. Undefined outside the presentation.
-    #[wasm_bindgen(js_name = seekAudio)]
-    pub fn seek_audio(&self, time: f64) -> Result<Option<Vec<u32>>, JsError> {
-        let track = self.track(true)?;
-        if !time.is_finite() || time < 0.0 {
-            return Ok(None);
-        }
-        let ticks = (time * f64::from(track.timescale) / 1e6).round() as i64;
-        Ok(track.seek(ticks).map(seek_pair))
+    #[wasm_bindgen(js_name = previousSync)]
+    pub fn previous_sync(&self, before: u32) -> Option<u32> {
+        self.0.video.previous_sync(before)
+    }
+
+    /// Seek on the requested grid without rounding through the nominal frame rate.
+    #[wasm_bindgen(js_name = seekFrameAtRate)]
+    pub fn seek_frame_at_rate(&self, frame: u32, fps: f64) -> Option<Vec<u32>> {
+        self.0.seek_frame_at_rate(frame, fps).map(seek_pair)
     }
 }
 

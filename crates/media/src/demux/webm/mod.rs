@@ -4,22 +4,19 @@
 //! enabled audio track, which must be Opus with channel mapping family 0; SimpleBlocks and
 //! BlockGroups; laced audio; unknown-size Segments and Clusters as written by live recorders;
 //! VP9 alpha in BlockAdditional ID 1; Opus CodecDelay, SeekPreRoll and a final DiscardPadding;
-//! any TimestampScale. Tracks with ContentEncodings, laced video, video timestamps that go
-//! backwards and DiscardPadding before the last audio block are rejected.
+//! any TimestampScale; DisplayWidth, DisplayHeight and the Colour element's matrix, range,
+//! transfer and primaries, but not PixelCrop. Tracks with ContentEncodings, laced video, video
+//! timestamps that go backwards and DiscardPadding before the last audio block are rejected.
 //!
 //! [`Reader`] indexes a file element by element, so a host can stream it through a small buffer.
-//! Skipped elements such as Cues are passed over by offset without being read. [`Cued`] seeks
-//! video from the Cues and one cue window without a full index.
+//! Skipped elements such as SeekHead and Cues are passed over by offset without being read.
 //!
 //! Track timelines start at the first video block. VP9 keyframes must be flagged by the container
 //! and by the bitstream. Opus timestamps follow packet durations, since block timestamps are
 //! coarser than a sample; a block more than one timestamp unit off the running sum starts a gap
 //! or overlap.
 
-mod cues;
-pub use cues::Cued;
-
-use super::{Codec, Error, Movie, Packet, Result, Track, codec, rescale};
+use super::{Codec, ColorTags, Error, Movie, Packet, Result, Track, codec, rescale};
 use std::ops::Range;
 
 const EBML: u32 = 0x1a45_dfa3;
@@ -44,7 +41,7 @@ const SIMPLE_BLOCK: u32 = 0xa3;
 const BLOCK_GROUP: u32 = 0xa0;
 const NANOS: u64 = 1_000_000_000;
 const OPUS_RATE: u32 = 48_000;
-/// The most bytes read whole for SeekHead, Info or Tracks.
+/// The most bytes read whole for Info or Tracks.
 const HEADER_LIMIT: u64 = 1 << 20;
 
 /// Returns the value, the encoded length, and whether every value bit is set.
@@ -247,10 +244,32 @@ fn tracks(element: Element) -> Result<(VideoEntry, Option<AudioEntry>)> {
                     .and_then(|e| uint(e.data))
                     .and_then(|v| u32::try_from(v).map_err(|_| Error::Invalid("video size")))
             };
-            track.width = size(0xb0, "PixelWidth")?;
-            track.height = size(0xba, "PixelHeight")?;
-            if track.width == 0 || track.height == 0 {
+            let width = size(0xb0, "PixelWidth")?;
+            let height = size(0xba, "PixelHeight")?;
+            if width == 0 || height == 0 {
                 return Err(Error::Invalid("zero video size"));
+            }
+            // Every DisplayUnit but 4 (unknown) makes DisplayWidth to DisplayHeight the aspect.
+            let (aspect_width, aspect_height) = match settings.uint(0x54b2, 0)? {
+                0..=3 => (
+                    settings.uint(0x54b0, width.into())?,
+                    settings.uint(0x54ba, height.into())?,
+                ),
+                _ => (0, 0),
+            };
+            track.set_size(width, height, aspect_width, aspect_height);
+            if let Some(colour) = settings.child(0x55b0)? {
+                let full_range = match colour.uint(0x55b9, 0)? {
+                    1 => Some(false),
+                    2 => Some(true),
+                    _ => None,
+                };
+                track.color = ColorTags::new(
+                    colour.uint(0x55bb, 2)?,
+                    colour.uint(0x55ba, 2)?,
+                    colour.uint(0x55b1, 2)?,
+                    full_range,
+                );
             }
             track.alpha = settings.uint(0x53c0, 0)? == 1;
             video = Some(VideoEntry {
@@ -325,9 +344,6 @@ pub struct Reader {
     entries: Option<(VideoEntry, Option<AudioEntry>)>,
     video: Option<Video>,
     audio: Option<Audio>,
-    cues: Option<u64>,
-    /// Stop before the first Cluster. Used to read headers only.
-    headers_only: bool,
     laces: Vec<Range<usize>>,
 }
 
@@ -391,8 +407,6 @@ impl Reader {
             entries: None,
             video: None,
             audio: None,
-            cues: None,
-            headers_only: false,
             laces: Vec::new(),
         })
     }
@@ -436,9 +450,6 @@ impl Reader {
                 .and_then(|c| c.end)
                 .unwrap_or(self.segment.end);
             if head.id == CLUSTER && self.cluster.is_none() {
-                if self.headers_only {
-                    return Ok(Progress::Done);
-                }
                 self.start()?;
                 let end = head.total().map(|t| self.pos + t);
                 if end.is_some_and(|end| end > limit) {
@@ -457,17 +468,13 @@ impl Reader {
             let end = self.pos.checked_add(total).filter(|&end| end <= limit);
             let end = end.ok_or(Error::Invalid("element crosses its parent"))?;
             let whole = match (self.cluster.is_some(), head.id) {
-                (false, SEEK_HEAD | INFO | TRACKS) => {
+                (false, INFO | TRACKS) => {
                     if total > HEADER_LIMIT {
-                        return Err(Error::Unsupported("SeekHead, Info or Tracks over 1 MiB"));
+                        return Err(Error::Unsupported("Info or Tracks over 1 MiB"));
                     }
                     true
                 }
                 (true, TIMESTAMP | SIMPLE_BLOCK | BLOCK_GROUP) => true,
-                (false, CUES) => {
-                    self.cues.get_or_insert(self.pos);
-                    false
-                }
                 _ => false,
             };
             if whole {
@@ -487,23 +494,6 @@ impl Reader {
 
     fn element(&mut self, element: Element) -> Result<()> {
         match element.id {
-            SEEK_HEAD => {
-                for seek in element.children() {
-                    let seek = seek?;
-                    if seek.id != 0x4dbb {
-                        continue;
-                    }
-                    if seek.get(0x53ab, "SeekID")?.data == CUES.to_be_bytes() {
-                        let at = seek.uint(0x53ac, u64::MAX)?;
-                        let at = self
-                            .segment
-                            .start
-                            .checked_add(at)
-                            .filter(|&at| at < self.segment.end);
-                        self.cues = Some(at.ok_or(Error::Invalid("Cues position"))?);
-                    }
-                }
-            }
             INFO => self.info = Some(info(element)?),
             TRACKS => self.entries = Some(tracks(element)?),
             TIMESTAMP => {
@@ -669,18 +659,14 @@ impl Reader {
         Ok(())
     }
 
-    fn segment_end_ticks(&self) -> Option<i64> {
-        let step = self.video.as_ref()?.step;
-        self.info
-            .as_ref()?
-            .duration
-            .map(|d| (d * step as f64).round() as i64)
-    }
-
     /// Builds the index after [`Progress::Done`].
     pub fn finish(mut self) -> Result<Movie> {
-        let info_end = self.segment_end_ticks();
         let video = self.video.take().ok_or(Error::Missing("Cluster"))?;
+        let info_end = self
+            .info
+            .as_ref()
+            .and_then(|info| info.duration)
+            .map(|d| (d * video.step as f64).round() as i64);
         let mut track = video.track;
         let origin = track
             .packets

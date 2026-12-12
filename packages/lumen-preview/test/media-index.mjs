@@ -51,10 +51,6 @@ for (const variant of ["lumen_wasm", "lumen_wasm_2d"]) {
         assert.equal(index.writeBatch(false, first, 1)[4], 1);
       }
       assert.equal(index.seekFrame(index.frames()), undefined);
-      if (index.hasAudio()) {
-        assert.equal(index.seekAudio(-1), undefined);
-        assert.ok(index.seekAudio(0));
-      }
       for (const audio of index.hasAudio() ? [false, true] : [false]) {
         const n = index.packetCount(audio);
         const packets = index.writeBatch(audio, 0, n);

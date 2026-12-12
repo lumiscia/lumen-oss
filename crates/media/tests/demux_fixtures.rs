@@ -159,7 +159,7 @@ fn packets_match_ffprobe_and_seeks_land_on_the_grid() {
 
 #[test]
 #[ignore = "needs tests/fixtures/generate.sh"]
-fn streamed_and_cued_webm_match_the_full_index() {
+fn streamed_webm_matches_the_full_index() {
     for name in ["vp9.webm", "alpha.webm", "long.webm"] {
         let (_, data) = fixture(name);
         let full = open(name, &data);
@@ -179,35 +179,6 @@ fn streamed_and_cued_webm_match_the_full_index() {
             streamed.audio.map(|a| a.packets),
             full.audio.map(|a| a.packets)
         );
-
-        let mut cued = webm::Cued::new(&data[..4096], data.len() as u64).unwrap();
-        assert_eq!(cued.video().unwrap().codec_string, full.video.codec_string);
-        let at = cued.cues_offset() as usize;
-        let size = cued.cues_size(&data[at..at + 12]).unwrap() as usize;
-        assert!(cued.load_cues(&data[at..at + size - 1]).is_err());
-        cued.load_cues(&data[at..at + size]).unwrap();
-        let video = &full.video;
-        for i in video.presentation() {
-            let time = video.packets[i].pts;
-            let range = cued.range(time).unwrap();
-            let window = cued
-                .window(
-                    time,
-                    range.start,
-                    &data[range.start as usize..range.end as usize],
-                )
-                .unwrap();
-            let seek = video.seek(time).unwrap();
-            let expected = &video.packets[seek.first..=seek.target];
-            assert_eq!(window.len(), expected.len(), "{name} {time}");
-            for (a, b) in window.iter().zip(expected) {
-                assert_eq!(
-                    (a.pts, a.key, &a.bytes, &a.alpha),
-                    (b.pts, b.key, &b.bytes, &b.alpha),
-                    "{name} {time}"
-                );
-            }
-        }
     }
 }
 
@@ -228,8 +199,44 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
     }
     let (_, bytes) = fixture("short.mp4");
     let movie = mp4::open(&bytes).unwrap();
+    let retained: Vec<_> = movie.video.presentation().collect();
+    for (frame, target) in [0, 1, 1, 1, 2].into_iter().enumerate() {
+        assert_eq!(
+            movie.seek_frame(frame as u32).unwrap().target,
+            retained[target]
+        );
+    }
     let audio = movie.audio.unwrap();
     let packet = &audio.packets[audio.seek(0).unwrap().target];
     assert!(packet.pts < 0 && packet.pts + i64::from(packet.duration) > 0);
     assert!(audio.duration > 0);
+}
+
+#[test]
+#[ignore = "needs tests/fixtures/generate.sh"]
+fn picture_start_is_the_origin_for_both_tracks() {
+    for name in ["late.mp4", "noedit.mp4", "open.mp4"] {
+        let (path, data) = fixture(name);
+        let movie = open(name, &data);
+        let mut times: Vec<_> = probe(&path, "v:0").into_iter().map(|p| p.0).collect();
+        times.sort_by(f64::total_cmp);
+        assert_eq!(movie.frames() as usize, times.len(), "{name}");
+        for (frame, time) in times.iter().enumerate() {
+            let seek = movie.seek_frame(frame as u32).unwrap();
+            let pts = movie.video.micros(movie.video.packets[seek.target].pts);
+            assert!(
+                (pts as f64 - (time - times[0]) * 1e6).abs() <= 1.5,
+                "{name} {frame}"
+            );
+        }
+        if name != "open.mp4" {
+            let audio = movie.audio.unwrap();
+            let pts = audio.micros(audio.packets[0].pts);
+            let first = probe(&path, "a:0")[0].0;
+            assert!(
+                (pts as f64 - (first - times[0]) * 1e6).abs() <= 1.5,
+                "{name}"
+            );
+        }
+    }
 }

@@ -14,6 +14,9 @@ avc() {
     -threads 4 -g 30 -c:v libx264 -preset veryfast "$@"
 }
 avc -bf 3 -c:a aac -movflags +faststart generated/avc.mp4
+avc -bf 3 -c:a aac -use_editlist 0 generated/noedit.mp4
+"$ff" -hide_banner -loglevel error -y -itsoffset 0.5 -i generated/avc.mp4 -i generated/avc.mp4 -map 0:v -map 1:a -c copy generated/late.mp4
+avc -x264-params open-gop=1:keyint=12:min-keyint=12:scenecut=0:bframes=3:b-adapt=0 -an generated/open.mp4
 avc -vf "select='not(eq(mod(n,20),10))'" -fps_mode vfr -bf 3 -c:a aac generated/vfr.mp4
 avc -vf "select='not(eq(mod(n,20),10))'" -fps_mode vfr -bf 3 -enc_time_base:v 1/1000 -an generated/rounded.mp4
 "$ff" -hide_banner -loglevel error -y -ss 0.391 -i generated/avc.mp4 -t 0.010 -c copy generated/short.mp4
