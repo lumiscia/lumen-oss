@@ -25,9 +25,9 @@ pub struct Dependencies {
     pub assets: BTreeMap<String, AssetKind>,
 }
 
-/// What `root` needs from its host before it loads, for a host that fetches its media only once
-/// it knows, or the errors [`super::parse_value_with_metadata`] would find in it with any metadata. No
-/// `media_*` call is evaluated.
+/// List the media a host needs to fetch before loading `root`.
+/// Reports errors that [`super::parse_value_with_metadata`] would find regardless of the
+/// supplied metadata. No `media_*` call is evaluated.
 pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
     let mut inventory = InventoryBuilder::default();
     let (composition, metadata) = load(
@@ -45,13 +45,14 @@ pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
     })
 }
 
-/// Everything wrong with a composition that can be told without rendering it: its errors, or the
-/// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
-/// `sources` checks the media sources and bound font families the composition holds as literals,
-/// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
-/// them, fonts and sources aren't checked. A `media_*` call fails as in [`super::parse_value`]: a host
-/// with media checks with [`super::parse_value_with_store`] and [`check_composition`]. Values set by
-/// expressions, and anything that only rendering finds, aren't covered.
+/// Report parse errors or, if parsing succeeds, warnings found without rendering.
+///
+/// `known_font` checks whether the host can resolve a font family. `sources` checks literal
+/// sources and bound fonts, for example through [`crate::media::BoundSources`]. Omitting
+/// either skips the corresponding check. Expression results are checked at render time.
+///
+/// A `media_*` call fails as in [`super::parse_value`]. Hosts with media can use
+/// [`super::parse_value_with_store`] followed by [`check_composition`].
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
@@ -222,6 +223,7 @@ fn source_error(
         Found::Media {
             source, kinds, at, ..
         } => {
+            // A built composition has a declaration for every media source.
             let declared = composition.assets()[source];
             check(source, declared, at).or_else(|| {
                 kinds

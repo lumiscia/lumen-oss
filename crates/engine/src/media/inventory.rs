@@ -259,6 +259,8 @@ pub(crate) struct InventoryBuilder {
 }
 
 impl InventoryBuilder {
+    // Both preflight and finished compositions supply validated media and metadata names.
+    // A font family may resolve through the host without an asset declaration.
     pub fn record(&mut self, assets: &BTreeMap<String, AssetKind>, found: Found<&str>) {
         match found {
             Found::Media {
