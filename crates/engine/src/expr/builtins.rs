@@ -297,7 +297,9 @@ pub fn evaluate_builtin(
             let kind = (ctx.assets)
                 .and_then(|assets| assets.get(&*name).copied())
                 .ok_or_else(|| {
-                    named(format!("reads the media `{name}`, which isn't a declared asset"))
+                    named(format!(
+                        "reads the media `{name}`, which isn't a declared asset"
+                    ))
                 })?;
             let metadata = crate::json::probe_media_timing(media, &name, kind)?;
             crate::json::timing::metadata_value(builtin, &name, &metadata)

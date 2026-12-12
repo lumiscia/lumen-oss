@@ -24,8 +24,9 @@ Its routes, requests, responses, socket events and error codes are those of the 
   "composition": {
     "timeline": { "fps": 30, "duration_frames": 120 },
     "render_settings": { "width": 1280, "height": 720 },
+    "assets": { "hero": "image" },
     "nodes": [
-      { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "hero" } },
+      { "id": 1, "type": "media_in", "params": { "source": "hero" } },
       { "id": 2, "type": "media_output" }
     ],
     "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
@@ -240,7 +241,7 @@ Video and audio are only read from containers that keep their data inside the fi
 - **Audio:** MP3, AAC, WAV, W64, FLAC, AIFF, CAF, AC-3, E-AC-3, DTS, AMR, and WavPack, plus the audio forms of the containers above and of MPEG-PS.
 - **Stills read as video:** PNG, JPEG, WebP, BMP, and TIFF hold one frame for the whole clip. GIF and APNG play their animation. Other image formats, such as TGA, EXR, and SVG, are refused.
 
-Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Images on `media_in` nodes with `kind: "image"` are decoded from their bytes without FFmpeg.
+Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Assets declared as `image` are decoded from their bytes without FFmpeg.
 
 Each job's manifest is limited to 256 entries, 512 MiB per file, and 2 GiB in total. Aliases can use up to 128 letters, digits, `.`, `_`, and `-`, and can't be only dots. Decoding decides whether a file is usable, so the response `Content-Type` is not checked.
 

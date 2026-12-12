@@ -1387,8 +1387,9 @@ fn timing_params_take_only_values_known_before_the_first_frame() {
         card_nodes("#000000"),
     );
     document["nodes"][1] = serde_json::json!({ "id": 3, "type": "media_in", "params": {
-        "kind": "video", "source": "a.mp4", "range_start_frame": "=node(1, 'start_frame')"
+        "source": "a.mp4", "range_start_frame": "=node(1, 'start_frame')"
     } });
+    document["assets"]["a.mp4"] = "video".into();
     document["nodes"]
         .as_array_mut()
         .unwrap()
@@ -1530,7 +1531,8 @@ fn reverse_and_on_end_take_literals_only() {
     source["nodes"]
         .as_array_mut()
         .unwrap()
-        .push(serde_json::json!({ "id": 3, "type": "media_in", "params": { "kind": "video" } }));
+        .push(serde_json::json!({ "id": 3, "type": "media_in", "params": { "source": "v" } }));
+    source["assets"]["v"] = "video".into();
     source["connections"]
         .as_array_mut()
         .unwrap()
@@ -2555,6 +2557,33 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
 }
 
 #[test]
+fn an_image_takes_no_playback_param() {
+    for (param, value) in [
+        ("range_start_frame", serde_json::json!(2)),
+        ("range_end_frame", serde_json::json!(4)),
+        ("reverse", serde_json::json!(true)),
+        ("on_end", serde_json::json!("loop")),
+    ] {
+        let document = serde_json::json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 16, "height": 16 },
+            "assets": { "photo.png": "image" },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": { "source": "photo.png", param: value } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        });
+        let path = format!("/nodes/0/params/{param}");
+        assert_eq!(
+            codes_and_paths(&check_value(&document, None, None)),
+            [("node.invalid_param", path.as_str(), Some(1))],
+            "{param}"
+        );
+    }
+}
+
+#[test]
 fn empty_sources_fail_where_media_must_play() {
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
@@ -2600,8 +2629,8 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
         "nodes": [
             { "id": 1, "type": "media_in", "params": { "source": "missing.png" } },
             { "id": 2, "type": "media_in", "params": { "source": "song.mp3" } },
-            { "id": 3, "type": "media_in", "params": { "source": "photo.png", "range_end": 4 } },
-            { "id": 4, "type": "media_in", "params": { "source": "film.mp4", "range_end": 4 } },
+            { "id": 3, "type": "media_in", "params": { "source": "photo.png", "range_end_frame": 4 } },
+            { "id": 4, "type": "media_in", "params": { "source": "film.mp4", "range_end_frame": 4 } },
             { "id": 5, "type": "text", "params": { "content": "a", "font_family": "photo.png" } },
             { "id": 6, "type": "text", "params": { "content": "a", "font_family": "Brand" } },
             { "id": 7, "type": "media_output" }
@@ -2624,7 +2653,11 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
             ("asset.wrong_kind", "/nodes/1/params/source", Some(2)),
             ("asset.wrong_kind", "/nodes/4/params/font_family", Some(5)),
             ("asset.wrong_kind", "/audio/clips/1/source_id", None),
-            ("node.invalid_param", "/nodes/2/params/range_end", Some(3)),
+            (
+                "node.invalid_param",
+                "/nodes/2/params/range_end_frame",
+                Some(3)
+            ),
         ]
     );
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
@@ -2640,7 +2673,7 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
         "{messages:?}"
     );
     assert!(
-        messages[5].contains("`range_end` is set, but the source is an image"),
+        messages[5].contains("`range_end_frame` is set, but the source is an image"),
         "{messages:?}"
     );
 

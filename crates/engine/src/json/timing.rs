@@ -680,9 +680,10 @@ mod tests {
         let document = json!({
             "timeline": { "fps": 30, "duration_frames": 10 },
             "render_settings": { "width": 8, "height": 8 },
+            "assets": { "shot": "video" },
             "nodes": [
                 { "id": 1, "type": "media_in", "params": {
-                    "kind": "video", "source": "shot",
+                    "source": "shot",
                     "range_end_frame": "=media_frames('shot') - frame"
                 } },
                 { "id": 2, "type": "media_output" }
@@ -706,6 +707,7 @@ mod tests {
     fn an_ntsc_timeline_resolves_durations_at_the_rate_it_plays() {
         let mut root = document(json!("=media_duration('ntsc') * fps"), json!(1000));
         root["timeline"]["fps"] = json!(29.97);
+        root["assets"]["ntsc"] = json!("video");
         let media = BTreeMap::from([(
             "ntsc".to_string(),
             MediaTiming {

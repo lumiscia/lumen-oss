@@ -1704,9 +1704,7 @@ export type MaterialAlphaMode = "blend" | "mask";
 /** Matte names, one for each channel of a `render_3d`'s `matte` output in turn: red, green, blue and alpha. Each is a literal, listed once. */
 export type MatteNames = readonly string[];
 export type MediaInAlpha = AlphaMode;
-export type MediaInKind = MediaInSourceKind;
 export type MediaInOnEnd = PlaybackEnd;
-export type MediaInSourceKind = "image" | "video";
 export type MergeBlendMode = BlendMode;
 export type MergeMaskMode = MaskMode;
 export type MultimergeBlendMode = BlendMode;
@@ -3150,8 +3148,6 @@ export interface MediaInNode extends CompositionNodeBase<"media_in"> {
   readonly params?: {
     /** Whether a video's colour is already multiplied by its alpha. Images ignore it. */
     readonly alpha?: ExpressionValue<AlphaMode>;
-    /** Type of external media source. */
-    readonly kind?: ExpressionValue<MediaInSourceKind>;
     /**
      * What shows once playback is past the range: nothing, its last frame, the range again, or
      * the range back and forth, showing its first and last frames once a turn. A literal.
@@ -3166,7 +3162,7 @@ export interface MediaInNode extends CompositionNodeBase<"media_in"> {
      * `range_start_frame`. A literal.
      */
     readonly reverse?: boolean;
-    /** External media source: a path, or a name the host binds to media. */
+    /** A declared `image` or `video` asset, or an asset prop that holds one. */
     readonly source?: ExpressionValue<string>;
   };
 }
@@ -6056,10 +6052,8 @@ export const nodeNamedOutputs = {
 
 /** How a param that names media reads it. */
 export interface MediaSourceParam {
-  /** The kinds the param accepts, the first being the one it reads while nothing picks another. */
+  /** The kinds the param accepts, any of which a declared asset it reads may be. */
   readonly kinds: readonly [MediaSourceKind, ...MediaSourceKind[]];
-  /** The param whose value, an option named after one of `kinds`, picks the kind it reads. */
-  readonly selectedBy?: string;
 }
 
 type NodeMediaSourceTable = {
@@ -6104,7 +6098,7 @@ export const nodeMediaSources = {
   "levels": {},
   "light_3d": {},
   "material_3d": {},
-  "media_in": { "source": { kinds: ["image", "video"], selectedBy: "kind" } },
+  "media_in": { "source": { kinds: ["image", "video"] } },
   "media_output": {},
   "merge": {},
   "merge_2d": {},
