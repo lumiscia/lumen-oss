@@ -250,6 +250,7 @@ export class LumenPreviewSession {
     attachment.worker = worker;
     attachment.transport.audio = new LumenAudioEngine({
       ...this.#audioOptions,
+      probeAudio: (blob, signal) => this.#callEngine(() => ({ kind: "audio-index", blob }), signal),
       workerUrl: this.#runtime.audioWorker,
       workletUrl: this.#runtime.audioWorklet,
       onClockChange: () => attachment.transport.correctClock(),
@@ -309,14 +310,32 @@ export class LumenPreviewSession {
    * Runs `call` in the worker, which it waits for when the worker isn't ready yet. Rejects at once
    * when the worker failed to start, crashed or was stopped, with that error.
    */
-  #callEngine<T>(call: () => LumenPreviewEngineCall): Promise<T> {
+  #callEngine<T>(call: () => LumenPreviewEngineCall, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (this.#engineStopped) {
         reject(this.#engineStopped.error);
         return;
       }
       const requestId = ++this.#engineCallCount;
-      const pending = { call: call(), reject, resolve: resolve as (result: unknown) => void };
+      signal?.throwIfAborted();
+      const cancel = () => {
+        if (this.#engineCalls.delete(requestId)) {
+          reject(signal?.reason);
+          this.#live?.post({ type: "cancel-audio-index", requestId });
+        }
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      const pending = {
+        call: call(),
+        reject(error: unknown) {
+          signal?.removeEventListener("abort", cancel);
+          reject(error);
+        },
+        resolve(result: unknown) {
+          signal?.removeEventListener("abort", cancel);
+          resolve(result as T);
+        },
+      };
       this.#engineCalls.set(requestId, pending);
       if (this.#live?.worker) {
         this.#postEngineCall(this.#live, requestId, pending);

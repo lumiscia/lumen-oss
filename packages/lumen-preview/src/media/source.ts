@@ -6,6 +6,7 @@ export const DEFAULT_BLOB_CACHE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
 
 export interface MediaSourceDefaults {
+  MediaIndexer?: import("./indexed-media.js").IndexerConstructor | undefined;
   blobCacheBytes: number;
   /** The formats to try for a video without its own. Without them, every format is tried. */
   formats?: readonly MediaInputFormat[];

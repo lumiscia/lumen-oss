@@ -59,14 +59,15 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     model: new Map(),
   };
   private readonly images = new Map<string, ImageEntry>();
-  private readonly options: NormalizedBridgeOptions;
+  private readonly options: NormalizedBridgeOptions & MediaSourceDefaults;
   private readonly videos = new Map<string, VideoEntry>();
 
   constructor(
     private readonly target: TTarget,
     options: LumenMediaBridgeOptions = {},
+    MediaIndexer?: MediaSourceDefaults["MediaIndexer"],
   ) {
-    this.options = normalizeBridgeOptions(options);
+    this.options = { ...normalizeBridgeOptions(options), MediaIndexer };
     target.setVideoFrameCacheBytes(this.options.frameCacheCapacity);
   }
 

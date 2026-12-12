@@ -168,6 +168,11 @@ describe("decodeStereo", () => {
   const decode = (index: AudioIndex | null, signal = new AbortController().signal) =>
     decodeStereo(file, signal, async () => index);
 
+  it("reports unsupported movie audio instead of losing the picture offset", async () => {
+    vi.stubGlobal("AudioDecoder", undefined);
+    await expect(decode(audioIndex([[0, 20_000]], 20_000))).rejects.toThrow("WebCodecs");
+  });
+
   it("drops Opus pre-skip once, whether or not the decoder trims it", async () => {
     const opus = audioIndex(
       [

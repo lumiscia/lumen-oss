@@ -1,3 +1,4 @@
+import { probeAudio } from "./media/indexed-media.js";
 import type {
   Diagnostic,
   DiagnosticCode,
@@ -40,8 +41,9 @@ export interface LumenPreviewWorkerHostOptions {
   previewBindings: LumenPreviewBindings;
 }
 
-/** A call to one of the engine's functions that reads a composition without loading it. */
+/** A read-only call to the worker. */
 export type LumenPreviewEngineCall =
+  | { blob: Blob; kind: "audio-index" }
   | { compositionJson: string; fonts: string[] | null; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
@@ -54,6 +56,7 @@ export interface LumenPreviewEngineCallError {
 }
 
 export type LumenPreviewWorkerCommand =
+  | { type: "cancel-audio-index"; requestId: number }
   | {
       logLevel: LumenLogLevel;
       lookaheadCount: number;
@@ -233,6 +236,7 @@ export function createLumenPreviewWorkerHost({
   previewBindings,
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
+  const probes = new Map<number, AbortController>();
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
   const assets = new Map<string, PreviewMediaEntry>();
   const fonts = new Map<string, MediaSourceInput>();
@@ -379,9 +383,12 @@ export function createLumenPreviewWorkerHost({
         fonts.clear();
         media.clear();
         break;
+      case "cancel-audio-index":
+        probes.get(message.requestId)?.abort();
+        break;
       case "engine-call":
         scope.postMessage({
-          ...callEngine(message.call),
+          ...(await callEngine(message.call, message.requestId)),
           requestId: message.requestId,
           type: "engine-call-settled",
         });
@@ -554,10 +561,25 @@ export function createLumenPreviewWorkerHost({
     scope.postMessage({ type: "ready" });
   }
 
-  function callEngine(
+  async function callEngine(
     call: LumenPreviewEngineCall,
-  ): Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result"> {
+    requestId: number,
+  ): Promise<
+    Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result">
+  > {
     try {
+      if (call.kind === "audio-index") {
+        const abort = new AbortController();
+        probes.set(requestId, abort);
+        try {
+          return {
+            error: null,
+            result: await probeAudio(call.blob, previewBindings.MediaIndexer, abort.signal),
+          };
+        } finally {
+          probes.delete(requestId);
+        }
+      }
       return { error: null, result: engineResult(call) };
     } catch (error) {
       if (isEngineTrap(error)) {
@@ -571,7 +593,7 @@ export function createLumenPreviewWorkerHost({
     }
   }
 
-  function engineResult(call: LumenPreviewEngineCall): unknown {
+  function engineResult(call: Exclude<LumenPreviewEngineCall, { kind: "audio-index" }>): unknown {
     switch (call.kind) {
       case "check":
         return previewBindings.check(call.compositionJson, call.fonts);

@@ -38,6 +38,7 @@ export interface LumenPreviewControllerBinding extends LumenMediaTarget {
 }
 
 export interface LumenPreviewBindings {
+  MediaIndexer?: import("./media/indexed-media.js").IndexerConstructor;
   /**
    * Checks a composition without loading it. With `fonts`, also warns of families none of them
    * provides.
@@ -110,7 +111,7 @@ export interface LumenPreviewRuntime {
 export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): LumenPreviewRuntime {
   class RuntimeLumenPreviewController implements LumenPreviewController {
     private readonly controller = new bindings.LumenPreviewController();
-    private readonly bridge = new LumenMediaBridge(this.controller);
+    private readonly bridge = new LumenMediaBridge(this.controller, {}, bindings.MediaIndexer);
     private readonly requirements = new FrameRequirementLoader({
       durationFrames: () => this.controller.durationFrames(),
       load: (requirementsJson) => this.bridge.loadFrameRequirements(requirementsJson),

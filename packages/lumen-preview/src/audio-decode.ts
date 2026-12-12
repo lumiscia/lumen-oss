@@ -56,8 +56,10 @@ export async function decodeStereo(
   const blob = await sourceInputToBlob(source, signal);
   const index = probe ? await probe(blob, signal) : null;
   signal.throwIfAborted();
-  const config = index && (await decoderConfig(index));
-  return index && config ? decodeIndexed(blob, index, config, signal) : decodeWhole(blob);
+  if (!index) return decodeWhole(blob);
+  const config = await decoderConfig(index);
+  if (!config) throw new Error(`This browser cannot decode ${index.codec} audio with WebCodecs.`);
+  return decodeIndexed(blob, index, config, signal);
 }
 
 /** Only from its first sound, so it can't line up with a picture. */

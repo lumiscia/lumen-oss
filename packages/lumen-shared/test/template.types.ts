@@ -91,6 +91,6 @@ defineComposition({
   name: "defaulted",
   // @ts-expect-error an asset prop has no default
   props: { photo: { type: "asset", kind: "image", default: "a.png" } },
-  build: (c) => c.addNode({ type: "background" }),
+  build: (c: Composition) => c.addNode({ type: "background" }),
 });
 new Composition().addAudio({ source: "music.mp3", startSeconds: 0, durationSeconds: 1 });

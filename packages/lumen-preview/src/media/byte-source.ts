@@ -26,7 +26,7 @@ export async function openByteSource(
     return blobByteSource(input, defaults.blobCacheBytes, signal);
   }
   if (isBufferSource(input)) {
-    return bufferByteSource(input);
+    return bufferByteSource(input, signal);
   }
   if (isUrlLike(input)) {
     return urlByteSource(input, undefined, defaults, defaults.urlCacheBytes, signal);
@@ -42,7 +42,7 @@ export async function openByteSource(
         signal,
       );
     case "buffer":
-      return bufferByteSource(input.bytes);
+      return bufferByteSource(input.bytes, signal);
     case "url":
       return urlByteSource(
         input.url,
@@ -56,13 +56,14 @@ export async function openByteSource(
   }
 }
 
-function bufferByteSource(source: BufferSource): ByteSource {
+function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource {
   const bytes = ArrayBuffer.isView(source)
     ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
     : new Uint8Array(source);
   return {
     size: bytes.byteLength,
     read: async (start, end) => {
+      signal.throwIfAborted();
       checkRange(start, end, bytes.byteLength);
       return bytes.slice(start, end);
     },
@@ -103,6 +104,8 @@ async function urlByteSource(
     }
     return blobByteSource(await whole.blob(), defaults.blobCacheBytes, signal);
   };
+
+  if (requestInit?.integrity || (url instanceof Request && url.integrity)) return loadWhole();
 
   const probe = await request([0, Math.max(readAheadBytes(cacheBytes), MIN_PROBE_BYTES)]);
   const probeRange = probe.status === 206 ? contentRange(probe) : null;
@@ -161,7 +164,12 @@ function contentRange(response: Response): ContentRange | null {
   const start = Number(match[1]);
   const end = Number(match[2]) + 1;
   const size = match[3] === "*" ? null : Number(match[3]);
-  if (end <= start || (size !== null && end > size)) {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    end <= start ||
+    (size !== null && (!Number.isSafeInteger(size) || end > size))
+  ) {
     return null;
   }
   return { start, end, size };
@@ -199,6 +207,8 @@ function cachedByteSource(
   load: (start: number, end: number) => Promise<Uint8Array>,
   first?: Uint8Array,
 ): ByteSource {
+  if (!Number.isSafeInteger(cacheBytes) || cacheBytes < 0)
+    throw new RangeError("Invalid media cache size");
   const readAhead = readAheadBytes(cacheBytes);
   const chunks: Chunk[] = [];
   let cached = 0;
