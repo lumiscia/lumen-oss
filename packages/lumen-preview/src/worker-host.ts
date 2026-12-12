@@ -12,6 +12,7 @@ import {
   type PreviewMediaInput,
 } from "./media/dependencies.js";
 import { toMediaError } from "./media/errors.js";
+import { fromMediaMessageEntry, type PreviewMediaMessageEntry } from "./media/formats.js";
 import { MediaLifecycle, type MediaEntryState, type MediaLoader } from "./media/lifecycle.js";
 import {
   createLumenPreviewRuntime,
@@ -75,7 +76,7 @@ export type LumenPreviewWorkerCommand =
       keepMedia: readonly string[];
       loadId: number;
       /** New or changed media, as with `fonts`. */
-      media: readonly (readonly [source: string, entry: PreviewMediaEntry])[];
+      media: readonly (readonly [source: string, entry: PreviewMediaMessageEntry])[];
       type: "load";
     }
   | {
@@ -585,7 +586,11 @@ export function createLumenPreviewWorkerHost({
     composition.lastRenderMs = 0;
     playbackFps.reset();
     replaceEntries(fonts, message.keepFonts, message.fonts);
-    replaceEntries(media, message.keepMedia, message.media);
+    replaceEntries(
+      media,
+      message.keepMedia,
+      message.media.map(([source, entry]) => [source, fromMediaMessageEntry(entry)]),
+    );
 
     try {
       // A composition the engine rejects fails before any media is fetched. It becomes the one
