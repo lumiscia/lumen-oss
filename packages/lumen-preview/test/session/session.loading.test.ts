@@ -194,6 +194,20 @@ describe("LumenPreviewSession: loading", () => {
     expect(load?.names).toEqual(["clip", "Inter", "logo"]);
   });
 
+  it("keeps a source wrapper written again with the same options", async () => {
+    const clip = (maxCacheSize: number) => ({
+      clip: { kind: "url" as const, url: "clip.mp4", options: { maxCacheSize } },
+    });
+    const first = composition("first");
+    const { session, worker } = await playable({ assets: clip(1), composition: first });
+
+    session.setInputs({ assets: clip(1), composition: first });
+    expect(worker.ofType("load")).toHaveLength(1);
+
+    session.setInputs({ assets: clip(2), composition: first });
+    expect(worker.ofType("load")).toHaveLength(2);
+  });
+
   it("sends each asset with the options that read it, its URL made absolute", async () => {
     const fox = new Blob(["glTF"]);
     const { worker } = await playable({
