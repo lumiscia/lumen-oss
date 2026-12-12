@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Media timing rules shared by Lumen's native and browser readers."
-exclude = ["tests/fixtures"]
+exclude = ["tests"]
 
 [lib]
 name = "lumen_media"
