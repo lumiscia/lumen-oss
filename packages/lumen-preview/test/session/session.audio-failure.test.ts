@@ -96,6 +96,29 @@ describe("LumenPreviewSession: audio failures", () => {
     ]);
   });
 
+  it("leaves a failed load with its own error when media from the load before fails after it", async () => {
+    const onError = vi.fn();
+    const { preview, session, worker } = await playable({ onError });
+    session.setInputs({ composition: composition("second"), onError });
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    worker.emit({
+      diagnostics: [],
+      loadId,
+      media: null,
+      message: "invalid composition",
+      type: "load-failed",
+    });
+
+    // The worker still holds the first load's source, and names the load it last heard of.
+    worker.emit({
+      loadId,
+      media: [{ failure: corrupt, kind: "audio", source: "bad", status: "failed" }],
+      type: "media",
+    });
+    expect(onError.mock.calls.map(([error]) => error.code)).toEqual(["load_failed"]);
+    expect(preview.getSnapshot().errorCode).toBe("load_failed");
+  });
+
   it("reports each audio failure to onError once, and is ready with the first", async () => {
     const onError = vi.fn();
     const { session, worker } = await playable({ onError });

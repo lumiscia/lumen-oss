@@ -607,9 +607,13 @@ export class LumenPreviewSession {
       media: { failed: count("failed"), pending: count("pending"), ready: count("ready") },
     });
     live.transport.updateHold();
-    for (const { failure, kind, source } of media) {
-      if (kind === "audio" && failure && !this.#reportAudioFailure(load, source, failure)) {
-        return;
+    // A load that failed has said why, and the worker may still name it for media it holds from
+    // the load before.
+    if (load.stage !== "failed") {
+      for (const { failure, kind, source } of media) {
+        if (kind === "audio" && failure && !this.#reportAudioFailure(load, source, failure)) {
+          return;
+        }
       }
     }
     this.#checkReady(load);
