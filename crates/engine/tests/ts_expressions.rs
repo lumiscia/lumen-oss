@@ -18,6 +18,16 @@ const MEASUREMENTS: [&str; 2] = ["text_height", "text_width"];
 /// parsed.
 const PER_COPY: [&str; 1] = ["instance_data"];
 
+/// Builtins that evaluate only in timing expressions, which are resolved before a composition
+/// loads, so their cases are only parsed.
+const TIMING: [&str; 5] = [
+    "media_duration",
+    "media_width",
+    "media_height",
+    "media_fps",
+    "media_frames",
+];
+
 const FIXTURE: &str = include_str!("fixtures/ts_expressions.json");
 
 #[test]
@@ -48,7 +58,7 @@ fn typescript_helper_expressions_round_trip() {
         let body = source.strip_prefix('=').unwrap();
         let expression = Expression::parse(body)
             .unwrap_or_else(|error| panic!("{name}: `{source}` does not parse: {error}"));
-        if PER_COPY.contains(&name.as_str()) {
+        if PER_COPY.contains(&name.as_str()) || TIMING.contains(&name.as_str()) {
             continue;
         }
         let value = expression

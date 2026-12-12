@@ -1733,6 +1733,44 @@ fn media_url_imports_download_once_through_the_media_host_checks() {
 }
 
 #[test]
+fn timing_expressions_read_uploaded_media_before_the_render() {
+    let server = Server::start(&[]);
+    let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
+    let mut timed = solid_composition();
+    timed["timeline"]["duration_frames"] = json!("=media_width('pixel') * 3");
+    let body = json!({ "composition": timed, "assets": {"pixel": {"media": image}} });
+    assert_eq!(
+        server.check(&body),
+        json!({ "ok": true, "diagnostics": [] })
+    );
+    server.submit(&body);
+
+    // Manifest media is fetched only once the render starts.
+    let mut fetched = solid_composition();
+    fetched["timeline"]["duration_frames"] = json!("=media_frames('clip')");
+    let body = json!({
+        "composition": fetched,
+        "media": { "clip": "https://example.com/clip.mp4" },
+    });
+    let checked = server.check(&body);
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        [(
+            "document.invalid".to_string(),
+            "/timeline/duration_frames".to_string()
+        )]
+    );
+    let message = checked["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("fetched when the render starts"),
+        "{message}"
+    );
+    let rejected = server.post(&body);
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_code(rejected), "invalid_project_payload");
+}
+
+#[test]
 fn renders_and_checks_resolve_names_bound_to_upload_ids() {
     let server = Server::start(&[]);
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));

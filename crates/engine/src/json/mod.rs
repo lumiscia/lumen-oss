@@ -8,9 +8,11 @@
 //!
 //! - `evaluate` — one param of a node, evaluated at a frame
 //! - `property` — the JSON forms params share: a leading `=`, whole numbers and colors
+//! - `timing` — timing expressions of media metadata, resolved before a composition loads
 
 mod evaluate;
 mod property;
+mod timing;
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
@@ -47,6 +49,9 @@ pub(crate) use property::{
     reject_expression,
 };
 pub use property::{parse_color, try_parse_color};
+pub use timing::{
+    MediaTiming, probe_media_timing, resolve_timing, resolve_timing_from_store, timing_media,
+};
 
 const DEFAULT_FPS: f64 = 30.0;
 
@@ -192,16 +197,72 @@ impl MetadataJson {
 struct TimelineJson {
     #[serde(default, deserialize_with = "present")]
     fps: Option<f64>,
-    #[serde(deserialize_with = "whole_u32")]
-    duration_frames: u32,
+    #[serde(deserialize_with = "whole_u32_or_timing")]
+    duration_frames: TimingJson,
 }
 
 impl TimelineJson {
-    fn settings(&self, default_fps: f64) -> TimelineSettings {
+    /// The settings, adding an error to `errors` for a timing expression left in it.
+    fn settings(
+        &self,
+        default_fps: f64,
+        scene: SceneKind,
+        errors: &mut Vec<LumenError>,
+    ) -> TimelineSettings {
+        let duration_frames =
+            self.duration_frames
+                .whole("/timeline/duration_frames", scene, errors);
         TimelineSettings {
             fps: self.fps.unwrap_or(default_fps),
-            duration_frames: self.duration_frames,
+            duration_frames: u32::try_from(duration_frames).expect("read as a u32"),
         }
+    }
+}
+
+/// Which scene a value is read in. Only the root's values can be timing expressions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SceneKind {
+    Root,
+    Template,
+}
+
+/// A whole number, or a timing expression that [`resolve_timing`] replaces with one before the
+/// composition loads.
+enum TimingJson {
+    Whole(u64),
+    Expr(String),
+}
+
+impl TimingJson {
+    /// The number, or 1 after adding an error to `errors` for a timing expression, which a
+    /// composition can't hold.
+    fn whole(&self, pointer: &str, scene: SceneKind, errors: &mut Vec<LumenError>) -> u64 {
+        let source = match self {
+            Self::Whole(whole) => return *whole,
+            Self::Expr(source) => source,
+        };
+        let quoted = crate::expr::quoted_source(source, "");
+        let details = match scene {
+            SceneKind::Root => format!(
+                "`{}`: the timing expression `={quoted}` is read from media metadata before the \
+                 composition loads; resolve it with `resolve_timing` first",
+                dotted(pointer)
+            ),
+            SceneKind::Template => format!(
+                "`{}`: a timing expression such as `={quoted}` is only read at the root, not in a \
+                 template",
+                dotted(pointer)
+            ),
+        };
+        errors.push(
+            DocumentError::Invalid {
+                at: At::default(),
+                pointer: pointer.to_string(),
+                details,
+            }
+            .into(),
+        );
+        1
     }
 }
 
@@ -216,9 +277,11 @@ impl TimelineJson {
             "properties": {
                 "fps": { "type": "number", "exclusiveMinimum": 0 },
                 "duration_frames": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 4294967295u32
+                    "description": "Length in frames. At the root it can be a timing expression, such as `=ceil(media_duration('intro.mp4') * fps)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1, "maximum": 4294967295u32 },
+                        { "$ref": "#/$defs/expression" }
+                    ]
                 }
             },
             "additionalProperties": false
@@ -567,8 +630,8 @@ struct AudioClipJson {
     track_id: String,
     #[serde(deserialize_with = "whole_u64")]
     start_ms: u64,
-    #[serde(deserialize_with = "whole_u64")]
-    duration_ms: u64,
+    #[serde(deserialize_with = "whole_u64_or_timing")]
+    duration_ms: TimingJson,
     #[serde(default, deserialize_with = "whole_u64")]
     source_start_ms: u64,
     #[serde(default)]
@@ -611,7 +674,13 @@ impl AudioClipJson {
                 "track_id": { "type": "string" },
                 "name": { "type": "string" },
                 "start_ms": { "type": "integer", "minimum": 0 },
-                "duration_ms": { "type": "integer", "minimum": 1 },
+                "duration_ms": {
+                    "description": "Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1 },
+                        { "$ref": "#/$defs/expression" }
+                    ]
+                },
                 "source_start_ms": { "type": "integer", "minimum": 0 },
                 "gain": GainJson::schema(),
                 "fade_in_ms": {
@@ -748,10 +817,20 @@ fn dotted(pointer: &str) -> String {
     path
 }
 
-/// The audio timeline, adding the expressions that don't parse to `errors`.
-fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimeline {
+/// The audio timeline of `scene`, adding the expressions that don't parse to `errors`.
+fn audio_timeline(
+    audio: &AudioJson,
+    scene: SceneKind,
+    errors: &mut Vec<LumenError>,
+) -> AudioTimeline {
     let sources = (audio.clips.iter().enumerate())
         .map(|(index, clip)| audio_source(&clip.source_id, index, errors))
+        .collect::<Vec<_>>();
+    let durations = (audio.clips.iter().enumerate())
+        .map(|(index, clip)| {
+            let pointer = format!("/audio/clips/{index}/duration_ms");
+            clip.duration_ms.whole(&pointer, scene, errors)
+        })
         .collect::<Vec<_>>();
     let mut gain = |gain: &GainJson, pointer: String| {
         gain.gain(pointer).unwrap_or_else(|error| {
@@ -774,13 +853,14 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
         .clips
         .iter()
         .zip(sources)
+        .zip(durations)
         .enumerate()
-        .map(|(index, (clip, source_id))| AudioClip {
+        .map(|(index, ((clip, source_id), duration_ms))| AudioClip {
             id: clip.id.clone(),
             source_id,
             track_id: clip.track_id.clone(),
             start_ms: clip.start_ms,
-            duration_ms: clip.duration_ms,
+            duration_ms,
             source_start_ms: clip.source_start_ms,
             gain: gain(&clip.gain, format!("/audio/clips/{index}/gain")),
             fade_in_ms: clip.fade_in_ms,
@@ -839,6 +919,33 @@ fn whole_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error
 /// Reads a `u64`, accepting whole floats such as `1.0` like JSON Schema does.
 pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     whole(deserializer, u64::MAX)
+}
+
+/// Reads a whole `u32`, or an `=expression` for timing.
+fn whole_u32_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
+    whole_or_timing(deserializer, u64::from(u32::MAX))
+}
+
+/// Reads a whole `u64`, or an `=expression` for timing.
+fn whole_u64_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
+    whole_or_timing(deserializer, u64::MAX)
+}
+
+fn whole_or_timing<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    max: u64,
+) -> Result<TimingJson, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::String(text) => match classify_string(&text) {
+            Some(StringParam::Expression(source)) => Ok(TimingJson::Expr(source.to_string())),
+            _ => Err(D::Error::custom(format!(
+                "must be a whole number from 0 to {max} or an `=expression`, got \"{text}\""
+            ))),
+        },
+        value => whole(value, max)
+            .map(TimingJson::Whole)
+            .map_err(D::Error::custom),
+    }
 }
 
 /// Reads an optional `u64` that must hold a whole number when it is there.
@@ -931,7 +1038,12 @@ impl std::error::Error for ParseError {}
 
 /// Parse a JSON string into a [`Composition`].
 pub fn parse(json: &str) -> Result<Composition, ParseError> {
-    parse_value(&read_json(json).map_err(|error| ParseError::new(&Value::Null, vec![error]))?)
+    parse_value(&read_document(json)?)
+}
+
+/// Reads a JSON document, skipping a UTF-8 byte-order mark at its start, as [`parse`] does.
+pub fn read_document(json: &str) -> Result<Value, ParseError> {
+    read_json(json).map_err(|error| ParseError::new(&Value::Null, vec![error]))
 }
 
 /// Parse a [`serde_json::Value`] into a [`Composition`].
@@ -1026,12 +1138,14 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
                 .into(),
             ]
         })?;
-    let timeline = document.timeline.settings(DEFAULT_FPS);
+    let mut errors = Vec::new();
+    let timeline = document
+        .timeline
+        .settings(DEFAULT_FPS, SceneKind::Root, &mut errors);
     let render_settings = document.render_settings.settings();
 
     let function_scope = FunctionScope::enter(&document.functions)
         .map_err(|error| vec![DocumentError::Function { error }.into()])?;
-    let mut errors = Vec::new();
     let mut graph = build_nodes(&document.nodes, &mut errors);
     let mut templates = BTreeMap::new();
     for (name, template) in &document.compositions {
@@ -1061,7 +1175,7 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
     let audio = document
         .audio
         .as_ref()
-        .map(|audio| audio_timeline(audio, &mut errors));
+        .map(|audio| audio_timeline(audio, SceneKind::Root, &mut errors));
     drop(function_scope);
     end_phase(&mut errors)?;
 
@@ -1406,7 +1520,7 @@ fn build_template(
 ) -> CompositionTemplate {
     let timeline = template.timeline.as_ref().map_or_else(
         || root_timeline.clone(),
-        |timeline| timeline.settings(root_timeline.fps),
+        |timeline| timeline.settings(root_timeline.fps, SceneKind::Template, errors),
     );
     let render_settings = template
         .render_settings
@@ -1452,7 +1566,7 @@ fn build_template(
         audio: template
             .audio
             .as_ref()
-            .map(|audio| audio_timeline(audio, errors)),
+            .map(|audio| audio_timeline(audio, SceneKind::Template, errors)),
     }
 }
 

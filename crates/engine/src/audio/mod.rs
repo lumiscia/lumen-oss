@@ -378,6 +378,12 @@ impl AudioGain {
                 ExprNode::Builtin(builtin @ (BuiltinFn::TextWidth | BuiltinFn::TextHeight), _) => {
                     format!("measures text with `{}`", builtin.name())
                 }
+                ExprNode::Builtin(builtin, _) if builtin.reads_media() => {
+                    format!(
+                        "reads `{}`, which only timing expressions may",
+                        builtin.name()
+                    )
+                }
                 _ => return,
             };
             problem.get_or_insert(read);
@@ -436,6 +442,11 @@ impl AudioBuffer {
 }
 
 pub trait AudioResolver: Send + Sync {
+    /// How long the source plays in seconds, when it is known.
+    fn duration_seconds(&self) -> Option<f64> {
+        None
+    }
+
     /// `frames` frames from `start_sample`, at [`AUDIO_SAMPLE_RATE`]. A source that ends early
     /// returns fewer, or pads with silence.
     fn resolve_range(
@@ -446,6 +457,10 @@ pub trait AudioResolver: Send + Sync {
 }
 
 impl<T: AudioResolver + ?Sized> AudioResolver for Arc<T> {
+    fn duration_seconds(&self) -> Option<f64> {
+        (**self).duration_seconds()
+    }
+
     fn resolve_range(
         &self,
         start_sample: u64,

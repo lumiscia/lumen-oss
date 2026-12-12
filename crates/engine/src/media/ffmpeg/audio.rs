@@ -15,6 +15,7 @@ const MAX_READERS: usize = 4;
 
 pub struct FfmpegAudioResolver {
     source: String,
+    duration_seconds: Option<f64>,
     /// Least recently used first.
     readers: Mutex<Vec<AudioRangeReader>>,
 }
@@ -25,6 +26,7 @@ impl FfmpegAudioResolver {
         let reader = AudioRangeReader::open(source.as_str())
             .map_err(|err| open_failure(&source, AssetKind::Audio, &err))?;
         Ok(Self {
+            duration_seconds: reader.duration_seconds(),
             source,
             readers: Mutex::new(vec![reader]),
         })
@@ -32,6 +34,10 @@ impl FfmpegAudioResolver {
 }
 
 impl AudioResolver for FfmpegAudioResolver {
+    fn duration_seconds(&self) -> Option<f64> {
+        self.duration_seconds
+    }
+
     fn resolve_range(
         &self,
         start_sample: u64,

@@ -20,6 +20,7 @@ pub use ast::{
     BinaryOp, BuiltinFn, Easing, ExprNode, Expression, ExpressionValue, GlobalVar, Key, Reads,
     UnaryOp,
 };
+pub(crate) use builtins::media_read_outside_timing;
 pub use cache::HeldValues;
 pub(crate) use cache::{HeldCache, same_value};
 #[cfg(any(test, feature = "test-hooks"))]

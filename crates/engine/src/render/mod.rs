@@ -218,6 +218,21 @@ pub fn check_composition(
     ))
 }
 
+/// `payload` with its timing expressions resolved from the metadata of the uploaded media they
+/// read through the supplied bindings. Media that
+/// `staged` names is fetched only when the render starts, after its timing is read, so a timing
+/// expression reading it fails, as does one reading a name that isn't uploaded.
+pub fn resolve_uploaded_timing<'a>(
+    payload: &'a serde_json::Value,
+    staged: &(dyn Fn(&str) -> bool + Sync),
+    assets: Arc<dyn AssetResolver>,
+    bindings: &MediaBindings,
+    config: &RenderConfig,
+) -> Result<std::borrow::Cow<'a, serde_json::Value>, crate::json::ParseError> {
+    let store = media::UploadedMedia::new(staged, assets, bindings.clone(), config);
+    crate::json::resolve_timing_from_store(payload, &store)
+}
+
 /// The composition `payload` describes. A payload that isn't one fails with
 /// [`ErrorCode::InvalidProjectPayload`], caused by the [`crate::json::ParseError`] that
 /// holds its diagnostics.

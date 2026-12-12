@@ -359,6 +359,9 @@ fn unscoped_read(node: &NodeKind, param: Option<&str>, part: &ExprNode) -> Optio
                  lists `{name}` in its `data` holds, in its per-copy params"
             ))
         }
+        ExprNode::Builtin(builtin, _) if builtin.reads_media() => {
+            Some(crate::expr::media_read_outside_timing(*builtin))
+        }
         _ => None,
     }
 }

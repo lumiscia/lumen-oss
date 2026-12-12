@@ -143,6 +143,11 @@ pub trait ImageResolver: Send + Sync {
 pub trait VideoFrameResolver: Send + Sync {
     fn metadata(&self) -> VideoMetadata;
 
+    /// The frame rate at full precision, which [`VideoMetadata::fps`] rounds to `f32`.
+    fn exact_fps(&self) -> f64 {
+        f64::from(self.metadata().fps)
+    }
+
     fn enqueue_frame(&self, _frame: u32) -> Result<(), MediaError> {
         Ok(())
     }
@@ -174,6 +179,10 @@ impl<T: ImageResolver + ?Sized> ImageResolver for Arc<T> {
 impl<T: VideoFrameResolver + ?Sized> VideoFrameResolver for Arc<T> {
     fn metadata(&self) -> VideoMetadata {
         (**self).metadata()
+    }
+
+    fn exact_fps(&self) -> f64 {
+        (**self).exact_fps()
     }
 
     fn enqueue_frame(&self, frame: u32) -> Result<(), MediaError> {
