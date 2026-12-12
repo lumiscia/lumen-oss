@@ -77,7 +77,7 @@
     "./audio-worklet": "./dist/audio-worklet.js"
   },
   "scripts": {
-    "build": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && (tsc -p tsconfig.json && esbuild dist/bindings/worker.js dist/bindings/worker-2d.js dist/audio-worker.js dist/audio-worklet.js --bundle --minify --format=esm --platform=browser --allow-overwrite --outdir=dist && rm -f dist/bindings/worker.js.map dist/bindings/worker-2d.js.map dist/audio-worker.js.map dist/audio-worklet.js.map)",
+    "build": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && (rm -rf dist && tsc -p tsconfig.json && esbuild dist/bindings/worker.js dist/bindings/worker-2d.js dist/audio-worker.js dist/audio-worklet.js --bundle --minify --format=esm --platform=browser --allow-overwrite --outdir=dist && rm -f dist/bindings/worker.js.map dist/bindings/worker-2d.js.map dist/audio-worker.js.map dist/audio-worklet.js.map)",
     "build:runtime": "tsc -p tsconfig.runtime.json",
     "check": "test -f wasm/lumen_wasm.d.ts && test -f wasm/lumen_wasm_2d.d.ts || { echo 'packages/lumen-preview: wasm/ is missing. Generate it with: just wasm-bindings-debug' >&2; exit 1; } && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "clean": "rm -rf dist wasm wasm.tmp-* *.tsbuildinfo",
@@ -86,8 +86,7 @@
     "prepack": "test -s licenses/rust-crates.txt && cp ../../NOTICE NOTICE"
   },
   "dependencies": {
-    "@lumiscia/lumen-types": "workspace:*",
-    "mediabunny": "^1.62.1"
+    "@lumiscia/lumen-types": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

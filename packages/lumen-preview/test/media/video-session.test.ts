@@ -1,61 +1,434 @@
-import { ALL_FORMATS, MP4, WEBM } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LumenMediaError } from "../../src/media/errors.js";
-import { errorMediaFailure } from "../../src/session/errors.js";
+import { openIndexedMedia } from "../../src/media/indexed-media.js";
 import { DEFAULT_BLOB_CACHE_BYTES, DEFAULT_URL_CACHE_BYTES } from "../../src/media/source.js";
-import {
-  VideoSession,
-  createVideoRegistration,
-  inputFormats,
-} from "../../src/media/video-session.js";
-import type { MediaInputFormat } from "../../src/media/types.js";
+import type { MediaSourceDefaults } from "../../src/media/source.js";
+import type { VideoSourceRegistration } from "../../src/media/types.js";
+import { VideoSession, createVideoRegistration } from "../../src/media/video-session.js";
+import { errorMediaFailure } from "../../src/session/errors.js";
 
-describe("inputFormats", () => {
-  it("reads a video's format ids as Mediabunny's formats, and every format without any", () => {
-    expect(inputFormats("clip", ["mp4", "webm"])).toEqual([MP4, WEBM]);
-    expect(inputFormats("clip", undefined)).toBe(ALL_FORMATS);
+vi.mock("../../src/media/indexed-media.js", () => ({ openIndexedMedia: vi.fn() }));
+
+const MICROS = 100_000;
+const PACKET_BYTES = 10;
+
+type FakePacket = { frame: number; key: boolean };
+
+/** Decode order for pictures 0..n with B-frames: I0 P3 B1 B2 I4 P7 B5 B6 … */
+function reorderedPackets(frames: number): FakePacket[] {
+  const packets: FakePacket[] = [];
+  for (let gop = 0; gop < frames; gop += 4) {
+    const order = [gop, gop + 3, gop + 1, gop + 2].filter((frame) => frame < frames);
+    packets.push(...order.map((frame) => ({ frame, key: frame === gop })));
+  }
+  return packets;
+}
+
+/** A media index over `packets`, one picture each at 10 fps, with each packet 10 bytes long. */
+function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
+  const presentation = packets
+    .map((_, index) => index)
+    .sort((a, b) => packets[a]!.frame - packets[b]!.frame);
+  return {
+    alpha: () => alpha,
+    codec: () => "avc1.64001f",
+    colorMatrix: (): string | undefined => undefined,
+    colorPrimaries: (): string | undefined => undefined,
+    colorTransfer: (): string | undefined => undefined,
+    config: () => new Uint8Array([1]),
+    displayHeight: () => 90,
+    displayWidth: () => 160,
+    duration: () => packets.length * MICROS,
+    fps: () => 10,
+    frames: () => packets.length,
+    free: vi.fn(),
+    fullRange: (): boolean | undefined => undefined,
+    height: () => 90,
+    packetCount: () => packets.length,
+    rotation: () => 0,
+    previousSync(before: number) {
+      for (let i = before - 1; i >= 0; i--) if (packets[i]!.key) return i;
+      return undefined;
+    },
+    seekFrame(frame: number) {
+      const target = presentation[frame];
+      if (target === undefined) {
+        return undefined;
+      }
+      let first = target;
+      while (!(packets[first]!.key && packets[first]!.frame <= frame)) {
+        first -= 1;
+      }
+      return Uint32Array.from([first, target]);
+    },
+    seekFrameAtRate(frame: number, rate: number) {
+      return this.seekFrame(Math.floor((frame * 10) / rate));
+    },
+    width: () => 160,
+    writeBatch(_audio: boolean, first: number, count: number) {
+      return Float64Array.from(
+        packets.slice(first, first + count).flatMap((packet, offset) => {
+          const start = (first + offset) * PACKET_BYTES;
+          const alphaRange = alpha ? [start + 8, start + 10] : [0, 0];
+          return [
+            start,
+            start + 8,
+            packet.frame * MICROS,
+            MICROS,
+            packet.key ? 1 : 0,
+            ...alphaRange,
+          ];
+        }),
+      );
+    },
+  };
+}
+
+class FakeVideoFrame {
+  closed = false;
+  readonly format = "I420";
+  readonly codedWidth = 160;
+  readonly codedHeight = 90;
+  readonly displayWidth = 160;
+  readonly displayHeight = 90;
+  constructor(readonly timestamp: number) {
+    frames.push(this);
+  }
+  clone() {
+    return new FakeVideoFrame(this.timestamp);
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+/** Holds two pictures back for reordering, as an H.264 decoder can. */
+class FakeVideoDecoder {
+  static configs: VideoDecoderConfig[] = [];
+  static decoded: number[] = [];
+  static resets = 0;
+  decodeQueueSize = 0;
+  state = "configured";
+  private held: number[] = [];
+  private needsKey = true;
+  constructor(private readonly init: { output(frame: FakeVideoFrame): void }) {}
+  configure(config: VideoDecoderConfig) {
+    FakeVideoDecoder.configs.push(config);
+    this.needsKey = true;
+  }
+  decode(chunk: { type: string; timestamp: number }) {
+    if (this.needsKey && chunk.type !== "key") {
+      throw new Error("a key chunk is required");
+    }
+    this.needsKey = false;
+    FakeVideoDecoder.decoded.push(chunk.timestamp / MICROS);
+    this.held.push(chunk.timestamp);
+    this.held.sort((a, b) => a - b);
+    if (this.held.length > 2) {
+      this.emit(1);
+    }
+  }
+  async flush() {
+    this.emit(this.held.length);
+    this.needsKey = true;
+  }
+  reset() {
+    FakeVideoDecoder.resets += 1;
+    this.held = [];
+    this.state = "unconfigured";
+  }
+  close() {
+    this.state = "closed";
+  }
+  private emit(count: number) {
+    const timestamps = this.held.splice(0, count);
+    queueMicrotask(() => {
+      for (const timestamp of timestamps) {
+        this.init.output(new FakeVideoFrame(timestamp));
+      }
+    });
+  }
+  static async isConfigSupported(config: VideoDecoderConfig) {
+    return { supported: config.codec.startsWith("avc1"), config };
+  }
+}
+
+let frames: FakeVideoFrame[];
+let reads: [number, number][];
+
+function openWith(packets: FakePacket[], format: "mp4" | "webm" = "mp4") {
+  const index = fakeIndex(packets);
+  vi.mocked(openIndexedMedia).mockResolvedValue({
+    index: index as never,
+    format,
+    source: {
+      size: packets.length * PACKET_BYTES,
+      read: async (start: number, end: number) => {
+        reads.push([start, end]);
+        return new Uint8Array(end - start);
+      },
+    },
+  });
+  return index;
+}
+
+const defaults: MediaSourceDefaults = {
+  blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
+  urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
+};
+
+function createSession(options: Omit<VideoSourceRegistration, "source"> = {}, yuvPlanes = false) {
+  return new VideoSession(
+    "clip",
+    createVideoRegistration("https://a.test/v.mp4", options),
+    defaults,
+    yuvPlanes,
+  );
+}
+
+async function shownFrames(session: VideoSession, requested: number[]) {
+  const decoded = await session.decodeFrames(requested);
+  const shown = [...decoded].map(([frame, payload]) => [
+    frame,
+    payload.videoFrame.timestamp / MICROS,
+  ]);
+  for (const payload of decoded.values()) {
+    payload.videoFrame.close();
+  }
+  return shown;
+}
+
+beforeEach(() => {
+  frames = [];
+  reads = [];
+  FakeVideoDecoder.configs = [];
+  FakeVideoDecoder.decoded = [];
+  FakeVideoDecoder.resets = 0;
+  vi.stubGlobal("VideoDecoder", FakeVideoDecoder);
+  vi.stubGlobal(
+    "EncodedVideoChunk",
+    class {
+      constructor(init: object) {
+        Object.assign(this, init);
+      }
+    },
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(openIndexedMedia).mockReset();
+});
+
+describe("VideoSession decoding", () => {
+  it("decodes reordered pictures in one pass and reads the file in one range", async () => {
+    openWith(reorderedPackets(12));
+    const session = createSession();
+
+    expect(await shownFrames(session, [0, 1, 2])).toEqual([
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ]);
+    expect(await shownFrames(session, [3, 5, 6])).toEqual([
+      [3, 3],
+      [5, 5],
+      [6, 6],
+    ]);
+
+    expect(FakeVideoDecoder.decoded).toEqual([0, 3, 1, 2, 4, 7, 5, 6, 8, 11]);
+    expect(FakeVideoDecoder.resets).toBe(0);
+    expect(reads).toEqual([[0, 118]]);
+    session.dispose();
   });
 
-  it("refuses an id it doesn't know", () => {
-    expect(() => inputFormats("clip", ["mp5" as MediaInputFormat])).toThrow(
-      'video source "clip" lists an unknown format "mp5"',
-    );
+  it("restarts at the key packet before a frame behind or well ahead of the last", async () => {
+    openWith(reorderedPackets(12));
+    const session = createSession();
+
+    expect(await shownFrames(session, [6])).toEqual([[6, 6]]);
+    FakeVideoDecoder.decoded = [];
+    expect(await shownFrames(session, [1])).toEqual([[1, 1]]);
+    expect(FakeVideoDecoder.decoded.slice(0, 3)).toEqual([0, 3, 1]);
+    FakeVideoDecoder.decoded = [];
+    expect(await shownFrames(session, [9])).toEqual([[9, 9]]);
+    expect(FakeVideoDecoder.decoded[0]).toBe(8);
+    expect(FakeVideoDecoder.resets).toBe(2);
+    session.dispose();
+  });
+
+  it("drains the decoder for the last pictures", async () => {
+    openWith(reorderedPackets(8));
+    const session = createSession();
+
+    expect(await shownFrames(session, [6, 7])).toEqual([
+      [6, 6],
+      [7, 7],
+    ]);
+    session.dispose();
+  });
+
+  it("shows a picture again for each frame it lasts at a faster requested rate", async () => {
+    openWith(reorderedPackets(8));
+    const session = createSession({ fps: 20 });
+
+    expect(await shownFrames(session, [0, 1, 2, 3])).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 1],
+      [3, 1],
+    ]);
+    expect(FakeVideoDecoder.resets).toBe(0);
+    session.dispose();
+  });
+
+  it("retries an AVC recovery point locally and keeps distant seeks fast", async () => {
+    openWith(reorderedPackets(100));
+    const session = createSession();
+    const decode = vi.spyOn(FakeVideoDecoder.prototype, "decode").mockImplementationOnce(() => {
+      throw new DOMException("Decoding error", "EncodingError");
+    });
+    try {
+      expect(await shownFrames(session, [82, 83])).toEqual([
+        [82, 82],
+        [83, 83],
+      ]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(76);
+      FakeVideoDecoder.decoded = [];
+      await shownFrames(session, [42]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(40);
+      FakeVideoDecoder.decoded = [];
+      await shownFrames(session, [82]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(76);
+    } finally {
+      decode.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it("frees the index and every held picture once disposed", async () => {
+    const index = openWith(reorderedPackets(12));
+    const session = createSession();
+    await shownFrames(session, [0]);
+
+    session.dispose();
+    await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
+    expect(frames.every((frame) => frame.closed)).toBe(true);
   });
 });
 
-/** Uses real Mediabunny against a network read that never answers. */
-describe("VideoSession disposal", () => {
-  let fetches: AbortSignal[];
-
-  function createSession(): VideoSession {
-    return new VideoSession("clip", createVideoRegistration("https://a.test/v.mp4", { fps: 10 }), {
-      blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
-      urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
-    });
+describe("VideoSession container metadata", () => {
+  async function firstPayload(session: VideoSession) {
+    const payload = (await session.decodeFrames([0])).get(0)!;
+    payload.videoFrame.close();
+    return payload;
   }
 
-  beforeEach(() => {
-    fetches = [];
-    vi.stubGlobal("fetch", (_url: unknown, init: RequestInit) => {
-      fetches.push(init.signal as AbortSignal);
-      return new Promise(() => {});
+  it("gives the decoder and the engine complete colour tags and a pixel aspect ratio", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.colorPrimaries = () => "smpte170m";
+    index.colorTransfer = () => "smpte170m";
+    index.colorMatrix = () => "smpte170m";
+    index.fullRange = () => true;
+    index.displayWidth = () => 213;
+    const session = createSession({}, true);
+    const colorSpace = {
+      primaries: "smpte170m",
+      transfer: "smpte170m",
+      matrix: "smpte170m",
+      fullRange: true,
+    };
+
+    expect(await session.loadMetadata()).toMatchObject({ width: 213, height: 90 });
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({ width: 213, height: 90, sourceColorSpace: colorSpace });
+    expect(FakeVideoDecoder.configs[0]).toMatchObject({
+      codedWidth: 160,
+      codedHeight: 90,
+      colorSpace,
+      displayAspectWidth: 213,
+      displayAspectHeight: 90,
     });
+    session.dispose();
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  it("leaves the bitstream's colour to the decoder when the container tags only part", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.colorMatrix = () => "bt709";
+    const session = createSession({}, true);
+
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({
+      width: 160,
+      height: 90,
+      sourceColorSpace: { matrix: "bt709" },
+    });
+    expect(FakeVideoDecoder.configs[0]).not.toHaveProperty("colorSpace");
+    expect(FakeVideoDecoder.configs[0]).not.toHaveProperty("displayAspectWidth");
+    session.dispose();
   });
 
-  it("aborts a stalled read straight away and fails what was waiting on it", async () => {
-    const session = createSession();
+  it("sends untagged square video as the decoder describes it", async () => {
+    openWith(reorderedPackets(4));
+    const session = createSession({}, true);
+
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({ width: 160, height: 90 });
+    expect(payload).not.toHaveProperty("sourceColorSpace");
+    session.dispose();
+  });
+});
+
+describe("VideoSession failures", () => {
+  async function failure(options: Omit<VideoSourceRegistration, "source"> = {}) {
+    const session = createSession(options);
+    const error = await session.loadMetadata().catch((caught: unknown) => caught);
+    session.dispose();
+    expect(error).toBeInstanceOf(LumenMediaError);
+    return errorMediaFailure(error);
+  }
+
+  it("refuses a file in a format its formats leave out", async () => {
+    const index = openWith(reorderedPackets(4), "webm");
+    expect(await failure({ formats: ["mp4"] })).toMatchObject({
+      code: "media.unsupported",
+      source: "clip",
+      wanted: ["video"],
+    });
+    expect(index.free).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a codec this browser doesn't decode is unsupported", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.codec = () => "hvc1";
+    expect(await failure()).toMatchObject({ code: "media.unsupported", source: "clip" });
+  });
+
+  it("says a missing track is not found", async () => {
+    openWith(reorderedPackets(4));
+    expect(await failure({ track: 2 })).toMatchObject({ code: "media.not_found" });
+  });
+});
+
+describe("VideoSession disposal", () => {
+  it("aborts opening straight away and fails what was waiting on it", async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(openIndexedMedia).mockImplementation(
+      (_input, _defaults, abort) =>
+        new Promise((_resolve, reject) => {
+          signal = abort;
+          abort.addEventListener("abort", () => reject(abort.reason));
+        }),
+    );
+    const session = createSession({ fps: 10 });
     const metadata = session.loadMetadata();
     const decode = session.decodeFrames([0]);
-    await vi.waitFor(() => expect(fetches).toHaveLength(1));
+    await vi.waitFor(() => expect(signal).toBeDefined());
 
     session.dispose();
 
-    expect(fetches[0]?.aborted).toBe(true);
+    expect(signal?.aborted).toBe(true);
     await expect(metadata).rejects.toThrow();
     await expect(decode).rejects.toThrow();
   });
@@ -66,61 +439,6 @@ describe("VideoSession disposal", () => {
 
     await expect(session.loadMetadata()).rejects.toThrow();
     await expect(session.decodeFrames([0])).resolves.toEqual(new Map());
-    expect(fetches).toEqual([]);
-  });
-});
-
-/** A WAV file of `samples` 16-bit mono samples of silence. */
-function wav(samples: number): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(44 + samples * 2);
-  const view = new DataView(bytes.buffer);
-  const text = (at: number, value: string) =>
-    [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)));
-  text(0, "RIFF");
-  view.setUint32(4, bytes.length - 8, true);
-  text(8, "WAVEfmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, 8000, true);
-  view.setUint32(28, 16000, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  text(36, "data");
-  view.setUint32(40, samples * 2, true);
-  return bytes;
-}
-
-describe("VideoSession failures", () => {
-  async function failure(bytes: Uint8Array<ArrayBuffer>) {
-    const session = new VideoSession(
-      "clip",
-      createVideoRegistration({ kind: "buffer", bytes }, { fps: 10 }),
-      {
-        blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
-        urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
-      },
-    );
-    const error = await session.loadMetadata().catch((caught: unknown) => caught);
-    session.dispose();
-    expect(error).toBeInstanceOf(LumenMediaError);
-    return errorMediaFailure(error);
-  }
-
-  it("says an audio-only file is the wrong kind, as the engine does", async () => {
-    expect(await failure(wav(800))).toMatchObject({
-      code: "media.wrong_kind",
-      source: "clip",
-      wanted: ["video"],
-      found: "audio",
-    });
-  });
-
-  it("says a file in no format it identifies is corrupt, not unsupported", async () => {
-    const failed = await failure(
-      Uint8Array.from([..."these bytes are no media at all"].map((char) => char.charCodeAt(0))),
-    );
-    expect(failed).toMatchObject({ code: "media.decode", source: "clip", wanted: ["video"] });
-    expect(failed).not.toHaveProperty("found");
+    expect(openIndexedMedia).not.toHaveBeenCalled();
   });
 });

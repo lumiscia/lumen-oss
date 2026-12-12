@@ -12,14 +12,11 @@ import { describeError, errorMediaFailure } from "../src/session/errors.js";
 function controllerFailingWith(error: unknown) {
   const renders: unknown[] = [];
   class Base {
-    currentFrame(): number {
-      return 0;
-    }
     durationFrames(): number {
       return 10;
     }
-    frameRequirements(): string {
-      return JSON.stringify({ images: [], videos: [] });
+    planFrames(): string {
+      return JSON.stringify({ ahead: [], now: { images: [], videos: [] } });
     }
     setVideoFrameCacheBytes() {}
     renderNow(canvas: unknown): Promise<void> {

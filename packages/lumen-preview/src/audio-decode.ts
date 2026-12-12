@@ -1,40 +1,66 @@
-import {
-  ALL_FORMATS,
-  AudioSampleSink,
-  BlobSource,
-  EncodedPacketSink,
-  Input,
-  type AudioSample,
-  type InputAudioTrack,
-} from "mediabunny";
-
 import { LUMEN_AUDIO_CHANNELS, LUMEN_AUDIO_SAMPLE_RATE } from "./audio-protocol.js";
-import { matroskaCodecDelay } from "./media/matroska.js";
 import { sourceInputToBlob } from "./media/source.js";
-import { presentationStart } from "./media/timeline.js";
 import type { MediaSourceInput } from "./media/types.js";
 
+/**
+ * A movie's audio track as its container index reads it. Times are whole microseconds from the
+ * start of the presentation, so encoder padding and audio before an edit have negative times.
+ */
+export type AudioIndex = {
+  /** The WebCodecs codec string, `mp4a.40.2` or `opus`. */
+  codec: string;
+  /** The WebCodecs description: an AudioSpecificConfig or an OpusHead. */
+  config: Uint8Array<ArrayBuffer>;
+  sampleRate: number;
+  channels: number;
+  /** Playable interval in microseconds, after any empty edit. */
+  start: number;
+  duration: number;
+  /**
+   * {@link PACKET_STRIDE} numbers per packet in decode order: byte start, byte end, time,
+   * duration, then three that sound doesn't use.
+   */
+  packets: Float64Array;
+};
+
+/** Indexes a movie's audio track. Null for a file with no picture to line its sound up with. */
+export type AudioIndexProbe = (blob: Blob, signal: AbortSignal) => Promise<AudioIndex | null>;
+
+const PACKET_STRIDE = 7;
+
 /** How far a packet's time may be from the sound before it, at the least, without being a gap. */
-const JITTER_SECONDS = 0.015;
+const JITTER_FRAMES = 0.015 * LUMEN_AUDIO_SAMPLE_RATE;
 
 /** The most packets a decoder may swallow before its first output. */
 const MAX_SWALLOWED_PACKETS = 8;
 
-const CHUNK_SECONDS = 10;
+/** Packets waiting in the decoder, at the most. */
+const MAX_QUEUED_PACKETS = 16;
 
-/** Codecs whose encoder pads the start with sound that a decoder may trim. */
-const PADDED_CODECS: ReadonlySet<string | null> = new Set(["aac", "mp3", "opus"]);
+/** The longest byte range read at once, unless one packet is longer. */
+const READ_BYTES = 4 * 1024 * 1024;
+
+const CHUNK_SECONDS = 10;
 
 /** Sound a resampled chunk is given on either side of it, at the least. */
 const RESAMPLE_MARGIN_FRAMES = 1_024;
 
-/** Decodes `source` to interleaved 48 kHz stereo, timed from its first picture if it has any. */
+/**
+ * Decodes `source` to interleaved 48 kHz stereo. Sound that `probe` indexes is timed from the
+ * start of its movie's presentation. Other sound plays from its first sample.
+ */
 export async function decodeStereo(
   source: MediaSourceInput,
   signal: AbortSignal,
+  probe?: AudioIndexProbe,
 ): Promise<Float32Array> {
   const blob = await sourceInputToBlob(source, signal);
-  return (await decodeTimed(blob, signal)) ?? (await decodeWhole(blob));
+  const index = probe ? await probe(blob, signal) : null;
+  signal.throwIfAborted();
+  if (!index) return decodeWhole(blob);
+  const config = await decoderConfig(index);
+  if (!config) throw new Error(`This browser cannot decode ${index.codec} audio with WebCodecs.`);
+  return decodeIndexed(blob, index, config, signal);
 }
 
 /** Only from its first sound, so it can't line up with a picture. */
@@ -46,92 +72,176 @@ async function decodeWhole(blob: Blob): Promise<Float32Array> {
   return output;
 }
 
-/** Null when the file has no picture to line up with, or the sound can't be decoded this way. */
-async function decodeTimed(blob: Blob, signal: AbortSignal): Promise<Float32Array | null> {
-  signal.throwIfAborted();
-  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
-  const dispose = () => input.dispose();
-  signal.addEventListener("abort", dispose, { once: true });
-  try {
-    const video = await input.getPrimaryVideoTrack();
-    const audio = video && (await input.getPrimaryAudioTrack());
-    if (!audio || !(await audio.canDecode())) {
-      return null;
-    }
-
-    const picture = await presentationStart(video);
-    if (picture === null) {
-      return null;
-    }
-    const resolution = await audio.getTimeResolution();
-    const delay = await matroskaCodecDelay(blob, audio.id);
-    const start = picture + Math.round(delay * resolution) / resolution;
-    const packets = await readPackets(audio, start);
-    const { output, pieces } = await decodeContiguous(audio, expectedFrames(packets));
-    const padded = PADDED_CODECS.has(await audio.getCodec());
-    const tolerance = Math.max(1 / resolution, JITTER_SECONDS) * LUMEN_AUDIO_SAMPLE_RATE;
-    return arrangeRuns(output, placeRuns(pieces, pieceTimes(pieces, packets, padded), tolerance));
-  } catch {
-    signal.throwIfAborted();
+/** Null when this browser can't decode the track with WebCodecs. */
+async function decoderConfig(index: AudioIndex): Promise<AudioDecoderConfig | null> {
+  if (typeof AudioDecoder === "undefined") {
     return null;
-  } finally {
-    signal.removeEventListener("abort", dispose);
-    dispose();
   }
+  const config: AudioDecoderConfig = {
+    codec: index.codec,
+    numberOfChannels: index.channels,
+    sampleRate: index.sampleRate,
+    ...(index.config.byteLength > 0 && { description: index.config }),
+  };
+  const { supported } = await AudioDecoder.isConfigSupported(config);
+  return supported ? config : null;
 }
 
-/** A packet's time and stated length, in output frames, the time counted from the start. */
+async function decodeIndexed(
+  blob: Blob,
+  index: AudioIndex,
+  config: AudioDecoderConfig,
+  signal: AbortSignal,
+): Promise<Float32Array> {
+  const packets = audioPackets(index.packets);
+  const first = packets[0]?.time ?? 0;
+  const length = Math.round(toFrames(index.duration));
+  const writer = new StereoWriter(Math.ceil(length - Math.min(0, first)) + LUMEN_AUDIO_SAMPLE_RATE);
+  const pieces = await decodePackets(blob, index.packets, config, writer, signal);
+  const runs = placeRuns(pieces, pieceTimes(pieces, packets), JITTER_FRAMES);
+  return arrangeRuns(await writer.finish(), runs, Math.round(toFrames(index.start)), length);
+}
+
+/** A packet's time and stated length, in output frames. */
 export type AudioPacket = { time: number; duration: number };
 
-async function readPackets(track: InputAudioTrack, start: number): Promise<AudioPacket[]> {
+function audioPackets(batch: Float64Array): AudioPacket[] {
+  if (batch.length % PACKET_STRIDE !== 0) {
+    throw new Error(`audio index packets come in groups of ${PACKET_STRIDE}`);
+  }
   const packets: AudioPacket[] = [];
-  const sink = new EncodedPacketSink(track);
-  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
-    packets.push({
-      time: (packet.timestamp - start) * LUMEN_AUDIO_SAMPLE_RATE,
-      duration: packet.duration * LUMEN_AUDIO_SAMPLE_RATE,
-    });
+  for (let at = 0; at < batch.length; at += PACKET_STRIDE) {
+    packets.push({ time: toFrames(batch[at + 2] ?? 0), duration: toFrames(batch[at + 3] ?? 0) });
   }
   return packets;
 }
 
-/** Room for what the packets decode to, the last of which is under a second long. */
-function expectedFrames(packets: readonly AudioPacket[]): number {
-  const span = (packets.at(-1)?.time ?? 0) - (packets[0]?.time ?? 0);
-  return Math.ceil(span) + LUMEN_AUDIO_SAMPLE_RATE;
+function toFrames(micros: number): number {
+  return (micros * LUMEN_AUDIO_SAMPLE_RATE) / 1e6;
 }
 
 /** What one packet decoded to, as a range of output frames. */
 export type AudioPiece = { from: number; to: number };
 
-/** Decodes the whole track end to end. Browsers differ in whether decoded times keep gaps. */
-async function decodeContiguous(
-  track: InputAudioTrack,
-  frames: number,
-): Promise<{ output: Float32Array; pieces: AudioPiece[] }> {
-  const writer = new StereoWriter(frames);
+/**
+ * Decodes every packet end to end, with few waiting in the decoder at once. Browsers differ in
+ * the times they give decoded sound, so only its order is kept.
+ */
+async function decodePackets(
+  blob: Blob,
+  batch: Float64Array,
+  config: AudioDecoderConfig,
+  writer: StereoWriter,
+  signal: AbortSignal,
+): Promise<AudioPiece[]> {
   const pieces: AudioPiece[] = [];
-  for await (const sample of new AudioSampleSink(track).samples()) {
-    try {
-      pieces.push(await writer.append(sample));
-    } finally {
-      sample.close();
+  const outputs: AudioData[] = [];
+  let failure: { error: unknown } | null = null;
+  let wake: (() => void) | null = null;
+  const notify = () => {
+    wake?.();
+    wake = null;
+  };
+  const decoder = new AudioDecoder({
+    output: (data) => {
+      outputs.push(data);
+      notify();
+    },
+    error: (error) => {
+      failure = { error };
+      notify();
+    },
+  });
+  const stop = () => {
+    if (decoder.state !== "closed") {
+      decoder.close();
     }
+    notify();
+  };
+  const check = () => {
+    signal.throwIfAborted();
+    if (failure) {
+      throw failure.error;
+    }
+  };
+  const drain = async () => {
+    for (let data = outputs.shift(); data; data = outputs.shift()) {
+      try {
+        pieces.push(await writer.append(data));
+      } finally {
+        data.close();
+      }
+      check();
+    }
+  };
+  decoder.addEventListener("dequeue", notify);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    check();
+    decoder.configure(config);
+    for (const range of readRanges(batch)) {
+      const bytes = new Uint8Array(await blob.slice(range.start, range.end).arrayBuffer());
+      for (let at = range.first; at < range.last; at += PACKET_STRIDE) {
+        await drain();
+        while (decoder.decodeQueueSize >= MAX_QUEUED_PACKETS) {
+          await new Promise<void>((resolve) => (wake = resolve));
+          check();
+          await drain();
+        }
+        check();
+        const [start = 0, end = 0, timestamp = 0, duration = 0] = batch.subarray(at, at + 4);
+        const data = bytes.subarray(start - range.start, end - range.start);
+        decoder.decode(new EncodedAudioChunk({ type: "key", timestamp, duration, data }));
+      }
+    }
+    try {
+      await decoder.flush();
+    } catch (error) {
+      check();
+      throw error;
+    }
+    await drain();
+    return pieces;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    decoder.removeEventListener("dequeue", notify);
+    outputs.forEach((data) => data.close());
+    stop();
   }
-  return { output: await writer.finish(), pieces };
+}
+
+/** Groups packets into byte ranges of the file to read in one go, by offsets into `batch`. */
+function* readRanges(
+  batch: Float64Array,
+): Generator<{ first: number; last: number; start: number; end: number }> {
+  for (let first = 0; first < batch.length;) {
+    let start = batch[first] ?? 0;
+    let end = batch[first + 1] ?? 0;
+    let last = first + PACKET_STRIDE;
+    for (; last < batch.length; last += PACKET_STRIDE) {
+      const from = Math.min(start, batch[last] ?? 0);
+      const to = Math.max(end, batch[last + 1] ?? 0);
+      if (to - from > READ_BYTES) {
+        break;
+      }
+      start = from;
+      end = to;
+    }
+    yield { first, last, start, end };
+    first = last;
+  }
 }
 
 /**
  * The time of each piece, from that of its packet. A decoder can swallow the first packets, so
  * packets match from the end. One that trims encoder padding makes its first piece shorter than the
- * packet, and that piece starts later by what is missing. A container may state a packet's length as
- * the time to the next, so the next piece's length bounds it. Without a match only the first piece
- * has a time.
+ * packet, and that piece starts later by what is missing, so padding is dropped once whether or
+ * not the decoder trims it. A container may state a packet's length as the time to the next, so
+ * the next piece's length bounds it. Without a match only the first piece has a time.
  */
 export function pieceTimes(
   pieces: readonly AudioPiece[],
   packets: readonly AudioPacket[],
-  padded: boolean,
 ): number[] {
   const swallowed = packets.length - pieces.length;
   if (swallowed < 0 || swallowed > MAX_SWALLOWED_PACKETS) {
@@ -141,7 +251,7 @@ export function pieceTimes(
   const times = matched.map(({ time }) => time);
   const [first, second] = pieces;
   const [packet] = matched;
-  if (padded && packet && first && second) {
+  if (packet && first && second) {
     const full = Math.min(packet.duration, second.to - second.from);
     times[0] = packet.time + Math.max(0, full - (first.to - first.from));
   }
@@ -188,13 +298,21 @@ export function placeRuns(
   return runs;
 }
 
-/** Lays `runs` of `samples` out from frame 0, in place when that only drops what comes before. */
-function arrangeRuns(samples: Float32Array, runs: readonly AudioRun[]): Float32Array {
+/**
+ * Lays `runs` of `samples` out from frame `startFrame` to before `length`, in place when that only drops what
+ * comes before and after.
+ */
+function arrangeRuns(
+  samples: Float32Array,
+  runs: readonly AudioRun[],
+  startFrame: number,
+  length: number,
+): Float32Array {
   const placed = runs
     .map(({ from, to, at }) => {
-      const start = Math.round(at);
-      const first = Math.round(from) + Math.max(0, -start);
-      return { first, end: Math.round(to), start: Math.max(0, start) };
+      const start = Math.max(startFrame, Math.round(at));
+      const first = Math.round(from) + start - Math.round(at);
+      return { first, end: Math.min(Math.round(to), first + length - start), start };
     })
     .filter(({ first, end }) => first < end);
   const [only] = placed;
@@ -228,7 +346,7 @@ class StereoWriter {
     this.#output = new Float32Array(expectedFrames * LUMEN_AUDIO_CHANNELS);
   }
 
-  async append(sample: AudioSample): Promise<AudioPiece> {
+  async append(sample: AudioData): Promise<AudioPiece> {
     const { numberOfChannels, numberOfFrames, sampleRate } = sample;
     const open = this.#chunk?.buffer;
     if (open && (open.sampleRate !== sampleRate || open.numberOfChannels !== numberOfChannels)) {

@@ -7,91 +7,45 @@ import type {
   NativeVideoFrameTarget,
 } from "../../src/media/types.js";
 
-type FakeSample = {
-  clone(): FakeSample;
-  close(): void;
-  displayHeight: number;
-  displayWidth: number;
-  rotation: number;
-  timestamp: number;
-  toVideoFrame(): FakeFrame;
-};
 type FakeFrame = {
   close: () => void;
   closed: boolean;
-  copyTo: (rgba: Uint8Array) => Promise<void>;
+  copyTo: (rgba: Uint8Array) => Promise<unknown>;
 };
 
 const mock = vi.hoisted(() => ({
   frames: [] as { closed: boolean }[],
   inputs: [] as { disposed: boolean }[],
-  openFailure: null as Error | null,
-  // Decoded by the fake sink, one per request.
-  sampleStream: null as ((timestamp: number) => AsyncGenerator<unknown, void, unknown>) | null,
+  decode: null as
+    | (() => Promise<{ videoFrame: FakeFrame; width: number; height: number; rotation?: number }>)
+    | null,
 }));
 
-vi.mock("mediabunny", () => {
-  class FakeSource {}
-  return {
-    ...Object.fromEntries(
-      [
-        "ADTS",
-        "FLAC",
-        "HLS",
-        "MATROSKA",
-        "MP3",
-        "MP4",
-        "MPEG_TS",
-        "OGG",
-        "QTFF",
-        "WAVE",
-        "WEBM",
-      ].map((name) => [name, { name }]),
-    ),
-    ALL_FORMATS: [],
-    BlobSource: FakeSource,
-    BufferSource: FakeSource,
-    UrlSource: FakeSource,
-    EncodedPacketSink: class {
-      getFirstPacket = async () => ({ timestamp: 0 });
-    },
-    Input: class {
-      disposed = false;
-      constructor() {
-        mock.inputs.push(this);
+vi.mock("../../src/media/video-session.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/media/video-session.js")>()),
+  VideoSession: class {
+    disposed = false;
+    constructor() {
+      mock.inputs.push(this);
+    }
+    dispose() {
+      this.disposed = true;
+    }
+    async loadMetadata() {
+      return { fps: 10, width: 1, height: 1, frameCount: 100 };
+    }
+    async decodeFrames(frames: number[]) {
+      const results = new Map();
+      for (const frame of frames) {
+        results.set(
+          frame,
+          mock.decode ? await mock.decode() : { videoFrame: fakeFrame(), width: 1, height: 1 },
+        );
       }
-      dispose() {
-        this.disposed = true;
-      }
-      getMimeType = async () => "video/mp4";
-      getPrimaryVideoTrack = async () => {
-        if (mock.openFailure) {
-          throw mock.openFailure;
-        }
-        return {
-          canDecode: async () => true,
-          getColorSpace: async () => ({}),
-          computeDuration: async () => 10,
-          displayHeight: 1,
-          displayWidth: 1,
-          getCodecParameterString: async () => "avc1",
-          getTimeResolution: async () => 1000,
-          id: 1,
-          number: 1,
-        };
-      };
-    },
-    VideoSampleSink: class {
-      samples = (timestamp: number) => mock.sampleStream!(timestamp);
-      async *samplesAtTimestamps(timestamps: number[]) {
-        for (const timestamp of timestamps) {
-          const { value } = await mock.sampleStream!(timestamp).next();
-          yield value as FakeSample;
-        }
-      }
-    },
-  };
-});
+      return results;
+    }
+  },
+}));
 
 function fakeFrame(): FakeFrame {
   const frame: FakeFrame = {
@@ -103,34 +57,6 @@ function fakeFrame(): FakeFrame {
   };
   mock.frames.push(frame);
   return frame;
-}
-
-function fakeSample(timestamp: number): FakeSample & { closed: boolean } {
-  const sample = {
-    clone: () => fakeSample(timestamp),
-    close: () => {
-      sample.closed = true;
-    },
-    closed: false,
-    displayHeight: 1,
-    displayWidth: 1,
-    rotation: 0,
-    timestamp,
-    toVideoFrame: fakeFrame,
-  };
-  return sample;
-}
-
-/** Yields consecutive samples at 10 fps, throwing once `failAt` is reached. */
-function steadySamples(failAt = Number.POSITIVE_INFINITY) {
-  return async function* (start: number) {
-    for (let frame = Math.round(start * 10); ; frame += 1) {
-      if (frame >= failAt) {
-        throw new Error("decoder failed");
-      }
-      yield fakeSample(frame / 10);
-    }
-  };
 }
 
 function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
@@ -179,8 +105,7 @@ describe("LumenMediaBridge", () => {
   beforeEach(() => {
     mock.frames.length = 0;
     mock.inputs.length = 0;
-    mock.openFailure = null;
-    mock.sampleStream = steadySamples();
+    mock.decode = null;
   });
 
   afterEach(() => {
@@ -188,36 +113,6 @@ describe("LumenMediaBridge", () => {
   });
 
   describe("video frames", () => {
-    it("closes every frame collected before a decode fails, on both decode paths", async () => {
-      const { target } = fakeTarget();
-      const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
-
-      mock.sampleStream = steadySamples(3);
-      await expect(
-        bridge.loadFrameRequirements({
-          images: [],
-          videos: [{ streamId: "clip", frames: [0, 1, 2, 3] }],
-        }),
-      ).rejects.toThrow();
-      expect(mock.frames.length).toBeGreaterThan(0);
-      expect(mock.frames.every((frame) => frame.closed)).toBe(true);
-
-      // Going back to a frame before the last decoded one uses random access.
-      mock.sampleStream = steadySamples();
-      await bridge.loadVideoFrame("clip", 40);
-      mock.frames.length = 0;
-      mock.sampleStream = steadySamples(6);
-      await expect(
-        bridge.loadFrameRequirements({
-          images: [],
-          videos: [{ streamId: "clip", frames: [4, 5, 6] }],
-        }),
-      ).rejects.toThrow();
-      expect(mock.frames).toHaveLength(2);
-      expect(mock.frames.every((frame) => frame.closed)).toBe(true);
-    });
-
     it("closes the frames it never uploaded when an upload fails", async () => {
       const { target } = fakeTarget({
         setVideoFrame: () => {
@@ -238,28 +133,15 @@ describe("LumenMediaBridge", () => {
       expect(mock.frames.every((frame) => frame.closed)).toBe(true);
     });
 
-    it("shows the first picture that decodes until the next one starts", async () => {
-      const { target } = fakeTarget();
-      const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "a.mp4", FPS);
-
-      mock.sampleStream = async function* () {
-        yield fakeSample(0.05);
-      };
-      await bridge.loadVideoFrame("clip", 0);
-
-      expect(target.setVideoFrame).toHaveBeenCalledOnce();
-    });
-
     it("drops frames decoded for a source that was replaced under the same id", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
       await bridge.registerVideoSource("clip", "old.mp4", FPS);
 
       const gate = deferred();
-      mock.sampleStream = async function* (start) {
+      mock.decode = async () => {
         await gate.promise;
-        yield* steadySamples()(start);
+        return { videoFrame: fakeFrame(), width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 1);
       await Promise.resolve();
@@ -281,9 +163,8 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       const read = fakeFrame();
       read.copyTo = () => gate.promise;
-      mock.sampleStream = async function* () {
-        yield { ...fakeSample(0), clone: () => ({ ...fakeSample(0), toVideoFrame: () => read }) };
-        yield fakeSample(0.1);
+      mock.decode = async () => {
+        return { videoFrame: read, width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 0);
       await vi.waitFor(() => expect(mock.frames.length).toBeGreaterThan(0));
@@ -313,14 +194,8 @@ describe("LumenMediaBridge", () => {
           { offset: 8, stride: 4 },
         ],
       };
-      mock.sampleStream = async function* (timestamp) {
-        const sample = {
-          ...fakeSample(timestamp),
-          rotation: 90,
-          displayWidth: 2,
-          displayHeight: 4,
-        };
-        yield { ...sample, clone: () => ({ ...sample, toVideoFrame: () => nv12 }) };
+      mock.decode = async () => {
+        return { videoFrame: nv12, width: 2, height: 4, rotation: 90 };
       };
 
       await bridge.loadVideoFrame("clip", 0);
@@ -329,18 +204,28 @@ describe("LumenMediaBridge", () => {
       expect(setVideoFrameYuv.mock.calls[0]?.slice(10, 13)).toEqual([90, 2, 4]);
     });
 
-    it("asks the target which frames it still holds", async () => {
-      const { frames, target } = fakeTarget();
+    it("joins a frame that is still loading instead of decoding it again", async () => {
+      const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
       await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      const gate = deferred();
+      mock.decode = async () => {
+        await gate.promise;
+        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+      };
 
-      await bridge.loadVideoFrame("clip", 0);
-      await bridge.loadVideoFrame("clip", 0);
-      expect(target.setVideoFrame).toHaveBeenCalledTimes(1);
+      const ahead = bridge.loadFrameRequirements({
+        images: [],
+        videos: [{ streamId: "clip", frames: [1, 2] }],
+      });
+      await new Promise((resolve) => setTimeout(resolve));
+      const playhead = bridge.loadVideoFrame("clip", 1);
+      gate.resolve();
+      await Promise.all([ahead, playhead]);
+      expect(mock.frames).toHaveLength(2);
 
-      frames.clear();
-      await bridge.loadVideoFrame("clip", 0);
-      expect(target.setVideoFrame).toHaveBeenCalledTimes(2);
+      await bridge.loadVideoFrame("clip", 1);
+      expect(mock.frames).toHaveLength(3);
     });
   });
 
@@ -355,53 +240,13 @@ describe("LumenMediaBridge", () => {
       await vi.waitFor(() => expect(mock.inputs[0]?.disposed).toBe(true));
     });
 
-    it("retries a source that failed to open and disposes the failed input", async () => {
-      const bridge = new LumenMediaBridge(fakeTarget().target);
-
-      mock.openFailure = new Error("offline");
-      await expect(bridge.registerVideoSource("clip", "clip.mp4", FPS)).rejects.toThrow("offline");
-      expect(mock.inputs[0]?.disposed).toBe(true);
-
-      mock.openFailure = null;
-      await expect(bridge.registerVideoSource("clip", "clip.mp4", FPS)).resolves.toMatchObject({
-        fps: 10,
-      });
-      expect(mock.inputs).toHaveLength(2);
-    });
-
-    it("waits for a decode in flight before dropping its samples", async () => {
-      const { target } = fakeTarget();
-      const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
-
-      const gate = deferred();
-      const held = fakeSample(0.1);
-      mock.sampleStream = async function* () {
-        yield fakeSample(0);
-        yield held;
-        await gate.promise;
-        yield fakeSample(0.2);
-      };
-      await bridge.loadVideoFrame("clip", 0);
-
-      const decoding = bridge.loadVideoFrame("clip", 1);
-      await new Promise((resolve) => setTimeout(resolve));
-      bridge.removeVideoSource("clip");
-      expect(held.closed).toBe(false);
-
-      gate.resolve();
-      await decoding;
-      await vi.waitFor(() => expect(held.closed).toBe(true));
-      expect(target.setVideoFrame).toHaveBeenCalledTimes(1);
-    });
-
     it("drops a frame load whose source is removed and whose read is cancelled", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
       await bridge.registerVideoSource("clip", "clip.mp4", FPS);
       const gate = deferred();
-      mock.sampleStream = async function* () {
+      mock.decode = async () => {
         await gate.promise;
-        yield fakeSample(0);
+        return { videoFrame: fakeFrame(), width: 1, height: 1 };
       };
 
       const loading = bridge.loadVideoFrame("clip", 0);
