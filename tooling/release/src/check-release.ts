@@ -26,7 +26,6 @@ function checkVersions() {
 }
 
 function integrationVersion(branch: string) {
-  if (branch === "0.7.1" || branch === "0.8.0") return branch;
   if (!branch.startsWith("integration/")) return;
   const target = branch.slice("integration/".length);
   if (!/^\d+\.\d+\.\d+$/.test(target)) throw new Error("Use integration/X.Y.Z.");
