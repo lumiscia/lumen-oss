@@ -443,15 +443,15 @@ fn mp4_edits_shift_reordered_video_and_bound_the_presentation() {
         (v.codec_string.as_str(), v.width, v.height, v.rotation),
         ("avc1.64001f", 320, 180, 90)
     );
-    assert_eq!(pts(&v.packets), [154, 1690, 666, 1178]);
+    assert_eq!(pts(&v.packets), [0, 1536, 512, 1024]);
     // The normal edit ends the presentation before the last two pictures.
-    assert_eq!(v.duration, 154 + 922);
+    assert_eq!(v.duration, 922);
     assert_eq!(v.presentation().collect::<Vec<_>>(), [0, 2]);
     // Samples follow the 24 bytes of ftyp and mdat headers; the last starts a second chunk.
     assert_eq!(v.packets[1].bytes, 34..45);
     assert_eq!(v.packets[3].bytes, 57..70);
     assert_eq!(v.frame_duration, Some(512));
-    // The lead-in before the first picture shows that picture.
+    // Source time zero is the start of picture.
     assert_eq!(
         v.seek(0),
         Some(Seek {
@@ -470,6 +470,27 @@ fn mp4_edits_shift_reordered_video_and_bound_the_presentation() {
     let moov = file.windows(4).position(|w| w == b"moov").unwrap() - 4;
     let from_box = mp4::open_movie(&file[moov..], file.len() as u64).unwrap();
     assert_eq!(from_box.video.packets, v.packets);
+}
+
+#[test]
+fn mp4_audio_and_picture_share_the_video_stream_origin() {
+    for edited in [true, false] {
+        let mut video = iso::Spec::video(vec![(4, 512, 7680, true); 90]);
+        if edited {
+            video.edits = vec![(500, -1), (3000, 7680)];
+        }
+        let mut audio = iso::Spec::video(vec![(3, 1024, 0, true); 48]);
+        audio.audio = true;
+        audio.entry = iso::aac_entry(&[0x11, 0x90]);
+        let movie = mp4::open(&iso::file(&[video, audio])).unwrap();
+        assert_eq!(movie.frames(), 90);
+        assert_eq!(movie.seek_frame(1).unwrap().target, 1);
+        assert_eq!(movie.video.packets[0].pts, 0);
+        let sound = movie.audio.unwrap();
+        assert_eq!(sound.packets[0].pts, -24000);
+        assert_eq!(sound.duration, 48 * 1024 - 24000);
+        assert_eq!(sound.seek(0).unwrap().target, 23);
+    }
 }
 
 #[test]

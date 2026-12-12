@@ -240,3 +240,32 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
     assert!(packet.pts < 0 && packet.pts + i64::from(packet.duration) > 0);
     assert!(audio.duration > 0);
 }
+
+#[test]
+#[ignore = "needs tests/fixtures/generate.sh"]
+fn picture_start_is_the_origin_for_both_tracks() {
+    for name in ["late.mp4", "noedit.mp4", "open.mp4"] {
+        let (path, data) = fixture(name);
+        let movie = open(name, &data);
+        let mut times: Vec<_> = probe(&path, "v:0").into_iter().map(|p| p.0).collect();
+        times.sort_by(f64::total_cmp);
+        assert_eq!(movie.frames() as usize, times.len(), "{name}");
+        for (frame, time) in times.iter().enumerate() {
+            let seek = movie.seek_frame(frame as u32).unwrap();
+            let pts = movie.video.micros(movie.video.packets[seek.target].pts);
+            assert!(
+                (pts as f64 - (time - times[0]) * 1e6).abs() <= 1.5,
+                "{name} {frame}"
+            );
+        }
+        if name != "open.mp4" {
+            let audio = movie.audio.unwrap();
+            let pts = audio.micros(audio.packets[0].pts);
+            let first = probe(&path, "a:0")[0].0;
+            assert!(
+                (pts as f64 - (first - times[0]) * 1e6).abs() <= 1.5,
+                "{name}"
+            );
+        }
+    }
+}

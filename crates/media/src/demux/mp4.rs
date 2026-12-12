@@ -63,6 +63,7 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
     }
     let movie_scale = timescale(get(moov, b"mvhd")?)?;
     let (mut video, mut audio) = (None, None);
+    let mut origin = 0;
     for child in children(moov) {
         let (kind, trak) = child?;
         if &kind != b"trak" {
@@ -90,12 +91,55 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
             track.duration = end;
         }
         if is_video {
+            // An edit anchors the stream at the end of its empty lead-in, even if a cut
+            // starts between pictures. Without edits, composition delay can shift all PTS.
+            origin = if edit.end.is_some() {
+                edit.start
+            } else {
+                track
+                    .packets
+                    .iter()
+                    .map(|p| p.pts)
+                    .min()
+                    .unwrap_or(0)
+                    .max(edit.start)
+            };
+            shift_origin(&mut track, origin)?;
             video = Some(track);
         } else {
             audio = Some(track);
         }
     }
-    Movie::new(video.ok_or(Error::Missing("video track"))?, audio)
+    let video = video.ok_or(Error::Missing("video track"))?;
+    if let Some(sound) = &mut audio {
+        let start = rescale(origin, sound.timescale.into(), video.timescale.into())?;
+        shift_origin(sound, start)?;
+        if sound.duration <= 0
+            || (start > 0
+                && sound
+                    .packets
+                    .iter()
+                    .all(|p| p.pts.saturating_add(i64::from(p.duration)) <= 0))
+        {
+            audio = None;
+        }
+    }
+    Movie::new(video, audio)
+}
+
+fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {
+    if origin == 0 {
+        return Ok(());
+    }
+    track.start = (track.start - origin).max(0);
+    track.duration -= origin;
+    for packet in &mut track.packets {
+        packet.pts = packet
+            .pts
+            .checked_sub(origin)
+            .ok_or(Error::Invalid("timestamp out of range"))?;
+    }
+    Ok(())
 }
 
 /// Returns the type, payload offset and total size of the box at the start of `data`.
