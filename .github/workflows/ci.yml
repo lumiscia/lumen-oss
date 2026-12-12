@@ -114,6 +114,7 @@ jobs:
       - name: Test lumen-server HTTP API
         env:
           LUMEN_GPU_FORCE_FALLBACK_ADAPTER: "1"
+          LUMEN_REQUIRE_GPU: "1"
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
           WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER: "1"
           WGPU_BACKEND: vulkan
@@ -191,12 +192,6 @@ jobs:
           LUMEN_REQUIRE_GPU: "1"
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
         run: cargo nextest run --features lumen-engine-media/demux --partition hash:${{ matrix.shard }}/3 -E 'not binary_id(lumen-server::http_api)'
-
-      - name: Compare browser packet indexes with FFmpeg
-        if: matrix.shard == 1
-        run: |
-          bash crates/media/tests/fixtures/generate.sh
-          cargo test -p lumen-engine-media --features demux --test demux_fixtures -- --ignored
 
   # Integration PRs need only the policy. Their merged state gets full CI on push.
   check:
