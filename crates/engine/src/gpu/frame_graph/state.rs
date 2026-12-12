@@ -14,6 +14,8 @@ use crate::{
     node::{NodeId, source::text::TextInstance},
 };
 
+#[cfg(feature = "3d")]
+use super::retention::Shared;
 use super::{
     CachedShader, GraphNodeKey, InstanceKey, MemoKey, PathId, Raster, ShaderKey, ShaderParts,
     SlotKey, Staticness, VideoFrameKey,
@@ -41,8 +43,9 @@ pub(super) struct RecordState {
     pub(super) font_generation: Option<u64>,
     pub(super) tick: u64,
     pub(super) paths: HashMap<(PathId, NodeId), PathId>,
-    /// The rasters this frame recorded, by the output of the node they are.
-    pub(super) memo: HashMap<(MemoKey, crate::node::OutputPort), Raster>,
+    /// The rasters this frame recorded, by the output of the node they are, with the sources
+    /// recording each read.
+    pub(super) memo: HashMap<(MemoKey, crate::node::OutputPort), (Raster, SourceIds)>,
     pub(super) full_frames: HashMap<(TexRef, u32, u32), Raster>,
     pub(super) statics: HashMap<GraphNodeKey, Staticness>,
     /// Whether evaluating a kept node's frame values has no effect beyond them, by
@@ -163,6 +166,22 @@ pub(super) struct Slot {
     /// The values the params reading the frame took when it was recorded, which a read must find
     /// again. Empty for an output that doesn't read the frame.
     pub(super) values: Vec<crate::expr::ExpressionValue>,
+    /// The sources recording it read, each once.
+    pub(super) sources: Vec<SourceKey>,
+}
+
+/// A source, as the kind it was read as.
+pub(super) type SourceKey = (AssetKind, String);
+
+/// Sources read this frame, by their places in [`Retained::reads`], each once and in order.
+pub(super) type SourceIds = Vec<u32>;
+
+/// A source kept slots read.
+pub(super) struct KeptSource {
+    /// Its identity when it was read, or `None` if it didn't resolve.
+    seen: Option<MediaIdentity>,
+    /// The kept slots that read it.
+    slots: usize,
 }
 
 /// The outputs of static subtrees kept across frames, and what they read.
@@ -174,10 +193,20 @@ pub(super) struct Retained {
     /// Slots retained this frame, which hold nothing until it is submitted.
     pub(super) pending: Vec<SlotKey>,
     pub(super) bytes: u64,
-    /// The identity each source had, as the kind it was read as, when something kept across frames
-    /// read it, or `None` if it didn't resolve. Kept outputs don't read their sources again, so
-    /// these are what notices a source changing under them.
-    pub(super) sources: HashMap<(AssetKind, String), Option<MediaIdentity>>,
+    /// The sources the kept slots read. Kept outputs don't read their sources again, so these are
+    /// what notices a source changing under them.
+    pub(super) sources: HashMap<SourceKey, KeptSource>,
+    /// The sources read this frame while something kept records, each once, with the identity it
+    /// had when first read.
+    reads: Vec<(SourceKey, Option<MediaIdentity>)>,
+    /// The place of each source in `reads`.
+    read_ids: HashMap<SourceKey, u32>,
+    /// The sources each output being recorded has read so far, innermost last. Reading a kept
+    /// output or one recorded earlier in the frame reads its sources again.
+    recording: Vec<SourceIds>,
+    /// The identity each font family text named had, or `None` if it didn't resolve. Text
+    /// instances are kept across frames whatever reads them, so these stay until all is dropped.
+    pub(super) fonts: HashMap<String, Option<MediaIdentity>>,
     /// Models drawn while the static output being recorded records, which its slot keeps.
     pub(super) static_models: Vec<String>,
     /// What each output that is static while its models hold a pose or its params' values hold
@@ -194,6 +223,95 @@ impl Retained {
     fn begin_frame(&mut self) {
         self.static_models.clear();
         self.held_memo.clear();
+        self.reads.clear();
+        self.read_ids.clear();
+        self.recording.clear();
+    }
+
+    /// Notes that the output being recorded read `source`, which had `seen`.
+    pub(super) fn read(&mut self, source: SourceKey, seen: Option<MediaIdentity>) {
+        let id = match self.read_ids.get(&source) {
+            Some(&id) => id,
+            None => {
+                let id = self.reads.len() as u32;
+                self.read_ids.insert(source.clone(), id);
+                self.reads.push((source, seen));
+                id
+            }
+        };
+        self.read_again(&[id]);
+    }
+
+    /// Notes that the output being recorded read the sources `ids`, as when it reads an output
+    /// recorded earlier in the frame.
+    pub(super) fn read_again(&mut self, ids: &[u32]) {
+        if let Some(read) = self.recording.last_mut()
+            && !ids.is_empty()
+        {
+            read.extend_from_slice(ids);
+            read.sort_unstable();
+            read.dedup();
+        }
+    }
+
+    /// Notes that the output being recorded read the slot `key`, and so the sources it read.
+    pub(super) fn read_slot(&mut self, key: SlotKey) {
+        let Some(slot) = self.slots.get(&key) else {
+            return;
+        };
+        let sources: Vec<_> = (slot.sources.iter())
+            .map(|source| {
+                let seen = self.sources.get(source).and_then(|kept| kept.seen.clone());
+                (source.clone(), seen)
+            })
+            .collect();
+        for (source, seen) in sources {
+            self.read(source, seen);
+        }
+    }
+
+    /// Starts noting the sources an output reads as it records.
+    pub(super) fn start_recording(&mut self) {
+        self.recording.push(SourceIds::new());
+    }
+
+    /// The sources the output [`Self::start_recording`] started read, which the output recording
+    /// it reads too.
+    pub(super) fn finish_recording(&mut self) -> SourceIds {
+        let read = self.recording.pop().unwrap_or_default();
+        self.read_again(&read);
+        read
+    }
+
+    /// Gives the slot `key`, just kept, the sources `read`, which are then checked each frame while
+    /// it is kept.
+    pub(super) fn keep_sources(&mut self, key: SlotKey, read: &[u32]) {
+        let Some(slot) = self.slots.get_mut(&key) else {
+            return;
+        };
+        for &id in read {
+            let (source, seen) = &self.reads[id as usize];
+            let kept = (self.sources.entry(source.clone())).or_insert_with(|| KeptSource {
+                seen: seen.clone(),
+                slots: 0,
+            });
+            kept.slots += 1;
+            slot.sources.push(source.clone());
+        }
+    }
+
+    /// Takes the slot `key` out, forgetting the sources no other kept slot read.
+    fn remove(&mut self, key: SlotKey) -> Option<Slot> {
+        let slot = self.slots.remove(&key)?;
+        for source in &slot.sources {
+            if let Some(kept) = self.sources.get_mut(source) {
+                kept.slots -= 1;
+                if kept.slots == 0 {
+                    self.sources.remove(source);
+                }
+            }
+        }
+        Some(slot)
     }
 
     /// The models and environment maps the kept outputs drew.
@@ -203,7 +321,7 @@ impl Retained {
     }
 
     pub(super) fn release(&mut self, recorder: &mut Recorder, key: SlotKey) {
-        if let Some(slot) = self.slots.remove(&key) {
+        if let Some(slot) = self.remove(key) {
             recorder.release(slot.raster.tex);
             if let Some(full) = slot.full {
                 recorder.release(full);
@@ -216,7 +334,7 @@ impl Retained {
     /// goes back at once, as `resolve` frees it after its last read; one resolved in an earlier
     /// frame waits for [`Self::release_replaced`].
     pub(super) fn replace(&mut self, recorder: &mut Recorder, key: SlotKey) {
-        if let Some(slot) = self.slots.remove(&key) {
+        if let Some(slot) = self.remove(key) {
             for tex in std::iter::once(slot.raster.tex).chain(slot.full) {
                 if tex.in_frame() {
                     recorder.release(tex);
@@ -246,6 +364,7 @@ impl Retained {
         self.release_replaced(recorder);
         self.pending.clear();
         self.sources.clear();
+        self.fonts.clear();
         let keys: Vec<_> = self.slots.keys().copied().collect();
         for key in keys {
             self.release(recorder, key);
@@ -276,9 +395,13 @@ impl Retained {
     /// Whether a source something kept across frames read now has another identity, or resolves
     /// where it didn't or the other way round, as when a host replaces its bytes or a font arrives.
     pub(super) fn sources_changed(&self, media: Option<&dyn MediaStore>) -> bool {
-        self.sources
-            .iter()
-            .any(|((kind, source), seen)| source_changed(media, *kind, source, seen.as_ref()))
+        let sources = (self.sources.iter())
+            .map(|((kind, source), kept)| (*kind, source.as_str(), kept.seen.as_ref()));
+        let fonts = (self.fonts.iter())
+            .map(|(family, seen)| (AssetKind::Font, family.as_str(), seen.as_ref()));
+        sources
+            .chain(fonts)
+            .any(|(kind, source, seen)| source_changed(media, kind, source, seen))
     }
 }
 
@@ -505,9 +628,10 @@ pub(super) struct SceneState {
     pub(super) particles: crate::node::scene::collect::ParticleCache,
     /// The scenes walked this frame for nodes recording more than one output from a walk, with
     /// what each walk found out for retention.
-    pub(super) walks: HashMap<MemoKey, (Arc<crate::node::scene::collect::Collected>, HoldTrack)>,
-    /// The colour and mattes drawn this frame for nodes recording both from one draw.
-    pub(super) draws: HashMap<MemoKey, (Raster, Raster)>,
+    pub(super) walks: HashMap<MemoKey, (Arc<crate::node::scene::collect::Collected>, Shared)>,
+    /// The colour and mattes drawn this frame for nodes recording both from one draw, with what
+    /// each draw found out for retention.
+    pub(super) draws: HashMap<MemoKey, ((Raster, Raster), Shared)>,
 }
 
 /// An `instance_3d` in a graph, and which of the lists of copies it draws from.

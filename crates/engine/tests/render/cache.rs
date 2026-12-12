@@ -8,9 +8,12 @@ use lumen_engine::{
 };
 use serde_json::{Value, json};
 
-use crate::support::{BLUE, RED, Scene, TestMedia, filled_shape, gpu, read_rgba8, render, scene};
+use crate::support::{
+    BLUE, GREEN, RED, Scene, TestMedia, filled_shape, gpu, read_rgba8, render, scene,
+};
 
 const CANVAS: (u32, u32) = (32, 16);
+const INTER: &[u8] = include_bytes!("../../../text/assets/inter/InterVariable-Latin.ttf");
 
 fn canvas(nodes: Vec<Value>) -> Scene {
     scene(CANVAS, json!(nodes)).frames(12)
@@ -542,6 +545,98 @@ fn an_image_picked_by_frame_is_never_kept() {
         assert_eq!(pixel(&pixels, 12, 4), color, "frame {frame}");
     }
     assert_eq!(renderer.skipped_pass_count(), 0);
+}
+
+#[test]
+fn only_sources_a_kept_output_read_drop_what_is_kept_when_they_change() {
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    // The image is kept while its source stays the same, and the text all along.
+    let composition: Composition = canvas(vec![
+        json!({ "id": 1, "type": "media_in", "params": { "source": "=if(frame < 3, 'a', 'b')" } }),
+        json!({ "id": 2, "type": "text", "params": {
+            "content": "Kept", "font_family": "Inter", "font_size": 8, "position": [12, 2]
+        } }),
+        square(3, json!("=vec2(frame * 2, 10)"), 4, [30, 220, 60, 255]),
+        merge(4, &[1, 2, 3]),
+    ])
+    .into();
+    // Clones share the text session, so only the identities below differ between them.
+    let fonts = TestMedia::default().font("Inter", "kept-inter:1", INTER.to_vec());
+    let images = |a: (&str, [u8; 4]), b: (&str, [u8; 4])| {
+        let image = |media: TestMedia, source, (id, color): (&str, [u8; 4])| {
+            media.image_with_id(source, id, 8, 8, color.repeat(64))
+        };
+        image(image(fonts.clone(), "a", a), "b", b)
+    };
+    let first = images(("a#1", RED), ("b#1", BLUE));
+    let a_changed = images(("a#2", GREEN), ("b#1", BLUE));
+    let b_changed = images(("a#2", GREEN), ("b#2", GREEN));
+    let font_changed = b_changed
+        .clone()
+        .font("Inter", "kept-inter:2", INTER.to_vec());
+    for (frame, media, color, dropped) in [
+        (0, &first, RED, true),
+        (1, &first, RED, false),
+        // The image of `b` replaces the one of `a`, so nothing kept reads `a` any more.
+        (3, &first, BLUE, false),
+        (4, &a_changed, BLUE, false),
+        (5, &b_changed, GREEN, true),
+        (6, &b_changed, GREEN, false),
+        (7, &font_changed, GREEN, true),
+    ] {
+        let skipped = renderer.skipped_pass_count();
+        let pixels = render(&mut renderer, &composition, f64::from(frame), media).rgba;
+        reference.release_resources();
+        let expected = render(&mut reference, &composition, f64::from(frame), media).rgba;
+        assert!(pixels == expected, "frame {frame}");
+        assert_eq!(pixel(&pixels, 2, 2), color, "frame {frame}");
+        let kept = renderer.skipped_pass_count() > skipped;
+        assert_eq!(kept, !dropped, "frame {frame}");
+    }
+}
+
+#[test]
+fn an_image_read_through_doubled_merges_is_noted_once_by_each_output() {
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    // Each merge reads the one before it twice.
+    let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "logo" } })];
+    for id in 2..18 {
+        nodes.push(
+            json!({ "id": id, "type": "merge", "in": { "base": id - 1, "overlay": id - 1 } }),
+        );
+    }
+    nodes.push(square(
+        30,
+        json!("=vec2(frame * 2, 10)"),
+        4,
+        [30, 220, 60, 255],
+    ));
+    nodes.push(merge(31, &[17, 30]));
+    let composition: Composition = canvas(nodes).into();
+    let (red, blue) = (image("logo", "logo#1", RED), image("logo", "logo#2", BLUE));
+    for (frame, media, color, kept) in [
+        (0, &red, RED, false),
+        (1, &red, RED, true),
+        (2, &blue, BLUE, false),
+    ] {
+        let skipped = renderer.skipped_pass_count();
+        let pixels = render(&mut renderer, &composition, f64::from(frame), media).rgba;
+        reference.release_resources();
+        let expected = render(&mut reference, &composition, f64::from(frame), media).rgba;
+        assert!(pixels == expected, "frame {frame}");
+        assert_eq!(pixel(&pixels, 2, 2), color, "frame {frame}");
+        assert_eq!(
+            renderer.skipped_pass_count() > skipped,
+            kept,
+            "frame {frame}"
+        );
+        if !kept {
+            // The image, the 16 merges, the multimerge and the output each note it once.
+            assert_eq!(renderer.recorded_source_reads(), 19, "frame {frame}");
+        }
+    }
 }
 
 /// `static_under_animated` with the static square placed by `position`.

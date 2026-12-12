@@ -771,9 +771,13 @@ impl FrameGraph {
         node: NodeId,
     ) -> Option<TextureDomain> {
         let graph = SceneId::Root;
-        let recorded = self.state.memo.iter().find_map(|(((key, _), _), raster)| {
-            (key.0 == graph && key.2 == node).then_some(raster.domain)
-        });
+        let recorded = self
+            .state
+            .memo
+            .iter()
+            .find_map(|(((key, _), _), (raster, _))| {
+                (key.0 == graph && key.2 == node).then_some(raster.domain)
+            });
         recorded.or_else(|| {
             let mut kept = self.state.retained.slots.iter();
             kept.find_map(|((scene, read), slot)| {
@@ -786,6 +790,12 @@ impl FrameGraph {
     #[cfg(feature = "test-hooks")]
     pub(crate) fn scene_walks(&self) -> u64 {
         self.state.scene_walks
+    }
+
+    /// The sources the outputs recorded in the last frame read, counted once for each output.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn recorded_source_reads(&self) -> usize {
+        self.state.memo.values().map(|(_, read)| read.len()).sum()
     }
 
     /// The instance buffers kept on the GPU for placements frames draw again.
