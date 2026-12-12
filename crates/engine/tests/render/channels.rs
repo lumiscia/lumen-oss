@@ -235,3 +235,34 @@ fn moving_inputs_are_read_where_they_are_on_each_frame() {
         .bounded(true),
     ]);
 }
+
+#[test]
+fn alpha_one_on_a_crop_covers_the_canvas_for_what_reads_it() {
+    // A crop fills the canvas with a smaller picture. Once its alpha is 1 the picture is the whole
+    // canvas, so a stretch to the canvas leaves it as it is rather than stretching the crop.
+    check(vec![
+        Case::new(
+            "alpha one after a crop, then a stretch to the canvas",
+            scene(
+                (64, 48),
+                json!([
+                    { "id": 1, "type": "background", "params": { "paint": [255, 0, 0, 255] } },
+                    { "id": 2, "type": "crop", "in": { "source": 1 },
+                      "params": { "x": 0, "y": 0, "width": 16, "height": 48 } },
+                    { "id": 3, "type": "channels", "in": { "source": 2 },
+                      "params": { "alpha": "one" } },
+                    { "id": 4, "type": "resize", "in": { "source": 3 }, "params": {
+                        "x": 0, "y": 0, "width": 64, "height": 48,
+                        "mode": "stretch", "sampling": "nearest"
+                    } },
+                ]),
+            ),
+            Expect::Probes(vec![
+                (8, 24, opaque([1.0, 0.0, 0.0])),
+                (40, 24, [0, 0, 0, 255]),
+                (60, 4, [0, 0, 0, 255]),
+            ]),
+        )
+        .bounded(false),
+    ]);
+}

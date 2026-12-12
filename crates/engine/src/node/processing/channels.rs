@@ -166,12 +166,16 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
         let display = source.domain.display_size();
         // The output covers where its alpha can be above 0: the whole canvas for `one`, the area
         // of `other` for its picks, and otherwise the area of `source`.
-        let domain = if params.alpha == ChannelSource::One {
-            lumen_gpu::TextureDomain::full_frame(display)
+        // The source's own bounds describe the output only while its alpha is the source's.
+        let (domain, bounds) = if params.alpha == ChannelSource::One {
+            (lumen_gpu::TextureDomain::full_frame(display), None)
         } else if params.alpha.reads_other() {
-            lumen_gpu::TextureDomain::bounded(display, other.domain.data_rect)
+            (
+                lumen_gpu::TextureDomain::bounded(display, other.domain.data_rect),
+                None,
+            )
         } else {
-            source.domain
+            (source.domain, source.bounds)
         };
         let uniforms = ChannelsUniforms {
             picks: picks.map(|pick| pick as u32),
@@ -202,7 +206,7 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
         Ok(crate::gpu::frame_graph::Raster {
             tex,
             domain,
-            bounds: source.bounds.filter(|_| domain == source.domain),
+            bounds,
             ..source
         })
     }
