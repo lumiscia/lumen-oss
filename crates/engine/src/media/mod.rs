@@ -27,7 +27,9 @@ pub use asset::{
     ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, NoAssets, SourceChecker, asset_id,
     resolve_asset, resolve_asset_of,
 };
-pub use bindings::{InvalidBindings, MediaBinding, MediaBindings};
+#[cfg(feature = "render")]
+pub(crate) use bindings::resolve_bound_asset;
+pub use bindings::{BoundSources, InvalidBindings, MediaBinding, MediaBindings};
 pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
 pub use image::ImageFileResolver;

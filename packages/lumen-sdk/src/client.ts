@@ -26,7 +26,7 @@ import type {
   FailedAssetUpload,
   LumenOptions,
   Render,
-  RenderMediaManifest,
+  RenderAssetBindings,
   RenderOptions,
   RenderStatus,
   SucceededRender,
@@ -126,6 +126,7 @@ export class Lumen {
         body: {
           composition: compositionJson(composition),
           media: options.media ?? {},
+          ...assetBindings(options.assets),
           ...(options.webhookUrl !== undefined ? { webhookUrl: options.webhookUrl } : {}),
           ...(options.quality !== undefined ? { quality: options.quality } : {}),
           ...(options.codec !== undefined ? { codec: options.codec } : {}),
@@ -148,13 +149,17 @@ export class Lumen {
   /** Checks a composition without rendering it: what `render` would refuse, and warnings. */
   async check(
     composition: CompositionSource,
-    options: { media?: RenderMediaManifest; signal?: AbortSignal } = {},
+    options: Pick<RenderOptions, "media" | "assets" | "signal"> = {},
   ): Promise<CheckReport> {
     const body = await this.#request(
       "checkRender",
       {},
       {
-        body: { composition: compositionJson(composition), media: options.media ?? {} },
+        body: {
+          composition: compositionJson(composition),
+          media: options.media ?? {},
+          ...assetBindings(options.assets),
+        },
         signal: options.signal,
       },
     );
@@ -613,6 +618,14 @@ export function assetSource(media: string | Pick<Media, "id">): AssetSource {
 function mediaId(media: string | Pick<Media, "id">): string {
   const id = typeof media === "string" ? media : media.id;
   return id.startsWith("asset:") ? id.slice("asset:".length) : id;
+}
+
+function assetBindings(bindings: RenderAssetBindings | undefined) {
+  if (bindings === undefined) return {};
+  const entries = Object.entries(bindings).map(
+    ([name, asset]) => [name, { media: "media" in asset ? asset.media : asset.id }] as const,
+  );
+  return { assets: Object.fromEntries(entries) };
 }
 
 function compositionJson(source: CompositionSource): LumenComposition {

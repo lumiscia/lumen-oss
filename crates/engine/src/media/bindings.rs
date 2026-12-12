@@ -1,10 +1,12 @@
-//! Files a host binds to the names a composition uses as sources, kept outside the composition.
+//! Files and assets a host binds to the names a composition uses as sources, kept outside the
+//! composition.
 
 use std::{collections::HashMap, fmt};
 
 use serde::Deserialize;
 
-use super::asset_id;
+use super::{ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, SourceChecker, asset_id};
+use crate::error::{MediaError, MediaFailure};
 
 /// Where a host points the names a composition uses as sources and font families, such as
 /// `{ "interview": { "file": "clips/a.mp4" } }`. A name it doesn't bind keeps its usual meaning,
@@ -19,6 +21,10 @@ pub struct MediaBindings(HashMap<String, MediaBinding>);
 pub enum MediaBinding {
     /// A file, found and checked as a source that is its path would be.
     File(String),
+    /// An asset in the host's store, by its id, read as an `asset:` reference to it would be,
+    /// except that a video with sound also reads as audio. Only a host builds these; JSON can't.
+    #[serde(skip_deserializing)]
+    Asset(String),
 }
 
 /// Bindings that name nothing, or that bind an `asset:` reference.
@@ -37,7 +43,7 @@ impl TryFrom<HashMap<String, MediaBinding>> for MediaBindings {
     type Error = InvalidBindings;
 
     fn try_from(names: HashMap<String, MediaBinding>) -> Result<Self, Self::Error> {
-        for (name, MediaBinding::File(file)) in &names {
+        for (name, binding) in &names {
             if name.trim().is_empty() {
                 return Err(InvalidBindings("a bound name must not be empty".into()));
             }
@@ -46,7 +52,7 @@ impl TryFrom<HashMap<String, MediaBinding>> for MediaBindings {
                     "`{name}` can't be bound: use a plain source name"
                 )));
             }
-            if file.is_empty() {
+            if matches!(binding, MediaBinding::File(file) if file.is_empty()) {
                 return Err(InvalidBindings(format!(
                     "`{name}` is bound to an empty file path"
                 )));
@@ -66,12 +72,69 @@ impl MediaBindings {
     pub fn file(&self, name: &str) -> Option<&str> {
         match self.0.get(name)? {
             MediaBinding::File(file) => Some(file),
+            MediaBinding::Asset(_) => None,
+        }
+    }
+
+    /// The id of the asset `name` is bound to, if any.
+    pub fn asset(&self, name: &str) -> Option<&str> {
+        match self.0.get(name)? {
+            MediaBinding::Asset(id) => Some(id),
+            MediaBinding::File(_) => None,
         }
     }
 
     /// The path a host looks up for `source`: the file bound to it, or `source` itself.
     pub fn path<'a>(&'a self, source: &'a str) -> &'a str {
         self.file(source).unwrap_or(source)
+    }
+}
+
+/// The asset `id` that `name` is bound to, which must be of one of `kinds`, or a video with sound
+/// when audio is one of them. Failures name `name`.
+pub(crate) fn resolve_bound_asset(
+    assets: &dyn AssetResolver,
+    name: &str,
+    id: &str,
+    kinds: &[AssetKind],
+) -> Result<Asset, MediaError> {
+    let bound = format!("`{name}` is bound to `{ASSET_SCHEME}{id}`");
+    let Some(asset) = assets.resolve(id) else {
+        let details = format!("{bound}, which this host doesn't have");
+        return Err(MediaFailure::not_found(name, details).wanting(kinds).into());
+    };
+    let kind = asset.kind();
+    if kinds.contains(&kind) {
+        return Ok(asset);
+    }
+    if kind == AssetKind::Video && kinds.contains(&AssetKind::Audio) {
+        if assets.video_has_audio(id) {
+            return Ok(asset);
+        }
+        let details = format!("{bound}, a video without sound");
+        return Err(MediaFailure::wrong_kind(name, kinds, Some(kind), details).into());
+    }
+    Err(MediaFailure::wrong_kind(name, kinds, Some(kind), bound).into())
+}
+
+/// Checks `asset:` references, and names `bindings` binds to assets, against an asset store, and
+/// no other source.
+#[derive(Debug, Clone, Copy)]
+pub struct BoundSources<'a> {
+    pub assets: &'a dyn AssetResolver,
+    pub bindings: &'a MediaBindings,
+}
+
+impl SourceChecker for BoundSources<'_> {
+    fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
+        match self.bindings.asset(source) {
+            Some(id) => resolve_bound_asset(self.assets, source, id, kinds).map(drop),
+            None => AssetSources(self.assets).check_source(source, kinds),
+        }
+    }
+
+    fn checks_font(&self, family: &str) -> bool {
+        asset_id(family).is_some() || self.bindings.asset(family).is_some()
     }
 }
 

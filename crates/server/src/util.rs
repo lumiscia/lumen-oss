@@ -44,6 +44,7 @@ pub(crate) fn rfc3339(unix_seconds: u64) -> String {
 pub(crate) fn input_hash(
     composition: &serde_json::Value,
     media: &std::collections::HashMap<String, String>,
+    assets: &std::collections::HashMap<String, lumen_server_api::AssetBinding>,
     encoder: Option<&lumen_ffmpeg::VideoEncoderChoice>,
     output: &lumen_engine::render::RenderOutput,
     render_scale: f32,
@@ -64,6 +65,13 @@ pub(crate) fn input_hash(
     for (key, value) in media_entries {
         key.hash(&mut hash);
         value.hash(&mut hash);
+    }
+    let mut asset_entries = assets.iter().collect::<Vec<_>>();
+    asset_entries.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, binding) in asset_entries {
+        "asset".hash(&mut hash);
+        name.hash(&mut hash);
+        binding.media.hash(&mut hash);
     }
     format!("{:x}", hash.finish())
 }
