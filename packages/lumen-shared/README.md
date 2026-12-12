@@ -554,7 +554,16 @@ export const film = composition({
 
 If you omit `duration_frames` or pass `-1`, the placement runs to the end of the parent. Its `duration_frames`, `end_frame` and `progress` are all `undefined`, even if the template has its own duration. A duration expression such as `sec(1)` or `"=fps"` supplies all three.
 
-With `reverse: true` or `on_end: "ping_pong"`, `audio` is `undefined`. You can safely read, destructure or spread the placement. TypeScript knows which fields are available for literal options. For a `boolean` direction, a `number` that could be `-1`, or a union of playback modes, check the values you use. When passing an options object through a helper, keep its full type or use `PlaceOptions<typeof whoosh.props>`. A narrower type such as `Pick<Options, "start_frame">` can hide playback settings that still affect the result at runtime.
+With `reverse: true` or `on_end: "ping_pong"`, `audio` is `undefined`. You can safely read, destructure or spread the placement.
+
+TypeScript infers which fields are available from literal options. If you store the options in a variable, use `as const` to keep `30` from widening to `number`, which could also be `-1`.
+
+```ts
+const timing = { duration_frames: 30 } as const;
+const fade = whoosh.place(timing).progress.mul(0.5);
+```
+
+For dynamic options, check the fields you use. When passing an options object through a helper, keep its full type or use `PlaceOptions<typeof whoosh.props>`. A narrower type such as `Pick<Options, "start_frame">` can hide playback settings that still affect the result at runtime.
 
 ```ts
 function placeHit(reverse: boolean, duration_frames: number) {
