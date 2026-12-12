@@ -433,6 +433,20 @@ describe("VideoSession failures", () => {
     expect(await failure({ track: 2 })).toMatchObject({ code: "media.not_found" });
   });
 
+  it("says an audio file is the wrong kind, and that it found audio", async () => {
+    vi.mocked(openIndexedMedia).mockRejectedValueOnce(
+      new LumenMediaError("no_video_track", "the file holds sound and no video track", {
+        found: "audio",
+      }),
+    );
+    expect(await failure()).toMatchObject({
+      code: "media.wrong_kind",
+      found: "audio",
+      source: "clip",
+      wanted: ["video"],
+    });
+  });
+
   it("opens the source again after a failed open", async () => {
     const session = createSession();
     vi.mocked(openIndexedMedia).mockRejectedValueOnce(new Error("offline"));

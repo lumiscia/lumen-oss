@@ -41,6 +41,8 @@ pub enum Error {
     Missing(&'static str),
     /// Well-formed input outside the supported subset.
     Unsupported(&'static str),
+    /// Sound with no video track: an audio file, or a movie whose only track is sound.
+    AudioOnly,
 }
 
 impl fmt::Display for Error {
@@ -50,6 +52,7 @@ impl fmt::Display for Error {
             Self::Invalid(why) => write!(f, "invalid media container: {why}"),
             Self::Missing(what) => write!(f, "invalid media container: missing {what}"),
             Self::Unsupported(what) => write!(f, "unsupported media: {what}"),
+            Self::AudioOnly => f.write_str("the file holds sound and no video track"),
         }
     }
 }
@@ -216,6 +219,9 @@ impl Indexer {
                     Err(error) => Err(error),
                 }
             }
+            Stage::Probe if !is_iso_box(data, self.file_len) && is_audio_file(data) => {
+                Err(Error::AudioOnly)
+            }
             Stage::Probe => self.mp4(0, base, data),
             Stage::Mp4 { pos } => self.mp4(pos, base, data),
             Stage::Moov { pos, end } => self.moov(pos, end, base, data),
@@ -274,6 +280,30 @@ impl Indexer {
             }
         }
     }
+}
+
+/// Whether `head` starts with a top-level ISO box header: a size that fits the file and a printable
+/// type. A movie can begin with any box, of any size, so this is checked before audio signatures.
+fn is_iso_box(head: &[u8], file_len: u64) -> bool {
+    let (Some(size), Some(kind)) = (head.get(..4), head.get(4..8)) else {
+        return false;
+    };
+    let size = u64::from(u32::from_be_bytes([size[0], size[1], size[2], size[3]]));
+    (size <= 1 || (8..=file_len).contains(&size)) && kind.iter().all(|b| (32..=126).contains(b))
+}
+
+/// Whether `head` starts a WAV, FLAC, MP3 or ADTS AAC file, or an Ogg file whose first stream
+/// is Opus, Vorbis or FLAC: files that hold sound and no picture.
+fn is_audio_file(head: &[u8]) -> bool {
+    let ogg_codec = slice_from(head, 28);
+    let wav = head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE");
+    let ogg = head.starts_with(b"OggS")
+        && [&b"OpusHead"[..], b"\x01vorbis", b"\x7fFLAC"]
+            .iter()
+            .any(|magic| ogg_codec.starts_with(magic));
+    // An MPEG audio or ADTS frame header.
+    let frame_sync = matches!(head, [0xff, second, ..] if second & 0xe0 == 0xe0);
+    wav || ogg || frame_sync || head.starts_with(b"fLaC") || head.starts_with(b"ID3")
 }
 
 fn slice_from(data: &[u8], at: u64) -> &[u8] {

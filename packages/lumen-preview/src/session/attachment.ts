@@ -24,7 +24,7 @@ export class Attachment {
   // Why the inputs last failed to resolve. The same failure isn't reported again, so a callback that
   // re-renders with the same inputs can't loop.
   resolveFailure: string | null = null;
-  // The inputs the worker holds, by key, so a load sends only those that changed.
+  // The inputs the worker holds, by name, so a load sends only those that changed.
   sentInputs: ReadonlyMap<string, PreviewInput> = new Map();
   worker: Worker | null = null;
 

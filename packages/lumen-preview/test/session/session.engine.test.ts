@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { errorMediaFailure, toMediaError } from "../../src/media/errors.js";
 import { FakeWorker } from "../support/fake-worker.js";
+import { audio } from "./fake-audio-engine.js";
 import { composition, createSession, started, useSessionEnvironment } from "./support.js";
 
 vi.mock("../../src/audio-engine.js", async () => ({
@@ -57,6 +59,41 @@ describe("LumenPreviewSession: engine calls", () => {
 
     await expect(inventory).rejects.toThrow("the composition is invalid");
     await expect(inventory).rejects.toMatchObject({ code: "document.invalid", diagnostics });
+  });
+
+  it("rejects an audio probe with the media error the worker read the file with", async () => {
+    const { worker } = await started();
+    const { probeAudio } = audio.instances.at(-1)!.options as unknown as {
+      probeAudio(blob: Blob, signal: AbortSignal): Promise<unknown>;
+    };
+    const probed = probeAudio(new Blob(["mp4"]), new AbortController().signal);
+    worker.emit({
+      error: {
+        diagnostics: [],
+        media: { code: "no_audio_track", found: "video" },
+        message: "the file has no audio track",
+      },
+      requestId: worker.ofType("engine-call")[0]!.requestId,
+      result: null,
+      type: "engine-call-settled",
+    });
+
+    // As the audio engine reports a source that failed to load.
+    const error = toMediaError(
+      "decode_failed",
+      "song",
+      "not loaded",
+      await probed.catch((e) => e),
+      {
+        wanted: ["audio"],
+      },
+    );
+    expect(errorMediaFailure(error)).toMatchObject({
+      code: "media.wrong_kind",
+      found: "video",
+      source: "song",
+      wanted: ["audio"],
+    });
   });
 
   it("rejects a call made after the worker failed to start, and waits again after a new attach", async () => {

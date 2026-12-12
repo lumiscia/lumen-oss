@@ -128,7 +128,11 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
             audio = Some(track);
         }
     }
-    let video = video.ok_or(Error::Missing("video track"))?;
+    let video = video.ok_or(if audio.is_some() || unsupported_audio.is_some() {
+        Error::AudioOnly
+    } else {
+        Error::Missing("video track")
+    })?;
     if let Some(sound) = &mut audio {
         let start = rescale(origin, sound.timescale.into(), video.timescale.into())?;
         shift_origin(sound, start)?;

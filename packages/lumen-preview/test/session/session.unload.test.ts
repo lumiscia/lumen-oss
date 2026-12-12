@@ -12,8 +12,7 @@ describe("LumenPreviewSession: unload", () => {
   it("sends every source again when a composition loads after an unload", async () => {
     const inputs = {
       composition: composition("first"),
-      fonts: { Inter: new Uint8Array([1]) },
-      media: { logo: new Blob(["i"], { type: "image/png" }) },
+      assets: { logo: new Blob(["i"], { type: "image/png" }), Inter: new Uint8Array([1]) },
     };
     const { session, worker } = await playable(inputs);
 
@@ -23,9 +22,6 @@ describe("LumenPreviewSession: unload", () => {
 
     const load = worker.ofType("load").at(-1);
     expect(worker.ofType("load")).toHaveLength(2);
-    expect(load?.changed.map(({ name, role }) => `${role} ${name}`)).toEqual([
-      "media logo",
-      "font Inter",
-    ]);
+    expect(load?.changed.map(({ name }) => name)).toEqual(["logo", "Inter"]);
   });
 });

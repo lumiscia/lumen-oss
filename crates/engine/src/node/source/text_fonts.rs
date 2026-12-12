@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
 };
 
-use crate::error::{LumenError, MediaFailure, MediaReason, RenderError};
+use crate::error::{LumenError, MediaError, MediaFailure, MediaReason, RenderError};
 use crate::media::{
     AssetKind, FontResolver, MediaIdentity, MediaStore, TextSession, resolve_as, sniff,
 };
@@ -84,20 +84,22 @@ pub(crate) fn load_font_family(
         return Ok(());
     }
     let files = font_files(font_family, &identity, &*resolver)?;
-    let heads: Vec<Vec<u8>> = files
-        .iter()
-        .map(|file| file.iter().take(16).copied().collect())
-        .collect();
     text_system
-        .load_family(font_family, identity.as_str(), files)
-        .map_err(|_| LumenError::Media(unreadable_font(font_family, &heads).into()))?;
+        .load_family(font_family, identity.as_str(), files.clone())
+        .map_err(|_| LumenError::Media(unreadable_font(font_family, &files).into()))?;
     Ok(())
 }
 
-/// Why the files of `family`, whose first bytes are `heads`, hold no readable face.
-fn unreadable_font(family: &str, heads: &[Vec<u8>]) -> MediaFailure {
+/// Fails as text in `family` would if `files`, the family's font files, hold no readable face.
+pub fn check_font_files(family: &str, files: &[Arc<Vec<u8>>]) -> Result<(), MediaError> {
+    lumen_text::check_font_files(files).map_err(|_| unreadable_font(family, files).into())
+}
+
+/// Why `files`, the font files of `family`, hold no readable face.
+fn unreadable_font(family: &str, files: &[Arc<Vec<u8>>]) -> MediaFailure {
     let wanted = [AssetKind::Font];
-    for head in heads {
+    for file in files {
+        let head = &file[..file.len().min(16)];
         if head.starts_with(b"wOFF") || head.starts_with(b"wOF2") {
             return MediaFailure::unsupported(
                 family,
@@ -152,7 +154,6 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
-    use crate::error::MediaError;
     use crate::media::{MediaResolver, ResolvedMedia};
 
     #[test]
@@ -165,7 +166,8 @@ mod tests {
             (vec![b"plain text".to_vec()], "media.decode", None),
         ];
         for (heads, code, found) in cases {
-            let failure = unreadable_font("Brand", &heads);
+            let files: Vec<_> = heads.into_iter().map(Arc::new).collect();
+            let failure = unreadable_font("Brand", &files);
             assert_eq!(failure.code(), code, "{failure}");
             assert_eq!(failure.found, found, "{failure}");
             assert_eq!(failure.wanted, [AssetKind::Font]);
@@ -198,6 +200,7 @@ mod tests {
             self.reads.fetch_add(1, Ordering::Relaxed);
             Ok(vec![match self.family.as_str() {
                 "Known" | "Inter" => INTER.to_vec(),
+                "Sound" => WAV.to_vec(),
                 _ => lumen_text::ROBOTO_REGULAR_BYTES.to_vec(),
             }])
         }
@@ -223,6 +226,39 @@ mod tests {
     }
 
     const INTER: &[u8] = include_bytes!("../../../../text/assets/inter/InterVariable-Latin.ttf");
+    const WAV: &[u8] = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0";
+
+    /// A sound file bound as a font fails its check and the text that uses it alike.
+    #[test]
+    fn a_font_binding_without_a_face_fails_its_check_and_its_text() {
+        let checked = check_font_files("Sound", &[Arc::new(WAV.to_vec())]).unwrap_err();
+        let checked = checked.failure().expect("a media failure");
+        assert_eq!(checked.code(), "media.wrong_kind");
+        assert_eq!(checked.found, Some(AssetKind::Audio));
+        let garbage = check_font_files("Sound", &[Arc::new(vec![7; 64])]).unwrap_err();
+        assert_eq!(
+            garbage.failure().map(MediaFailure::code),
+            Some("media.decode")
+        );
+        check_font_files("Inter", &[Arc::new(INTER.to_vec())]).unwrap();
+
+        let store = CountingStore {
+            every_family: true,
+            ..Default::default()
+        };
+        let mut system = lumen_text::TextSystem::new();
+        for required in [false, true] {
+            let error = load_font_family(&mut system, Some(&store), "Sound", required).unwrap_err();
+            let failure = error.media_failure().expect("a media failure");
+            assert_eq!(failure.code(), "media.wrong_kind", "required: {required}");
+            assert_eq!(
+                failure.found,
+                Some(AssetKind::Audio),
+                "required: {required}"
+            );
+        }
+        assert!(!system.has_family("Sound"));
+    }
 
     #[test]
     fn a_font_loads_once_per_identity_and_a_missing_one_falls_back() {

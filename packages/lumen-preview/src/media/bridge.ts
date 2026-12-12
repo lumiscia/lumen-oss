@@ -13,7 +13,6 @@ import { TransferBuffers } from "./transfer-buffers.js";
 import type { FrameRequirements } from "@lumiscia/lumen-types";
 import type {
   FileMediaKind,
-  LumenMediaBridgeOptions,
   MediaSourceInput,
   NativeVideoFrameTarget,
   VideoFrameMetadata,
@@ -26,9 +25,6 @@ import {
   createVideoRegistration,
   dedupeFrameNumbers,
 } from "./video-session.js";
-
-type NormalizedBridgeOptions = Required<Omit<LumenMediaBridgeOptions, "formats">> &
-  Pick<LumenMediaBridgeOptions, "formats">;
 
 // Async work holds on to its entry and uploads only while the map still holds that same object,
 // so nothing from a removed source can land on a later source with the same id.
@@ -62,18 +58,21 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     model: new Map(),
   };
   private readonly images = new Map<string, ImageEntry>();
-  private readonly options: NormalizedBridgeOptions & MediaSourceDefaults;
+  private readonly options: MediaSourceDefaults;
   /** Shared by every video source, so a source holds a buffer only while it transfers a frame. */
   private readonly transferBuffers = new TransferBuffers();
   private readonly videos = new Map<string, VideoEntry>();
 
   constructor(
     private readonly target: TTarget,
-    options: LumenMediaBridgeOptions = {},
     MediaIndexer?: MediaSourceDefaults["MediaIndexer"],
   ) {
-    this.options = { ...normalizeBridgeOptions(options), MediaIndexer };
-    target.setVideoFrameCacheBytes(this.options.frameCacheCapacity);
+    this.options = {
+      MediaIndexer,
+      blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
+      urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
+    };
+    target.setVideoFrameCacheBytes(DEFAULT_VIDEO_FRAME_CACHE_CAPACITY);
   }
 
   clear(): void {
@@ -226,12 +225,10 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     await this.syncDecodedFrames(streamId, [frame]);
   }
 
-  async loadFrameRequirements(requirements: FrameRequirements | string): Promise<void> {
-    const parsed = parseFrameRequirements(requirements);
-
-    await Promise.all(parsed.images.map((imageId) => this.loadImageSource(imageId)));
+  async loadFrameRequirements(requirements: FrameRequirements): Promise<void> {
+    await Promise.all(requirements.images.map((imageId) => this.loadImageSource(imageId)));
     await Promise.all(
-      parsed.videos.map((video) => this.syncDecodedFrames(video.streamId, video.frames)),
+      requirements.videos.map((video) => this.syncDecodedFrames(video.streamId, video.frames)),
     );
   }
 
@@ -318,23 +315,6 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
   }
 }
 
-export function parseFrameRequirements(
-  requirements: FrameRequirements | string,
-): FrameRequirements {
-  return typeof requirements === "string"
-    ? (JSON.parse(requirements) as FrameRequirements)
-    : requirements;
-}
-
-function normalizeBridgeOptions(options: LumenMediaBridgeOptions): NormalizedBridgeOptions {
-  return {
-    blobCacheBytes: options.blobCacheBytes ?? DEFAULT_BLOB_CACHE_BYTES,
-    frameCacheCapacity: options.frameCacheCapacity ?? DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
-    ...(options.formats !== undefined && { formats: options.formats }),
-    urlCacheBytes: options.urlCacheBytes ?? DEFAULT_URL_CACHE_BYTES,
-  };
-}
-
 function sameVideoRegistration(
   left: VideoSourceRegistration,
   right: VideoSourceRegistration,
@@ -346,5 +326,3 @@ function sameVideoRegistration(
     sameFormats(left.formats, right.formats)
   );
 }
-
-export type { MediaSourceDefaults };

@@ -12,7 +12,7 @@ import {
   type LumenPreviewRange,
   type PlaybackSettings,
 } from "../playback-range.js";
-import type { PreviewInput } from "../media/dependencies.js";
+import { samePreviewMediaInput, type PreviewInput } from "../media/dependencies.js";
 import type { MediaEntryState } from "../media/lifecycle.js";
 import { assetHint } from "../asset-hint.js";
 import { invokeCallback } from "../callback.js";
@@ -31,12 +31,12 @@ import type {
   LumenPreviewWorkerEvent,
 } from "../worker-host.js";
 import { Attachment, type PreviewWorkerOptions } from "./attachment.js";
+import { LumenMediaError } from "../media/errors.js";
 import { describeError, errorMediaFailure, reportConsoleError } from "./errors.js";
 import {
   absoluteUrl,
   compositionJson,
   resolvePreviewInputs,
-  sameMediaEntry,
   type ResolvedPreviewInputs,
 } from "./inputs.js";
 import { Load } from "./load.js";
@@ -147,7 +147,7 @@ export class LumenPreviewSession {
    * Resolves with null once the current composition has loaded with everything it needs, or with
    * the failure `onError` reported when it, or a source or font it needs, didn't load: an audio
    * source that can't be decoded is an `audio_failed` with its `media`, and the composition plays
-   * without it. A change of composition, media or fonts before then waits for the new ones
+   * without it. A change of composition or assets before then waits for the new ones
    * instead. Without a composition it resolves at once. It never rejects.
    */
   whenReady(): Promise<LumenPreviewError | null> {
@@ -450,8 +450,7 @@ export class LumenPreviewSession {
   #syncInputs(live: Attachment): void {
     let next: ResolvedPreviewInputs;
     try {
-      const { assets, composition, fonts, media } = this.#inputs;
-      next = resolvePreviewInputs(composition, media, fonts, assets);
+      next = resolvePreviewInputs(this.#inputs.composition, this.#inputs.assets);
     } catch (error) {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
@@ -515,7 +514,7 @@ export class LumenPreviewSession {
           .map(([, input]) => input),
         clock: live.transport.clock,
         compositionJson,
-        keys: [...next.inputs.keys()],
+        names: [...next.inputs.keys()],
         loadId: load.id,
         type: "load",
       });
@@ -898,7 +897,15 @@ function stoppedException(): DOMException {
 }
 
 /** The error an engine call threw in the worker, with the fields the bindings set on it. */
-function engineCallError({ code, diagnostics, message }: LumenPreviewEngineCallError): Error {
+function engineCallError({
+  code,
+  diagnostics,
+  media,
+  message,
+}: LumenPreviewEngineCallError): Error {
+  if (media) {
+    return new LumenMediaError(media.code, message, media.found ? { found: media.found } : {});
+  }
   return Object.assign(new Error(message), { ...(code && { code }), diagnostics });
 }
 
@@ -961,7 +968,7 @@ function startWorker(
 }
 
 function sameInput(left: PreviewInput | undefined, right: PreviewInput): boolean {
-  return left !== undefined && sameMediaEntry(left, right);
+  return left !== undefined && samePreviewMediaInput(left, right);
 }
 
 function sameInputs(

@@ -6,6 +6,7 @@ import {
 } from "./audio-protocol.js";
 import { probeAudio } from "./media/indexed-media.js";
 import type {
+  AssetKind,
   Diagnostic,
   DiagnosticCode,
   EvaluateRequest,
@@ -13,14 +14,12 @@ import type {
 } from "@lumiscia/lumen-types";
 import { epochNow, type PreviewClock } from "./clock.js";
 import {
-  bindInputs,
   previewDependencies,
-  previewInputKey,
   samePreviewMediaInput,
   type PreviewInput,
   type PreviewMediaInput,
 } from "./media/dependencies.js";
-import { toMediaError } from "./media/errors.js";
+import { LumenMediaError, toMediaError, type LumenMediaErrorCode } from "./media/errors.js";
 import { MediaLifecycle, type MediaEntryState, type MediaLoader } from "./media/lifecycle.js";
 import {
   createLumenPreviewRuntime,
@@ -55,10 +54,14 @@ export type LumenPreviewEngineCall =
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
 
-/** What an engine call threw: its message, and the code and diagnostics the engine set on it. */
+/**
+ * What an engine call threw: its message, the code and diagnostics the engine set on it, and the
+ * code and found kind of a media error from reading a file.
+ */
 export interface LumenPreviewEngineCallError {
   code?: DiagnosticCode;
   diagnostics: Diagnostic[];
+  media?: { code: LumenMediaErrorCode; found?: AssetKind };
   message: string;
 }
 
@@ -82,8 +85,8 @@ export type LumenPreviewWorkerCommand =
       /** Where playback is. The first render follows it, and so do clock changes during the load. */
       clock: PreviewClock;
       compositionJson: string;
-      /** The key of every input this load uses, including those sent by earlier loads. */
-      keys: readonly string[];
+      /** The name of every input this load uses, including those sent by earlier loads. */
+      names: readonly string[];
       loadId: number;
       type: "load";
     }
@@ -245,7 +248,7 @@ export function createLumenPreviewWorkerHost({
   const scope = globalThis as PreviewWorkerScope;
   const probes = new Map<number, AbortController>();
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
-  // The page's inputs, by key, as the last load left them.
+  // The page's inputs, by name, as the last load left them.
   let inputs = new Map<string, PreviewInput>();
   const playbackFps = new PlaybackFpsMeter();
   let crashed = false;
@@ -624,8 +627,17 @@ export function createLumenPreviewWorkerHost({
         throw error;
       }
       const { code, diagnostics } = readWasmError(error);
+      const media =
+        error instanceof LumenMediaError
+          ? { code: error.code, ...(error.found && { found: error.found }) }
+          : null;
       return {
-        error: { ...(code && { code }), diagnostics, message: describeError(error) },
+        error: {
+          ...(code && { code }),
+          diagnostics,
+          ...(media && { media }),
+          message: describeError(error),
+        },
         result: null,
       };
     }
@@ -655,11 +667,11 @@ export function createLumenPreviewWorkerHost({
     composition.lastPrepareMs = 0;
     const bindStart = performance.now();
     playbackFps.reset();
-    const changed = new Map(message.changed.map((input) => [previewInputKey(input), input]));
+    const changed = new Map(message.changed.map((input) => [input.name, input]));
     inputs = new Map(
-      message.keys.flatMap((key) => {
-        const input = changed.get(key) ?? inputs.get(key);
-        return input ? [[key, input] as const] : [];
+      message.names.flatMap((name) => {
+        const input = changed.get(name) ?? inputs.get(name);
+        return input ? [[name, input] as const] : [];
       }),
     );
 
@@ -668,8 +680,9 @@ export function createLumenPreviewWorkerHost({
       // renders draw only once everything but its audio is in, as a render still in flight draws
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
-      const { fonts, media } = bindInputs(inventory, inputs.values());
-      const required = previewDependencies(inventory, media, fonts);
+      const required = previewDependencies(inventory, inputs);
+      // An unbound asset fails the load before any media, audio included, starts loading.
+      for (const { load } of required) if ("failure" in load) throw failedMedia(load.failure);
       activeLifecycle.sync(required);
       const timing = new Set(Object.keys(inventory.timing ?? {}));
       // Picture metadata supplies the duration of a movie even when its sound is still loading.
