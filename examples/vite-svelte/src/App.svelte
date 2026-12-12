@@ -2,7 +2,7 @@
     import { Player, createLumenPreview } from "@lumiscia/lumen-svelte";
 
     import { createHello } from "./compositions/hello.js";
-    import { fonts, media } from "./media.js";
+    import { assets } from "./media.js";
 
     const composition = createHello();
     const preview = createLumenPreview();
@@ -10,7 +10,7 @@
 </script>
 
 <main>
-    <Player {preview} {composition} {media} {fonts} {loop} class="stage" />
+    <Player {preview} {composition} {assets} {loop} class="stage" />
     <div class="controls">
         <button
             type="button"

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { LumenMediaError } from "../dist/media/errors.js";
-import { openIndexedMedia } from "../dist/media/indexed-media.js";
+import { openIndexedMedia, probeAudio } from "../dist/media/indexed-media.js";
 
 const fixtures = new URL("../../../crates/media/tests/fixtures/", import.meta.url);
 const STRIDE = 7;
@@ -240,18 +240,36 @@ for (const variant of ["lumen_wasm", "lumen_wasm_2d"]) {
   }
   // The indexer's errors as the preview reports them.
   const defaults = { MediaIndexer, blobCacheBytes: 1 << 20, urlCacheBytes: 1 << 20 };
-  for (const [name, code] of [
-    ["sound.mp4", "no_video_track"],
-    ["sound.webm", "no_video_track"],
-    ["vp8.webm", "unsupported_container"],
+  const wav = new Uint8Array(64);
+  wav.set(new TextEncoder().encode("RIFF\x38\x00\x00\x00WAVEfmt "));
+  for (const [name, code, found] of [
+    ["sound.mp4", "no_video_track", "audio"],
+    ["sound.webm", "no_video_track", "audio"],
+    ["tone.wav", "no_video_track", "audio"],
+    ["vp8.webm", "unsupported_container", undefined],
   ]) {
-    const bytes = readFileSync(new URL(name, fixtures));
+    const bytes = name === "tone.wav" ? wav : readFileSync(new URL(name, fixtures));
     await assert.rejects(
       openIndexedMedia(bytes, defaults, new AbortController().signal),
-      (error) => error instanceof LumenMediaError && error.code === code,
+      (error) => error instanceof LumenMediaError && error.code === code && error.found === found,
       name,
     );
   }
+  // Movie sound without a picture is left to Web Audio; a picture without sound is the wrong kind.
+  const probe = (name) =>
+    probeAudio(
+      new Blob([readFileSync(new URL(name, fixtures))]),
+      MediaIndexer,
+      new AbortController().signal,
+    );
+  assert.equal(await probe("sound.mp4"), null);
+  await assert.rejects(
+    probe("rotated.mp4"),
+    (error) =>
+      error instanceof LumenMediaError &&
+      error.code === "no_audio_track" &&
+      error.found === "video",
+  );
 
   for (const name of Object.keys(expected)) {
     const bytes = readFileSync(new URL(name, fixtures));

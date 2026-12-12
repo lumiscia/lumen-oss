@@ -1,39 +1,15 @@
-export { LumenMediaError, type LumenMediaErrorCode } from "./errors.js";
-export { LumenMediaBridge, parseFrameRequirements, type MediaSourceDefaults } from "./bridge.js";
-export {
-  createCanvas,
-  createVideoFramePayload,
-  decodeImageBitmapToRgba,
-  syncVideoFrameToTarget,
-} from "./canvas.js";
+export { LumenMediaBridge } from "./bridge.js";
 export { toUint8Array } from "./buffer.js";
-export {
-  DEFAULT_BLOB_CACHE_BYTES,
-  DEFAULT_URL_CACHE_BYTES,
-  fetchBlob,
-  sourceInputToBlob,
-} from "./source.js";
-export {
-  DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
-  createVideoRegistration,
-  dedupeFrameNumbers,
-} from "./video-session.js";
 export type {
   BlobMediaSourceInput,
   BlobMediaSourceOptions,
   BufferMediaSourceInput,
-  DecodedImageFrame,
   FileMediaKind,
-  ImageSourceRegistration,
-  LumenMediaBridgeOptions,
-  LumenMediaTarget,
   MediaInputFormat,
   MediaRequestInit,
   MediaSourceInput,
   NativeVideoFrameTarget,
   UrlMediaSourceInput,
   UrlMediaSourceOptions,
-  VideoFrameMetadata,
-  VideoFramePayload,
   VideoSourceRegistration,
 } from "./types.js";

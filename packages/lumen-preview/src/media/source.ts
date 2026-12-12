@@ -1,6 +1,6 @@
 import { toUint8Array } from "./buffer.js";
 import { LumenMediaError } from "./errors.js";
-import type { MediaInputFormat, MediaSourceInput } from "./types.js";
+import type { MediaSourceInput } from "./types.js";
 
 export const DEFAULT_BLOB_CACHE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
@@ -8,8 +8,6 @@ export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
 export interface MediaSourceDefaults {
   MediaIndexer?: import("./indexed-media.js").IndexerConstructor | undefined;
   blobCacheBytes: number;
-  /** The formats to try for a video without its own. Without them, every format is tried. */
-  formats?: readonly MediaInputFormat[];
   urlCacheBytes: number;
 }
 
@@ -63,13 +61,16 @@ export async function sourceInputToBlob(
 
 /**
  * Whether two inputs read the same bytes. URLs compare by address and the `kind` wrappers by what
- * they wrap, so a recreated wrapper doesn't reload. Requests only match themselves, because two
- * with the same address can carry different credentials.
+ * they wrap and the value of their options, so a recreated wrapper doesn't reload. Requests only
+ * match themselves, because two with the same address can carry different credentials.
  */
 export function sameMediaInput(left: MediaSourceInput, right: MediaSourceInput): boolean {
   const [leftPayload, leftOptions] = mediaInputIdentity(left);
   const [rightPayload, rightOptions] = mediaInputIdentity(right);
-  return leftPayload === rightPayload && leftOptions === rightOptions;
+  // Options hold only numbers, strings and header lists.
+  return (
+    leftPayload === rightPayload && JSON.stringify(leftOptions) === JSON.stringify(rightOptions)
+  );
 }
 
 function mediaInputIdentity(input: MediaSourceInput): [payload: unknown, options?: unknown] {

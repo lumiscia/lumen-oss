@@ -4,5 +4,6 @@ import robotoUrl from "../../../crates/text/assets/roboto/Roboto-Regular.ttf?url
 import foxUrl from "../../../crates/engine/tests/fixtures/Fox.glb?url";
 import { CLIP, FOX, SANS } from "./theme.js";
 
-export const media = { [CLIP]: clipUrl, [FOX]: foxUrl };
-export const fonts = { [SANS]: robotoUrl };
+/** The files of each composition's declared assets, by name. */
+export const helloAssets = { [CLIP]: clipUrl, [SANS]: robotoUrl };
+export const sceneAssets = { [CLIP]: clipUrl, [FOX]: foxUrl };

@@ -142,7 +142,7 @@ export class VideoSession {
       index = opened.index;
       this.throwIfDisposed();
 
-      const formats = this.registration.formats ?? this.options.formats;
+      const { formats } = this.registration;
       if (formats && !formats.includes(opened.format)) {
         throw new LumenMediaError(
           "unsupported_container",

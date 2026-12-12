@@ -5,7 +5,7 @@ import { readWasmError } from "../wasm-error.js";
 /**
  * Why a media source failed in the browser. They match the engine's reasons for a source it can't
  * use: `invalid_source`, `source_not_registered` and `track_not_found` are `media.not_found`;
- * `no_video_track` is `media.wrong_kind`; `track_not_decodable` and `unsupported_container` are
+ * `no_audio_track` and `no_video_track` are `media.wrong_kind`; `track_not_decodable` and `unsupported_container` are
  * `media.unsupported`, for data the browser identifies and doesn't decode; `decode_failed` and
  * `frame_unavailable` are `media.decode`, for data that is corrupt or in no format it identifies.
  */
@@ -13,6 +13,7 @@ export type LumenMediaErrorCode =
   | "decode_failed"
   | "frame_unavailable"
   | "invalid_source"
+  | "no_audio_track"
   | "no_video_track"
   | "source_not_registered"
   | "track_not_decodable"
@@ -52,7 +53,7 @@ export class LumenMediaError extends Error {
 
 /**
  * `error` as a media error naming `sourceId`. One that already names its source is returned as it
- * is, and one that doesn't keeps its code.
+ * is, and one that doesn't keeps its code and the kind it found.
  */
 export function toMediaError(
   code: LumenMediaErrorCode,
@@ -66,10 +67,11 @@ export function toMediaError(
   }
 
   const causeMessage = errorMessage(error);
+  const media = error instanceof LumenMediaError ? error : null;
   return new LumenMediaError(
-    error instanceof LumenMediaError ? error.code : code,
+    media?.code ?? code,
     causeMessage ? `${message}: ${causeMessage}` : message,
-    { cause: error, sourceId, ...kinds },
+    { cause: error, sourceId, ...(media?.found && { found: media.found }), ...kinds },
   );
 }
 
@@ -87,6 +89,7 @@ const MEDIA_ERROR_CODES: Record<LumenMediaErrorCode, MediaFailureCode> = {
   decode_failed: "media.decode",
   frame_unavailable: "media.decode",
   invalid_source: "media.not_found",
+  no_audio_track: "media.wrong_kind",
   no_video_track: "media.wrong_kind",
   source_not_registered: "media.not_found",
   track_not_decodable: "media.unsupported",

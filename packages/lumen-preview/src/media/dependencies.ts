@@ -1,10 +1,4 @@
-import type {
-  AssetKind,
-  MediaFailure,
-  MediaInventory,
-  MediaLocation,
-  MediaSourceKind,
-} from "@lumiscia/lumen-types";
+import type { AssetKind, MediaFailure, MediaInventory, MediaLocation } from "@lumiscia/lumen-types";
 import { sameFormats } from "./formats.js";
 import type { MediaDependency } from "./lifecycle.js";
 import { sameMediaInput } from "./source.js";
@@ -16,15 +10,6 @@ export type PreviewInventory = MediaInventory & {
   readonly timing?: Readonly<Record<string, readonly AssetKind[]>>;
 };
 
-/** What the host passes for a source in `media`, with its source made absolute. */
-export interface PreviewMediaEntry {
-  fps?: number | null;
-  formats?: readonly MediaInputFormat[];
-  kind?: MediaSourceKind;
-  source: MediaSourceInput;
-  track?: number | "primary";
-}
-
 /** What a dependency loads: the host's source, with how to read it for a video. */
 export interface PreviewMediaInput {
   fps?: number | null;
@@ -33,18 +18,9 @@ export interface PreviewMediaInput {
   track?: number | "primary";
 }
 
-/**
- * One entry the host passes: under `name` in `media`, `fonts` or `assets`. A font's entry holds
- * only its source.
- */
-export interface PreviewInput extends PreviewMediaEntry {
+/** One entry of the host's `assets`, with its source made absolute. */
+export interface PreviewInput extends PreviewMediaInput {
   name: string;
-  role: "asset" | "font" | "media";
-}
-
-/** Tells inputs apart: a name can be both in `media` and in `fonts`. */
-export function previewInputKey({ name, role }: PreviewInput): string {
-  return `${role}:${name}`;
 }
 
 export type PreviewMediaDependency = MediaDependency<PreviewMediaInput>;
@@ -52,11 +28,11 @@ export type PreviewMediaDependency = MediaDependency<PreviewMediaInput>;
 /**
  * Why a source is refused whatever the host passes, as `lumen-server` refuses it before looking in
  * its media root: a remote URL, a URI scheme other than `file://`, an empty path or one that goes
- * up with `..`. Null for a source that is looked up by its name in `media`.
+ * up with `..`. Null for a source that is looked up by its name in `assets`.
  */
 export function refusedSource(source: string): string | null {
   if (/^https?:\/\//i.test(source)) {
-    return "remote media sources aren't read: name the source, and pass its URL in `media` under that name";
+    return "remote media sources aren't read: name the source, and pass its URL in `assets` under that name";
   }
   if (source.includes("://") && !source.startsWith("file://")) {
     return "this URI scheme isn't a media source";
@@ -72,78 +48,44 @@ export function refusedSource(source: string): string | null {
 }
 
 /**
- * The dependencies of a composition, from what the engine lists it needing and what the host
- * passes: one for each source and kind it is read as, one for each asset as its declared kind
- * whatever reads it, and one for each font.
+ * The dependencies of a composition, from what the engine lists it needing and the host's
+ * `assets`: one for each source and kind it is read as, and one for each declared asset as its
+ * declared kind whatever reads it. Throws for a binding of a name the composition doesn't declare.
  */
 export function previewDependencies(
   inventory: PreviewInventory,
-  media: ReadonlyMap<string, PreviewMediaEntry>,
-  fonts: ReadonlyMap<string, MediaSourceInput>,
+  assets: ReadonlyMap<string, PreviewMediaInput>,
 ): PreviewMediaDependency[] {
+  const declared = inventory.assets ?? {};
+  const undeclared = [...assets.keys()].filter((name) => !Object.hasOwn(declared, name));
+  if (undeclared.length > 0) {
+    const names = undeclared.map((name) => `\`${name}\``).join(", ");
+    const them = undeclared.length === 1 ? "it" : "them";
+    throw new Error(
+      `\`assets\` binds ${names}, which the composition doesn't declare: declare ${them} in the composition's \`assets\`, or leave ${them} out`,
+    );
+  }
+
   const dependencies = new Map<string, PreviewMediaDependency>();
-  const add = (
-    source: string,
-    kind: AssetKind,
-    at: MediaLocation | undefined,
-    wanted: readonly AssetKind[],
-  ) => {
-    const added = dependency(source, kind, at, wanted, media.get(source));
+  const add = (source: string, kind: AssetKind, at?: MediaLocation) => {
+    const added = dependency(source, kind, at, assets.get(source));
     if (!dependencies.has(added.key)) {
       dependencies.set(added.key, added);
     }
   };
-
   for (const { source, uses } of inventory.media) {
     for (const { at, kinds } of uses) {
       for (const kind of kinds) {
-        add(source, kind, at, [kind]);
+        add(source, kind, at);
       }
     }
-    // A video read only for its sound or its metadata still has its frames.
-    const declared = inventory.assets?.[source];
-    if (declared !== undefined && declared !== "font") {
-      add(source, declared, undefined, [declared]);
-    }
   }
-
-  for (const [family, source] of fonts) {
-    dependencies.set(`font:${family}`, {
-      key: `font:${family}`,
-      kind: "font",
-      load: { input: { source } },
-      source: family,
-    });
+  // A video read only for its sound or its metadata still has its frames, and a declared font is
+  // required whether or not a family names it.
+  for (const [name, kind] of Object.entries(declared)) {
+    add(name, kind);
   }
   return [...dependencies.values()];
-}
-
-/**
- * The host's `media`, `fonts` and `assets` as `media` and `fonts`: an asset binds as a font when
- * it is declared as one, and as media otherwise. A name nothing declares binds as a font for a
- * family the composition names, and as media otherwise or when it also names it as a source.
- */
-export function bindInputs(
-  inventory: PreviewInventory,
-  inputs: Iterable<PreviewInput>,
-): { fonts: Map<string, MediaSourceInput>; media: Map<string, PreviewMediaEntry> } {
-  const families = new Set(inventory.fonts.map(({ family }) => family));
-  const sources = new Set(inventory.media.map(({ source }) => source));
-  const fonts = new Map<string, MediaSourceInput>();
-  const media = new Map<string, PreviewMediaEntry>();
-  for (const input of inputs) {
-    const { name, role } = input;
-    const declared = inventory.assets?.[name];
-    const font = declared === undefined ? families.has(name) : declared === "font";
-    const source = declared === undefined ? !font || sources.has(name) : !font;
-    if (role === "font" || (role === "asset" && font)) {
-      fonts.set(name, input.source);
-    }
-    if (role === "media" || (role === "asset" && source)) {
-      media.set(name, input);
-    }
-  }
-  return { fonts, media };
 }
 
 export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMediaInput): boolean {
@@ -159,33 +101,26 @@ function dependency(
   source: string,
   kind: AssetKind,
   at: MediaLocation | undefined,
-  wanted: readonly AssetKind[],
-  entry: PreviewMediaEntry | undefined,
+  input: PreviewMediaInput | undefined,
 ): PreviewMediaDependency {
   const base = { key: `${kind}:${source}`, kind, source, ...(at && { at }) };
-  const fail = (failure: Omit<MediaFailure, "source" | "wanted">) => ({
-    ...base,
-    load: { failure: { source, wanted, ...(at && { at }), ...failure } },
-  });
-  if (!entry) {
-    return fail({
+  if (!input) {
+    const details = refusedSource(source) ?? "`assets` has no entry by this name";
+    const failure: MediaFailure = {
       code: "media.not_found",
-      details: refusedSource(source) ?? "`media` has no entry by this name",
-    });
+      details,
+      source,
+      wanted: [kind],
+      ...(at && { at }),
+    };
+    return { ...base, load: { failure } };
   }
-  if (entry.kind !== undefined && !wanted.includes(entry.kind) && kind !== "audio") {
-    return fail({
-      code: "media.wrong_kind",
-      details: `its \`media\` entry says it is ${entry.kind}`,
-      found: entry.kind,
-    });
-  }
-  const { fps, formats, source: input, track } = entry;
+  const { fps, formats, source: bytes, track } = input;
   return {
     ...base,
     load: {
       input: {
-        source: input,
+        source: bytes,
         ...(fps !== undefined && { fps }),
         ...(formats !== undefined && { formats }),
         ...(track !== undefined && { track }),

@@ -65,11 +65,6 @@ export interface VideoSourceRegistration {
   track?: number | "primary";
 }
 
-export interface ImageSourceRegistration {
-  imageId: string;
-  source: MediaSourceInput;
-}
-
 export interface DecodedImageFrame {
   width: number;
   height: number;
@@ -161,13 +156,4 @@ export interface NativeVideoFrameTarget extends LumenMediaTarget {
     primaries?: string,
     transfer?: string,
   ): void;
-}
-
-export interface LumenMediaBridgeOptions {
-  blobCacheBytes?: number;
-  /** Byte budget shared by all decoded video frames cached in the wasm media store. */
-  frameCacheCapacity?: number;
-  /** The formats to try for every video without its own. Defaults to all of them. */
-  formats?: readonly MediaInputFormat[];
-  urlCacheBytes?: number;
 }

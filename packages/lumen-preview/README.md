@@ -33,35 +33,40 @@ document.querySelector("button")?.addEventListener("click", () => {
 
 ## Media
 
-Pass `media` and `fonts` when the composition uses them. `media` maps each source the composition declares in `assets` and writes (in `media_in.source`, `model_3d.source`, `render_3d.environment_map`, `color_grade.lut_source` or an audio clip's `source_id`) to a URL, a `Blob` or bytes: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps and `.cube` 3D LUTs. `fonts` maps each font family to its file.
+Pass `assets` when the composition declares assets. It binds each name the composition declares in its `assets` to a URL, a `Blob` or bytes, read as the declared kind: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps, `.cube` 3D LUTs and fonts. An entry can also be an object with the `source` and, for a video, `fps`, `formats` and `track`.
 
 ```ts
+import { Composition, defineAssets } from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({
+  intro: "video",
+  outro: "video",
+  logo: "image",
+  fox: "model",
+  studio: "environment",
+  warm: "lut",
+  Inter: "font",
+});
+// Nodes read these as `assets.intro`, `assets.logo` and so on, and text as `font_family: "Inter"`.
+const film = new Composition({ assets, timeline: { duration_seconds: 10 } });
+
 mountPreview(document.body, {
   preview,
-  composition,
+  composition: film,
   runtime,
-  media: {
-    "clips/intro.mp4": "/media/intro.mp4",
-    "clips/outro.webm": { source: "/media/outro.webm", formats: ["webm"] },
-    logo: { source: logoBlob },
+  assets: {
+    intro: "/media/intro.mp4",
+    outro: { source: "/media/outro.webm", formats: ["webm"] },
+    logo: logoBlob,
     fox: "/models/Fox.glb",
-    "studio.hdr": "/env/studio.hdr",
-    "looks/warm.cube": "/luts/warm.cube",
+    studio: "/env/studio.hdr",
+    warm: "/luts/warm.cube",
+    Inter: "/fonts/Inter.ttf",
   },
-  fonts: { Inter: "/fonts/Inter.ttf" },
 });
 ```
 
-`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A font the composition declares in `assets` must be bound, since the browser can't look fonts up: one with no binding that isn't a bundled font fails to load as `media.not_found`. A name can't also be in `media` or `fonts`, and can't be empty, start with `=`, or start with the reserved `asset:` or `lumen:`; such inputs fail to load as `load_failed`.
-
-```ts
-mountPreview(document.body, {
-  preview,
-  composition,
-  runtime,
-  assets: { interview: "/media/interview.mp4", Brand: brandFontBlob },
-});
-```
+Every declared asset needs a binding, fonts included, since the browser can't look fonts up: one with no binding fails to load as `media.not_found`. A binding for a name the composition doesn't declare fails to load as `load_failed`. A `font_family` that names no declared asset renders in the bundled font.
 
 Browser video uses the Rust container index and WebCodecs. A video's optional `formats` list can restrict it to `"mp4"` or `"webm"`. Unknown format IDs fail before fetching. Support also depends on the browser's installed decoders.
 
@@ -88,7 +93,7 @@ if (error) console.warn(error.code, error.media?.source, error.message);
 const { pending, ready, failed } = preview.getSnapshot().media;
 ```
 
-`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition, `media`, `fonts` or `assets` starts again, and a call made before then resolves for the newest composition.
+`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition or `assets` starts again, and a call made before then resolves for the newest composition.
 
 While anything the composition needs is pending, the preview holds the last frame it showed, at its size. A new composition appears once its images, videos, models, environment maps, LUTs and fonts are ready and its first frame is drawn. It fails to load with the media error of the first that failed, as soon as one does, and what was still loading for it is cancelled. Playback holds too: while any source, audio included, is pending, or the frame playback is on has spent 100 ms decoding its video frames, the playhead stops where it is and the audio pauses. Both start again together once nothing is pending and that frame is drawn, so the sound can't run ahead of the picture.
 
@@ -96,7 +101,7 @@ A source the composition stops naming is released: a read still in flight is can
 
 ### Source names
 
-A source is found by its exact name in `media`. These rules match `lumen-server`, which reads sources as paths under its media root, so a composition that loads in one fails the same way in the other:
+A source is found by its exact name in `assets`. These rules match `lumen-server`, which reads sources as paths under its media root, so a composition that loads in one fails the same way in the other:
 
 | Source                                     | Preview                                    | `lumen-server`                     |
 | ------------------------------------------ | ------------------------------------------ | ---------------------------------- |
@@ -106,7 +111,7 @@ A source is found by its exact name in `media`. These rules match `lumen-server`
 | an empty path, or one with a `..` part     | `media.not_found`, even with such an entry | `media.not_found`                  |
 | a name with no entry                       | `media.not_found`                          | `media.not_found`                  |
 
-A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`. An entry whose `kind` the composition doesn't read the source as fails as `media.wrong_kind`.
+A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`.
 
 ## Runtime files
 
@@ -296,7 +301,7 @@ session.rate; // 1.5: the options in effect are readable as loop, rate, volume, 
 
 `setInputs()` replaces every input, so pass the ones that should stay, and it does nothing for inputs that are unchanged, so it is safe to call whenever one may have changed. It reads the composition again each time, so a composition edited in place is picked up, at the cost of serializing it: a UI that renders often should call it only when an input changed. Some details:
 
-- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, assets, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
+- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, assets, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
 - A `range` with `end` past the end of the composition is cut to it, with a console warning. A `start` past the end is ignored with a warning, which plays the whole composition. The range is checked again when a different composition loads.
 - Seeks land inside the range, whether or not it loops, and a playhead outside a new range moves to its `start`. Clearing the range restores the whole timeline without moving the playhead. Changing `loop` or `range` keeps the position playback had reached, also when a looping playback has already wrapped round and when the audio has stopped arriving.
 - Playback that reached the end of the range stops on its last frame and calls `onEnded` once. A pause, a seek or a change of `rate`, `loop` or `range` just before the end doesn't. Playing from the last frame of a range that doesn't loop starts it from `start` again.

@@ -130,5 +130,10 @@ pub(super) fn tracks(element: Element) -> Result<(VideoEntry, Option<AudioEntry>
             });
         }
     }
-    Ok((video.ok_or(Error::Missing("video track"))?, audio))
+    let video = video.ok_or(if audio.is_some() {
+        Error::AudioOnly
+    } else {
+        Error::Missing("video track")
+    })?;
+    Ok((video, audio))
 }

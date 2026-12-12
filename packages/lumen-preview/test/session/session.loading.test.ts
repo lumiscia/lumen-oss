@@ -169,88 +169,60 @@ describe("LumenPreviewSession: loading", () => {
     expect(settled).toBe(false);
   });
 
-  it("loads only for a real change, and sends only the sources that changed", async () => {
+  it("loads only for a real change, and sends only the assets that changed", async () => {
     const video = new Blob(["v"], { type: "video/mp4" });
     const logo = new Blob(["i"], { type: "image/png" });
     const nextLogo = new Blob(["j"], { type: "image/png" });
     const font = new Uint8Array([1]);
     const first = composition("first");
     const { session, worker } = await playable({
+      assets: { clip: video, Inter: font, logo },
       composition: first,
-      fonts: { Inter: font },
-      media: { clip: video, logo },
     });
-    expect(worker.ofType("load").at(-1)?.keys).toEqual(["media:clip", "media:logo", "font:Inter"]);
+    expect(worker.ofType("load").at(-1)?.names).toEqual(["clip", "Inter", "logo"]);
 
     session.setInputs({
+      assets: { clip: { source: video }, Inter: font, logo },
       composition: composition("first"),
-      fonts: { Inter: font },
-      media: { clip: { source: video }, logo },
     });
     expect(worker.ofType("load")).toHaveLength(1);
 
-    session.setInputs({
-      composition: first,
-      fonts: { Inter: font },
-      media: { clip: video, logo: nextLogo },
-    });
+    session.setInputs({ assets: { clip: video, Inter: font, logo: nextLogo }, composition: first });
     const load = worker.ofType("load").at(-1);
     expect(worker.ofType("load")).toHaveLength(2);
     expect(load?.changed.map(({ name }) => name)).toEqual(["logo"]);
-    expect(load?.keys).toEqual(["media:clip", "media:logo", "font:Inter"]);
+    expect(load?.names).toEqual(["clip", "Inter", "logo"]);
   });
 
-  it("sends assets like media, only when they change, and refuses a name passed twice", async () => {
-    const logo = new Blob(["i"], { type: "image/png" });
-    const onError = vi.fn();
-    const { session, worker } = await playable({
-      assets: { Brand: "fonts/brand.ttf", logo },
-      onError,
+  it("keeps a source wrapper written again with the same options", async () => {
+    const clip = (maxCacheSize: number) => ({
+      clip: { kind: "url" as const, url: "clip.mp4", options: { maxCacheSize } },
     });
-    expect(worker.ofType("load").at(-1)?.changed).toEqual([
-      { name: "Brand", role: "asset", source: "https://a.test/fonts/brand.ttf" },
-      { name: "logo", role: "asset", source: logo },
-    ]);
-
     const first = composition("first");
-    session.setInputs({
-      assets: { Brand: "fonts/brand.ttf", logo: { source: logo } },
-      composition: first,
-      onError,
-    });
+    const { session, worker } = await playable({ assets: clip(1), composition: first });
+
+    session.setInputs({ assets: clip(1), composition: first });
     expect(worker.ofType("load")).toHaveLength(1);
 
-    session.setInputs({
-      assets: { logo },
-      composition: first,
-      fonts: { Brand: "fonts/brand.ttf" },
-      onError,
-    });
-    const load = worker.ofType("load").at(-1);
-    expect(load?.changed).toEqual([
-      { name: "Brand", role: "font", source: "https://a.test/fonts/brand.ttf" },
-    ]);
-    expect(load?.keys).toEqual(["font:Brand", "asset:logo"]);
-
-    session.setInputs({ assets: { logo }, composition: first, media: { logo }, onError });
+    session.setInputs({ assets: clip(2), composition: first });
     expect(worker.ofType("load")).toHaveLength(2);
-    expect(onError).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        code: "load_failed",
-        message: "`logo` is in both `assets` and `media`: pass it in one",
-      }),
-    );
   });
 
-  it("sends each media entry as given, with its URL made absolute, for the worker to match", async () => {
+  it("sends each asset with the options that read it, its URL made absolute", async () => {
     const fox = new Blob(["glTF"]);
     const { worker } = await playable({
-      media: { clip: { fps: 24, source: "clip.mp4" }, fox },
+      assets: {
+        Brand: "fonts/brand.ttf",
+        // A field the entry doesn't take stays on the page.
+        clip: { fps: 24, kind: "audio", source: "clip.mp4" } as { source: string },
+        fox,
+      },
     });
 
     expect(worker.ofType("load").at(-1)?.changed).toEqual([
-      { fps: 24, name: "clip", role: "media", source: "https://a.test/clip.mp4" },
-      { name: "fox", role: "media", source: fox },
+      { name: "Brand", source: "https://a.test/fonts/brand.ttf" },
+      { fps: 24, name: "clip", source: "https://a.test/clip.mp4" },
+      { name: "fox", source: fox },
     ]);
   });
 
@@ -404,10 +376,10 @@ describe("LumenPreviewSession: loading", () => {
     worker.postMessage = () => {
       throw new DOMException("could not be cloned", "DataCloneError");
     };
-    session.setInputs({ composition: composition("first"), media: { logo } });
+    session.setInputs({ assets: { logo }, composition: composition("first") });
     worker.postMessage = postMessage;
 
-    session.setInputs({ composition: composition("second"), media: { logo } });
+    session.setInputs({ assets: { logo }, composition: composition("second") });
     expect(
       worker
         .ofType("load")

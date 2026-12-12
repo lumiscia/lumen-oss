@@ -136,7 +136,7 @@ export interface LumenPreviewRuntime {
 export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): LumenPreviewRuntime {
   class RuntimeLumenPreviewController implements LumenPreviewController {
     private readonly controller = new bindings.LumenPreviewController();
-    private readonly bridge = new LumenMediaBridge(this.controller, {}, bindings.MediaIndexer);
+    private readonly bridge = new LumenMediaBridge(this.controller, bindings.MediaIndexer);
     /** Bumped to stop the decode-ahead started by an earlier `prepareFrame`. */
     private aheadGeneration = 0;
 

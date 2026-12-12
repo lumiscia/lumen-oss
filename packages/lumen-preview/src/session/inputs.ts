@@ -1,83 +1,40 @@
 import type { LumenComposition } from "@lumiscia/lumen-types";
 
-import {
-  previewInputKey,
-  samePreviewMediaInput,
-  type PreviewInput,
-  type PreviewMediaEntry,
-} from "../media/dependencies.js";
+import type { PreviewInput } from "../media/dependencies.js";
 import { checkMediaFormats } from "../media/formats.js";
 import type { MediaSourceInput } from "../media/index.js";
 import type {
+  LumenPreviewAssetEntry,
   LumenPreviewAssets,
   LumenPreviewComposition,
-  LumenPreviewFonts,
-  LumenPreviewMedia,
-  LumenPreviewMediaEntry,
 } from "./types.js";
 
 /** Everything a load needs, ready to compare against the last one and send to the worker. */
 export interface ResolvedPreviewInputs {
   compositionJson: string | null;
-  /** `media`, `fonts` and `assets`, by `previewInputKey`. */
+  /** `assets`, by name. */
   inputs: ReadonlyMap<string, PreviewInput>;
 }
 
 export function resolvePreviewInputs(
   composition: LumenPreviewComposition | null | undefined,
-  media: LumenPreviewMedia = {},
-  fonts: LumenPreviewFonts = {},
   assets: LumenPreviewAssets = {},
 ): ResolvedPreviewInputs {
-  for (const name of Object.keys(assets)) {
-    checkAssetName(name, media, fonts);
-  }
-  const inputs: PreviewInput[] = [
-    ...resolveMedia("media", media),
-    ...Object.entries(fonts).map(([name, source]): PreviewInput => ({
+  const inputs = Object.entries(assets).map(([name, value]): [string, PreviewInput] => {
+    const { fps, formats, source, track } = assetEntry(value);
+    checkMediaFormats(name, formats);
+    return [
       name,
-      role: "font",
-      source: absoluteSource(source),
-    })),
-    ...resolveMedia("asset", assets),
-  ];
-  return {
-    compositionJson: serializeComposition(composition),
-    inputs: new Map(inputs.map((input) => [previewInputKey(input), input])),
-  };
-}
-
-function resolveMedia(role: "asset" | "media", media: LumenPreviewMedia): PreviewInput[] {
-  return Object.entries(media).map(([name, value]) => {
-    const entry = mediaEntry(value);
-    checkMediaFormats(name, entry.formats);
-    return { ...entry, name, role, source: absoluteSource(entry.source) };
+      {
+        name,
+        source: absoluteSource(source),
+        ...(fps !== undefined && { fps }),
+        ...(formats !== undefined && { formats }),
+        ...(track !== undefined && { track }),
+      },
+    ];
   });
-}
-
-/**
- * Refuses a name no host binds, with the engine's `binding_name_problem` message, or one another
- * input already passes.
- */
-function checkAssetName(name: string, media: LumenPreviewMedia, fonts: LumenPreviewFonts): void {
-  if (name.trim() === "") {
-    throw new Error("a bound name must not be empty");
-  }
-  if (/^(?:=|asset:|lumen:)/.test(name)) {
-    throw new Error(`\`${name}\` can't be bound: use a plain source name`);
-  }
-  for (const [input, entries] of [
-    ["media", media],
-    ["fonts", fonts],
-  ] as const) {
-    if (Object.hasOwn(entries, name)) {
-      throw new Error(`\`${name}\` is in both \`assets\` and \`${input}\`: pass it in one`);
-    }
-  }
-}
-
-export function sameMediaEntry(left: PreviewMediaEntry, right: PreviewMediaEntry): boolean {
-  return left.kind === right.kind && samePreviewMediaInput(left, right);
+  return { compositionJson: serializeComposition(composition), inputs: new Map(inputs) };
 }
 
 function serializeComposition(
@@ -96,7 +53,7 @@ function compositionDocument(composition: LumenPreviewComposition): LumenComposi
     : (composition as LumenComposition);
 }
 
-function mediaEntry(value: LumenPreviewMedia[string]): LumenPreviewMediaEntry {
+function assetEntry(value: LumenPreviewAssets[string]): LumenPreviewAssetEntry {
   return typeof value === "object" && "source" in value ? value : { source: value };
 }
 
