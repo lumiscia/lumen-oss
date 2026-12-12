@@ -63,6 +63,14 @@ impl Rational {
     pub fn as_f64(self) -> Option<f64> {
         (self.denominator != 0).then_some(self.numerator as f64 / self.denominator as f64)
     }
+
+    /// This fraction as a time base, if both its terms are positive.
+    pub fn as_time_base(self) -> Option<lumen_media::TimeBase> {
+        lumen_media::TimeBase::new(
+            u32::try_from(self.numerator).ok()?,
+            u32::try_from(self.denominator).ok()?,
+        )
+    }
 }
 
 fn gcd(mut a: i64, mut b: i64) -> i64 {

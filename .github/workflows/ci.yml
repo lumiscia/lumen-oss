@@ -190,7 +190,7 @@ jobs:
         env:
           LUMEN_REQUIRE_GPU: "1"
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
-        run: cargo nextest run --partition hash:${{ matrix.shard }}/3 -E 'not binary_id(lumen-server::http_api)'
+        run: cargo nextest run --features lumen-engine-media/demux --partition hash:${{ matrix.shard }}/3 -E 'not binary_id(lumen-server::http_api)'
 
   # Integration PRs need only the policy. Their merged state gets full CI on push.
   check:
@@ -248,4 +248,4 @@ jobs:
           pnpm -r --filter './packages/*' --filter '!@lumiscia/lumen-preview' build
 
       - name: Check pure Rust crates
-        run: cargo check -p lumen-engine -p lumen-engine-gpu -p lumen-generators -p lumen-engine-macros -p lumen-engine-text -p lumen-engine-3d -p lumen-server-api
+        run: cargo check -p lumen-engine -p lumen-engine-gpu -p lumen-generators -p lumen-engine-macros -p lumen-engine-media -p lumen-engine-text -p lumen-engine-3d -p lumen-server-api
