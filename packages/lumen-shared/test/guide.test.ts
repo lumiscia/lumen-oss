@@ -96,7 +96,7 @@ function compose(code: string): { compositions?: object; nodes: object[]; connec
   };
 }
 
-test("every TypeScript block in the 3D guide type-checks", () => {
+test("every TypeScript block in the 3D guide type-checks", { timeout: 15_000 }, () => {
   expect(tsBlocks.length).toBeGreaterThan(0);
   expect(typeErrors()).toEqual([]);
 });

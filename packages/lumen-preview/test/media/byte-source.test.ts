@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { openByteSource } from "../../src/media/byte-source.js";
@@ -62,7 +64,8 @@ describe("openByteSource", () => {
     expect(await source.read(MiB / 4 - 5, MiB / 4 + 5)).toEqual(
       file.slice(MiB / 4 - 5, MiB / 4 + 5),
     );
-    expect(await source.read(MiB, 3 * MiB)).toEqual(file.slice(MiB, 3 * MiB));
+    const bytes = await source.read(MiB, 3 * MiB);
+    expect(Buffer.compare(bytes, file.subarray(MiB, 3 * MiB))).toBe(0);
   });
 
   it("reads a URL in ranges, reading ahead and keeping its headers", async () => {
