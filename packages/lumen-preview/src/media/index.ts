@@ -1,11 +1,9 @@
 export { LumenMediaError, type LumenMediaErrorCode } from "./errors.js";
 export { LumenMediaBridge, parseFrameRequirements, type MediaSourceDefaults } from "./bridge.js";
 export {
-  closeVideoFrame,
   createCanvas,
   createVideoFramePayload,
   decodeImageBitmapToRgba,
-  decodeVideoFramePixels,
   syncVideoFrameToTarget,
 } from "./canvas.js";
 export { toUint8Array } from "./buffer.js";
@@ -37,6 +35,5 @@ export type {
   UrlMediaSourceOptions,
   VideoFrameMetadata,
   VideoFramePayload,
-  VideoFramePixels,
   VideoSourceRegistration,
 } from "./types.js";

@@ -1,4 +1,4 @@
-import { closeVideoFrame, syncVideoFrameToTarget, takesYuvPlanes } from "./canvas.js";
+import { syncVideoFrameToTarget } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
 import { sameFormats } from "./formats.js";
 import { ImageSession } from "./image-session.js";
@@ -9,6 +9,7 @@ import {
   sameMediaInput,
   type MediaSourceDefaults,
 } from "./source.js";
+import { TransferBuffers } from "./transfer-buffers.js";
 import type { FrameRequirements } from "@lumiscia/lumen-types";
 import type {
   FileMediaKind,
@@ -62,6 +63,8 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
   };
   private readonly images = new Map<string, ImageEntry>();
   private readonly options: NormalizedBridgeOptions & MediaSourceDefaults;
+  /** Shared by every video source, so a source holds a buffer only while it transfers a frame. */
+  private readonly transferBuffers = new TransferBuffers();
   private readonly videos = new Map<string, VideoEntry>();
 
   constructor(
@@ -86,6 +89,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
       video.session.dispose();
     }
     this.videos.clear();
+    this.transferBuffers.clear();
   }
 
   removeImageSource(imageId: string): void {
@@ -138,7 +142,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     this.videos.set(streamId, {
       loading: new Map(),
       registration,
-      session: new VideoSession(streamId, registration, this.options, takesYuvPlanes(this.target)),
+      session: new VideoSession(streamId, registration, this.options),
       syncedMetadata: null,
     });
     return this.loadVideoMetadata(streamId);
@@ -290,11 +294,18 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     try {
       for (const [frame, payload] of decodedFrames) {
         decodedFrames.delete(frame);
-        await syncVideoFrameToTarget(this.target, streamId, frame, payload, isCurrent);
+        await syncVideoFrameToTarget(
+          this.target,
+          streamId,
+          frame,
+          payload,
+          this.transferBuffers,
+          isCurrent,
+        );
       }
     } finally {
       for (const payload of decodedFrames.values()) {
-        closeVideoFrame(payload.videoFrame);
+        payload.picture.close();
       }
     }
   }

@@ -6,6 +6,7 @@ import type {
   MediaRequestInit,
   NativeVideoFrameTarget,
 } from "../../src/media/types.js";
+import { Picture } from "../../src/media/video-decoder.js";
 
 type FakeFrame = {
   close: () => void;
@@ -17,7 +18,7 @@ const mock = vi.hoisted(() => ({
   frames: [] as { closed: boolean }[],
   inputs: [] as { disposed: boolean }[],
   decode: null as
-    | (() => Promise<{ videoFrame: FakeFrame; width: number; height: number; rotation?: number }>)
+    | (() => Promise<{ picture: Picture; width: number; height: number; rotation?: number }>)
     | null,
 }));
 
@@ -39,7 +40,9 @@ vi.mock("../../src/media/video-session.js", async (importOriginal) => ({
       for (const frame of frames) {
         results.set(
           frame,
-          mock.decode ? await mock.decode() : { videoFrame: fakeFrame(), width: 1, height: 1 },
+          mock.decode
+            ? await mock.decode()
+            : { picture: picture(fakeFrame()), width: 1, height: 1 },
         );
       }
       return results;
@@ -57,6 +60,10 @@ function fakeFrame(): FakeFrame {
   };
   mock.frames.push(frame);
   return frame;
+}
+
+function picture(frame: FakeFrame): Picture {
+  return new Picture(frame as unknown as VideoFrame);
 }
 
 function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
@@ -83,6 +90,7 @@ function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
     setImage: vi.fn((id: string, width: number) => images.set(id, width)),
     setVideoFrameCacheBytes: () => {},
     setVideoFrame: vi.fn((id: string, frame: number) => frames.add(`${id}:${frame}`)),
+    setVideoFrameYuv: vi.fn(),
     setVideoMetadata: vi.fn(),
     ...overrides,
   };
@@ -141,7 +149,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 1);
       await Promise.resolve();
@@ -164,7 +172,7 @@ describe("LumenMediaBridge", () => {
       const read = fakeFrame();
       read.copyTo = () => gate.promise;
       mock.decode = async () => {
-        return { videoFrame: read, width: 1, height: 1 };
+        return { picture: picture(read), width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 0);
       await vi.waitFor(() => expect(mock.frames.length).toBeGreaterThan(0));
@@ -195,7 +203,7 @@ describe("LumenMediaBridge", () => {
         ],
       };
       mock.decode = async () => {
-        return { videoFrame: nv12, width: 2, height: 4, rotation: 90 };
+        return { picture: picture(nv12), width: 2, height: 4, rotation: 90 };
       };
 
       await bridge.loadVideoFrame("clip", 0);
@@ -211,7 +219,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
 
       const ahead = bridge.loadFrameRequirements({
@@ -246,7 +254,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
 
       const loading = bridge.loadVideoFrame("clip", 0);

@@ -1,5 +1,7 @@
 import type { MediaSourceKind } from "@lumiscia/lumen-types";
 
+import type { Picture } from "./video-decoder.js";
+
 export type MediaSourceInput =
   | string
   | URL
@@ -77,15 +79,12 @@ export interface DecodedImageFrame {
 export interface VideoFramePayload {
   width: number;
   height: number;
-  videoFrame: VideoFrame;
+  /** Owned by the payload, which hands it to the target and closes it. */
+  picture: Picture;
   /** The colour space the source is tagged with, which can leave out the matrix and range. */
   sourceColorSpace?: VideoColorSpaceInit;
   /** Degrees clockwise the frame's native planes turn to show upright. */
   rotation?: 0 | 90 | 180 | 270;
-}
-
-export interface VideoFramePixels extends DecodedImageFrame {
-  videoFrame?: VideoFrame;
 }
 
 export interface VideoFrameMetadata {
@@ -141,10 +140,11 @@ export interface LumenMediaTarget {
 export interface NativeVideoFrameTarget extends LumenMediaTarget {
   /**
    * Takes a frame's native YUV planes, as `VideoFrame.copyTo` lays them out, for the engine to
-   * convert. `width` and `height` are the copied size before `rotation`; `displayWidth` and
-   * `displayHeight` are the size it shows at, after rotation and pixel aspect ratio.
+   * convert. `data` is reused once the call returns, so the target copies what it keeps. `width`
+   * and `height` are the copied size before `rotation`; `displayWidth` and `displayHeight` are the
+   * size it shows at, after rotation and pixel aspect ratio.
    */
-  setVideoFrameYuv?(
+  setVideoFrameYuv(
     streamId: string,
     frame: number,
     width: number,
@@ -161,13 +161,6 @@ export interface NativeVideoFrameTarget extends LumenMediaTarget {
     primaries?: string,
     transfer?: string,
   ): void;
-  setVideoFrameObject?(
-    streamId: string,
-    frame: number,
-    videoFrame: VideoFrame,
-    width: number,
-    height: number,
-  ): void | Promise<void>;
 }
 
 export interface LumenMediaBridgeOptions {
