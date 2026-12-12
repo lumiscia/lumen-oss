@@ -1,4 +1,4 @@
-import type { MediaIndex } from "../../wasm/lumen_wasm.js";
+import type { MediaIndex } from "./indexed-media.js";
 
 /** Reads a file's bytes `start..end`, end exclusive. */
 export interface PacketByteSource {

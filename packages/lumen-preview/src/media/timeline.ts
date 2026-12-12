@@ -1,4 +1,4 @@
-import type { MediaIndex } from "../../wasm/lumen_wasm.js";
+import type { MediaIndex } from "./indexed-media.js";
 import { LumenMediaError } from "./errors.js";
 import type { VideoFrameMetadata } from "./types.js";
 

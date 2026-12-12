@@ -86,8 +86,7 @@
     "prepack": "test -s licenses/rust-crates.txt && cp ../../NOTICE NOTICE"
   },
   "dependencies": {
-    "@lumiscia/lumen-types": "workspace:*",
-    "mediabunny": "^1.62.1"
+    "@lumiscia/lumen-types": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
