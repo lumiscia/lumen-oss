@@ -23,9 +23,6 @@ use serde_json::json;
 use serde_json::{Number, Value};
 
 use crate::node::count_read_problem;
-#[cfg(feature = "3d")]
-use crate::node::scene::Instance3d;
-use crate::node::vector::drawing::Instance2d;
 use crate::{
     audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
     composition::{
@@ -41,7 +38,7 @@ use crate::{
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
     media::{AssetKind, Found, MediaLocation, SourceChecker, asset_id},
-    node::{Node, NodeId, NodeKind, OutputPort},
+    node::{Deferred, Node, NodeId, NodeKind, OutputPort},
 };
 
 pub use evaluate::{EvaluateRequest, evaluate_param};
@@ -324,9 +321,80 @@ impl TemplateJson {
 #[serde(deny_unknown_fields)]
 struct PropDefJson {
     #[serde(rename = "type")]
-    kind: PropKind,
+    kind: PropTypeJson,
+    /// The kind of media an `asset` prop holds.
+    #[serde(rename = "kind", default, deserialize_with = "present")]
+    asset: Option<AssetPropKindJson>,
     #[serde(default, deserialize_with = "present")]
     default: Option<Value>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum PropTypeJson {
+    String,
+    Number,
+    Color,
+    Vec2,
+    Vec3,
+    Asset,
+}
+
+/// The kinds of media an asset prop can hold, which [`crate::composition::ASSET_PROP_KINDS`] lists.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum AssetPropKindJson {
+    Image,
+    Video,
+    Audio,
+    Model,
+    Environment,
+    Lut,
+}
+
+impl AssetPropKindJson {
+    fn kind(self) -> AssetKind {
+        match self {
+            Self::Image => AssetKind::Image,
+            Self::Video => AssetKind::Video,
+            Self::Audio => AssetKind::Audio,
+            Self::Model => AssetKind::Model,
+            Self::Environment => AssetKind::Environment,
+            Self::Lut => AssetKind::Lut,
+        }
+    }
+}
+
+impl PropDefJson {
+    /// The declared kind, or the field at fault and why: an `asset` prop names the `kind` of
+    /// media it holds and has no default, and other props have no `kind`.
+    fn kind(&self) -> Result<PropKind, (&'static str, String)> {
+        let kind = match (self.kind, self.asset) {
+            (PropTypeJson::Asset, Some(asset)) => PropKind::Asset(asset.kind()),
+            (PropTypeJson::Asset, None) => {
+                return Err((
+                    "type",
+                    "an asset prop names the `kind` of media it holds".to_string(),
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(("kind", "only an asset prop has a `kind`".to_string()));
+            }
+            (PropTypeJson::String, None) => PropKind::String,
+            (PropTypeJson::Number, None) => PropKind::Number,
+            (PropTypeJson::Color, None) => PropKind::Color,
+            (PropTypeJson::Vec2, None) => PropKind::Vec2,
+            (PropTypeJson::Vec3, None) => PropKind::Vec3,
+        };
+        if matches!(kind, PropKind::Asset(_)) && self.default.is_some() {
+            return Err((
+                "default",
+                "an asset prop has no default; each clip that plays the template binds it"
+                    .to_string(),
+            ));
+        }
+        Ok(kind)
+    }
 }
 
 #[cfg(feature = "metadata")]
@@ -342,13 +410,29 @@ impl PropDefJson {
         };
         json!({
             "x-lumen-type": "CompositionPropDeclaration",
-            "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0].",
+            "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind.",
             "oneOf": [
                 declaration("string", json!({ "type": "string" })),
                 declaration("number", json!({ "type": "number" })),
                 declaration("color", json!({ "$ref": "#/$defs/color" })),
                 declaration("vec2", json!({ "$ref": "#/$defs/vec2" })),
-                declaration("vec3", json!({ "$ref": "#/$defs/vec3" }))
+                declaration("vec3", json!({ "$ref": "#/$defs/vec3" })),
+                {
+                    "type": "object",
+                    "required": ["type", "kind"],
+                    "properties": {
+                        "type": { "const": "asset" },
+                        "default": {
+                            "description": "An asset prop has no default; each clip that plays the template binds it.",
+                            "not": {}
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": crate::composition::ASSET_PROP_KINDS.map(AssetKind::name)
+                        }
+                    },
+                    "additionalProperties": false
+                }
             ]
         })
     }
@@ -495,7 +579,10 @@ impl AudioClipJson {
             "required": ["id", "source_id", "track_id", "start_ms", "duration_ms"],
             "properties": {
                 "id": { "type": "string" },
-                "source_id": { "type": "string" },
+                "source_id": {
+                    "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
+                    "type": "string"
+                },
                 "track_id": { "type": "string" },
                 "name": { "type": "string" },
                 "start_ms": { "type": "integer", "minimum": 0 },
@@ -605,6 +692,9 @@ fn dotted(pointer: &str) -> String {
 
 /// The audio timeline, adding the expressions that don't parse to `errors`.
 fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimeline {
+    let sources = (audio.clips.iter().enumerate())
+        .map(|(index, clip)| audio_source(&clip.source_id, index, errors))
+        .collect::<Vec<_>>();
     let mut gain = |gain: &GainJson, pointer: String| {
         gain.gain(pointer).unwrap_or_else(|error| {
             errors.push(error);
@@ -625,10 +715,11 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
     let clips = audio
         .clips
         .iter()
+        .zip(sources)
         .enumerate()
-        .map(|(index, clip)| AudioClip {
+        .map(|(index, (clip, source_id))| AudioClip {
             id: clip.id.clone(),
-            source_id: clip.source_id.clone(),
+            source_id,
             track_id: clip.track_id.clone(),
             start_ms: clip.start_ms,
             duration_ms: clip.duration_ms,
@@ -639,6 +730,34 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
         })
         .collect();
     AudioTimeline { tracks, clips }
+}
+
+/// An audio clip's `source_id`: a name, or an `=expression` that validation narrows to a bare
+/// prop read. An expression that doesn't parse is added to `errors`.
+fn audio_source(source: &str, index: usize, errors: &mut Vec<LumenError>) -> Deferred<String> {
+    match classify_string(source) {
+        Some(StringParam::Expression(expression)) => {
+            match crate::expr::Expression::parse(expression) {
+                Ok(parsed) => Deferred::Expr(Box::new(parsed)),
+                Err(error) => {
+                    let error = error.to_string();
+                    let quoted = crate::expr::quoted_source(expression, &error);
+                    let pointer = format!("/audio/clips/{index}/source_id");
+                    errors.push(
+                        DocumentError::Invalid {
+                            at: At::default(),
+                            details: format!("`{}`: `={quoted}`: {error}", dotted(&pointer)),
+                            pointer,
+                        }
+                        .into(),
+                    );
+                    Deferred::Value(String::new())
+                }
+            }
+        }
+        Some(StringParam::EscapedLiteral(text)) => Deferred::Value(text.to_string()),
+        None => Deferred::Value(source.to_string()),
+    }
 }
 
 /// An optional key that must hold a value when it is there, so `null` fails as the schema says.
@@ -997,22 +1116,6 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
                 continue;
             }
         };
-        let copies_conflict = match &node_kind {
-            NodeKind::Instance2d(_) => params.and_then(Instance2d::copies_conflict),
-            #[cfg(feature = "3d")]
-            NodeKind::Instance3d(_) => params.and_then(Instance3d::copies_conflict),
-            _ => None,
-        };
-        if let Some(details) = copies_conflict {
-            errors.push(
-                DocumentError::InvalidParam {
-                    at: At::param(id, "copies"),
-                    details,
-                }
-                .into(),
-            );
-            continue;
-        }
         if let NodeKind::Instance2d(instance) = &node_kind
             && let Some((param, details)) = instance.data_read_problem()
         {
@@ -1127,8 +1230,20 @@ fn build_template(
         .map_or_else(|| root_settings.clone(), |settings| settings.settings());
     let mut props = BTreeMap::new();
     for (name, def) in &template.props {
+        let kind = def.kind().unwrap_or_else(|(field, details)| {
+            errors.push(
+                GraphValidationError::InvalidSettings {
+                    at: At::default(),
+                    field: format!("/props/{}/{field}", crate::diagnostic::escape(name)),
+                    details: format!("prop `{name}`: {details}"),
+                }
+                .into(),
+            );
+            PropKind::String
+        });
         let default = match &def.default {
-            Some(value) => def.kind.literal(value).unwrap_or_else(|error| {
+            Some(_) if matches!(kind, PropKind::Asset(_)) => kind.zero(),
+            Some(value) => kind.literal(value).unwrap_or_else(|error| {
                 errors.push(
                     GraphValidationError::InvalidSettings {
                         at: At::default(),
@@ -1137,17 +1252,11 @@ fn build_template(
                     }
                     .into(),
                 );
-                def.kind.zero()
+                kind.zero()
             }),
-            None => def.kind.zero(),
+            None => kind.zero(),
         };
-        props.insert(
-            name.clone(),
-            PropDef {
-                kind: def.kind,
-                default,
-            },
-        );
+        props.insert(name.clone(), PropDef { kind, default });
     }
     CompositionTemplate {
         scene: Scene {
@@ -1177,7 +1286,7 @@ fn source_errors(
             Found::Font { family, at } if asset_id(family).is_some() => {
                 (family, vec![AssetKind::Font], MediaLocation::Node(at))
             }
-            Found::Font { .. } | Found::Dynamic { .. } => return,
+            Found::Font { .. } => return,
         };
         if let Err(error) = sources.check_source(source, &kinds) {
             let error = LumenError::from(error).media_used_as(&kinds, || at);

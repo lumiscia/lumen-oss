@@ -61,7 +61,7 @@ pub struct ClipParams {
     #[meta(name = "Offset", step = 1)]
     pub offset: f64,
     /// Playback rate of the content; must be greater than 0.
-    #[meta(name = "Speed", step = 0.1)]
+    #[meta(name = "Speed", min = 0, exclusive_min, step = 0.1)]
     pub speed: f64,
     /// What the clip shows after its window: nothing, its last frame, or the window again.
     #[meta(name = "End", constant)]
@@ -391,15 +391,6 @@ impl Clip {
 impl crate::gpu::frame_graph::RecordNode for Clip {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.clip_crop()
-    }
-
-    fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
-        match self.params.speed {
-            Deferred::Value(speed) if speed.is_finite() && speed <= 0.0 => {
-                vec![("speed", format!("must be greater than 0, got {speed}"))]
-            }
-            _ => Vec::new(),
-        }
     }
 
     fn record(

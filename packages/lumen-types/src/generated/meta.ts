@@ -1409,6 +1409,7 @@ export type AudioClip = {
   readonly gain?: ExpressionValue<number>;
   readonly id: string;
   readonly name?: string;
+  /** The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays. */
   readonly source_id: string;
   readonly source_start_ms?: number;
   readonly start_ms: number;
@@ -1472,7 +1473,7 @@ export type ColorCurves = {
   readonly red?: ColorCurve;
 };
 export type ColorGradeInterpolation = RasterSampling;
-/** A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. */
+/** A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind. */
 export type CompositionPropDeclaration = {
   readonly default?: string;
   readonly type: "string";
@@ -1488,6 +1489,11 @@ export type CompositionPropDeclaration = {
 } | {
   readonly default?: Vec3;
   readonly type: "vec3";
+} | {
+  /** An asset prop has no default; each clip that plays the template binds it. */
+  readonly default?: unknown;
+  readonly kind: "image" | "video" | "audio" | "model" | "environment" | "lut";
+  readonly type: "asset";
 };
 /** A composition a `clip` plays. Without `render_settings` it takes the root's size, and without `timeline` the root's timeline; a `timeline` without `fps` takes the root's fps. */
 export type CompositionTemplate = {

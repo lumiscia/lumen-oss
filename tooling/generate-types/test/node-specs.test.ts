@@ -86,3 +86,17 @@ test("has a spec for every node kind in the schema", async () => {
   expect(nodeSpecs.map((spec) => spec.kind)).toEqual(kinds);
   expect(Object.keys(nodeSpecByKind)).toEqual(kinds);
 });
+
+test("carries the bounds and replaced params the engine enforces", () => {
+  const param = (kind: keyof typeof nodeSpecByKind, id: string) =>
+    nodeSpecByKind[kind].params.find((spec) => spec.id === id);
+  expect(param("clip", "speed")?.constraints).toEqual({ min: 0, exclusiveMin: true, step: 0.1 });
+  expect(param("clip", "duration")?.constraints?.gap).toEqual([-1, 0]);
+  expect(param("instance_3d", "copies")?.replaces).toEqual([
+    "count",
+    "position",
+    "rotation",
+    "scale",
+    "tint",
+  ]);
+});
