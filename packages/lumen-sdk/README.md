@@ -44,6 +44,16 @@ await lumen.render(composition, { quality: "lossless", codec: "h264" });
 await lumen.render(composition, { codec: "hevc", bitDepth: 10 });
 ```
 
+These settings and `scale` are a `RenderConfig`, which `@lumiscia/lumen-cli`'s `render` takes too, so one config renders alike through the API and on a local GPU:
+
+```ts
+import type { RenderConfig } from "@lumiscia/lumen-sdk";
+
+const master = { quality: "high", codec: "hevc", bitDepth: 10 } satisfies RenderConfig;
+await lumen.render(composition, master);
+// await render(composition, { ...master, output: "master.mp4" }); // @lumiscia/lumen-cli
+```
+
 A video with an alpha channel is a `mov` in ProRes 4444 or a `webm` in VP9 (with Opus audio), asked for with `alpha: true`. The colour is straight (not premultiplied) and alpha is full range. An MP4, or an encoder that can't write alpha, is rejected rather than rendered opaque:
 
 ```ts

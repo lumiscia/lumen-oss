@@ -22,7 +22,7 @@ use tokio::{io::AsyncReadExt, sync::OwnedSemaphorePermit};
 use crate::{
     Artifact, RenderJob, RenderJobError, RenderRecord, RenderStatus, asset_bindings,
     current_timestamp, execute_render_job, input_hash, new_render_id, validate_media_manifest,
-    wire::{check_report, render_output, render_scale},
+    wire::{check_report, render_output},
 };
 
 use super::{
@@ -76,8 +76,6 @@ pub(super) async fn create_render(
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
     let bindings = asset_bindings(&input.assets, &input.media)
         .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
-    let render_scale = render_scale(input.scale)
-        .map_err(|error| ApiError::rejected(StatusCode::UNPROCESSABLE_ENTITY, error))?;
     // Resolving leases each asset, so the sweep keeps it until the render ends. Only the assets
     // the composition uses resolve, whatever else `assets` binds.
     let assets = Arc::new(state.assets.job_assets());
@@ -109,9 +107,13 @@ pub(super) async fn create_render(
             ..QualityRequest::default()
         },
         default_encoder: QualityRequest::default().with_env_encoder().encoder,
+        scale: input.scale,
     };
     let RenderPlan {
-        output, encoder, ..
+        output,
+        encoder,
+        scale: render_scale,
+        ..
     } = render::plan(
         &composition,
         &request,
