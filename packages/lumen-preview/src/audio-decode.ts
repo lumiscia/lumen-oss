@@ -13,7 +13,8 @@ export type AudioIndex = {
   config: Uint8Array<ArrayBuffer>;
   sampleRate: number;
   channels: number;
-  /** The end of the presentation. Decoded sound is cut to `[0, duration)`. */
+  /** Playable interval in microseconds, after any empty edit. */
+  start: number;
   duration: number;
   /**
    * {@link PACKET_STRIDE} numbers per packet in decode order: byte start, byte end, time,
@@ -98,7 +99,7 @@ async function decodeIndexed(
   const writer = new StereoWriter(Math.ceil(length - Math.min(0, first)) + LUMEN_AUDIO_SAMPLE_RATE);
   const pieces = await decodePackets(blob, index.packets, config, writer, signal);
   const runs = placeRuns(pieces, pieceTimes(pieces, packets), JITTER_FRAMES);
-  return arrangeRuns(await writer.finish(), runs, length);
+  return arrangeRuns(await writer.finish(), runs, Math.round(toFrames(index.start)), length);
 }
 
 /** A packet's time and stated length, in output frames. */
@@ -298,17 +299,18 @@ export function placeRuns(
 }
 
 /**
- * Lays `runs` of `samples` out from frame 0 to before `length`, in place when that only drops what
+ * Lays `runs` of `samples` out from frame `startFrame` to before `length`, in place when that only drops what
  * comes before and after.
  */
 function arrangeRuns(
   samples: Float32Array,
   runs: readonly AudioRun[],
+  startFrame: number,
   length: number,
 ): Float32Array {
   const placed = runs
     .map(({ from, to, at }) => {
-      const start = Math.max(0, Math.round(at));
+      const start = Math.max(startFrame, Math.round(at));
       const first = Math.round(from) + start - Math.round(at);
       return { first, end: Math.min(Math.round(to), first + length - start), start };
     })

@@ -146,6 +146,7 @@ function openWith(packets: FakePacket[], format: "mp4" | "webm" = "mp4") {
     index: index as never,
     format,
     source: {
+      size: packets.length * PACKET_BYTES,
       read: async (start: number, end: number) => {
         reads.push([start, end]);
         return new Uint8Array(end - start);
@@ -261,6 +262,24 @@ describe("VideoSession decoding", () => {
     ]);
     expect(FakeVideoDecoder.resets).toBe(0);
     session.dispose();
+  });
+
+  it("retries from the start when an AVC recovery point cannot open a decoder", async () => {
+    openWith(reorderedPackets(12));
+    const session = createSession();
+    const decode = vi.spyOn(FakeVideoDecoder.prototype, "decode").mockImplementationOnce(() => {
+      throw new DOMException("Decoding error", "EncodingError");
+    });
+    try {
+      expect(await shownFrames(session, [6, 7])).toEqual([
+        [6, 6],
+        [7, 7],
+      ]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(0);
+    } finally {
+      decode.mockRestore();
+      session.dispose();
+    }
   });
 
   it("frees the index and every held picture once disposed", async () => {

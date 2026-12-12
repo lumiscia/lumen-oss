@@ -15,6 +15,7 @@ function audioIndex(
     config: new Uint8Array([1, 2]),
     sampleRate,
     channels: 2,
+    start: 0,
     duration,
     packets: Float64Array.from(
       packets.flatMap(([time, length], at) => [at, at + 1, time, length, 1, 0, 0]),
@@ -185,6 +186,18 @@ describe("decodeStereo", () => {
     expect(edges(await decode(opus))).toEqual([0, 2_568]);
     FakeDecoder.trim = 312;
     expect(edges(await decode(opus))).toEqual([0, 2_568]);
+  });
+
+  it("keeps an empty edit silent even when AAC priming has positive timestamps", async () => {
+    const aac = audioIndex(
+      [
+        [20_000, 20_000],
+        [40_000, 20_000],
+      ],
+      60_000,
+      { codec: "mp4a.40.2" },
+    );
+    expect(edges(await decode({ ...aac, start: 45_000 }))).toEqual([2160, 2880]);
   });
 
   it("cuts sound outside an AAC edit and leaves silence across a gap", async () => {

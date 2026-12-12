@@ -8,7 +8,7 @@
 //!
 //! Every reader rejects input outside its documented subset with [`Error::Unsupported`] instead
 //! of guessing. Track timelines start at zero. Keep preroll packets for decoding. Clip decoded
-//! PCM to `[0, duration)` in track ticks, including the audible part of a packet that straddles
+//! PCM to `[start, duration)` in track ticks, including the audible part of a packet that straddles
 //! either end of an edit.
 
 mod codec;
@@ -96,6 +96,8 @@ pub struct Track {
     /// The WebCodecs `description`: `avcC`, an AudioSpecificConfig or `OpusHead`. Empty for VP9.
     pub config: Vec<u8>,
     pub timescale: u32,
+    /// First playable tick after any empty edit. Earlier packets only prime the decoder.
+    pub start: i64,
     /// The end of presentation in ticks.
     pub duration: i64,
     /// Decode order.
@@ -127,6 +129,7 @@ impl Track {
             codec_string: String::new(),
             config: Vec::new(),
             timescale,
+            start: 0,
             duration: 0,
             packets: Vec::new(),
             width: 0,
@@ -171,7 +174,7 @@ impl Track {
                 if packet.key {
                     earliest_sync = earliest_sync.min(packet.pts);
                 }
-                if (earliest_sync.max(0)..self.duration).contains(&packet.pts) {
+                if (earliest_sync.max(self.start)..self.duration).contains(&packet.pts) {
                     order.push(i as u32);
                 }
             }
@@ -184,11 +187,9 @@ impl Track {
             if self.packets.windows(2).any(|w| w[1].pts < w[0].pts) {
                 return Err(Error::Unsupported("audio timestamps out of order"));
             }
-            if !self
-                .packets
-                .iter()
-                .any(|p| p.pts < self.duration && p.pts.saturating_add(i64::from(p.duration)) > 0)
-            {
+            if !self.packets.iter().any(|p| {
+                p.pts < self.duration && p.pts.saturating_add(i64::from(p.duration)) > self.start
+            }) {
                 return Err(Error::Invalid("no audio packet inside the presentation"));
             }
         }
@@ -205,6 +206,9 @@ impl Track {
         }
         let packets = &self.packets;
         if !self.codec.is_video() {
+            if time < self.start {
+                return None;
+            }
             let target = packets.partition_point(|p| p.pts <= time).checked_sub(1)?;
             let limit = packets[target].pts.saturating_sub(self.preroll);
             let first = packets

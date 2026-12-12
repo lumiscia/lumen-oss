@@ -85,6 +85,7 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
         }
         let edit = edit(trak, movie_scale, scale)?;
         index(&mut track, table, file_len, edit.shift)?;
+        track.start = edit.start;
         if let Some(end) = edit.end {
             track.duration = end;
         }
@@ -264,6 +265,7 @@ fn descriptor(data: &[u8], tag: u8) -> Result<&[u8]> {
 }
 
 struct Edit {
+    start: i64,
     /// Added to media time to get presentation time.
     shift: i64,
     end: Option<i64>,
@@ -272,6 +274,7 @@ struct Edit {
 /// Accepts an optional empty edit followed by one normal edit at rate 1.
 fn edit(trak: &[u8], movie_scale: u32, scale: u32) -> Result<Edit> {
     let none = Edit {
+        start: 0,
         shift: 0,
         end: None,
     };
@@ -315,6 +318,7 @@ fn edit(trak: &[u8], movie_scale: u32, scale: u32) -> Result<Edit> {
         }
         let end = (length > 0).then(|| gap.checked_add(length)).flatten();
         return Ok(Edit {
+            start: gap,
             shift: gap
                 .checked_sub(media_time)
                 .ok_or(Error::Invalid("edit media time"))?,

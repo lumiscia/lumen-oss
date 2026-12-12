@@ -251,7 +251,14 @@ impl MediaIndex {
         Ok(self.track(audio)?.config.clone())
     }
 
-    /// End of presentation in microseconds. Trim decoded PCM to [0, duration), including
+    /// First playable audio time in microseconds after an empty edit.
+    #[wasm_bindgen(js_name = audioStart)]
+    pub fn audio_start(&self) -> Result<f64, JsError> {
+        let track = self.track(true)?;
+        Ok(track.micros(track.start) as f64)
+    }
+
+    /// End of presentation in microseconds. Trim decoded PCM to [audioStart, duration), including
     /// packets that overlap either boundary.
     pub fn duration(&self, audio: bool) -> Result<f64, JsError> {
         let track = self.track(audio)?;

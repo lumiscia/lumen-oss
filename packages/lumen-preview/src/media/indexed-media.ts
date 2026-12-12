@@ -24,6 +24,7 @@ export interface MediaIndex {
   frames(): number;
   alpha(): boolean;
   hasAudio(): boolean;
+  audioStart(): number;
   channels(): number;
   sampleRate(): number;
   codec(audio: boolean): string;
@@ -77,12 +78,13 @@ export async function probeAudio(
 ): Promise<AudioIndex | null> {
   const header = new DataView(await blob.slice(0, 8).arrayBuffer());
   signal.throwIfAborted();
-  if (
-    header.byteLength < 8 ||
-    (header.getUint32(0) !== 0x1a45dfa3 && header.getUint32(4) !== 0x66747970)
-  ) {
-    return null;
-  }
+  if (header.byteLength < 8) return null;
+  // A movie can begin with any top-level ISO box, including free space before ftyp.
+  const size = header.getUint32(0);
+  const isoBox =
+    (size === 0 || size === 1 || (size >= 8 && size <= blob.size)) &&
+    new Uint8Array(header.buffer, 4, 4).every((byte) => byte >= 32 && byte <= 126);
+  if (size !== 0x1a45dfa3 && !isoBox) return null;
   const defaults = {
     MediaIndexer,
     blobCacheBytes: DEFAULT_BLOB_CACHE_BYTES,
@@ -100,6 +102,7 @@ export async function probeAudio(
       channels: index.channels(),
       codec: index.codec(true),
       config: index.config(true).slice(),
+      start: index.audioStart(),
       duration: index.duration(true),
       packets: index.writeBatch(true, 0, index.packetCount(true)),
       sampleRate: index.sampleRate(),

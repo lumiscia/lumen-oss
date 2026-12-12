@@ -51,6 +51,7 @@ export class VideoSession {
   private readonly abort = new AbortController();
   private cursor: DecodeCursor | null = null;
   private disposed = false;
+  private needsContinuousDecode = false;
   private operationQueue = Promise.resolve();
   private setupPromise: Promise<VideoSetup> | null = null;
 
@@ -212,7 +213,8 @@ export class VideoSession {
    * key packet, and otherwise restarts at the key packet before it.
    */
   private async decodeFrame(setup: VideoSetup, frame: number): Promise<VideoFrame> {
-    const { first, target } = setup.timeline.seekFrame(frame);
+    const { first: sync, target } = setup.timeline.seekFrame(frame);
+    const first = this.needsContinuousDecode ? 0 : sync;
     const { packets } = setup;
     const timestamp = packets.timestamp(target);
 
@@ -260,6 +262,19 @@ export class VideoSession {
       }
     } catch (error) {
       best?.close();
+      // Some H.264 sync packets are recovery points in an open GOP. A browser may
+      // require an IDR to start decoding. Retry once from the beginning for this file.
+      if (
+        cursor.start > 0 &&
+        setup.config.codec.startsWith("avc1") &&
+        !this.disposed &&
+        error instanceof DOMException &&
+        ["EncodingError", "DataError"].includes(error.name)
+      ) {
+        this.needsContinuousDecode = true;
+        this.closeCursor();
+        return this.decodeFrame(setup, frame);
+      }
       throw error;
     }
 

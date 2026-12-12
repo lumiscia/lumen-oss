@@ -519,6 +519,34 @@ fn open_gop_cut_does_not_select_unavailable_leading_pictures() {
 }
 
 #[test]
+fn mp4_silences_preroll_inside_an_empty_edit() {
+    let video = iso::Spec::video(vec![(4, 15360, 0, true)]);
+    let audio = iso::Spec {
+        samples: vec![(3, 1024, 0, true); 4],
+        per_chunk: vec![2, 2],
+        edits: vec![(100, -1), (64, 1024)],
+        entry: iso::aac_entry(&[0x11, 0x90]),
+        matrix: [0x10000, 0, 0, 0x10000],
+        co64: false,
+        audio: true,
+    };
+    let track = mp4::open(&iso::file(&[video, audio]))
+        .unwrap()
+        .audio
+        .unwrap();
+    assert_eq!(track.start, 4800);
+    assert!(track.packets[0].pts > 0);
+    assert_eq!(track.seek(4799), None);
+    assert_eq!(
+        track.seek(4800),
+        Some(Seek {
+            first: 0,
+            target: 1
+        })
+    );
+}
+
+#[test]
 fn mp4_aac_priming_and_preroll() {
     let video = iso::Spec::video(vec![(4, 15360, 0, true)]);
     let audio = iso::Spec {
