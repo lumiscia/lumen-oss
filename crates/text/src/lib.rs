@@ -129,6 +129,11 @@ fn font_database(registrations: &[Registration]) -> fontdb::Database {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoFontFaces;
 
+/// Fails if any of `files` holds no face a text system can load.
+pub fn check_font_files(files: &[Arc<Vec<u8>>]) -> Result<(), NoFontFaces> {
+    parse_faces(None, files).map(drop)
+}
+
 pub(crate) const MAX_GLYPH_EXTENTS: usize = 1 << 14;
 
 #[derive(Debug)]

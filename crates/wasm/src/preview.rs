@@ -6,7 +6,9 @@ use std::cell::{Ref, RefCell, RefMut};
 use lumen_engine::{
     audio::{AudioPlan, PlanMixer},
     composition::Composition,
-    media::{AssetKind, MediaMetadata, VideoMetadata, collect_frame_requirements},
+    media::{
+        AssetKind, MediaMetadata, VideoMetadata, check_font_files, collect_frame_requirements,
+    },
 };
 use wasm_bindgen::prelude::*;
 
@@ -515,6 +517,10 @@ impl LumenPreviewController {
 
     #[wasm_bindgen(js_name = "setFont")]
     pub fn set_font(&self, font_family: &str, data: Vec<u8>) -> Result<(), JsValue> {
+        let data = std::sync::Arc::new(data);
+        check_font_files(font_family, std::slice::from_ref(&data))
+            .map_err(|error| js_error(&error.into()))?;
+        let data = std::sync::Arc::unwrap_or_clone(data);
         self.change_media(|media| media.set_font(font_family.to_string(), data))?;
         self.reset_renderer()
     }
