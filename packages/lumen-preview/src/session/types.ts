@@ -39,7 +39,7 @@ export interface LumenPreviewMediaEntry {
 /**
  * The media of each source the composition names, under the source as written: a name or path such
  * as `media_in.source`, `model_3d.source`, `render_3d.environment_map` or an audio clip's
- * `source_id` holds, or an `asset:<id>`. Entries the composition doesn't name aren't loaded.
+ * `source_id` holds. Entries the composition doesn't name aren't loaded.
  */
 export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | LumenPreviewMediaEntry>>;
 

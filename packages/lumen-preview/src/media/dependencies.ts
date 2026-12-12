@@ -32,12 +32,9 @@ export type PreviewMediaDependency = MediaDependency<PreviewMediaInput>;
 /**
  * Why a source is refused whatever the host passes, as `lumen-server` refuses it before looking in
  * its media root: a remote URL, a URI scheme other than `file://`, an empty path or one that goes
- * up with `..`. Null for a source that is looked up, by its name in `media` or as an `asset:` id.
+ * up with `..`. Null for a source that is looked up by its name in `media`.
  */
 export function refusedSource(source: string): string | null {
-  if (source.startsWith("asset:")) {
-    return null;
-  }
   if (/^https?:\/\//i.test(source)) {
     return "remote media sources aren't read: name the source, and pass its URL in `media` under that name";
   }
@@ -180,9 +177,7 @@ function dependency(
   if (!entry) {
     return fail({
       code: "media.not_found",
-      details: source.startsWith("asset:")
-        ? "the preview has no asset store: pass this asset's URL in `media` under its `asset:` id"
-        : "`media` has no entry by this name",
+      details: "`media` has no entry by this name",
     });
   }
   if (entry.kind !== undefined && !wanted.includes(entry.kind) && kind !== "audio") {

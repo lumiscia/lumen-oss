@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, test, vi } from "vitest";
 
-import { Lumen, assetSource } from "../src/client.js";
+import { Lumen } from "../src/client.js";
 import { LumenError } from "../src/errors.js";
 import { parseMedia } from "../src/media.js";
 import { outputFile } from "../src/output.js";
@@ -602,12 +602,6 @@ describe("Lumen media uploads", () => {
       lumen.uploadMedia({ body: new Uint8Array(3), contentType: "video/mp4" }),
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
-
-  test("assetSource names an upload or an id as asset:<id>", () => {
-    expect(assetSource(media as never)).toBe("asset:media 1");
-    expect(assetSource("m_1")).toBe("asset:m_1");
-    expect(assetSource("asset:m_1")).toBe("asset:m_1");
-  });
 });
 
 describe("Lumen render reading", () => {
@@ -733,7 +727,7 @@ describe("Lumen check and media routes", () => {
     await expect(malformed.check({} as never)).rejects.toMatchObject({ code: "invalid_response" });
   });
 
-  test("getMedia reads by id with or without asset:, and deleteMedia takes a 204 or the error", async () => {
+  test("getMedia reads by id, and deleteMedia takes a 204 or the error", async () => {
     const calls: string[] = [];
     let deleted = false;
     const lumen = lumenWith((async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -746,7 +740,7 @@ describe("Lumen check and media routes", () => {
       return Response.json({ code: "media_not_found", error: "gone" }, { status: 404 });
     }) as typeof fetch);
 
-    await expect(lumen.getMedia("asset:m_1")).resolves.toMatchObject({ id: "m_1" });
+    await expect(lumen.getMedia("m_1")).resolves.toMatchObject({ id: "m_1" });
     await expect(lumen.deleteMedia({ id: "m_1" })).resolves.toBeUndefined();
     await expect(lumen.deleteMedia("m_1")).rejects.toMatchObject({
       code: "media_not_found",

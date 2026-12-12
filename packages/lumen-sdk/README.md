@@ -110,14 +110,17 @@ Pass `onProgress` in the third argument to hear as each asset starts uploading, 
 
 Declare the assets on the composition with `composition({ assets, root })` and `render` and `check` require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. The declarations stay out of the JSON. A composition without `assets`, or plain JSON, takes any names.
 
-```ts
-import { assetSource } from "@lumiscia/lumen-sdk";
+Bind a single upload by passing its name and uploaded media to the render.
 
+```ts
 const clip = await lumen.uploadMedia({ body: file, fileName: "clip.mp4" });
-composition.addNode({ type: "media_in", params: { kind: "video", source: assetSource(clip) } });
+composition.addNode({ type: "media_in", params: { kind: "video", source: "clip" } });
+await lumen.render(composition, { assets: { clip } });
 ```
 
-`check` asks the server what is wrong with a composition without rendering it, and `getMedia` and `deleteMedia` read and remove uploaded media (an id with or without the `asset:` prefix, or the media itself). `render` and `check` take a `Composition` or any object with `toJSON()`:
+A composition never holds an upload's id: a source or font family written `asset:<id>` fails as `node.invalid_param`.
+
+`check` asks the server what is wrong with a composition without rendering it, and `getMedia` and `deleteMedia` read and remove uploaded media (an id, or the media itself). `render` and `check` take a `Composition` or any object with `toJSON()`:
 
 ```ts
 const report = await lumen.check(composition); // { ok, diagnostics }

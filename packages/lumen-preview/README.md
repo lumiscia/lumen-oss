@@ -52,7 +52,7 @@ mountPreview(document.body, {
 });
 ```
 
-`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A name can't also be in `media` or `fonts`, and can't be empty, start with `=` or be an `asset:` or `lumen:` reference; such inputs fail to load as `load_failed`.
+`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A name can't also be in `media` or `fonts`, and can't be empty, start with `=`, or start with the reserved `asset:` or `lumen:`; such inputs fail to load as `load_failed`.
 
 ```ts
 mountPreview(document.body, {
@@ -98,12 +98,11 @@ A source is found by its exact name in `media`. These rules match `lumen-server`
 | ------------------------------------------ | ------------------------------------------ | ---------------------------------- |
 | A name or path, such as `clips/a.mp4`      | the entry under that name                  | that path under the media root     |
 | `file://clips/a.mp4`                       | the entry under `file://clips/a.mp4`       | `clips/a.mp4` under the media root |
-| `asset:<id>`                               | the entry under `asset:<id>`               | the uploaded asset with that id    |
 | `https://…`, `http://…`, other `scheme://` | `media.not_found`, even with such an entry | `media.not_found`                  |
 | an empty path, or one with a `..` part     | `media.not_found`, even with such an entry | `media.not_found`                  |
-| a name with no entry, or no asset          | `media.not_found`                          | `media.not_found`                  |
+| a name with no entry                       | `media.not_found`                          | `media.not_found`                  |
 
-The one difference is that the preview has no asset store: an `asset:<id>` resolves only when the page passes that asset's URL in `media` under the same `asset:<id>` name. An entry whose `kind` the composition doesn't read the source as fails as `media.wrong_kind`.
+A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`. An entry whose `kind` the composition doesn't read the source as fails as `media.wrong_kind`.
 
 ## Runtime files
 

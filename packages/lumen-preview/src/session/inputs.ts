@@ -48,13 +48,16 @@ function resolveMedia(media: LumenPreviewMedia): Map<string, PreviewMediaEntry> 
   );
 }
 
-/** Refuses a name `lumen-server` can't bind, or one another input already passes. */
+/**
+ * Refuses a name no host binds, with the engine's `binding_name_problem` message, or one another
+ * input already passes.
+ */
 function checkAssetName(name: string, media: LumenPreviewMedia, fonts: LumenPreviewFonts): void {
   if (name.trim() === "") {
-    throw new Error("an `assets` name must not be empty");
+    throw new Error("a bound name must not be empty");
   }
-  if (name.startsWith("=") || name.startsWith("lumen:") || name.startsWith("asset:")) {
-    throw new Error(`\`${name}\` can't be in \`assets\`: use a plain source name`);
+  if (/^(?:=|asset:|lumen:)/.test(name)) {
+    throw new Error(`\`${name}\` can't be bound: use a plain source name`);
   }
   for (const [input, entries] of [
     ["media", media],

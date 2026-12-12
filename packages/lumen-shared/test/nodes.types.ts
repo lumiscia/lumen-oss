@@ -84,11 +84,11 @@ const scene = n.merge_3d({ objects: [n.shape_3d({ shape: "box" }), box, n.light_
 const sceneValue: NodeValue<"scene"> = scene;
 const raster: NodeSource<"raster"> = n.render_3d({ scene, width: 480 });
 n.image_plane_3d({ source: n.render_3d({ scene }) });
-n.model_3d({ source: "asset:tv", texture: glow });
+n.model_3d({ source: "tv", texture: glow });
 const ring = instance.div(instanceCount).mul(2 * Math.PI);
 n.render_3d({
   scene: n.instance_3d({
-    scene: n.model_3d({ source: "asset:tree" }),
+    scene: n.model_3d({ source: "tree" }),
     count: 12,
     position: vec3(cos(ring).mul(4), 0, sin(ring).mul(4)),
     rotation: vec3(0, instance.mul(30), 0),

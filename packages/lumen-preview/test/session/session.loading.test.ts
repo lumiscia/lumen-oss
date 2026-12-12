@@ -324,7 +324,7 @@ describe("LumenPreviewSession: loading", () => {
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     const media = {
       code: "media.wrong_kind" as const,
-      source: "asset:logo",
+      source: "logo",
       wanted: ["model" as const],
       found: "image" as const,
       at: { type: "node" as const, node: 3, param: "source" },
@@ -335,7 +335,7 @@ describe("LumenPreviewSession: loading", () => {
       diagnostics: [],
       loadId,
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
       type: "render-failed",
     });
 
@@ -343,7 +343,7 @@ describe("LumenPreviewSession: loading", () => {
       code: "render_failed",
       diagnostics: [],
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
     });
   });
 

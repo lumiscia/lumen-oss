@@ -22,7 +22,6 @@ import { isTerminal, parseRender, renderError, resolveUrl } from "./render.js";
 import { watchRender, type SocketUpdate } from "./socket.js";
 import type {
   AssetRefSet,
-  AssetSource,
   CheckOptions,
   CreateUrlMediaOptions,
   FailedAssetUpload,
@@ -307,7 +306,8 @@ export class Lumen {
 
   /**
    * Uploads a file for renders to use. A body over 64 MiB, and any stream, goes up in 8 MiB parts;
-   * anything smaller in one request. Write `assetSource(upload)` in a node's source to use it.
+   * anything smaller in one request. Bind it to a name the composition uses with `render`'s
+   * `assets`, as `{ assets: { logo: upload } }`.
    */
   async uploadMedia(options: UploadMediaOptions): Promise<Media> {
     const { body, signal } = options;
@@ -446,7 +446,7 @@ export class Lumen {
     return parseMedia(body.media);
   }
 
-  /** Reads uploaded media by id (with or without the `asset:` prefix). */
+  /** Reads uploaded media by id. */
   async getMedia(
     media: string | Pick<Media, "id">,
     options: { signal?: AbortSignal } = {},
@@ -634,15 +634,9 @@ export class Lumen {
   }
 }
 
-/** The value to write in a node's source field for an uploaded file: `asset:<id>`. */
-export function assetSource(media: string | Pick<Media, "id">): AssetSource {
-  return `asset:${mediaId(media)}`;
-}
-
-/** The id of media given as an id, with or without its `asset:` prefix, or as the media itself. */
+/** The id of media given as an id or as the media itself. */
 function mediaId(media: string | Pick<Media, "id">): string {
-  const id = typeof media === "string" ? media : media.id;
-  return id.startsWith("asset:") ? id.slice("asset:".length) : id;
+  return typeof media === "string" ? media : media.id;
 }
 
 function assetBindings(bindings: RenderAssetBindings | undefined) {

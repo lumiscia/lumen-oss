@@ -119,9 +119,6 @@ export type AssetBindingValue = AssetBinding | { readonly id: string };
 /** Uploaded media by the name the composition uses. */
 export type RenderAssetBindings = Readonly<Record<string, AssetBindingValue>>;
 
-/** What a node's source says to use an uploaded file: `asset:<id>`. */
-export type AssetSource = `asset:${string}`;
-
 /** What `onProgress` receives while a render is waited on. */
 export interface RenderProgress {
   readonly id: string;

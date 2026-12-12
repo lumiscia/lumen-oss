@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-import { Lumen, LumenError, assetSource } from "@lumiscia/lumen-sdk";
+import { Lumen, LumenError } from "@lumiscia/lumen-sdk";
 
 import { createComposition } from "./composition.js";
 
@@ -18,7 +18,8 @@ const clip = await lumen.uploadMedia({
   fileName: "clip.mp4",
 });
 
-const render = await lumen.render(createComposition(assetSource(clip)));
+// The composition reads `clip` by name, and the render binds that name to the upload.
+const render = await lumen.render(createComposition("clip"), { assets: { clip } });
 try {
   const done = await lumen.waitForRender(render, {
     onProgress: ({ progress }) => console.log(`${Math.round(progress * 100)}%`),
