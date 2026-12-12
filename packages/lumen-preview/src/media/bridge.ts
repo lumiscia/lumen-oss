@@ -1,7 +1,6 @@
-import { ALL_FORMATS, type InputFormat } from "mediabunny";
-
 import { closeVideoFrame, syncVideoFrameToTarget, takesYuvPlanes } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
+import { sameFormats } from "./formats.js";
 import { ImageSession } from "./image-session.js";
 import { readSceneFile } from "./model.js";
 import {
@@ -27,7 +26,8 @@ import {
   dedupeFrameNumbers,
 } from "./video-session.js";
 
-type NormalizedBridgeOptions = Required<LumenMediaBridgeOptions>;
+type NormalizedBridgeOptions = Required<Omit<LumenMediaBridgeOptions, "formats">> &
+  Pick<LumenMediaBridgeOptions, "formats">;
 
 // Async work holds on to its entry and uploads only while the map still holds that same object,
 // so nothing from a removed source can land on a later source with the same id.
@@ -125,10 +125,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     source: MediaSourceInput,
     options: Omit<VideoSourceRegistration, "source"> = {},
   ): Promise<VideoFrameMetadata> {
-    const registration = createVideoRegistration(source, {
-      formats: this.options.formats,
-      ...options,
-    });
+    const registration = createVideoRegistration(source, options);
     const existing = this.videos.get(streamId);
     if (existing && sameVideoRegistration(existing.registration, registration)) {
       return this.loadVideoMetadata(streamId);
@@ -286,7 +283,7 @@ function normalizeBridgeOptions(options: LumenMediaBridgeOptions): NormalizedBri
   return {
     blobCacheBytes: options.blobCacheBytes ?? DEFAULT_BLOB_CACHE_BYTES,
     frameCacheCapacity: options.frameCacheCapacity ?? DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
-    formats: options.formats ?? ALL_FORMATS,
+    ...(options.formats !== undefined && { formats: options.formats }),
     urlCacheBytes: options.urlCacheBytes ?? DEFAULT_URL_CACHE_BYTES,
   };
 }
@@ -301,16 +298,6 @@ function sameVideoRegistration(
     left.track === right.track &&
     sameFormats(left.formats, right.formats)
   );
-}
-
-function sameFormats(left: InputFormat[] | undefined, right: InputFormat[] | undefined): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (!left || !right || left.length !== right.length) {
-    return false;
-  }
-  return left.every((format, index) => format === right[index]);
 }
 
 export type { MediaSourceDefaults };

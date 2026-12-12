@@ -43,10 +43,10 @@
     "prepack": "cp ../../NOTICE NOTICE"
   },
   "dependencies": {
-    "@lumiscia/lumen-shared": "workspace:*",
     "@lumiscia/lumen-types": "workspace:*"
   },
   "devDependencies": {
+    "@lumiscia/lumen-shared": "workspace:*",
     "@types/node": "catalog:",
     "ajv": "catalog:",
     "standardwebhooks": "catalog:"

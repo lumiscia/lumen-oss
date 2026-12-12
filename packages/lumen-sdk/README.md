@@ -1,13 +1,14 @@
 # @lumiscia/lumen-sdk
 
-TypeScript client for the hosted [Lumiscia](https://lumiscia.com) API. Build a composition, upload media, render it, wait for the result and download it. It re-exports the `Composition` builder.
+TypeScript client for the hosted [Lumiscia](https://lumiscia.com) API. Upload media, render a composition, wait for the result and download it. Build the composition with [`@lumiscia/lumen-shared`](https://www.npmjs.com/package/@lumiscia/lumen-shared).
 
 ```bash
-pnpm add @lumiscia/lumen-sdk
+pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 ```
 
 ```ts
-import { Composition, Lumen } from "@lumiscia/lumen-sdk";
+import { Composition } from "@lumiscia/lumen-shared";
+import { Lumen } from "@lumiscia/lumen-sdk";
 
 const composition = new Composition({ timeline: { durationSeconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
@@ -26,7 +27,7 @@ console.log((await lumen.waitForRender(render)).url);
 The graph can also be written as nested node values, with the same node names and ports and the same JSON. `nodes` has one function per node kind; `addOutput` adds the tree and its `media_output`:
 
 ```ts
-import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
 const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
   n.merge({
