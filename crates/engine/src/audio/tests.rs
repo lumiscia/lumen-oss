@@ -694,6 +694,25 @@ fn speed_reverse_and_range_map_clip_time_onto_the_source() {
     let read = played(json!({ "range_end_seconds": 0.6 }));
     assert!((read(1_000) - (start + 1_000.0)).abs() < 0.05);
     assert_eq!(read(9_599), 0.0);
+
+    // Between samples, a range that ends holds its last sample, and a loop reads on into its start.
+    let short = |samples: Vec<f32>, extra: Value| {
+        let provider = TestProvider::with(&[("short", AudioBuffer::from_channels(vec![samples]))]);
+        let clip = audio_clip("c", "short", 0.0, 800.0 / RATE as f64, extra);
+        let document = document(30.0, 30, Some(audio(vec![clip])), json!({}), vec![]);
+        mix(&composition(&document), &provider, 0, 800, 800)
+    };
+    let held = short(
+        vec![0.0, 0.8],
+        json!({ "range_end_seconds": 1.0 / RATE as f64, "duration_seconds": 2.0 / RATE as f64, "speed": 0.5 }),
+    );
+    assert_eq!(held[..3], [0.0, 0.0, 0.0]);
+    let looped = short(
+        vec![0.1, 0.5, 0.9, 0.0],
+        json!({ "range_end_seconds": 3.0 / RATE as f64, "on_end": "loop", "speed": 0.5 }),
+    );
+    assert!((looped[400] - 0.9).abs() < 1e-6, "{}", looped[400]);
+    assert!((looped[401] - 0.5).abs() < 1e-6, "{}", looped[401]);
 }
 
 /// A reversed clip longer than the spool keeps in memory reads each block of its range once and
@@ -950,6 +969,13 @@ fn composition_clip_values_it_cant_play_are_rejected_at_their_key() {
             assert!(message.contains("yet"), "{message}");
         }
     }
+    // An empty name places nothing, even beside a clip that plays.
+    let clips = vec![
+        placed("p", "", json!({})),
+        audio_clip("m", "tone", 0.0, 0.1, json!({})),
+    ];
+    let empty = document(30.0, 30, Some(audio(clips)), json!({}), vec![]);
+    assert_eq!(rejected(&empty).1, "/audio/clips/0/composition");
     // Inside a template, the path is the template's.
     let outer = template(
         30.0,

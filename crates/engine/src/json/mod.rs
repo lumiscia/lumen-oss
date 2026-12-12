@@ -1080,6 +1080,13 @@ fn audio_content(
             })
         }
         (None, Some(composition)) => {
+            if composition.is_empty() {
+                invalid(
+                    "composition",
+                    "names no composition; name the template from `compositions` it plays"
+                        .to_string(),
+                );
+            }
             for key in clip.media_keys() {
                 let details = match key {
                     "reverse" => "places a composition, whose audio can't play reversed yet".to_string(),

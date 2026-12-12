@@ -593,7 +593,8 @@ fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f
 /// The two source samples clip position `position` reads between, and how far it is from the
 /// first to the second. A loop wraps both into its range, so its end reads on into its start.
 /// Played backwards, source sample `n` of the range plays where `length - 1 - n` would: the
-/// range to its end, or without one the source the clip covers.
+/// range to its end, or without one the source the clip covers. A range that isn't looped holds
+/// its last sample rather than reading past it.
 fn source_taps(voice: &AudioVoice, position: f64) -> (i64, i64, f64) {
     let along = position * voice.speed;
     let looped = voice.range_length.filter(|_| voice.loops);
@@ -605,7 +606,11 @@ fn source_taps(voice: &AudioVoice, position: f64) -> (i64, i64, f64) {
         };
         let position = voice.source_start + offset;
         let whole = position.floor();
-        return (whole as i64, whole as i64 + 1, position - whole);
+        let next = match voice.range_length {
+            Some(length) => (whole + 1.0).min(voice.source_start + length - 1.0),
+            None => whole + 1.0,
+        };
+        return (whole as i64, next as i64, position - whole);
     };
     let along = along % length;
     let offset = if voice.reverse {

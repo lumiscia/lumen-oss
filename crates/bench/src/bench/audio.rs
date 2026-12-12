@@ -173,8 +173,66 @@ fn mean(
     Ok(started.elapsed().div_f64(iterations as f64))
 }
 
+/// One template of 2,048 one-frame clips, placed 512 times for a frame every 30 frames from frame
+/// 30, so the first frame of the root has none of them.
+fn outside_document() -> Value {
+    let clips: Vec<Value> = (0..2_048)
+        .map(|index| {
+            json!({
+                "id": format!("c{index}"), "source": "tone", "track_id": "t",
+                "start_seconds": 0, "duration_seconds": 1.0 / FPS as f64
+            })
+        })
+        .collect();
+    let (nodes, connections) = picture();
+    let placements: Vec<Value> = (0..512)
+        .map(|index| {
+            json!({
+                "id": format!("p{index}"), "composition": "card", "track_id": "t",
+                "start_frame": 30 + index * 30, "duration_frames": 1
+            })
+        })
+        .collect();
+    json!({
+        "timeline": { "fps": FPS, "duration_frames": 30 + 512 * 30 },
+        "render_settings": { "width": 64, "height": 36 },
+        "assets": { "tone": "audio" },
+        "compositions": {
+            "card": {
+                "timeline": { "fps": FPS, "duration_frames": 1 },
+                "audio": { "tracks": [{ "id": "t" }], "clips": clips },
+                "nodes": nodes.clone(),
+                "connections": connections.clone()
+            }
+        },
+        "audio": { "tracks": [{ "id": "t" }], "clips": placements },
+        "nodes": nodes,
+        "connections": connections
+    })
+}
+
+/// Plans the root's first frame of [`outside_document`], which nothing sounds in.
+fn run_outside(iterations: usize) -> anyhow::Result<()> {
+    let composition = lumen_engine::json::parse_value(&outside_document())
+        .map_err(|error| anyhow!("outside: {error}"))?;
+    let frame = SAMPLE_RATE / FPS;
+    let time = mean(iterations, || {
+        let plan = lumen_engine::audio::plan(&composition, None, 0, frame)?;
+        anyhow::ensure!(plan.segments.is_empty(), "the first frame should be silent");
+        Ok(())
+    })?;
+    println!(
+        "audio_bench case=outside placements=512 first_frame_plan_us={:.1}",
+        time.as_secs_f64() * 1e6
+    );
+    Ok(())
+}
+
 pub fn run() -> anyhow::Result<()> {
-    let iterations = parse_args()?;
+    let (iterations, outside) = parse_args()?;
+    if outside {
+        return run_outside(iterations);
+    }
     let mut summary = SummaryReport::new(
         "Audio preparation benchmark summary",
         [
@@ -246,8 +304,9 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn parse_args() -> anyhow::Result<usize> {
+fn parse_args() -> anyhow::Result<(usize, bool)> {
     let mut iterations = 5;
+    let mut outside = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -258,12 +317,14 @@ fn parse_args() -> anyhow::Result<usize> {
                     .filter(|&count| count > 0)
                     .ok_or_else(|| anyhow!("--iterations takes a positive integer"))?;
             }
+            // Only the clips placed outside the planned range, for a peak-memory measurement.
+            "--outside" => outside = true,
             "--help" | "-h" => {
-                println!("usage: lumen-bench-audio [--iterations N]");
+                println!("usage: lumen-bench-audio [--iterations N] [--outside]");
                 std::process::exit(0);
             }
             _ => return Err(anyhow!("unknown argument `{arg}`")),
         }
     }
-    Ok(iterations)
+    Ok((iterations, outside))
 }

@@ -146,9 +146,10 @@ pub(super) fn plan_within(
     if frames == 0 || !composition.has_audio() {
         return Ok(AudioPlan::default());
     }
-    let compiled = Compiled::new(composition, media)?;
-    let mut planner = Planner::new(&compiled);
     let last = start.saturating_add(frames - 1) / CONTROL_FRAMES;
+    let window = planned_window(start / CONTROL_FRAMES, last);
+    let compiled = Compiled::new(composition, media, Some(window))?;
+    let mut planner = Planner::new(&compiled);
     for interval in start / CONTROL_FRAMES..=last {
         planner.interval(interval * CONTROL_FRAMES)?;
         if planner.plan.segments.len() > max_segments {
@@ -159,7 +160,7 @@ pub(super) fn plan_within(
             )));
         }
     }
-    Ok(planner.plan)
+    Ok(planner.finish())
 }
 
 #[cfg(test)]
@@ -168,9 +169,14 @@ pub(super) fn clips_examined(
     start: u64,
     frames: u64,
 ) -> crate::Result<usize> {
-    let compiled = Compiled::new(composition, None)?;
+    let last = start.saturating_add(frames - 1) / CONTROL_FRAMES;
+    let compiled = Compiled::new(
+        composition,
+        None,
+        Some(planned_window(start / CONTROL_FRAMES, last)),
+    )?;
     let mut planner = Planner::new(&compiled);
-    for interval in start / CONTROL_FRAMES..=start.saturating_add(frames - 1) / CONTROL_FRAMES {
+    for interval in start / CONTROL_FRAMES..=last {
         planner.interval(interval * CONTROL_FRAMES)?;
     }
     Ok(planner.examined)
@@ -204,7 +210,7 @@ pub(super) fn preview_plan_within(
             samples / SAMPLE_RATE,
         )));
     }
-    let compiled = Compiled::new(composition, media)?;
+    let compiled = Compiled::new(composition, media, None)?;
     let mut planner = Planner::new(&compiled);
     for interval in 0..intervals {
         planner.interval(interval * CONTROL_FRAMES)?;
@@ -215,7 +221,24 @@ pub(super) fn preview_plan_within(
             )));
         }
     }
-    Ok(planner.plan)
+    Ok(planner.finish())
+}
+
+/// The root samples control intervals `first..=last` plan.
+fn planned_window(first: u64, last: u64) -> Window {
+    (
+        (first * CONTROL_FRAMES) as f64,
+        (last.saturating_add(1) * CONTROL_FRAMES) as f64,
+    )
+}
+
+/// Samples `[start, end)` of a timeline that a plan can sound, or `None` for all of them.
+type Window = (f64, f64);
+
+/// Whether samples `[start, end)` of a timeline lie outside `window`, by more than a sample so
+/// rounding never drops what plays at its edge.
+fn outside(window: Option<Window>, start: f64, end: f64) -> bool {
+    window.is_some_and(|(low, high)| end < low - 1.0 || start > high + 1.0)
 }
 
 fn limit(details: String) -> LumenError {
@@ -345,7 +368,12 @@ struct Placement<'a> {
 }
 
 impl<'a> Compiled<'a> {
-    fn new(composition: &'a Composition, media: Option<&'a dyn MediaStore>) -> crate::Result<Self> {
+    /// The root's timeline, compiled only where it can sound in `window`.
+    fn new(
+        composition: &'a Composition,
+        media: Option<&'a dyn MediaStore>,
+        window: Option<Window>,
+    ) -> crate::Result<Self> {
         let mut compiled = Self {
             composition,
             media,
@@ -355,18 +383,21 @@ impl<'a> Compiled<'a> {
         let mut placements = 0;
         if let Some(audio) = composition.audio() {
             let root = Scope::root(composition);
-            compiled.root = Some(compiled.timeline(audio, root, false, 0, &mut placements)?);
+            compiled.root =
+                Some(compiled.timeline(audio, root, false, 0, window, &mut placements)?);
         }
         Ok(compiled)
     }
 
-    /// `audio` compiled in `scope`, `depth` placements below the root.
+    /// `audio` compiled in `scope`, `depth` placements below the root, leaving out clips that
+    /// play only outside `window` of its samples.
     fn timeline(
         &mut self,
         audio: &'a AudioTimeline,
         scope: Scope<'a>,
         animated: bool,
         depth: u32,
+        window: Option<Window>,
         placements: &mut usize,
     ) -> crate::Result<Timeline<'a>> {
         if depth > MAX_GRAPH_DEPTH {
@@ -406,7 +437,11 @@ impl<'a> Compiled<'a> {
             };
             match &clip.content {
                 AudioContent::Media(media) => {
+                    let start = seconds_to_sample(media.start_seconds);
                     let duration = seconds_to_sample(media.duration_seconds).max(1.0);
+                    if outside(window, start, start + duration) {
+                        continue;
+                    }
                     let range_start = seconds_to_sample(media.range_start_seconds);
                     let range_length = media
                         .range_end_seconds
@@ -438,15 +473,25 @@ impl<'a> Compiled<'a> {
                         },
                     });
                     let voice = self.voices.len() - 1;
-                    items.push(item(
-                        seconds_to_sample(media.start_seconds),
-                        duration,
-                        ItemKind::Voice { voice, end },
-                    ));
+                    items.push(item(start, duration, ItemKind::Voice { voice, end }));
                 }
                 AudioContent::Composition(placement) => {
                     let Some(placed) = self.placement(clip, placement, &scope)? else {
                         continue;
+                    };
+                    let end = placed.start + placed.duration;
+                    if outside(window, placed.start, end) {
+                        continue;
+                    }
+                    let loops =
+                        placement.on_end == RangeEnd::Loop && placed.content_length.is_some();
+                    // The template's samples that play where the placement meets the window.
+                    let window = match window {
+                        Some((low, high)) if !loops => Some((
+                            placed.content_start + low.max(placed.start) - placed.start,
+                            placed.content_start + high.min(end) - placed.start,
+                        )),
+                        _ => None,
                     };
                     let Some(audio) = &placed.template.template.audio else {
                         continue;
@@ -455,7 +500,8 @@ impl<'a> Compiled<'a> {
                         || (placement.props.0.values())
                             .any(|value| matches!(value, ClipPropValue::Expr(_)));
                     let child = Scope::template(self.composition, placed.template, placed.props);
-                    let timeline = self.timeline(audio, child, animated, depth + 1, placements)?;
+                    let timeline =
+                        self.timeline(audio, child, animated, depth + 1, window, placements)?;
                     if timeline.items.is_empty() {
                         continue;
                     }
@@ -470,8 +516,7 @@ impl<'a> Compiled<'a> {
                             template: placed.template,
                             content_start: placed.content_start,
                             content_length: placed.content_length,
-                            loops: placement.on_end == RangeEnd::Loop
-                                && placed.content_length.is_some(),
+                            loops,
                             fade_in: seconds_to_sample(clip.fade_in_seconds).min(duration),
                             fade_out: seconds_to_sample(clip.fade_out_seconds).min(duration),
                             timeline,
@@ -646,6 +691,21 @@ impl<'c, 'a> Planner<'c, 'a> {
             examined: 0,
             plan: AudioPlan::default(),
         }
+    }
+
+    /// The plan, its segments in the document order of their clips, so the mixer sums a sample
+    /// alike whatever range was planned.
+    fn finish(self) -> AudioPlan {
+        let mut order = vec![0; self.plan.voices.len()];
+        for (compiled, planned) in self.voices.iter().enumerate() {
+            if let Some(planned) = planned {
+                order[*planned] = compiled;
+            }
+        }
+        let mut plan = self.plan;
+        plan.segments
+            .sort_by_key(|segment| (order[segment.voice], segment.start));
+        plan
     }
 
     /// Plans root samples `[start, start + CONTROL_FRAMES)`.
