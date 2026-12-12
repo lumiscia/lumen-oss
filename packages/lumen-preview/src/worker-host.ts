@@ -7,9 +7,11 @@ import type {
 } from "@lumiscia/lumen-types";
 import { epochNow, type PreviewClock } from "./clock.js";
 import {
+  bindInputs,
   previewDependencies,
+  previewInputKey,
   samePreviewMediaInput,
-  type PreviewMediaEntry,
+  type PreviewInput,
   type PreviewMediaInput,
 } from "./media/dependencies.js";
 import { toMediaError } from "./media/errors.js";
@@ -68,17 +70,14 @@ export type LumenPreviewWorkerCommand =
       type: "attach-canvas";
     }
   | {
+      /** New or changed inputs. A source can be large, so one the worker has isn't sent again. */
+      changed: readonly PreviewInput[];
       /** Where playback is. The first render follows it, and so do clock changes during the load. */
       clock: PreviewClock;
       compositionJson: string;
-      /** New or changed fonts. A source can be large, so one the worker has isn't sent again. */
-      fonts: readonly (readonly [family: string, source: MediaSourceInput])[];
-      /** Every family and id this load uses, including those sent by earlier loads. */
-      keepFonts: readonly string[];
-      keepMedia: readonly string[];
+      /** The key of every input this load uses, including those sent by earlier loads. */
+      keys: readonly string[];
       loadId: number;
-      /** New or changed media, as with `fonts`. */
-      media: readonly (readonly [source: string, entry: PreviewMediaEntry])[];
       type: "load";
     }
   | {
@@ -237,8 +236,8 @@ export function createLumenPreviewWorkerHost({
   const scope = globalThis as PreviewWorkerScope;
   const probes = new Map<number, AbortController>();
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
-  const fonts = new Map<string, MediaSourceInput>();
-  const media = new Map<string, PreviewMediaEntry>();
+  // The page's inputs, by key, as the last load left them.
+  let inputs = new Map<string, PreviewInput>();
   const playbackFps = new PlaybackFpsMeter();
   let crashed = false;
   // What the worker keeps for as long as it lives, as the page sets it.
@@ -389,8 +388,7 @@ export function createLumenPreviewWorkerHost({
         requireLifecycle().clear();
         requireController().clear();
         // The page sends every source again for its next load.
-        fonts.clear();
-        media.clear();
+        inputs = new Map();
         break;
       case "cancel-audio-index":
         probes.get(message.requestId)?.abort();
@@ -626,14 +624,20 @@ export function createLumenPreviewWorkerHost({
     composition.lastPrepareMs = 0;
     const bindStart = performance.now();
     playbackFps.reset();
-    replaceEntries(fonts, message.keepFonts, message.fonts);
-    replaceEntries(media, message.keepMedia, message.media);
+    const changed = new Map(message.changed.map((input) => [previewInputKey(input), input]));
+    inputs = new Map(
+      message.keys.flatMap((key) => {
+        const input = changed.get(key) ?? inputs.get(key);
+        return input ? [[key, input] as const] : [];
+      }),
+    );
 
     try {
       // A composition the engine rejects fails before any media is fetched. It becomes the one
       // renders draw only once everything but its audio is in, as a render still in flight draws
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
+      const { fonts, media } = bindInputs(inventory, inputs.values());
       activeLifecycle.sync(previewDependencies(inventory, media, fonts));
       const failure = await activeLifecycle.settled(({ kind }) => kind !== "audio");
       if (!isCurrent()) {
@@ -690,22 +694,6 @@ export function createLumenPreviewWorkerHost({
       playbackFps.reset();
     }
     host.clock = next;
-  }
-}
-
-function replaceEntries<T>(
-  current: Map<string, T>,
-  keep: readonly string[],
-  changed: readonly (readonly [string, T])[],
-): void {
-  const kept = new Set(keep);
-  for (const key of current.keys()) {
-    if (!kept.has(key)) {
-      current.delete(key);
-    }
-  }
-  for (const [key, value] of changed) {
-    current.set(key, value);
   }
 }
 

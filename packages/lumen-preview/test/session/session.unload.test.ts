@@ -23,7 +23,9 @@ describe("LumenPreviewSession: unload", () => {
 
     const load = worker.ofType("load").at(-1);
     expect(worker.ofType("load")).toHaveLength(2);
-    expect(load?.media.map(([source]) => source)).toEqual(["logo"]);
-    expect(load?.fonts.map(([family]) => family)).toEqual(["Inter"]);
+    expect(load?.changed.map(({ name, role }) => `${role} ${name}`)).toEqual([
+      "media logo",
+      "font Inter",
+    ]);
   });
 });

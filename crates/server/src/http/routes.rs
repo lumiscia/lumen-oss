@@ -222,8 +222,7 @@ impl FromRequestParts<AppState> for CheckAdmission {
 }
 
 /// What is wrong with a composition, without rendering it. Fonts resolve as a render's would,
-/// counting the manifest's media, and `asset:` references and bound names resolve in the media
-/// store.
+/// counting the manifest's media, and bound names resolve in the media store.
 pub(super) async fn check_render(
     State(state): State<AppState>,
     CheckAdmission(admission): CheckAdmission,

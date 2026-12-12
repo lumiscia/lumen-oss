@@ -54,7 +54,7 @@ pub struct RenderJob {
     pub sequence_limits: SequenceLimits,
     /// The most glyph, stroke and decoration instances one text node may draw.
     pub max_text_glyphs: usize,
-    /// The `asset:` references and bound names this render resolves, held until it ends.
+    /// The uploads this render's bound names resolve to, held until it ends.
     pub assets: Arc<JobAssets>,
     /// The uploaded media names in the composition are bound to.
     pub bindings: MediaBindings,
@@ -278,13 +278,14 @@ mod tests {
     #[test]
     fn a_media_failure_shows_no_server_path_to_a_client() {
         let staged = Path::new("/var/tmp/lumen-job-1");
-        let asset = "audio `asset:voice` failed: avformat_open_input: /srv/lumen/assets/ab12/voice: No such file";
+        let asset =
+            "audio `voice` failed: avformat_open_input: /srv/lumen/assets/ab12/voice: No such file";
         let plain = "failed to render: audio `tone.wav` failed: /data/media/tone.wav: Invalid data";
         let own = "failed to render: video `/var/tmp/lumen-job-1/clip.mp4` failed";
         for (message, shown) in [
             (
                 asset,
-                "audio `asset:voice` failed: avformat_open_input: <path>: No such file",
+                "audio `voice` failed: avformat_open_input: <path>: No such file",
             ),
             (
                 plain,

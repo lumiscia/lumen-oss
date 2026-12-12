@@ -170,10 +170,10 @@ mod tests {
     fn server_paths_are_hidden_and_other_text_is_kept() {
         assert_eq!(
             hide_server_paths(
-                "audio `asset:a` failed: avformat_open_input: /var/lib/lumen/assets/ab12/file.wav: No such file (path `/srv/media/a b.wav`)",
-                "asset:a"
+                "audio `voice` failed: avformat_open_input: /var/lib/lumen/assets/ab12/file.wav: No such file (path `/srv/media/a b.wav`)",
+                "voice"
             ),
-            "audio `asset:a` failed: avformat_open_input: <path>: No such file (path `<path>`)"
+            "audio `voice` failed: avformat_open_input: <path>: No such file (path `<path>`)"
         );
         let kept = "image `https://x.test/a/b.png` is 3/4 of a/b, see `/root` or C: and file";
         assert_eq!(hide_server_paths(kept, ""), kept);
@@ -197,7 +197,7 @@ mod tests {
                 "see <path>, then stop",
             ),
         ] {
-            assert_eq!(hide_server_paths(message, "asset:a"), hidden);
+            assert_eq!(hide_server_paths(message, "voice"), hidden);
             // A source that is no path keeps nothing back.
             assert_eq!(hide_server_paths(message, "/"), hidden);
         }

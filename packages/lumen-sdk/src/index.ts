@@ -1,4 +1,4 @@
-export { Lumen, assetSource } from "./client.js";
+export { Lumen } from "./client.js";
 export { AssetUploadError } from "./assets.js";
 export { LumenError } from "./errors.js";
 export type { LumenErrorFields } from "./errors.js";
@@ -22,8 +22,10 @@ export type {
   WebhookHeaders,
 } from "./webhooks.js";
 export type {
+  AssetBindingOptions,
+  AssetBindingValue,
   AssetRefSet,
-  AssetSource,
+  CheckOptions,
   CreateUrlMediaOptions,
   FailedAssetUpload,
   FailedRender,
@@ -35,11 +37,13 @@ export type {
   RenderMediaManifest,
   RenderOptions,
   RenderProgress,
+  RenderSettings,
   RenderStatus,
   SucceededRender,
   UploadAssetFile,
   UploadAssetFiles,
   UploadAssetsOptions,
+  UploadAssetsProgress,
   UploadAssetsResult,
   UploadedAsset,
   UploadMediaBody,

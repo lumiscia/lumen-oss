@@ -6,7 +6,7 @@ import { Composition } from "@lumiscia/lumen-shared";
 import { apiVersion } from "@lumiscia/lumen-types";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 
-import { Lumen, LumenError, assetSource } from "../src/index.js";
+import { Lumen, LumenError } from "../src/index.js";
 import type { RenderProgress } from "../src/types.js";
 import { Conformance, type ConformanceProfile } from "./conformance.js";
 
@@ -107,7 +107,7 @@ describeIntegration("a Lumen API host, through the SDK", () => {
   );
 
   test(
-    "renders an uploaded file referenced as asset:<id>, then deletes it",
+    "renders an uploaded file bound to the name its node reads, then deletes it",
     async () => {
       const upload = await lumen.uploadMedia({
         body: await readFile(new URL("../../../examples/assets/clip.mp4", import.meta.url)),
@@ -120,11 +120,11 @@ describeIntegration("a Lumen API host, through the SDK", () => {
       });
       const clip = composition.addNode({
         type: "media_in",
-        params: { kind: "video", source: assetSource(upload) },
+        params: { kind: "video", source: "clip" },
       });
       composition.addNode({ type: "media_output", inputs: { source: clip } });
 
-      const created = await lumen.render(composition);
+      const created = await lumen.render(composition, { assets: { clip: upload } });
       const done = await lumen.waitForRender(created.id);
       expect(done.status).toBe("succeeded");
 

@@ -266,17 +266,10 @@ impl Resolve for PublicAddressResolver {
 }
 
 /// The sources `composition` names that every use reads as a LUT, which may not be larger than
-/// [`MAX_LUT_BYTES`]. Nothing is claimed of a source an expression computes.
+/// [`MAX_LUT_BYTES`].
 pub(super) fn lut_only_sources(composition: &Composition) -> HashSet<String> {
-    let inventory = composition.media_dependencies();
-    if inventory
-        .dynamic
-        .iter()
-        .any(|param| param.kinds != [AssetKind::Lut])
-    {
-        return HashSet::new();
-    }
-    inventory
+    composition
+        .media_dependencies()
         .media
         .into_iter()
         .filter(|dependency| dependency.kinds == [AssetKind::Lut])

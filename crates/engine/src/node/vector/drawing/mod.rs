@@ -292,8 +292,8 @@ pub struct Text2dParams {
     /// another, and one glyph's outline has at most 4096 commands; more is a render error.
     #[meta(role = "text", multiline, recommended_rows = 4)]
     pub content: String,
-    /// Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers
-    /// to falls back as a `text` node's does.
+    /// Font family name, which the host may bind to a font. A family no font answers to falls
+    /// back as a `text` node's does.
     #[meta(format = "font_family")]
     pub font_family: String,
     /// Font size in pixels: the height of the font's em square. 0 draws nothing, and so does

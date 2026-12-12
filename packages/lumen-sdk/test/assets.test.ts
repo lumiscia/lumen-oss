@@ -1,10 +1,11 @@
+import { composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
 import type { AssetRef } from "@lumiscia/lumen-types";
 import { describe, expect, expectTypeOf, test } from "vitest";
 
 import { AssetUploadError } from "../src/assets.js";
 import { Lumen } from "../src/client.js";
 import { LumenError } from "../src/errors.js";
-import type { UploadAssetFiles, UploadedAsset } from "../src/types.js";
+import type { UploadAssetFiles, UploadAssetsProgress, UploadedAsset } from "../src/types.js";
 
 const assets = {
   interview: { type: "asset", name: "interview", kind: "video" },
@@ -127,6 +128,39 @@ describe("Lumen uploadAssets", () => {
     expect(retry.logo.id).toBe("ok.png");
   });
 
+  test("reports each asset's progress, failures included, and survives a throwing callback", async () => {
+    const host = fakeHost((id) =>
+      id === "a.mp4" ? validated("video") : { status: "rejected", rejectionReason: "empty" },
+    );
+    const events: UploadAssetsProgress<"interview" | "logo">[] = [];
+    const thrown = new Promise((resolve) => process.once("uncaughtException", resolve));
+
+    await expect(
+      host.lumen.uploadAssets(
+        assets,
+        { interview: file("a.mp4"), logo: file("logo.png") },
+        {
+          concurrency: 1,
+          onProgress: (progress) => {
+            events.push(progress);
+            if (progress.status === "uploading" && progress.key === "logo") {
+              throw new Error("callback");
+            }
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ uploaded: { interview: { id: "a.mp4" } }, failed: { logo: {} } });
+    await expect(thrown).resolves.toMatchObject({ message: "callback" });
+    expect(events).toEqual([
+      { key: "interview", status: "uploading", settled: 0, total: 2 },
+      { key: "interview", status: "validating", settled: 0, total: 2 },
+      { key: "interview", status: "validated", settled: 1, total: 2 },
+      { key: "logo", status: "uploading", settled: 1, total: 2 },
+      { key: "logo", status: "validating", settled: 1, total: 2 },
+      { key: "logo", status: "failed", settled: 2, total: 2 },
+    ]);
+  });
+
   test("retains completed uploads if a validated response is missing its kind", async () => {
     const host = fakeHost((id) =>
       id === "a.mp4" ? validated("video") : { status: "validated", kind: null },
@@ -171,5 +205,31 @@ describe("Lumen uploadAssets", () => {
     expect(host.requests).toEqual([]);
     // @ts-expect-error every declared asset needs a file
     void host.lumen.uploadAssets(assets, { interview: file("a.mp4") }).catch(() => {});
+  });
+});
+
+describe("declared composition assets", () => {
+  const declared = defineAssets({ interview: "video", logo: "image" });
+  const film = composition({ assets: declared, root: n.media_in({ source: declared.interview }) });
+  const binding = { media: "m_1" };
+  const lumen = new Lumen({ apiKey: "k", fetch: (() => Promise.reject(new Error("x"))) as never });
+  const settle = (promise: Promise<unknown>) => void promise.catch(() => {});
+
+  test("render and check need a binding for each declared name", () => {
+    settle(lumen.render(film, { assets: { interview: binding, logo: binding } }));
+    settle(
+      lumen.check(film, { assets: { logo: binding }, media: { interview: "https://x/a.mp4" } }),
+    );
+    settle(lumen.check(film, { media: { interview: "https://x/a.mp4", logo: "https://x/b.png" } }));
+    // @ts-expect-error `logo` is unbound
+    settle(lumen.render(film, { assets: { interview: binding } }));
+    // @ts-expect-error `closing` isn't declared
+    settle(lumen.render(film, { assets: { interview: binding, logo: binding, closing: binding } }));
+    // @ts-expect-error a declared composition needs its bindings
+    settle(lumen.check(film));
+    // A composition without declarations, or plain JSON, takes any names or none.
+    const loose = composition({ root: n.text() });
+    settle(lumen.render(loose));
+    settle(lumen.check(loose.toJSON(), { assets: { anything: binding } }));
   });
 });

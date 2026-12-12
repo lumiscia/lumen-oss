@@ -5,8 +5,8 @@ import type { LumenComposition } from "./schema.js";
 import type { AnimationInfo, CameraInfo, Diagnostic, MaterialInfo, MediaFailure } from "./runtime.js";
 
 /**
- * What a name in a request's `assets` stands for. The composition reads the name as it would
- * read `asset:<id>`, except that a video with sound can also be read as audio.
+ * What a name in a request's `assets` stands for: uploaded media, which the composition reads
+ * under the name as the kind it holds, and a video with sound also as audio.
  */
 export interface AssetBinding {
   /** The id of uploaded media, `m_` and 32 hex digits on `lumen-server`. */
@@ -198,7 +198,7 @@ export interface Health {
   readonly version: string;
 }
 
-/** Uploaded media. A composition uses it as `asset:<id>`. */
+/** Uploaded media. A request binds a name the composition uses to it with `assets`. */
 export interface Media {
   readonly contentType: string;
   /** RFC 3339 in UTC. */

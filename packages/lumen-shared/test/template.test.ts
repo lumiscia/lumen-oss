@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { defineAssets, defineProps, nodes as n, composition } from "../src/index.js";
 import { Composition } from "../src/composition.js";
 import { fn, frame, progress, tween, type Num } from "../src/expression.js";
 import { defineComposition, prop } from "../src/template.js";
@@ -147,5 +148,59 @@ describe("defineComposition", () => {
 
     expect(() => root.addNode(titleCard.clip())).toThrow("Function `fade_in` already exists.");
     expect(root.toJSON().compositions).toBeUndefined();
+  });
+
+  test("binds a declared asset to a template root and keeps the alias in the clip", () => {
+    const assets = defineAssets({ logo: "image", film: "video" });
+    const props = defineProps({ mark: prop.asset("image") });
+    const card = defineComposition({
+      name: "card",
+      props,
+      root: n.media_in({ kind: "image", source: props.mark }),
+    });
+    const film = composition({ root: card.clip({ props: { mark: assets.logo } }) });
+    expect(film.toJSON().nodes[0]?.params).toMatchObject({ props: { mark: "logo" } });
+    // @ts-expect-error A video cannot bind an image prop.
+    expect(() => card.clip({ props: { mark: assets.film } })).toThrow("image");
+  });
+
+  test("binds asset props by name or forwards them, and reads them as media sources", () => {
+    const card = defineComposition({
+      name: "card",
+      props: { photo: prop.asset("image"), reel: prop.asset("video") },
+      build: (c, { photo, reel }) => {
+        c.addAudio({ source: reel, startSeconds: 0, durationSeconds: 1 });
+        return c.addNode({ type: "media_in", params: { source: photo } });
+      },
+    });
+    const deck = defineComposition({
+      name: "deck",
+      props: { hero: prop.asset("image") },
+      build: (c, { hero }) => c.addNode(card.clip({ props: { photo: hero, reel: "=intro.mp4" } })),
+    });
+    const root = new Composition();
+    root.addNode(deck.clip({ props: { hero: "hero.png" } }));
+    const json = root.toJSON();
+
+    expect(json.compositions?.card?.props).toEqual({
+      photo: { type: "asset", kind: "image" },
+      reel: { type: "asset", kind: "video" },
+    });
+    expect(json.compositions?.card?.nodes[0]).toEqual({
+      id: 0,
+      type: "media_in",
+      params: { source: "=prop('photo')" },
+    });
+    expect(json.compositions?.card?.audio?.clips[0]?.source_id).toBe("=prop('reel')");
+    expect(json.compositions?.deck?.nodes[0]).toMatchObject({
+      params: { composition: "card", props: { photo: "=prop('hero')", reel: "==intro.mp4" } },
+    });
+    expect(json.nodes[0]).toMatchObject({ params: { props: { hero: "hero.png" } } });
+
+    const clip = card.clip as (options?: object) => unknown;
+    expect(() => clip()).toThrow("Asset prop `photo` of `card` is not set");
+    expect(() => clip({ props: { photo: "a.png", reel: "" } })).toThrow(
+      "Asset prop `reel` of `card` is not set",
+    );
   });
 });

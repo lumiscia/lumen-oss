@@ -175,6 +175,27 @@ describe("Player", () => {
     await act(async () => root.unmount());
   });
 
+  it("sends assets to the session, again only when an entry changed", async () => {
+    const preview = createLumenPreview();
+    const root = createRoot(document.createElement("div"));
+    const logo = new Blob(["i"]);
+    const render = (brand: string) =>
+      root.render(<Player preview={preview} assets={{ Brand: brand, logo }} />);
+
+    await act(async () => render("brand.ttf"));
+    const setInputs = sessions[0]?.setInputs;
+    const initial = setInputs?.mock.calls.length ?? 0;
+    await act(async () => render("brand.ttf"));
+    expect(setInputs).toHaveBeenCalledTimes(initial);
+
+    await act(async () => render("brand-2.ttf"));
+    expect(setInputs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assets: { Brand: "brand-2.ttf", logo } }),
+    );
+
+    await act(async () => root.unmount());
+  });
+
   it("starts the runtime this package ships unless given another", async () => {
     const preview = createLumenPreview();
     const root = createRoot(document.createElement("div"));

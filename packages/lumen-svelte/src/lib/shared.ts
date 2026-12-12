@@ -2,6 +2,7 @@ export { LumenPreviewContext, createLumenPreview } from "./preview.svelte.js";
 export type { PlayerProps } from "./types.js";
 export type {
   LumenLogLevel,
+  LumenPreviewAssets,
   LumenPreviewComposition,
   LumenPreviewError,
   LumenPreviewErrorCode,

@@ -196,13 +196,11 @@ let receive: (data: LumenPreviewWorkerCommand) => void = () => {};
 
 function load(loadId: number, compositionJson: string, media: string[] = []) {
   receive({
+    changed: media.map((name) => ({ name, role: "media", source: `https://a.test/${name}` })),
     clock: { atEpochMs: 0, originMs: 0, rate: 0 },
     compositionJson,
-    fonts: [],
-    keepFonts: [],
-    keepMedia: media,
+    keys: media.map((name) => `media:${name}`),
     loadId,
-    media: media.map((source) => [source, { source: `https://a.test/${source}` }]),
     type: "load",
   });
 }
@@ -504,13 +502,11 @@ describe("createLumenPreviewWorkerHost", () => {
     needs("B", [["clip", "video"]]);
     framesOf.set("B", ["clip"]);
     receive({
+      changed: [{ name: "clip", role: "media", source: "https://a.test/clip" }],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: 0, rate: 1 },
       compositionJson: "B",
-      fonts: [],
-      keepFonts: [],
-      keepMedia: ["clip"],
+      keys: ["media:clip"],
       loadId: 2,
-      media: [["clip", { source: "https://a.test/clip" }]],
       type: "load",
     });
     await vi.advanceTimersByTimeAsync(150);
@@ -601,13 +597,14 @@ describe("createLumenPreviewWorkerHost", () => {
     await startWorker();
     needs("A", [["logo", "image"]]);
     receive({
+      changed: [
+        { name: "logo", role: "media", source: "https://a.test/logo" },
+        { name: "Inter", role: "font", source: "https://a.test/inter.ttf" },
+      ],
       clock: { atEpochMs: 0, originMs: 0, rate: 0 },
       compositionJson: "A",
-      fonts: [["Inter", "https://a.test/inter.ttf"]],
-      keepFonts: ["Inter"],
-      keepMedia: ["logo"],
+      keys: ["media:logo", "font:Inter"],
       loadId: 1,
-      media: [["logo", { source: "https://a.test/logo" }]],
       type: "load",
     });
     await settle();
@@ -620,13 +617,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // Loads that count on the worker still having what it was sent before the unload.
     const reload = (loadId: number, compositionJson: string) =>
       receive({
+        changed: [],
         clock: { atEpochMs: 0, originMs: 0, rate: 0 },
         compositionJson,
-        fonts: [],
-        keepFonts: ["Inter"],
-        keepMedia: ["logo"],
+        keys: ["media:logo", "font:Inter"],
         loadId,
-        media: [],
         type: "load",
       });
     reload(3, "B");
@@ -639,6 +634,40 @@ describe("createLumenPreviewWorkerHost", () => {
       loadId: 4,
       media: { code: "media.not_found", source: "logo" },
     });
+  });
+
+  it("reads each asset as a font or as media by how the composition uses its name", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    inventories.set("A", {
+      dynamic: [],
+      fonts: [{ family: "Brand", uses: [] }],
+      media: [
+        {
+          kinds: ["image"],
+          source: "logo",
+          uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: ["image"] }],
+        },
+      ],
+    });
+    receive({
+      changed: [
+        { name: "Brand", role: "asset", source: "https://a.test/brand.ttf" },
+        { name: "logo", role: "asset", source: "https://a.test/logo" },
+        { name: "unused", role: "asset", source: "https://a.test/unused" },
+      ],
+      clock: { atEpochMs: 0, originMs: 0, rate: 0 },
+      compositionJson: "A",
+      keys: ["asset:Brand", "asset:logo", "asset:unused"],
+      loadId: 1,
+      type: "load",
+    });
+    await settle();
+
+    expect(
+      lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
+    ).toEqual(["image logo ready", "font Brand ready"]);
+    expect(drawn).toEqual(["A"]);
   });
 
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {
@@ -684,13 +713,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // 30 fps: frame 10 starts at 333 ms.
     const startMs = (10 * 1_000) / 30;
     receive({
+      changed: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: startMs, rate: 1 },
       compositionJson: "A",
-      fonts: [],
-      keepFonts: [],
-      keepMedia: [],
+      keys: [],
       loadId: 1,
-      media: [],
       type: "load",
     });
     await vi.advanceTimersByTimeAsync(200);
