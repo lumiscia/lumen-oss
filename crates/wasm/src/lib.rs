@@ -13,17 +13,18 @@ pub use demux::{MediaIndex, MediaIndexer};
 pub use preview::LumenPreviewController;
 
 /// What is wrong with a composition, without loading or rendering it: an array of diagnostics,
-/// errors and warnings both. With `fonts`, the families the page can load, a text family outside
-/// them that isn't the bundled one is a `font.fallback` warning; without it, fonts aren't checked.
-/// Sources and the values of `media_*` calls aren't checked, since the page passes its media only
-/// when it loads the composition.
+/// errors and warnings both. The page can load only the fonts the composition declares, so a text
+/// family that names no declared `font` asset and isn't the bundled one is a `font.fallback`
+/// warning. Sources and the values of `media_*` calls aren't checked, since the page passes its
+/// media only when it loads the composition.
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen::JsValue {
-    let known_font = |family: &str| fonts.iter().flatten().any(|font| font == family);
-    let known_font: Option<&dyn Fn(&str) -> bool> = fonts.is_some().then_some(&known_font);
+pub fn check(composition_json: &str) -> wasm_bindgen::JsValue {
+    let root = lumen_engine::json::read_document(composition_json).unwrap_or_default();
+    let known_font =
+        |family: &str| root["assets"].get(family).and_then(|kind| kind.as_str()) == Some("font");
     utils::diagnostics_value(&lumen_engine::json::check_before_media(
         composition_json,
-        known_font,
+        Some(&known_font),
     ))
 }
 

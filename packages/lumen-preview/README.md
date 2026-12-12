@@ -213,20 +213,22 @@ Diagnostic codes are public API, and new ones can appear in a patch release, so 
 ```ts
 const session = mountPreview(document.body, { preview, composition, runtime });
 
-const diagnostics = await session.check(draft); // a draft with errors resolves with them
+// A draft with errors resolves with them. Text in a family no declared `font` asset names warns
+// with `font.fallback`, since it renders in the bundled font.
+const diagnostics = await session.check(draft);
 const opacity = await session.evaluate(draft, { node: 4, param: "opacity", frame: 30 });
 const { media, fonts } = await session.mediaDependencies(draft);
 ```
 
 Without a preview, `loadLumenBindings()` loads the full wasm on the calling thread and resolves with all four functions: from `@lumiscia/lumen-preview/bindings` in a browser, which takes `{ previewWasmUrl }` for a page that hosts the wasm itself, or from `@lumiscia/lumen-preview/node` in Node.
 
-`check` returns diagnostics, each with a `severity`, a public `code`, a JSON pointer `path`, the `node` it's about when there is one, and a `message`. Given the font families the page provides, it also warns of text in any other family, which renders in the default font:
+`check` returns diagnostics, each with a `severity`, a public `code`, a JSON pointer `path`, the `node` it's about when there is one, and a `message`. It also warns, with `font.fallback`, of text in a family that names no `font` asset the composition declares, which renders in the default font:
 
 ```ts
 import { loadLumenBindings } from "@lumiscia/lumen-preview/node";
 
 const { check } = await loadLumenBindings();
-const diagnostics = check(JSON.stringify(composition), ["Inter"]);
+const diagnostics = check(JSON.stringify(composition));
 const ok = diagnostics.every((diagnostic) => diagnostic.severity !== "error");
 ```
 
