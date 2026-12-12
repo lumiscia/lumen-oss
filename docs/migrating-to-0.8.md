@@ -558,7 +558,7 @@ export const film = composition({
 
 ### Template sound
 
-A `clip` node is silent. In 0.7 a template's audio played wherever a clip played it and followed the clip's timing and speed. In 0.8 its sound plays only where an audio clip with `composition` places it. `place()` makes both from one set of options: `visual`, the clip node, and `audio`, the audio clip that plays the template's sound over the same frames.
+A `clip` node is silent. In 0.7 a template's audio played wherever a clip played it and followed the clip's timing and speed. In 0.8 its sound plays only where an audio clip with `composition` places it. Use `place()` to get the silent clip in `visual` and, when playback supports it, the matching audio clip in `audio`. For the picture alone, `clip(options)` is shorthand for `place(options).visual`.
 
 Before:
 
@@ -612,7 +612,11 @@ export const film = composition({
 }
 ```
 
-The audio clip takes the clip's `start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame` and `on_end` (`hide`, `hold` or `loop`; `hold` is silence), plus `track_id`, `gain` and fades. Template sound can't be reversed, ping-ponged or played at another speed: those are validation errors, and reading `audio` from a placement with `reverse: true` or `on_end: "ping_pong"` throws. A `time_remap` above a clip changes only its picture. Placing a template that has no sound warns `audio.silent_composition`.
+With `reverse: true` or `on_end: "ping_pong"`, the placement's `audio` is `undefined`. If the mode can vary, narrow it before adding sound, for example with `audio: hit.audio === undefined ? [] : [hit.audio]`.
+
+In this example the template has 30 frames, but the placement has no explicit duration. Omitting `duration_frames` or passing `-1` means the placement runs to the end of the parent. Its `start_frame`, `elapsed_frames` and `active` expressions remain available. Its `duration_frames`, `end_frame` and `progress` are `undefined`. To use those expressions, pass a duration such as `30` or `"=fps"`. If a numeric duration could be `-1`, check the field you need, for example with `hit.progress ?? 1` for opacity.
+
+The audio clip takes the clip's `start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame` and `on_end` (`hide`, `hold` or `loop`), plus `track_id`, `gain` and fades. With `hold`, the clip plays silence once the range runs out. The engine rejects reverse, ping-pong and speed changes on a template's audio clip. A `time_remap` above a clip changes only its picture. Placing a template that has no sound warns `audio.silent_composition`.
 
 ## Audio clips
 

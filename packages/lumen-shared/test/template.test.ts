@@ -162,23 +162,32 @@ describe("defineComposition", () => {
     expect(placed.active.toString()).toBe("=((frame >= 12) && (frame < (12 + 24)))");
   });
 
-  test("times a placement from expressions, and leaves an open end unknown", () => {
+  test("leaves end-dependent timing undefined when a placement runs to the parent's end", () => {
     const hit = defineComposition({ name: "hit", build: () => n.background() });
-    const placed = hit.place({ start_frame: sec(1) });
-    expect(placed.active.toString()).toBe("=(frame >= 1s)");
-    expect(placed.elapsed_frames.toString()).toBe("=(frame - 1s)");
-    expect(() => placed.end_frame).toThrow("set `duration_frames`");
-    expect(() => placed.progress).toThrow("set `duration_frames`");
+    for (const placed of [
+      hit.place({ start_frame: sec(1) }),
+      hit.place({ start_frame: sec(1), duration_frames: -1 }),
+    ]) {
+      expect(placed.active.toString()).toBe("=(frame >= 1s)");
+      expect(placed.elapsed_frames.toString()).toBe("=(frame - 1s)");
+      expect({ ...placed }).toMatchObject({
+        duration_frames: undefined,
+        end_frame: undefined,
+        progress: undefined,
+      });
+    }
     const timed = hit.place({ start_frame: "=fps", duration_frames: fps.mul(2) });
     expect(timed.end_frame.toString()).toBe("=(fps + (fps * 2))");
   });
 
-  test("throws on reading the sound of a reversed or ping-pong placement", () => {
+  test("reversed and ping-pong placements can be copied with their picture and no audio", () => {
     const hit = defineComposition({ name: "hit", build: () => n.background() });
-    const message = "precomposition audio cannot play reversed or ping-pong yet";
-    expect(() => hit.place({ reverse: true }).audio).toThrow(message);
-    expect(() => hit.place({ on_end: "ping_pong" }).audio).toThrow(message);
-    expect(hit.place({ reverse: true }).visual.params).toMatchObject({ reverse: true });
+    for (const options of [{ reverse: true }, { on_end: "ping_pong" }] as const) {
+      const placed = hit.place(options);
+      expect({ ...placed }).toMatchObject({ audio: undefined, visual: { params: options } });
+      expect(placed.visual).toEqual(hit.clip(options));
+      expect(JSON.parse(JSON.stringify(placed))).not.toHaveProperty("audio");
+    }
   });
 
   test("checks a placement's sound against the definition listed under its name", () => {

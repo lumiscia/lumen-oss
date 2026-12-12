@@ -211,11 +211,9 @@ export function defineComposition<
         crossfade_seconds,
       }).filter(([, value]) => value !== undefined),
     );
-    const audio = (): CompositionAudioOptions => {
-      if (reverse === true || on_end === "ping_pong") {
-        throw new Error("precomposition audio cannot play reversed or ping-pong yet");
-      }
-      const value: CompositionAudioOptions & { [clipDefinition]: unknown } = {
+    let audio: (CompositionAudioOptions & { [clipDefinition]: unknown }) | undefined;
+    if (reverse !== true && on_end !== "ping_pong") {
+      audio = {
         composition: name,
         ...range,
         ...(on_end === undefined ? {} : { on_end }),
@@ -223,8 +221,7 @@ export function defineComposition<
         ...mix,
         [clipDefinition]: definition,
       };
-      return value;
-    };
+    }
     const { start_frame = 0, duration_frames } = timing;
     const play = playTiming(
       timingValue(start_frame),
@@ -232,15 +229,7 @@ export function defineComposition<
         ? undefined
         : timingValue(duration_frames),
     );
-    return Object.freeze(
-      Object.defineProperties(
-        { visual: node as ClipValue },
-        {
-          ...Object.getOwnPropertyDescriptors(play),
-          audio: { enumerable: true, get: audio },
-        },
-      ),
-    ) as Placement<TemplateOutput>;
+    return Object.freeze({ visual: node as ClipValue, audio, ...play });
   };
   const clip = (options?: ClipOptions<PropDeclarations>) => place(options).visual;
   const definition = Object.freeze({

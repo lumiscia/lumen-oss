@@ -23,28 +23,21 @@ function frames(value: Num): Expr<number> {
   return value instanceof Expr ? value : grouped<number>(formatNumber(value));
 }
 
-/**
- * The timing of something that plays from frame `start` for `duration` frames. Without a duration
- * it plays to the end of the composition it is in, whose length expressions cannot read, so its
- * `duration_frames`, `end_frame` and `progress` throw.
- */
-export function playTiming(start: Num, duration?: Num): PlayTiming {
+/** Without a duration, playback runs to the parent's end, which expressions cannot read. */
+export function playTiming(start: Num, duration: Num): PlayTiming;
+export function playTiming(start: Num, duration?: Num): PlayTiming | PlayTiming<undefined>;
+export function playTiming(start: Num, duration?: Num): PlayTiming | PlayTiming<undefined> {
   const start_frame = frames(start);
   const elapsed_frames = frame.sub(start_frame);
   if (duration === undefined) {
-    const unknown = (): never => {
-      throw new TypeError(
-        "A placement without `duration_frames` plays to the end of the composition it is in, so its `duration_frames`, `end_frame` and `progress` are unknown; set `duration_frames`.",
-      );
+    return {
+      start_frame,
+      end_frame: undefined,
+      duration_frames: undefined,
+      elapsed_frames,
+      progress: undefined,
+      active: frame.gte(start_frame),
     };
-    return Object.defineProperties(
-      { start_frame, elapsed_frames, active: frame.gte(start_frame) },
-      {
-        duration_frames: { get: unknown },
-        end_frame: { get: unknown },
-        progress: { get: unknown },
-      },
-    ) as PlayTiming;
   }
   const duration_frames = frames(duration);
   const end_frame = start_frame.add(duration_frames);
