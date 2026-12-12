@@ -617,9 +617,12 @@ export class LumenPreviewSession {
 
   /**
    * Reports an audio source's failure to `onError` once per load. Returns whether the load is still
-   * the current one, as the callback may have loaded or attached again.
+   * the current one, as a subscriber or the callback may have loaded or attached again.
    */
   #reportAudioFailure(load: Load, source: string, failure: MediaFailure): boolean {
+    if (this.#live?.load !== load) {
+      return false;
+    }
     const reported = this.#reportedAudio.get(load) ?? new Set<string>();
     if (!reported.has(source)) {
       reported.add(source);
@@ -694,10 +697,8 @@ export class LumenPreviewSession {
           source,
           wanted: ["audio"],
         };
+        // The worker answers with the media of the load that still wants the source, which reports it.
         live.post({ failure, requestId, type: "audio-source-settled" });
-        if (live.load) {
-          this.#reportAudioFailure(live.load, source, failure);
-        }
       },
     );
   }
