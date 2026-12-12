@@ -109,6 +109,8 @@ export class LumenPreviewSession {
   // leaves the new attempt to settle.
   #readyAttempt = 0;
   #readyWaiters: ((error: LumenPreviewError | null) => void)[] = [];
+  // The audio sources each load has reported failed to `onError`.
+  #reportedAudio = new WeakMap<Load, Set<string>>();
 
   constructor({ audio, preview, runtime, runtimeUrl, ...inputs }: LumenPreviewSessionOptions) {
     this.#audioOptions = audio;
@@ -605,7 +607,27 @@ export class LumenPreviewSession {
       media: { failed: count("failed"), pending: count("pending"), ready: count("ready") },
     });
     live.transport.updateHold();
+    for (const { failure, kind, source } of media) {
+      if (kind === "audio" && failure && !this.#reportAudioFailure(load, source, failure)) {
+        return;
+      }
+    }
     this.#checkReady(load);
+  }
+
+  /**
+   * Reports an audio source's failure to `onError` once per load. Returns whether the load is still
+   * the current one, as the callback may have loaded or attached again.
+   */
+  #reportAudioFailure(load: Load, source: string, failure: MediaFailure): boolean {
+    const reported = this.#reportedAudio.get(load) ?? new Set<string>();
+    if (!reported.has(source)) {
+      reported.add(source);
+      this.#reportedAudio.set(load, reported);
+      const message = `${failure.source}: ${failure.details}`;
+      this.#reportError("audio_failed", "audio", message, [], failure);
+    }
+    return this.#live?.load === load;
   }
 
   /** Settles `whenReady` once a frame of the composition is shown and nothing it needs is pending. */
@@ -615,26 +637,15 @@ export class LumenPreviewSession {
     if (this.#live?.load !== load || this.#ready || !load.isShown || !media || load.mediaPending) {
       return;
     }
-    // Only audio can fail without failing the load. Each failure is reported here, once per load.
-    const attempt = this.#readyAttempt;
-    let first: LumenPreviewError | null = null;
-    for (const { failure } of media) {
-      if (failure) {
-        const reported = this.#reportError(
-          "audio_failed",
-          "audio",
-          `${failure.source}: ${failure.details}`,
-          [],
-          failure,
-        );
-        first ??= reported;
-        // The onError just called may have loaded or attached again.
-        if (attempt !== this.#readyAttempt) {
-          return;
-        }
-      }
-    }
-    this.#settleReady(first);
+    const failure = media.find((entry) => entry.failure)?.failure ?? null;
+    this.#settleReady(
+      failure && {
+        code: "audio_failed",
+        diagnostics: [],
+        media: failure,
+        message: `${failure.source}: ${failure.details}`,
+      },
+    );
   }
 
   #restartReady(): void {
@@ -683,9 +694,10 @@ export class LumenPreviewSession {
           source,
           wanted: ["audio"],
         };
-        // Reported with the load's readiness, which the worker settles from this answer.
-        reportConsoleError("audio", error);
         live.post({ failure, requestId, type: "audio-source-settled" });
+        if (live.load) {
+          this.#reportAudioFailure(live.load, source, failure);
+        }
       },
     );
   }

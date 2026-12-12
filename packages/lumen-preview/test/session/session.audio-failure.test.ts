@@ -7,19 +7,67 @@ vi.mock("../../src/audio-engine.js", async () => ({
   LumenAudioEngine: (await import("./fake-audio-engine.js")).FakeAudioEngine,
 }));
 
+const corrupt = {
+  code: "media.decode" as const,
+  details: "corrupt",
+  source: "bad",
+  wanted: ["audio" as const],
+};
+const corruptError = {
+  code: "audio_failed",
+  diagnostics: [],
+  media: corrupt,
+  message: "bad: corrupt",
+};
+
 describe("LumenPreviewSession: audio failures", () => {
   useSessionEnvironment();
+
+  it("reports a failed decode when it fails, while other audio is still loading, and not again once ready", async () => {
+    const onError = vi.fn();
+    const { session, worker } = await playable({ onError });
+    const loadId = worker.ofType("load").at(-1)?.loadId as number;
+    audio.instances
+      .at(-1)
+      ?.loadSource.mockRejectedValue(Object.assign(new Error("corrupt"), { media: corrupt }));
+    let ready: unknown = "waiting";
+    void session.whenReady().then((error) => (ready = error));
+
+    worker.emit({
+      input: "https://a.test/bad.wav",
+      requestId: 1,
+      source: "bad",
+      type: "audio-source",
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+    worker.emit({ actualFps: 0, frame: 0, loadId, renderMs: 1, seekId: 0, type: "frame" });
+    const failed = {
+      failure: corrupt,
+      kind: "audio" as const,
+      source: "bad",
+      status: "failed" as const,
+    };
+    worker.emit({
+      loadId,
+      media: [failed, { failure: null, kind: "audio", source: "slow", status: "pending" }],
+      type: "media",
+    });
+    expect(onError.mock.calls).toEqual([[corruptError]]);
+    expect(ready).toBe("waiting");
+
+    worker.emit({
+      loadId,
+      media: [failed, { failure: null, kind: "audio", source: "slow", status: "ready" }],
+      type: "media",
+    });
+    await expect(session.whenReady()).resolves.toEqual(corruptError);
+    expect(onError).toHaveBeenCalledOnce();
+  });
 
   it("reports each audio failure to onError once, and is ready with the first", async () => {
     const onError = vi.fn();
     const { session, worker } = await playable({ onError });
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
-    const corrupt = {
-      code: "media.decode" as const,
-      details: "corrupt",
-      source: "bad",
-      wanted: ["audio" as const],
-    };
     const missing = {
       code: "media.not_found" as const,
       details: "`media` has no entry by this name",
@@ -48,14 +96,8 @@ describe("LumenPreviewSession: audio failures", () => {
       type: "media",
     });
 
-    const first = {
-      code: "audio_failed",
-      diagnostics: [],
-      media: corrupt,
-      message: "bad: corrupt",
-    };
     expect(onError.mock.calls).toEqual([
-      [first],
+      [corruptError],
       [
         {
           code: "audio_failed",
@@ -65,6 +107,6 @@ describe("LumenPreviewSession: audio failures", () => {
         },
       ],
     ]);
-    await expect(session.whenReady()).resolves.toEqual(first);
+    await expect(session.whenReady()).resolves.toEqual(corruptError);
   });
 });
