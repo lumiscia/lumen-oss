@@ -491,10 +491,11 @@ fn run_ffmpeg(args: &[&str], stdin: Option<&[u8]>) -> bool {
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => {
-            eprintln!("ffmpeg CLI unavailable ({error}); skipping");
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("ffmpeg CLI not installed; skipping");
             return false;
         }
+        Err(error) => panic!("failed to run ffmpeg: {error}"),
     };
     if let Some(stdin) = stdin {
         // A failure to start encoding shows up as the exit status.

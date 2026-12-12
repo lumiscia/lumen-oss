@@ -1177,12 +1177,17 @@ fn media_hosts_must_be_public_on_every_connection() {
     );
 }
 
-/// Returns `None` when the machine has no usable GPU adapter.
+/// Returns `None` when the machine has no usable GPU adapter. Panics instead when
+/// `LUMEN_REQUIRE_GPU` is `1`.
 fn render_outcome(server: &Server, body: &Value) -> Option<(String, Value)> {
     let id = server.submit(body);
     let progress = server.wait_for_state(&id, &["succeeded", "failed"]);
     let error = progress["error"]["message"].as_str().unwrap_or_default();
     if error.contains("failed to create GPU renderer") {
+        assert!(
+            std::env::var_os("LUMEN_REQUIRE_GPU").is_none_or(|value| value != "1"),
+            "a GPU is required (LUMEN_REQUIRE_GPU=1), but the server has none: {error}"
+        );
         eprintln!("skipping GPU-backed lumen-server test: {error}");
         return None;
     }
@@ -1409,10 +1414,7 @@ fn renders_stills_read_as_video_with_gpu() {
 fn staged_playlists_cannot_reach_files_outside_the_job_with_gpu() {
     let fixtures = tempfile::tempdir().expect("fixture directory");
     let segment = fixtures.path().join("outside.ts");
-    if !write_video(&segment) {
-        eprintln!("no H.264 encoder; skipping lumen-server playlist containment test");
-        return;
-    }
+    write_video(&segment);
     let media = MediaServer::start_with_playlist(format!(
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1.0,\n{}\n#EXT-X-ENDLIST\n",
         segment.display()
@@ -1435,19 +1437,17 @@ fn staged_playlists_cannot_reach_files_outside_the_job_with_gpu() {
     );
 }
 
-fn write_video(path: &Path) -> bool {
-    write_video_with_sound(path, false)
+fn write_video(path: &Path) {
+    write_video_with_sound(path, false);
 }
 
 /// Six frames at 24 fps, with a quarter second of a loud square wave when `sound` is set.
-fn write_video_with_sound(path: &Path, sound: bool) -> bool {
+fn write_video_with_sound(path: &Path, sound: bool) {
     let config = VideoEncoderConfig::cpu_rgba(32, 24, 24, "libx264");
     let audio = sound.then(|| AudioEncoderConfig::aac(48_000, 2));
-    let Ok(mut encoder) =
+    let mut encoder =
         MuxedEncoder::create_with_audio(path.to_string_lossy().to_string(), config, audio)
-    else {
-        return false;
-    };
+            .expect("open a libx264 encoder for the fixture video");
     if sound {
         let samples = 12_000;
         let interleaved_f32 = (0..samples * 2)
@@ -1475,7 +1475,6 @@ fn write_video_with_sound(path: &Path, sound: bool) -> bool {
             .expect("write frame");
     }
     encoder.finish().expect("finish encode");
-    true
 }
 
 fn serving_from(directory: &Path, args: &[&str]) -> Server {
@@ -1873,10 +1872,8 @@ fn renders_and_checks_read_names_bound_to_uploaded_media() {
     let server = Server::start(&[]);
     let dir = tempfile::tempdir().expect("fixture directory");
     let (talk, silent) = (dir.path().join("talk.mp4"), dir.path().join("silent.mp4"));
-    if !write_video_with_sound(&talk, true) || !write_video(&silent) {
-        eprintln!("no H.264 encoder; skipping lumen-server asset binding test");
-        return;
-    }
+    write_video_with_sound(&talk, true);
+    write_video(&silent);
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
     let font = media_id(&upload(&server, "Roboto.ttf", "font/ttf", &roboto()));
     let talk = upload(&server, "talk.mp4", "video/mp4", &fs::read(talk).unwrap());
@@ -2017,10 +2014,7 @@ fn renders_the_picture_and_sound_of_a_bound_video_with_gpu() {
     let server = Server::start(&[]);
     let dir = tempfile::tempdir().expect("fixture directory");
     let talk = dir.path().join("talk.mp4");
-    if !write_video_with_sound(&talk, true) {
-        eprintln!("no H.264 encoder; skipping lumen-server bound video test");
-        return;
-    }
+    write_video_with_sound(&talk, true);
     let talk = media_id(&upload(
         &server,
         "talk.mp4",

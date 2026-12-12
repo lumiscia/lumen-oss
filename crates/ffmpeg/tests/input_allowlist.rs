@@ -1,6 +1,8 @@
 //! `InputContext::open` must keep reading what people upload and refuse inputs that name other files.
 
-use std::{fs, path::Path, process::Command};
+mod support;
+
+use std::{fs, path::Path};
 
 use lumen_ffmpeg::{
     ALLOWED_INPUT_FORMATS, CpuVideoFrame, InputContext, MuxedEncoder, PixelFormat,
@@ -59,11 +61,10 @@ fn video_size(path: &Path) -> (u32, u32) {
     (stream.width, stream.height)
 }
 
-fn write_segment(path: &Path) -> bool {
+fn write_segment(path: &Path) {
     let config = VideoEncoderConfig::cpu_rgba(32, 24, 24, "libx264");
-    let Ok(mut encoder) = MuxedEncoder::create(path.to_string_lossy().to_string(), config) else {
-        return false;
-    };
+    let mut encoder = MuxedEncoder::create(path.to_string_lossy().to_string(), config)
+        .expect("open a libx264 encoder for the fixture segment");
     for pts in 0..6 {
         encoder
             .write_video_frame(&CpuVideoFrame {
@@ -77,7 +78,6 @@ fn write_segment(path: &Path) -> bool {
             .expect("write frame");
     }
     encoder.finish().expect("finish encode");
-    true
 }
 
 fn assert_refused(path: &Path) {
@@ -94,10 +94,7 @@ fn assert_refused(path: &Path) {
 fn inputs_that_name_other_files_are_refused() {
     let dir = tempfile::tempdir().expect("temp dir");
     let segment = dir.path().join("outside.ts");
-    if !write_segment(&segment) {
-        eprintln!("no H.264 encoder; skipping reference-following input test");
-        return;
-    }
+    write_segment(&segment);
 
     let playlist = dir.path().join("stream.m3u8");
     fs::write(
@@ -187,10 +184,6 @@ fn images_open_without_needing_an_encoder() {
 
 #[test]
 fn common_upload_formats_still_open() {
-    if Command::new("ffmpeg").arg("-version").output().is_err() {
-        eprintln!("ffmpeg CLI unavailable; skipping upload format test");
-        return;
-    }
     let dir = tempfile::tempdir().expect("temp dir");
     let video = "testsrc2=size=32x24:rate=25:duration=0.3";
     let audio = "sine=frequency=440:duration=0.3";
@@ -234,15 +227,10 @@ fn common_upload_formats_still_open() {
         ("audio.caf", audio, &[]),
     ] {
         let path = dir.path().join(file);
-        let generated = Command::new("ffmpeg")
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-            .args(["-i", source])
-            .args(encoder_args)
-            .arg(&path)
-            .status()
-            .expect("run ffmpeg");
-        if !generated.success() {
-            eprintln!("skipping {file}: this FFmpeg can't encode it");
+        if !support::ffmpeg(
+            &[&["-f", "lavfi", "-i", source], encoder_args].concat(),
+            &path,
+        ) {
             continue;
         }
         let input = InputContext::open(path.to_string_lossy().to_string())

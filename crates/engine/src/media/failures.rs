@@ -1,19 +1,15 @@
 //! What each loader reports for a source that is missing, of another kind, unsupported or
 //! corrupt: one failure shape for every kind, read through its public code.
 
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 use super::{AssetKind, FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver};
-use crate::error::MediaError;
+use crate::{error::MediaError, media::test_ffmpeg::ffmpeg};
 
+/// `None` when the ffmpeg CLI or the encoder is missing.
 fn generate(dir: &Path, name: &str, args: &[&str]) -> Option<String> {
     let path = dir.join(name);
-    let status = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-        .args(args)
-        .arg(&path)
-        .status();
-    matches!(status, Ok(status) if status.success()).then(|| path.to_string_lossy().to_string())
+    ffmpeg(&[&["-f", "lavfi"], args].concat(), &path).then(|| path.to_string_lossy().to_string())
 }
 
 /// What a source of one kind fails with when opened as `wanted`.
@@ -82,7 +78,6 @@ fn a_source_that_cant_be_used_fails_with_the_same_shape_for_every_kind() {
         ),
         generate(dir, "voice.mp4", &[tone[0], tone[1], "-c:a", "aac"]),
     ) else {
-        eprintln!("ffmpeg CLI unavailable; skipping the media failure table");
         return;
     };
     let webm = generate(
