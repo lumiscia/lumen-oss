@@ -302,8 +302,9 @@ impl Composition {
     }
 
     /// Visits each node a frame may record, with the name of the template it's in, once per scene:
-    /// from the output through each node's inputs, into the template each clip plays, and into
-    /// only the layers a `switch` can select.
+    /// from the output through each node's inputs, into the template each clip plays, into only
+    /// the layers a `switch` can select, and not into a `merge_3d` whose `visible` is literally
+    /// false.
     pub(crate) fn try_for_each_recorded_node<'a, E>(
         &'a self,
         mut visit: impl FnMut(Option<&'a str>, &'a Graph, &'a NodeKind) -> Result<(), E>,
@@ -340,6 +341,9 @@ impl Composition {
                         .iter()
                         .map(|drawing| (scene, template, graph, drawing.node)),
                 ),
+                #[cfg(feature = "3d")]
+                NodeKind::Merge3d(merge)
+                    if matches!(merge.params.visible, crate::node::Deferred::Value(false)) => {}
                 _ => pending.extend(
                     node.input_ports()
                         .into_iter()
@@ -997,6 +1001,67 @@ mod validation_tests {
         assert_eq!(composition.template_name(SceneId::Template(1)), Some("b"));
         assert_eq!(composition.template_name(SceneId::Root), None);
         assert!(composition.template("c").is_none());
+    }
+
+    /// A shader that doesn't compile shown on a plane in a `merge_3d` with `visible`, and with
+    /// `shared`, the same shader on a second plane outside that merge.
+    #[cfg(feature = "3d")]
+    fn hidden_shader_scene(visible: serde_json::Value, shared: bool) -> serde_json::Value {
+        let mut nodes = vec![
+            json!({ "id": 1, "type": "background" }),
+            json!({ "id": 2, "type": "wgsl_shader", "params": {
+                "shader": "@compute @workgroup_size(8, 8, 1) fn cs_main() { let x = ; }"
+            } }),
+            json!({ "id": 3, "type": "image_plane_3d" }),
+            json!({ "id": 4, "type": "merge_3d", "params": { "visible": visible } }),
+            json!({ "id": 5, "type": "render_3d" }),
+            json!({ "id": 9, "type": "media_output" }),
+        ];
+        let mut connections = vec![
+            json!({ "from_node": 1, "to_node": 2, "to_port": "source" }),
+            json!({ "from_node": 2, "to_node": 3, "to_port": "source" }),
+            json!({ "from_node": 3, "to_node": 4, "to_port": "objects" }),
+            json!({ "from_node": 5, "to_node": 9, "to_port": "source" }),
+        ];
+        if shared {
+            nodes.push(json!({ "id": 6, "type": "image_plane_3d" }));
+            nodes.push(json!({ "id": 7, "type": "merge_3d" }));
+            connections.extend([
+                json!({ "from_node": 2, "to_node": 6, "to_port": "source" }),
+                json!({ "from_node": 4, "to_node": 7, "to_port": "objects" }),
+                json!({ "from_node": 6, "to_node": 7, "to_port": "objects" }),
+                json!({ "from_node": 7, "to_node": 5, "to_port": "scene" }),
+            ]);
+        } else {
+            connections.push(json!({ "from_node": 4, "to_node": 5, "to_port": "scene" }));
+        }
+        json!({
+            "timeline": { "fps": 30, "duration_frames": 10 },
+            "render_settings": { "width": 16, "height": 16 },
+            "nodes": nodes,
+            "connections": connections
+        })
+    }
+
+    #[cfg(all(feature = "3d", not(target_arch = "wasm32")))]
+    #[test]
+    fn only_a_merge_3d_hidden_on_every_frame_keeps_its_shaders_from_compiling() {
+        let rows = [
+            (json!(false), false, false),
+            (json!("=frame > 5"), false, true),
+            (json!(false), true, true),
+        ];
+        for (visible, shared, compiled) in rows {
+            let result = crate::json::parse_value(&hidden_shader_scene(visible.clone(), shared));
+            let error = result.err().map(|error| error.to_string());
+            assert_eq!(
+                error
+                    .as_ref()
+                    .map(|error| error.contains("expected expression")),
+                compiled.then_some(true),
+                "visible {visible}, shared {shared}: {error:?}"
+            );
+        }
     }
 }
 
