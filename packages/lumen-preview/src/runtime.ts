@@ -10,8 +10,8 @@ import type {
 import { LumenMediaBridge, toUint8Array } from "./media/index.js";
 import type {
   FileMediaKind,
-  LumenMediaTarget,
   MediaSourceInput,
+  NativeVideoFrameTarget,
   VideoSourceRegistration,
 } from "./media/index.js";
 import type { PlaybackRange } from "./playback-range.js";
@@ -26,7 +26,7 @@ interface FramePlan {
 }
 
 /** The wasm controller, whose media comes from the bridge. */
-export interface LumenPreviewControllerBinding extends LumenMediaTarget {
+export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
   clearPlaybackRange(): void;
   durationFrames(): number;
   fps(): number;

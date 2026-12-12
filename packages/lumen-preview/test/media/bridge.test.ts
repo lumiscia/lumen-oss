@@ -6,6 +6,8 @@ import type {
   MediaRequestInit,
   NativeVideoFrameTarget,
 } from "../../src/media/types.js";
+import { Picture } from "../../src/media/video-decoder.js";
+import { errorMediaFailure } from "../../src/session/errors.js";
 
 type FakeFrame = {
   close: () => void;
@@ -17,7 +19,7 @@ const mock = vi.hoisted(() => ({
   frames: [] as { closed: boolean }[],
   inputs: [] as { disposed: boolean }[],
   decode: null as
-    | (() => Promise<{ videoFrame: FakeFrame; width: number; height: number; rotation?: number }>)
+    | (() => Promise<{ picture: Picture; width: number; height: number; rotation?: number }>)
     | null,
 }));
 
@@ -39,7 +41,9 @@ vi.mock("../../src/media/video-session.js", async (importOriginal) => ({
       for (const frame of frames) {
         results.set(
           frame,
-          mock.decode ? await mock.decode() : { videoFrame: fakeFrame(), width: 1, height: 1 },
+          mock.decode
+            ? await mock.decode()
+            : { picture: picture(fakeFrame()), width: 1, height: 1 },
         );
       }
       return results;
@@ -58,6 +62,27 @@ function fakeFrame(): FakeFrame {
   mock.frames.push(frame);
   return frame;
 }
+
+function picture(frame: FakeFrame): Picture {
+  return new Picture(frame as unknown as VideoFrame);
+}
+
+/** A 2x2 I420 frame whose copy is `copyTo`. */
+function i420(copyTo: () => Promise<PlaneLayout[]>) {
+  return Object.assign(fakeFrame(), {
+    format: "I420",
+    colorSpace: {},
+    visibleRect: { width: 2, height: 2 },
+    allocationSize: () => 6,
+    copyTo,
+  });
+}
+
+const I420_LAYOUT = [
+  { offset: 0, stride: 2 },
+  { offset: 4, stride: 1 },
+  { offset: 5, stride: 1 },
+];
 
 function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
   const frames = new Set<string>();
@@ -83,6 +108,7 @@ function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
     setImage: vi.fn((id: string, width: number) => images.set(id, width)),
     setVideoFrameCacheBytes: () => {},
     setVideoFrame: vi.fn((id: string, frame: number) => frames.add(`${id}:${frame}`)),
+    setVideoFrameYuv: vi.fn(),
     setVideoMetadata: vi.fn(),
     ...overrides,
   };
@@ -141,7 +167,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 1);
       await Promise.resolve();
@@ -164,7 +190,7 @@ describe("LumenMediaBridge", () => {
       const read = fakeFrame();
       read.copyTo = () => gate.promise;
       mock.decode = async () => {
-        return { videoFrame: read, width: 1, height: 1 };
+        return { picture: picture(read), width: 1, height: 1 };
       };
       const stale = bridge.loadVideoFrame("clip", 0);
       await vi.waitFor(() => expect(mock.frames.length).toBeGreaterThan(0));
@@ -195,13 +221,95 @@ describe("LumenMediaBridge", () => {
         ],
       };
       mock.decode = async () => {
-        return { videoFrame: nv12, width: 2, height: 4, rotation: 90 };
+        return { picture: picture(nv12), width: 2, height: 4, rotation: 90 };
       };
 
       await bridge.loadVideoFrame("clip", 0);
 
       expect(setVideoFrameYuv.mock.calls[0]?.slice(2, 5)).toEqual([4, 2, "NV12"]);
       expect(setVideoFrameYuv.mock.calls[0]?.slice(10, 13)).toEqual([90, 2, 4]);
+    });
+
+    it("reports an alpha picture that can't be read as that source's frame failing to decode", async () => {
+      const { target } = fakeTarget();
+      const bridge = new LumenMediaBridge(target);
+      await bridge.registerVideoSource("clip", "clip.webm", FPS);
+      const color = i420(async () => I420_LAYOUT);
+      const alpha = i420(() => Promise.reject(new DOMException("detached", "InvalidStateError")));
+      mock.decode = async () => ({
+        picture: new Picture(color as unknown as VideoFrame, alpha as unknown as VideoFrame),
+        width: 2,
+        height: 2,
+      });
+
+      const error = await bridge.loadVideoFrame("clip", 3).catch((caught: unknown) => caught);
+
+      expect(errorMediaFailure(error)).toMatchObject({ code: "media.decode", source: "clip" });
+      expect(String(error)).toContain('video frame 3 failed to decode for "clip"');
+      expect(target.setVideoFrameYuv).not.toHaveBeenCalled();
+      expect(color.closed && alpha.closed).toBe(true);
+    });
+
+    it("drops its transfer buffers once no video source remains", async () => {
+      const { target } = fakeTarget();
+      const bridge = new LumenMediaBridge(target);
+      mock.decode = async () => ({
+        picture: picture(i420(async () => I420_LAYOUT)),
+        width: 2,
+        height: 2,
+      });
+      const sent = () =>
+        vi.mocked(target.setVideoFrameYuv).mock.calls.map((call) => call[5].buffer);
+
+      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.loadVideoFrame("clip", 0);
+      await bridge.loadVideoFrame("clip", 1);
+      bridge.removeVideoSource("clip");
+      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.loadVideoFrame("clip", 0);
+
+      const [first, second, third] = sent();
+      expect(second).toBe(first);
+      expect(third).not.toBe(first);
+    });
+
+    it("stops copying a load's frames once its last source is removed or the bridge cleared", async () => {
+      for (const remove of ["source", "clear"] as const) {
+        const { target } = fakeTarget();
+        const bridge = new LumenMediaBridge(target);
+        await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const first = i420(async () => {
+          await gate;
+          return I420_LAYOUT;
+        });
+        const second = i420(async () => I420_LAYOUT);
+        const copied = [vi.spyOn(first, "copyTo"), vi.spyOn(second, "copyTo")];
+        const closed = [vi.spyOn(first, "close"), vi.spyOn(second, "close")];
+        const pictures = [first, second];
+        mock.decode = async () => ({ picture: picture(pictures.shift()!), width: 2, height: 2 });
+
+        const load = bridge.loadFrameRequirements({
+          images: [],
+          videos: [{ streamId: "clip", frames: [0, 1] }],
+        });
+        await vi.waitFor(() => expect(copied[0]).toHaveBeenCalled());
+        if (remove === "source") {
+          bridge.removeVideoSource("clip");
+        } else {
+          bridge.clear();
+        }
+        release();
+        await load;
+
+        expect(copied[1]).not.toHaveBeenCalled();
+        expect(closed.map((close) => close.mock.calls.length)).toEqual([1, 1]);
+        expect(target.setVideoFrameYuv).not.toHaveBeenCalled();
+        const pool = (bridge as unknown as { transferBuffers: { idle: unknown[] } })
+          .transferBuffers;
+        expect(pool.idle).toEqual([]);
+      }
     });
 
     it("joins a frame that is still loading instead of decoding it again", async () => {
@@ -211,7 +319,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
 
       const ahead = bridge.loadFrameRequirements({
@@ -246,7 +354,7 @@ describe("LumenMediaBridge", () => {
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
-        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+        return { picture: picture(fakeFrame()), width: 1, height: 1 };
       };
 
       const loading = bridge.loadVideoFrame("clip", 0);

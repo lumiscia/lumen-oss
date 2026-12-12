@@ -6,9 +6,11 @@ import {
   decodeImageBlob,
   syncVideoFrameToTarget,
 } from "../../src/media/canvas.js";
+import { TransferBuffers } from "../../src/media/transfer-buffers.js";
 import type { NativeVideoFrameTarget } from "../../src/media/types.js";
+import { Picture } from "../../src/media/video-decoder.js";
 
-function fakeFrame(format: string, colorSpace: VideoColorSpaceInit) {
+function fakeFrame(format: string | null, colorSpace: VideoColorSpaceInit) {
   return {
     format,
     colorSpace,
@@ -52,12 +54,128 @@ function fakeTarget() {
   };
 }
 
+/** A 2x2 I420 picture whose planes hold `planes` packed, one byte a sample. */
+function planarFrame(planes: number[][]) {
+  const bytes = planes.flat();
+  let offset = 0;
+  const layout = planes.map((plane) => {
+    const entry = { offset, stride: plane.length === 4 ? 2 : 1 };
+    offset += plane.length;
+    return entry;
+  });
+  return {
+    format: "I420",
+    codedWidth: 2,
+    codedHeight: 2,
+    visibleRect: { width: 2, height: 2 },
+    colorSpace: {},
+    allocationSize: () => bytes.length,
+    copyTo: vi.fn(async (destination: Uint8Array) => {
+      destination.set(bytes);
+      return layout.map((plane) => ({ ...plane }));
+    }),
+    close: vi.fn(),
+  } as unknown as VideoFrame & { close: ReturnType<typeof vi.fn> };
+}
+
+function sync(
+  target: NativeVideoFrameTarget,
+  frame: VideoFrame,
+  width: number,
+  height: number,
+  options: Parameters<typeof createVideoFramePayload>[3] = {},
+) {
+  const payload = createVideoFramePayload(new Picture(frame), width, height, options);
+  return syncVideoFrameToTarget(target, "clip", 0, payload, new TransferBuffers());
+}
+
 describe("syncVideoFrameToTarget", () => {
+  it("copies a picture and its alpha picture into one buffer as I420A and closes both", async () => {
+    const target = fakeTarget();
+    const color = planarFrame([[1, 2, 3, 4], [5], [6]]);
+    const alpha = planarFrame([[9, 8, 7, 6], [0], [0]]);
+    const payload = createVideoFramePayload(new Picture(color, alpha), 2, 2, { rotation: 180 });
+
+    await syncVideoFrameToTarget(target, "clip", 4, payload, new TransferBuffers());
+
+    const [, frame, width, height, format, data, offsets, strides] =
+      target.setVideoFrameYuv.mock.calls[0]!;
+    expect([frame, width, height, format]).toEqual([4, 2, 2, "I420A"]);
+    // The alpha picture's chroma follows its luma in the buffer, but isn't sent.
+    expect([...(data as Uint8Array)]).toEqual([1, 2, 3, 4, 5, 6, 9, 8, 7, 6]);
+    expect(offsets).toEqual(Uint32Array.from([0, 4, 5, 6]));
+    expect(strides).toEqual(Uint32Array.from([2, 1, 1, 2]));
+    expect(target.setVideoFrameYuv.mock.calls[0]?.slice(10, 13)).toEqual([180, 2, 2]);
+    expect(color.close).toHaveBeenCalledTimes(1);
+    expect(alpha.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses one buffer for sequential frames and grows it for a larger one", async () => {
+    const target = fakeTarget();
+    const buffers = new TransferBuffers();
+    const send = (frame: VideoFrame) =>
+      syncVideoFrameToTarget(
+        target,
+        "clip",
+        0,
+        createVideoFramePayload(new Picture(frame), 2, 2),
+        buffers,
+      );
+    const buffer = (call: number) =>
+      (target.setVideoFrameYuv.mock.calls[call]![5] as Uint8Array).buffer;
+
+    await send(planarFrame([[1, 2, 3, 4], [5], [6]]));
+    await send(planarFrame([[1, 2, 3, 4], [5], [6]]));
+    await send(
+      planarFrame([
+        [1, 2, 3, 4, 5, 6, 7, 8],
+        [5, 6],
+        [7, 8],
+      ]),
+    );
+    await send(planarFrame([[1, 2, 3, 4], [5], [6]]));
+
+    expect(buffer(1)).toBe(buffer(0));
+    expect(buffer(2)).not.toBe(buffer(0));
+    expect(buffer(2).byteLength).toBe(12);
+    expect(buffer(3)).toBe(buffer(2));
+  });
+
+  it("gives each copy in flight a buffer of its own", async () => {
+    const target = fakeTarget();
+    const buffers = new TransferBuffers();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const held = planarFrame([[1, 2, 3, 4], [5], [6]]);
+    const copy = held.copyTo;
+    held.copyTo = vi.fn(async (destination: Uint8Array) => {
+      await gate;
+      return copy(destination);
+    }) as typeof held.copyTo;
+    const payload = (frame: VideoFrame) => createVideoFramePayload(new Picture(frame), 2, 2);
+
+    const first = syncVideoFrameToTarget(target, "a", 0, payload(held), buffers);
+    await syncVideoFrameToTarget(
+      target,
+      "b",
+      0,
+      payload(planarFrame([[9, 9, 9, 9], [9], [9]])),
+      buffers,
+    );
+    release();
+    await first;
+
+    const [b, a] = target.setVideoFrameYuv.mock.calls.map((call) => call[5] as Uint8Array);
+    expect(a!.buffer).not.toBe(b!.buffer);
+    expect([...a!]).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([...b!]).toEqual([9, 9, 9, 9, 9, 9]);
+  });
+
   it("sends native planes with the source's matrix, the copied samples' range and the rotation", async () => {
     const target = fakeTarget();
     // Safari reports its own BT.709 full-range output on the frame, whatever the source says.
     const frame = fakeFrame("NV12", { matrix: "bt709", fullRange: true });
-    const payload = createVideoFramePayload(frame, 2, 4, {
+    const payload = createVideoFramePayload(new Picture(frame), 2, 4, {
       sourceColorSpace: {
         matrix: "smpte170m",
         fullRange: false,
@@ -68,7 +186,7 @@ describe("syncVideoFrameToTarget", () => {
       rotation: 90,
     });
 
-    await syncVideoFrameToTarget(target, "clip", 3, payload);
+    await syncVideoFrameToTarget(target, "clip", 3, payload, new TransferBuffers());
 
     expect(frame.copyTo).toHaveBeenCalledWith(expect.any(Uint8Array));
     expect(target.setVideoFrameYuv).toHaveBeenCalledWith(
@@ -94,11 +212,7 @@ describe("syncVideoFrameToTarget", () => {
 
   it("leaves the matrix to the engine for untagged sources and takes the source's range", async () => {
     const target = fakeTarget();
-    const payload = createVideoFramePayload(fakeFrame("I420P10", {}), 4, 2, {
-      sourceColorSpace: { fullRange: true },
-    });
-
-    await syncVideoFrameToTarget(target, "clip", 0, payload);
+    await sync(target, fakeFrame("I420P10", {}), 4, 2, { sourceColorSpace: { fullRange: true } });
 
     expect(target.setVideoFrameYuv.mock.calls[0]?.slice(4, 5)).toEqual(["I420P10"]);
     expect(target.setVideoFrameYuv.mock.calls[0]?.slice(8)).toEqual([
@@ -120,7 +234,7 @@ describe("syncVideoFrameToTarget", () => {
       return [];
     });
 
-    await syncVideoFrameToTarget(target, "clip", 0, createVideoFramePayload(frame, 1, 1));
+    await sync(target, frame, 1, 1);
 
     expect(target.setVideoFrameYuv).not.toHaveBeenCalled();
     expect(frame.copyTo).toHaveBeenCalledWith(expect.any(Uint8Array), {
@@ -144,7 +258,7 @@ describe("syncVideoFrameToTarget", () => {
       const target = fakeTarget();
       const frame = fakeFrame("RGBA", colorSpace);
 
-      await syncVideoFrameToTarget(target, "clip", 0, createVideoFramePayload(frame, 1, 1));
+      await sync(target, frame, 1, 1);
 
       expect(frame.copyTo).toHaveBeenCalledWith(expect.any(Uint8Array), {
         layout: [{ offset: 0, stride: 4 }],
@@ -164,7 +278,7 @@ describe("syncVideoFrameToTarget", () => {
         const target = fakeTarget();
         const frame = fakeFrame("BGRA", colorSpace);
 
-        await syncVideoFrameToTarget(target, "clip", 0, createVideoFramePayload(frame, 1, 1));
+        await sync(target, frame, 1, 1);
 
         expect(frame.copyTo).not.toHaveBeenCalled();
         expect(getContext).toHaveBeenCalledWith("2d", { colorSpace: "srgb" });
@@ -184,17 +298,32 @@ describe("syncVideoFrameToTarget", () => {
     }
   });
 
-  it("asks the browser for sRGB RGBA from frames the target can't take as planes", async () => {
-    const target = { setVideoFrame: vi.fn() } as unknown as NativeVideoFrameTarget;
-    const frame = fakeFrame("NV12", { primaries: "smpte432" as VideoColorPrimaries });
+  it("asks the browser for sRGB RGBA from frames without a pixel format", async () => {
+    const target = fakeTarget();
+    const frame = fakeFrame(null, { primaries: "smpte432" as VideoColorPrimaries });
 
-    await syncVideoFrameToTarget(target, "clip", 0, createVideoFramePayload(frame, 2, 1));
+    await sync(target, frame, 2, 1);
 
     expect(frame.copyTo).toHaveBeenCalledWith(expect.any(Uint8Array), {
       format: "RGBA",
       layout: [{ offset: 0, stride: 8 }],
       colorSpace: "srgb",
     });
+  });
+});
+
+describe("TransferBuffers", () => {
+  it("drops a buffer given back after it was cleared", () => {
+    const buffers = new TransferBuffers();
+    const kept = buffers.take(8);
+    buffers.give(kept);
+    const inFlight = buffers.take(8);
+    expect(inFlight).toBe(kept);
+
+    buffers.clear();
+    buffers.give(inFlight);
+
+    expect(buffers.take(8)).not.toBe(kept);
   });
 });
 

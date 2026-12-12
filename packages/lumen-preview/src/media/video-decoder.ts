@@ -5,8 +5,32 @@ const WAIT_FALLBACK_MS = 20;
 const ALPHA_FORMATS = new Set<string>(["I420", "NV12"]);
 
 /**
+ * A decoded picture: its colour frame and, for VP9 with alpha, the alpha stream's frame of the same
+ * timestamp, whose luma is the alpha. The two are cloned and closed together.
+ */
+export class Picture {
+  constructor(
+    readonly color: VideoFrame,
+    readonly alpha: VideoFrame | null = null,
+  ) {}
+
+  get timestamp(): number {
+    return this.color.timestamp;
+  }
+
+  clone(): Picture {
+    return new Picture(this.color.clone(), this.alpha?.clone() ?? null);
+  }
+
+  close(): void {
+    this.color.close();
+    this.alpha?.close();
+  }
+}
+
+/**
  * WebCodecs decoding of one video track, with a second decoder for a VP9 alpha stream. Pictures
- * come out in presentation order; a picture with alpha is one I420A frame.
+ * come out in presentation order, each paired with its alpha picture when its packet had one.
  */
 export class PictureDecoder {
   private readonly color: VideoDecoder;
@@ -63,21 +87,22 @@ export class PictureDecoder {
   }
 
   /** Takes the picture `peek` found. */
-  async take(): Promise<VideoFrame> {
+  take(): Picture {
     if (this.peek() === undefined) {
       throw new Error("no decoded picture is ready");
     }
     const color = this.colorFrames.shift()!;
     if (!this.alphaTimestamps.delete(color.timestamp)) {
-      return color;
+      return new Picture(color);
     }
-    const alpha = this.alphaFrames.shift()!;
+    const picture = new Picture(color, this.alphaFrames.shift()!);
     try {
-      return await mergeAlpha(color, alpha);
-    } finally {
-      color.close();
-      alpha.close();
+      checkAlpha(picture.color, picture.alpha!);
+    } catch (error) {
+      picture.close();
+      throw error;
     }
+    return picture;
   }
 
   /** Outputs every picture still held for reordering. The next packet must be a key packet. */
@@ -170,47 +195,22 @@ export async function supportedDecoderConfig(
 }
 
 /**
- * One I420A frame of a picture and its alpha picture, whose luma is the alpha. Only 8-bit 4:2:0
+ * Throws unless the alpha picture's luma can join the colour planes as I420A. Only 8-bit 4:2:0
  * colour can carry it, which software decoding gives.
  */
-async function mergeAlpha(color: VideoFrame, alpha: VideoFrame): Promise<VideoFrame> {
-  const width = color.visibleRect?.width ?? color.codedWidth;
-  const height = color.visibleRect?.height ?? color.codedHeight;
-  const alphaWidth = alpha.visibleRect?.width ?? alpha.codedWidth;
-  const alphaHeight = alpha.visibleRect?.height ?? alpha.codedHeight;
+function checkAlpha(color: VideoFrame, alpha: VideoFrame): void {
   if (color.format !== "I420" || !alpha.format || !ALPHA_FORMATS.has(alpha.format)) {
     throw new Error(
       `VP9 alpha needs 8-bit 4:2:0 pictures, but this browser decoded ${color.format ?? "opaque"} colour and ${alpha.format ?? "opaque"} alpha`,
     );
   }
+  const width = color.visibleRect?.width ?? color.codedWidth;
+  const height = color.visibleRect?.height ?? color.codedHeight;
+  const alphaWidth = alpha.visibleRect?.width ?? alpha.codedWidth;
+  const alphaHeight = alpha.visibleRect?.height ?? alpha.codedHeight;
   if (alphaWidth !== width || alphaHeight !== height) {
     throw new Error(
       `the VP9 alpha stream is ${alphaWidth}x${alphaHeight}, but its pictures are ${width}x${height}`,
     );
   }
-
-  const colorSize = color.allocationSize();
-  // Copy both decoders into one buffer. The alpha picture's chroma is outside
-  // the I420A layout, so only its luma plane contributes to the output.
-  const data = new Uint8Array(colorSize + alpha.allocationSize());
-  const [layout, [luma]] = await Promise.all([
-    color.copyTo(data.subarray(0, colorSize)),
-    alpha.copyTo(data.subarray(colorSize)),
-  ]);
-  if (!luma) throw new Error("VP9 alpha is missing its luma plane.");
-  const offset = colorSize + luma.offset;
-  const end = offset + (height - 1) * luma.stride + width;
-  const init: VideoFrameBufferInit & { transfer: ArrayBuffer[] } = {
-    transfer: [data.buffer],
-    format: "I420A",
-    codedWidth: width,
-    codedHeight: height,
-    timestamp: color.timestamp,
-    ...(color.duration !== null && { duration: color.duration }),
-    displayWidth: color.displayWidth,
-    displayHeight: color.displayHeight,
-    colorSpace: color.colorSpace.toJSON(),
-    layout: [...layout, { offset, stride: luma.stride }],
-  };
-  return new VideoFrame(data.subarray(0, end), init);
 }

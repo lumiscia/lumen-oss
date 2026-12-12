@@ -1,9 +1,7 @@
-import type {
-  DecodedImageFrame,
-  NativeVideoFrameTarget,
-  VideoFramePayload,
-  VideoFramePixels,
-} from "./types.js";
+import { toMediaError } from "./errors.js";
+import type { TransferBuffers } from "./transfer-buffers.js";
+import type { DecodedImageFrame, NativeVideoFrameTarget, VideoFramePayload } from "./types.js";
+import type { Picture } from "./video-decoder.js";
 
 /** A 2D canvas in sRGB, which renders treat images and video as. */
 export function createCanvas(width: number, height: number) {
@@ -54,10 +52,11 @@ export async function decodeImageBitmapToRgba(bitmap: ImageBitmap): Promise<Deco
   }
 }
 
-export async function decodeVideoFramePixels(
-  payload: VideoFramePayload,
-): Promise<VideoFramePixels> {
-  const { videoFrame, width, height } = payload;
+async function decodeVideoFramePixels(
+  videoFrame: VideoFrame,
+  width: number,
+  height: number,
+): Promise<DecodedImageFrame> {
   const rgba = new Uint8Array(width * height * 4);
   const layout = [{ offset: 0, stride: width * 4 }];
   const rgbFrame = !!videoFrame.format && RGB_FORMATS.has(videoFrame.format);
@@ -86,11 +85,11 @@ export async function decodeVideoFramePixels(
     await videoFrame.copyTo(rgba, { format: "RGBA", layout, colorSpace: "srgb" });
   }
 
-  return { width, height, rgba, videoFrame };
+  return { width, height, rgba };
 }
 
 export function createVideoFramePayload(
-  videoFrame: VideoFrame,
+  picture: Picture,
   width: number,
   height: number,
   { sourceColorSpace, rotation }: Pick<VideoFramePayload, "sourceColorSpace" | "rotation"> = {},
@@ -98,18 +97,10 @@ export function createVideoFramePayload(
   return {
     width,
     height,
-    videoFrame,
+    picture,
     ...(sourceColorSpace && { sourceColorSpace }),
     ...(rotation && { rotation }),
   };
-}
-
-/** Whether `target` takes YUV planes, which the engine rotates itself. */
-export function takesYuvPlanes(target: NativeVideoFrameTarget): boolean {
-  return (
-    typeof target.setVideoFrameYuv === "function" &&
-    typeof target.setVideoFrameObject !== "function"
-  );
 }
 
 /** Whether the frame's native planes are a YUV layout the engine converts. */
@@ -119,8 +110,7 @@ export function isYuvVideoFrame(videoFrame: VideoFrame): boolean {
 
 /**
  * Bakes a rotation clockwise into a new frame `width` by `height`, its size once turned, because
- * `VideoFrame.copyTo` returns coded pixels. The canvas stores colour premultiplied, so colour at
- * partial alpha comes back rounded rather than as the file's own values.
+ * `VideoFrame.copyTo` returns coded pixels.
  */
 export function createUprightVideoFrame(
   videoFrame: VideoFrame,
@@ -136,38 +126,28 @@ export function createUprightVideoFrame(
   return new VideoFrame(canvas, { timestamp: videoFrame.timestamp });
 }
 
+/** Hands the payload's picture to `target` and closes it. */
 export async function syncVideoFrameToTarget(
   target: NativeVideoFrameTarget,
   streamId: string,
   frame: number,
   payload: VideoFramePayload,
+  buffers: TransferBuffers,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
   try {
-    if (typeof target.setVideoFrameObject === "function") {
-      if (isCurrent()) {
-        await target.setVideoFrameObject(
-          streamId,
-          frame,
-          payload.videoFrame,
-          payload.width,
-          payload.height,
-        );
-      }
+    const { color } = payload.picture;
+    if (isYuvVideoFrame(color)) {
+      await copyYuvToTarget(target, streamId, frame, payload, buffers, isCurrent);
       return;
     }
 
-    if (takesYuvPlanes(target) && isYuvVideoFrame(payload.videoFrame)) {
-      await copyYuvToTarget(target, streamId, frame, payload, isCurrent);
-      return;
-    }
-
-    const pixels = await decodeVideoFramePixels(payload);
+    const pixels = await decodeVideoFramePixels(color, payload.width, payload.height);
     if (isCurrent()) {
       target.setVideoFrame(streamId, frame, pixels.width, pixels.height, pixels.rgba);
     }
   } finally {
-    closeVideoFrame(payload.videoFrame);
+    payload.picture.close();
   }
 }
 
@@ -193,49 +173,86 @@ const YUV_FORMATS = new Set<string>([
  * Hands the engine the frame's native planes, so it converts with the same matrix, primaries and
  * transfer as a render rather than the browser's. Those come from the source's tags, because
  * browsers report their own guess on the frame. The range comes from the frame when it reports
- * one, because Safari expands samples to full range.
+ * one, because Safari expands samples to full range. A picture with alpha is copied as its I420
+ * colour followed by its alpha picture, whose luma becomes the fourth plane of I420A.
  */
 async function copyYuvToTarget(
   target: NativeVideoFrameTarget,
   streamId: string,
   frame: number,
   {
-    videoFrame,
+    picture: { color, alpha },
     sourceColorSpace,
     rotation,
     width: displayWidth,
     height: displayHeight,
   }: VideoFramePayload,
+  buffers: TransferBuffers,
   isCurrent: () => boolean,
 ): Promise<void> {
-  const data = new Uint8Array(videoFrame.allocationSize());
-  const layout = await videoFrame.copyTo(data);
-  if (!isCurrent()) {
-    return;
-  }
-  const { width, height } = videoFrame.visibleRect ?? {
-    width: videoFrame.codedWidth,
-    height: videoFrame.codedHeight,
+  const { width, height } = color.visibleRect ?? {
+    width: color.codedWidth,
+    height: color.codedHeight,
   };
-  target.setVideoFrameYuv!(
-    streamId,
-    frame,
-    width,
-    height,
-    videoFrame.format!,
-    data,
-    Uint32Array.from(layout, (plane) => plane.offset),
-    Uint32Array.from(layout, (plane) => plane.stride),
-    sourceColorSpace?.matrix ?? undefined,
-    videoFrame.colorSpace.fullRange ?? sourceColorSpace?.fullRange ?? false,
-    rotation ?? 0,
-    displayWidth,
-    displayHeight,
-    sourceColorSpace?.primaries ?? undefined,
-    sourceColorSpace?.transfer ?? undefined,
-  );
+  const colorSize = color.allocationSize();
+  const buffer = buffers.take(colorSize + (alpha?.allocationSize() ?? 0));
+  try {
+    // Both copies settle before a failure is thrown, so neither writes to a buffer given back.
+    const [colorCopy, alphaCopy] = await Promise.allSettled([
+      color.copyTo(buffer.subarray(0, colorSize)),
+      alpha?.copyTo(buffer.subarray(colorSize)),
+    ]);
+    if (!isCurrent()) {
+      return;
+    }
+    if (colorCopy.status === "rejected") {
+      throw copyFailure(streamId, frame, colorCopy.reason);
+    }
+    if (alphaCopy.status === "rejected") {
+      throw copyFailure(streamId, frame, alphaCopy.reason);
+    }
+    const layout = colorCopy.value;
+    const alphaLayout = alphaCopy.value;
+    let format = color.format!;
+    let size = colorSize;
+    if (alphaLayout) {
+      const luma = alphaLayout[0];
+      if (!luma) {
+        throw copyFailure(streamId, frame, new Error("VP9 alpha is missing its luma plane."));
+      }
+      format = "I420A";
+      layout.push({ offset: colorSize + luma.offset, stride: luma.stride });
+      size = colorSize + luma.offset + (height - 1) * luma.stride + width;
+    }
+    target.setVideoFrameYuv(
+      streamId,
+      frame,
+      width,
+      height,
+      format,
+      buffer.subarray(0, size),
+      Uint32Array.from(layout, (plane) => plane.offset),
+      Uint32Array.from(layout, (plane) => plane.stride),
+      sourceColorSpace?.matrix ?? undefined,
+      color.colorSpace.fullRange ?? sourceColorSpace?.fullRange ?? false,
+      rotation ?? 0,
+      displayWidth,
+      displayHeight,
+      sourceColorSpace?.primaries ?? undefined,
+      sourceColorSpace?.transfer ?? undefined,
+    );
+  } finally {
+    buffers.give(buffer);
+  }
 }
 
-export function closeVideoFrame(frame: VideoFrame | undefined): void {
-  frame?.close();
+/** A copy of a decoded picture that failed, reported as that frame failing to decode. */
+function copyFailure(streamId: string, frame: number, cause: unknown) {
+  return toMediaError(
+    "decode_failed",
+    streamId,
+    `video frame ${frame} failed to decode for "${streamId}"`,
+    cause,
+    { wanted: ["video"] },
+  );
 }
