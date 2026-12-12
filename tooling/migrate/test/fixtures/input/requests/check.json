@@ -1,0 +1,6 @@
+{
+  "composition": {
+    "nodes": [{ "id": 1, "type": "color_grade", "params": { "lut_source": "asset:m_lut" } }],
+    "connections": []
+  }
+}

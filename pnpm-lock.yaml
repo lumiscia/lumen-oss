@@ -304,6 +304,16 @@ importers:
         specifier: 'catalog:'
         version: 22.20.5
 
+  tooling/migrate:
+    dependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
+
   tooling/release:
     devDependencies:
       '@changesets/parse':

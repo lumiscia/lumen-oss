@@ -1,0 +1,8 @@
+{
+  "name": "migrate-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lumiscia/lumen-sdk": "*"
+  }
+}
