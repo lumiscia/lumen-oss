@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CompositionTemplate, Scene};
 use crate::{
-    audio::{AudioContent, AudioTimeline, CompositionAudio},
+    audio::{AudioContent, AudioTimeline},
     error::{At, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, Expression, ExpressionValue, functions::visit},
     json::timing::frame_dependent_read,
     node::{
-        ClipPropValue, Deferred, Node, NodeKind, PropertyEval, PropertyRead,
+        ClipPropValue, ClipProps, Deferred, Node, NodeId, NodeKind, PropertyEval, PropertyRead,
         compositing::clip::{Clip, unknown_length},
         playback::{PlaybackEnd, PlaybackEndDelegate, needs_length},
         source::media_in::MediaIn,
@@ -21,10 +21,10 @@ use crate::{
 
 /// An error for each timing param, and each clip prop feeding one, that isn't static, and for
 /// each clip that reverses or loops content of unknown length.
-pub(super) fn timing_problems(
-    root: &Scene,
-    root_audio: Option<&AudioTimeline>,
-    compositions: &BTreeMap<String, CompositionTemplate>,
+pub(super) fn timing_problems<'a>(
+    root: &'a Scene,
+    root_audio: Option<&'a AudioTimeline>,
+    compositions: &'a BTreeMap<String, CompositionTemplate>,
 ) -> Vec<LumenError> {
     let scenes = std::iter::once((None, root, root_audio)).chain(compositions.iter().map(
         |(name, template)| {
@@ -35,79 +35,66 @@ pub(super) fn timing_problems(
             )
         },
     ));
-    let scenes = scenes
-        .map(|(template, scene, audio)| {
-            let mut nodes = scene.graph.nodes.values().collect::<Vec<_>>();
-            NodeKind::sort_by_id(&mut nodes);
-            (template, nodes, placements(audio))
-        })
-        .collect::<Vec<_>>();
     let mut errors = Vec::new();
-    // The props of each template that its timing params read.
-    let mut timing_props: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for (template, nodes, placements) in &scenes {
-        for (index, placement) in placements {
-            for (key, value) in placement.timing() {
-                let Some(Deferred::Expr(expression)) = value else {
+    let mut timing_props: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut scenes_with_bindings = Vec::new();
+    for (template, scene, audio) in scenes {
+        let mut nodes = scene.graph.nodes.values().collect::<Vec<_>>();
+        NodeKind::sort_by_id(&mut nodes);
+        let mut bindings = Vec::new();
+        let mut check = |at: Location, key: &str, expression: &'a Expression| {
+            if let Some(read) = dynamic_read(expression) {
+                errors.push(at.error(template, key, None, format!(
+                    "timing params take literals and values known before the first frame, and `={}` {read}",
+                    expression.source
+                )));
+            } else if let Some(template) = template {
+                timing_props
+                    .entry(template)
+                    .or_default()
+                    .extend(props_read(expression));
+            }
+        };
+        if let Some(audio) = audio {
+            for (index, clip) in audio.clips.iter().enumerate() {
+                let AudioContent::Composition(placement) = &clip.content else {
                     continue;
                 };
-                if let Some(read) = dynamic_read(expression) {
-                    errors.push(not_static_audio(
-                        *template,
-                        format!("/audio/clips/{index}/{key}"),
-                        format!(
-                            "timing params take literals and values known before the first frame, and `={}` {read}",
-                            expression.source
-                        ),
-                    ));
-                } else if let Some(template) = template {
-                    timing_props
-                        .entry(template)
-                        .or_default()
-                        .extend(props_read(expression));
+                let at = Location::Audio(index);
+                for (key, value) in placement.timing() {
+                    if let Some(Deferred::Expr(expression)) = value {
+                        check(at, key, expression);
+                    }
                 }
+                bindings.extend(at.bindings(&placement.composition, &placement.props));
             }
         }
-        for node in nodes {
+        for &node in &nodes {
+            let at = Location::Node(node.id());
             for &param in timing_params(node) {
-                let Some(PropertyRead::Expr(expression)) = node.get_property(param) else {
-                    continue;
-                };
-                if let Some(read) = dynamic_read(expression) {
-                    errors.push(not_static(
-                        At::param(node.id(), param).in_template(*template),
-                        format!(
-                            "timing params take literals and values known before the first frame, and `={}` {read}",
-                            expression.source
-                        ),
-                    ));
-                } else if let Some(template) = template {
-                    timing_props
-                        .entry(template)
-                        .or_default()
-                        .extend(props_read(expression));
+                if let Some(PropertyRead::Expr(expression)) = node.get_property(param) {
+                    check(at, param, expression);
                 }
             }
+            if let NodeKind::Clip(clip) = node
+                && let Some(name) = clip.template_name()
+            {
+                bindings.extend(at.bindings(name, clip.props()));
+            }
         }
+        scenes_with_bindings.push((template, nodes, bindings));
     }
-    // A clip prop bound to a read of its own template's prop passes the timing on to that prop.
+
+    // A template can forward a timing prop through either kind of placement.
     loop {
         let mut grew = false;
-        for (template, nodes, placements) in &scenes {
-            let Some(template) = template else {
-                continue;
-            };
-            let expressions = (timing_bindings(nodes, &timing_props).into_iter())
-                .map(|(_, _, expression)| expression)
-                .chain(
-                    audio_timing_bindings(placements, &timing_props)
-                        .into_iter()
-                        .map(|(_, _, _, expression)| expression),
-                )
-                .collect::<Vec<_>>();
-            for expression in expressions {
-                for prop in props_read(expression) {
-                    grew |= timing_props.entry(template).or_default().insert(prop);
+        for (template, _, bindings) in &scenes_with_bindings {
+            let Some(template) = template else { continue };
+            for binding in bindings {
+                if binding.sets_timing(&timing_props) {
+                    for prop in props_read(binding.expression) {
+                        grew |= timing_props.entry(template).or_default().insert(prop);
+                    }
                 }
             }
         }
@@ -115,33 +102,25 @@ pub(super) fn timing_problems(
             break;
         }
     }
-    for (template, nodes, placements) in &scenes {
-        for (index, placement, prop, expression) in audio_timing_bindings(placements, &timing_props)
-        {
-            if let Some(read) = dynamic_read(expression) {
-                errors.push(not_static_audio(
-                    *template,
-                    format!("/audio/clips/{index}/props/{}", crate::diagnostic::escape(prop)),
-                    format!(
-                        "prop `{prop}` of `{}` sets its timing, so it is bound to a value known before the first frame, and `={}` {read}",
-                        placement.composition, expression.source
-                    ),
-                ));
+    for (template, nodes, bindings) in scenes_with_bindings {
+        for binding in bindings {
+            if binding.sets_timing(&timing_props)
+                && let Some(read) = dynamic_read(binding.expression)
+            {
+                let Binding {
+                    at,
+                    target,
+                    prop,
+                    expression,
+                } = binding;
+                errors.push(at.error(template, "props", Some(prop), format!(
+                    "prop `{prop}` of `{target}` sets its timing, so it is bound to a value known before the first frame, and `={}` {read}",
+                    expression.source
+                )));
             }
         }
-        for (clip, prop, expression) in timing_bindings(nodes, &timing_props) {
-            if let Some(read) = dynamic_read(expression) {
-                let placed = clip.template_name().unwrap_or_default();
-                errors.push(not_static(
-                    At::param(clip.id, format!("props.{prop}")).in_template(*template),
-                    format!(
-                        "prop `{prop}` of `{placed}` sets its timing, so it is bound to a value known before the first frame, and `={}` {read}",
-                        expression.source
-                    ),
-                ));
-            }
-        }
-        for clip in nodes.iter().filter_map(|node| as_clip(node)) {
+        for node in nodes {
+            let NodeKind::Clip(clip) = node else { continue };
             let on_end = match clip.params.on_end {
                 PlaybackEndDelegate::Hide => PlaybackEnd::Hide,
                 PlaybackEndDelegate::Hold => PlaybackEnd::Hold,
@@ -161,7 +140,7 @@ pub(super) fn timing_problems(
             if !has_length {
                 errors.push(
                     GraphValidationError::UnknownLength {
-                        at: At::param(clip.id, param).in_template(*template),
+                        at: At::param(clip.id, param).in_template(template),
                         field: "".into(),
                         details: unknown_length(clip.template_name().is_some()),
                     }
@@ -181,76 +160,72 @@ fn timing_params(node: &NodeKind) -> &'static [&'static str] {
     }
 }
 
-fn as_clip(node: &NodeKind) -> Option<&Clip> {
-    match node {
-        NodeKind::Clip(clip) => Some(clip),
-        _ => None,
+#[derive(Clone, Copy)]
+enum Location {
+    Node(NodeId),
+    Audio(usize),
+}
+
+struct Binding<'a> {
+    at: Location,
+    target: &'a str,
+    prop: &'a str,
+    expression: &'a Expression,
+}
+
+impl Binding<'_> {
+    fn sets_timing(&self, timing_props: &BTreeMap<&str, BTreeSet<&str>>) -> bool {
+        timing_props
+            .get(self.target)
+            .is_some_and(|props| props.contains(self.prop))
     }
 }
 
-/// The clips among `nodes` that bind a prop the template they place reads in its timing to an
-/// expression, with the prop and the expression.
-fn timing_bindings<'a>(
-    nodes: &[&'a NodeKind],
-    timing_props: &BTreeMap<&str, BTreeSet<String>>,
-) -> Vec<(&'a Clip, &'a str, &'a Expression)> {
-    let mut bindings = Vec::new();
-    for clip in nodes.iter().filter_map(|node| as_clip(node)) {
-        let Some(props) = clip.template_name().and_then(|name| timing_props.get(name)) else {
-            continue;
-        };
-        for (prop, value) in &clip.props().0 {
-            if let ClipPropValue::Expr(expression) = value
-                && props.contains(prop.as_str())
-            {
-                bindings.push((clip, prop.as_str(), expression));
+impl Location {
+    fn bindings<'a>(
+        self,
+        target: &'a str,
+        props: &'a ClipProps,
+    ) -> impl Iterator<Item = Binding<'a>> {
+        props.0.iter().filter_map(move |(prop, value)| match value {
+            ClipPropValue::Expr(expression) => Some(Binding {
+                at: self,
+                target,
+                prop,
+                expression,
+            }),
+            ClipPropValue::Literal(_) => None,
+        })
+    }
+
+    fn error(
+        self,
+        template: Option<&str>,
+        key: &str,
+        prop: Option<&str>,
+        details: String,
+    ) -> LumenError {
+        let (at, field) = match self {
+            Self::Node(id) => {
+                let param = prop.map_or_else(|| key.to_owned(), |prop| format!("{key}.{prop}"));
+                (At::param(id, param), String::new())
             }
-        }
-    }
-    bindings
-}
-
-/// The clips of `audio` that place a composition, with their index.
-fn placements(audio: Option<&AudioTimeline>) -> Vec<(usize, &CompositionAudio)> {
-    (audio
-        .into_iter()
-        .flat_map(|audio| audio.clips.iter().enumerate()))
-    .filter_map(|(index, clip)| match &clip.content {
-        AudioContent::Composition(placement) => Some((index, placement)),
-        AudioContent::Media(_) => None,
-    })
-    .collect()
-}
-
-/// The audio clips among `placements` that bind a prop the template they place reads in its
-/// timing to an expression, with the clip's index, the prop and the expression.
-fn audio_timing_bindings<'a>(
-    placements: &[(usize, &'a CompositionAudio)],
-    timing_props: &BTreeMap<&str, BTreeSet<String>>,
-) -> Vec<(usize, &'a CompositionAudio, &'a str, &'a Expression)> {
-    let mut bindings = Vec::new();
-    for &(index, placement) in placements {
-        let Some(props) = timing_props.get(placement.composition.as_str()) else {
-            continue;
-        };
-        for (prop, value) in &placement.props.0 {
-            if let ClipPropValue::Expr(expression) = value
-                && props.contains(prop.as_str())
-            {
-                bindings.push((index, placement, prop.as_str(), expression));
+            Self::Audio(index) => {
+                let mut field = format!("/audio/clips/{index}/{key}");
+                if let Some(prop) = prop {
+                    field.push('/');
+                    field.push_str(&crate::diagnostic::escape(prop));
+                }
+                (At::default(), field)
             }
+        };
+        GraphValidationError::NotStaticTiming {
+            at: at.in_template(template),
+            field: field.into(),
+            details,
         }
+        .into()
     }
-    bindings
-}
-
-fn not_static_audio(template: Option<&str>, field: String, details: String) -> LumenError {
-    GraphValidationError::NotStaticTiming {
-        at: At::default().in_template(template),
-        field: field.into(),
-        details,
-    }
-    .into()
 }
 
 /// What `expression` reads that has no value until a frame is evaluated.
@@ -265,23 +240,14 @@ fn dynamic_read(expression: &Expression) -> Option<String> {
 }
 
 /// The props `expression` reads by name.
-fn props_read(expression: &Expression) -> Vec<String> {
+fn props_read(expression: &Expression) -> Vec<&str> {
     let mut names = Vec::new();
     visit(expression.ast(), &mut |part| {
         if let ExprNode::Builtin(BuiltinFn::Prop, args) = part
             && let [ExprNode::Literal(ExpressionValue::String(name))] = args.as_slice()
         {
-            names.push(name.to_string());
+            names.push(name.as_ref());
         }
     });
     names
-}
-
-fn not_static(at: At, details: String) -> LumenError {
-    GraphValidationError::NotStaticTiming {
-        at,
-        field: "".into(),
-        details,
-    }
-    .into()
 }
