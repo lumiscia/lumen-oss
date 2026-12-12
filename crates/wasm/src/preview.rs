@@ -142,21 +142,24 @@ impl PreviewState {
     /// looping range or the whole timeline, and stopping at the end of a range that doesn't loop.
     fn decode_ahead_frames(&self) -> impl Iterator<Item = u32> + '_ {
         let current = i64::from(self.current_frame);
-        (1..=i64::from(self.lookahead)).map_while(move |offset| {
-            let position = current + offset;
-            let (start, end, looping) = match self.playback_range {
-                Some(range) => (i64::from(range.start), i64::from(range.end), range.looping),
-                None => (0, i64::from(self.duration_frames), true),
-            };
-            if end <= start || (!looping && position >= end) {
-                return None;
-            }
-            let frame = if looping {
-                start + (position - start).rem_euclid(end - start)
+        let (start, end, looping) = match self.playback_range {
+            Some(range) => (i64::from(range.start), i64::from(range.end), range.looping),
+            None => (0, i64::from(self.duration_frames), true),
+        };
+        // The playhead is already in the plan. Visit each other frame at most once.
+        let first = (current + 1).max(start);
+        let remaining = if looping {
+            end - start - i64::from((start..end).contains(&current))
+        } else {
+            end - first
+        };
+        (0..remaining.min(i64::from(self.lookahead))).map(move |offset| {
+            let position = first + offset;
+            if position >= end {
+                (start + (position - start).rem_euclid(end - start)) as u32
             } else {
-                position.max(start)
-            };
-            u32::try_from(frame).ok()
+                position as u32
+            }
         })
     }
 
@@ -1370,7 +1373,11 @@ mod tests {
         controller.set_playback_range(2, 6, false).expect("range");
         assert_eq!(window(&controller, 3), [4, 5]);
         controller.set_playback_range(2, 6, true).expect("range");
-        assert_eq!(window(&controller, 3), [4, 5, 2, 3, 4, 5]);
+        assert_eq!(window(&controller, 3), [4, 5, 2]);
+        controller
+            .set_lookahead(f64::from(u32::MAX))
+            .expect("lookahead");
+        assert_eq!(window(&controller, 5), [2, 3, 4]);
 
         controller.set_lookahead(-1.0).expect("lookahead");
         assert_eq!(window(&controller, 3), [] as [u32; 0]);
