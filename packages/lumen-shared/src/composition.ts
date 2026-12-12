@@ -2,6 +2,7 @@ import {
   lumenSchemaVersion,
   type AssetRefRecord,
   type AudioClip,
+  type AudioTrack,
   type CompositionNode,
   type Connection,
   type ExpressionString,
@@ -253,6 +254,23 @@ function fromPort(source: NodeSource): Pick<Connection, "from_port" | "matte"> {
     : { from_port: source.output, matte: source.matte };
 }
 
+class AudioTrackState {
+  declared = false;
+  count = 0;
+  previous = -1;
+  #nextNumber = 1;
+
+  nextId(trackId: string, taken: ReadonlySet<string>): string {
+    // IDs skipped on an earlier append stay taken, even if the count hasn't caught up.
+    let number = Math.max(this.count + 1, this.#nextNumber);
+    while (taken.has(`${trackId}-clip-${number}`)) {
+      number += 1;
+    }
+    this.#nextNumber = number + 1;
+    return `${trackId}-clip-${number}`;
+  }
+}
+
 export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   /**
    * The assets `assets` and the registered definitions declare, by name, which the JSON declares
@@ -278,7 +296,9 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   #owner: string | undefined;
   /** The definitions a clip may place, by name: those `compositions` lists. */
   #placeable: ReadonlyMap<string, AnyCompositionDefinition>;
-  #audio: LumenComposition["audio"];
+  #audio: { clips: AudioClip[]; tracks: AudioTrack[] } | undefined;
+  readonly #audioTracks = new Map<string, AudioTrackState>();
+  readonly #audioClipIds = new Set<string>();
   #blendSpace: LumenComposition["blend_space"];
   #metadata: LumenComposition["metadata"] | undefined;
   #renderSettings: LumenComposition["render_settings"];
@@ -316,6 +336,17 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       clips: options.audio.clips.map((clip) => ({ ...clip })),
       tracks: options.audio.tracks.map((track) => ({ ...track })),
     };
+    if (this.#audio) {
+      for (const { id } of this.#audio.tracks) {
+        this.#audioTrack(id).declared = true;
+      }
+      for (const [index, clip] of this.#audio.clips.entries()) {
+        const track = this.#audioTrack(clip.track_id);
+        track.count += 1;
+        track.previous = index;
+        this.#audioClipIds.add(clip.id);
+      }
+    }
     this.#blendSpace = options.blend_space;
     this.#metadata = options.metadata;
     this.#renderSettings = renderSettings(options.render_settings);
@@ -600,6 +631,15 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     return value;
   }
 
+  #audioTrack(id: string): AudioTrackState {
+    let track = this.#audioTracks.get(id);
+    if (track === undefined) {
+      track = new AudioTrackState();
+      this.#audioTracks.set(id, track);
+    }
+    return track;
+  }
+
   /** A gain may read nodes of this composition, and node values it has added. */
   #audioGain(gain: number | Expr<number>): number | ExpressionString {
     return gain instanceof Expr ? resolve(gain, this.#readId) : gain;
@@ -681,54 +721,52 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
         ? this.#placedAudio(options as CompositionAudioOptions)
         : this.#mediaAudio(options as AudioClipOptions);
     const audio = this.#audio ?? { clips: [], tracks: [] };
-    let clips = audio.clips;
     let fade_in_seconds = options.fade_in_seconds;
+    let faded: AudioClip | undefined;
     if (crossfade_seconds !== undefined) {
       if (fade_in_seconds !== undefined) {
         throw new Error("An audio clip takes `crossfade_seconds` or `fade_in_seconds`, not both.");
       }
-      const previous = clips.map((clip) => clip.track_id).lastIndexOf(track_id);
-      if (previous === -1) {
+      const previous = audio.clips[this.#audioTracks.get(track_id)?.previous ?? -1];
+      if (previous === undefined) {
         throw new Error(
           `An audio clip crossfades from the clip added before it on track \`${track_id}\`, which has none.`,
         );
       }
       fade_in_seconds = crossfade_seconds;
-      clips = clips.map((clip, index) =>
-        index === previous
-          ? {
-              ...clip,
-              fade_out_seconds: crossfade_seconds,
-              ...(fade_in_curve === undefined ? {} : { fade_out_curve: fade_in_curve }),
-            }
-          : clip,
-      );
+      faded = {
+        ...previous,
+        fade_out_seconds: crossfade_seconds,
+        ...(fade_in_curve === undefined ? {} : { fade_out_curve: fade_in_curve }),
+      };
     }
-    const taken = new Set(audio.clips.map((clip) => clip.id));
-    let number = audio.clips.filter((clip) => clip.track_id === track_id).length + 1;
-    while (taken.has(`${track_id}-clip-${number}`)) {
-      number += 1;
+
+    const resolvedGain = gain === undefined ? undefined : this.#audioGain(gain);
+    const track = this.#audioTrack(track_id);
+    const clipId = id ?? track.nextId(track_id, this.#audioClipIds);
+
+    if (faded !== undefined) {
+      audio.clips[track.previous] = faded;
     }
-    this.#audio = {
-      ...audio,
-      clips: [
-        ...clips,
-        {
-          ...content,
-          ...(fade_in_seconds === undefined ? {} : { fade_in_seconds }),
-          ...(fade_in_curve === undefined ? {} : { fade_in_curve }),
-          ...(fade_out_seconds === undefined ? {} : { fade_out_seconds }),
-          ...(fade_out_curve === undefined ? {} : { fade_out_curve }),
-          id: id ?? `${track_id}-clip-${number}`,
-          ...(name === undefined ? {} : { name }),
-          track_id,
-          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
-        } as AudioClip,
-      ],
-      tracks: audio.tracks.some((track) => track.id === track_id)
-        ? audio.tracks
-        : [...audio.tracks, { id: track_id }],
-    };
+    if (!track.declared) {
+      audio.tracks.push({ id: track_id });
+      track.declared = true;
+    }
+    track.count += 1;
+    track.previous = audio.clips.length;
+    this.#audioClipIds.add(clipId);
+    audio.clips.push({
+      ...content,
+      ...(fade_in_seconds === undefined ? {} : { fade_in_seconds }),
+      ...(fade_in_curve === undefined ? {} : { fade_in_curve }),
+      ...(fade_out_seconds === undefined ? {} : { fade_out_seconds }),
+      ...(fade_out_curve === undefined ? {} : { fade_out_curve }),
+      id: clipId,
+      ...(name === undefined ? {} : { name }),
+      track_id,
+      ...(resolvedGain === undefined ? {} : { gain: resolvedGain }),
+    } as AudioClip);
+    this.#audio = audio;
     return this;
   }
 
@@ -787,24 +825,20 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   /** Declares an audio track with its name, mute, solo and gain. */
   addAudioTrack(options: AudioTrackOptions): this {
     const { id, name, muted, solo, gain } = options;
-    const audio = this.#audio ?? { clips: [], tracks: [] };
-    if (audio.tracks.some((track) => track.id === id)) {
+    if (this.#audioTracks.get(id)?.declared) {
       throw new Error(`Audio track \`${id}\` already exists.`);
     }
 
-    this.#audio = {
-      ...audio,
-      tracks: [
-        ...audio.tracks,
-        {
-          id,
-          ...(muted === undefined ? {} : { muted }),
-          ...(name === undefined ? {} : { name }),
-          ...(solo === undefined ? {} : { solo }),
-          ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
-        },
-      ],
+    const track = {
+      id,
+      ...(muted === undefined ? {} : { muted }),
+      ...(name === undefined ? {} : { name }),
+      ...(solo === undefined ? {} : { solo }),
+      ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
     };
+    this.#audio ??= { clips: [], tracks: [] };
+    this.#audio.tracks.push(track);
+    this.#audioTrack(id).declared = true;
     return this;
   }
 
@@ -856,7 +890,15 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       ...(this.#blendSpace !== undefined ? { blend_space: this.#blendSpace } : {}),
       ...(this.#shaders.size > 0 ? { shaders: Object.fromEntries(this.#shaders) } : {}),
       timeline: this.#timeline,
-      ...(this.#audio !== undefined ? { audio: this.#audio } : {}),
+      ...(this.#audio !== undefined
+        ? {
+            audio: {
+              ...this.#audio,
+              clips: [...this.#audio.clips],
+              tracks: [...this.#audio.tracks],
+            },
+          }
+        : {}),
       ...(this.#metadata !== undefined ? { metadata: this.#metadata } : {}),
     };
   }
