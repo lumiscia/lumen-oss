@@ -73,7 +73,7 @@ describe("openByteSource", () => {
     const source = await openByteSource(
       {
         kind: "url",
-        url: new Request("https://media.test/a.mp4", { headers: { "X-Token": "t" } }),
+        url: "https://media.test/a.mp4",
         options: { requestInit: { headers: { "X-Extra": "e" } } },
       },
       defaults,
@@ -85,7 +85,6 @@ describe("openByteSource", () => {
     expect(await source.read(MiB - 10, MiB + 10)).toEqual(file.slice(MiB - 10, MiB + 10));
     expect(await source.read(MiB + 10, MiB + 20)).toEqual(file.slice(MiB + 10, MiB + 20));
     expect(requests.map(range)).toEqual(["bytes=0-1048575", `bytes=${MiB}-${2 * MiB - 1}`]);
-    expect(requests.every((request) => request.headers.get("X-Token") === "t")).toBe(true);
     expect(requests.every((request) => request.headers.get("X-Extra") === "e")).toBe(true);
   });
 

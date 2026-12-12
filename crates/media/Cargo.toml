@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Media timing rules shared by Lumen's native and browser readers."
+exclude = ["tests"]
 
 [lib]
 name = "lumen_media"
@@ -12,3 +13,6 @@ path = "src/lib.rs"
 
 [features]
 demux = []
+
+[package.metadata.docs.rs]
+features = ["demux"]

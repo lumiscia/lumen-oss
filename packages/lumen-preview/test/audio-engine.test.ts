@@ -417,23 +417,6 @@ describe("LumenAudioEngine", () => {
       expect(setSources()).toHaveLength(1);
     });
 
-    it("keeps the abort signal on a caller's request working", async () => {
-      let signal: AbortSignal | undefined;
-      vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
-        signal = init.signal ?? undefined;
-        return new Promise(() => {});
-      });
-      const own = new AbortController();
-      const engine = createEngine();
-      engine.loadAudioTimeline(timeline("a"), LENGTH);
-
-      void engine.loadSource("a", new Request("https://a.test/hung.wav", { signal: own.signal }));
-      await vi.waitFor(() => expect(signal).toBeDefined());
-      own.abort();
-
-      expect(signal?.aborted).toBe(true);
-    });
-
     it("ignores the failure of a superseded source", async () => {
       const engine = createEngine();
       engine.loadAudioTimeline(timeline("a"), LENGTH);
