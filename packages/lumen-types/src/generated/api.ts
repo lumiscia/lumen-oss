@@ -4,6 +4,15 @@
 import type { LumenComposition } from "./schema.js";
 import type { AnimationInfo, CameraInfo, Diagnostic, MaterialInfo, MediaFailure } from "./runtime.js";
 
+/**
+ * What a name in a request's `assets` stands for. The composition reads the name as it would
+ * read `asset:<id>`, except that a video with sound can also be read as audio.
+ */
+export interface AssetBinding {
+  /** The id of uploaded media, `m_` and 32 hex digits on `lumen-server`. */
+  readonly media: string;
+}
+
 /** The answer to `POST /renders/check`. */
 export interface CheckReport {
   /** Everything wrong with the composition, each a `Diagnostic` of the runtime schema. */
@@ -14,6 +23,8 @@ export interface CheckReport {
 
 /** The body of `POST /renders/check`. A render request is one too. */
 export interface CheckRequest {
+  /** The uploaded media a render would bind names to, checked as the render would read it. */
+  readonly assets?: Readonly<Record<string, AssetBinding>>;
   /**
    * The composition document to check. Any JSON is taken: what is wrong with it, by
    * `composition.schema.json` and beyond, is what the report says.
@@ -375,6 +386,11 @@ export interface RenderOutput {
 export interface RenderRequest {
   /** Keeps transparency as an alpha channel, in a MOV or WebM only. */
   readonly alpha?: boolean;
+  /**
+   * Uploaded media by the name the composition uses for it as a source or font family, such as
+   * `{ "interview": { "media": "m_…" } }`. A name can't also be a `media` alias.
+   */
+  readonly assets?: Readonly<Record<string, AssetBinding>>;
   /** Without one the codec's default applies: 8, or 10 for ProRes. */
   readonly bitDepth?: VideoBitDepth;
   /** Without one a MOV or WebM gets its own codec and an MP4 the host's default. */

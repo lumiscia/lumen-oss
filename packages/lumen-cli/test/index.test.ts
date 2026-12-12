@@ -34,6 +34,7 @@ describe("argument mapping", () => {
       frames: { start: 30, end: 90 },
       frame: 0,
       mediaRoot: "media",
+      assets: "assets.json",
       fontDir: "fonts",
       maxTextGlyphs: 1000,
       codec: "hevc",
@@ -57,6 +58,7 @@ describe("argument mapping", () => {
       "--frames=30..90",
       "--frame=0",
       "--media-root=media",
+      "--assets=assets.json",
       "--font-dir=fonts",
       "--max-text-glyphs=1000",
       "--codec=hevc",
@@ -95,11 +97,12 @@ describe("argument mapping", () => {
   });
 
   test("check asks for the JSON report", () => {
-    expect(checkArgs({ mediaRoot: "media" })).toEqual([
+    expect(checkArgs({ mediaRoot: "media", assets: "assets.json" })).toEqual([
       "check",
       "-",
       "--format=json",
       "--media-root=media",
+      "--assets=assets.json",
     ]);
   });
 
@@ -111,6 +114,7 @@ describe("argument mapping", () => {
         columns: 5,
         width: 1600,
         frames: { start: 10 },
+        assets: "assets.json",
       }),
     ).toEqual([
       "preview",
@@ -120,6 +124,7 @@ describe("argument mapping", () => {
       "--columns=5",
       "--width=1600",
       "--frames=10..",
+      "--assets=assets.json",
     ]);
   });
 });

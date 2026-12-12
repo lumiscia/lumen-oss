@@ -104,6 +104,11 @@ impl Asset {
 pub trait AssetResolver: Send + Sync + fmt::Debug {
     /// The asset `id` names, or `None` if this host doesn't have it.
     fn resolve(&self, id: &str) -> Option<Asset>;
+
+    /// Whether the video `id` names has sound to read as audio. A host that doesn't know says no.
+    fn video_has_audio(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 /// A host without an asset store, where no asset reference resolves.
@@ -122,6 +127,11 @@ pub trait SourceChecker {
     /// Whether the host has `source` as media of one of `kinds`: `Ok`, or the failure rendering
     /// it would raise. `Ok` too for a source the host doesn't check.
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError>;
+
+    /// Whether `family` names a font this checker checks as a source, as every `asset:` family is.
+    fn checks_font(&self, family: &str) -> bool {
+        asset_id(family).is_some()
+    }
 }
 
 /// Checks `asset:` references against an asset store, and no other source.

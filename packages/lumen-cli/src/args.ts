@@ -32,6 +32,7 @@ export function renderArgs(options: RenderOptions): string[] {
       ["--frames", framesArg(options.frames)],
       ["--frame", options.frame],
       ["--media-root", options.mediaRoot],
+      ["--assets", options.assets],
       ["--font-dir", options.fontDir],
       ["--max-text-glyphs", options.maxTextGlyphs],
       ["--codec", options.codec],
@@ -60,6 +61,7 @@ export function checkArgs(options: CheckOptions): string[] {
     ...flagArgs<"check">([
       ["--format", "json"],
       ["--media-root", options.mediaRoot],
+      ["--assets", options.assets],
       ["--font-dir", options.fontDir],
     ]),
   ];
@@ -76,6 +78,7 @@ export function previewArgs(options: PreviewOptions): string[] {
       ["--width", options.width],
       ["--frames", framesArg(options.frames)],
       ["--media-root", options.mediaRoot],
+      ["--assets", options.assets],
       ["--font-dir", options.fontDir],
       ["--max-text-glyphs", options.maxTextGlyphs],
     ]),
