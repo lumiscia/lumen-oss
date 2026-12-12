@@ -70,6 +70,10 @@ Browser video uses the Rust container index and WebCodecs. A video's optional `f
 | Non-fragmented MP4 | H.264 (`avc1`) | AAC-LC, mono or stereo |
 | WebM               | VP9 profile 0  | Opus, mono or stereo   |
 
+Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
+
+The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. A minute of decoded 48 kHz stereo still takes about 23 MB, even for a short excerpt. A duration that reads an audio file waits for its samples before playback. Other audio can join after the first picture.
+
 Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
 
 URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once. Audio loads the whole source.

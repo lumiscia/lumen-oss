@@ -122,7 +122,8 @@ export async function probeAudio(
   try {
     if (!index.hasAudio()) {
       const reason = index.unsupportedAudio();
-      if (reason) throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
+      if (reason)
+        throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
       throw new Error("This video has no audio track.");
     }
     return {
