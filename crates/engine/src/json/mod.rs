@@ -24,7 +24,7 @@ use serde_json::{Number, Value};
 
 use crate::node::count_read_problem;
 use crate::{
-    audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
+    audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack, FadeCurve},
     composition::{
         BlendSpace, Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind,
         RenderSettings, Scene, TimelineSettings,
@@ -577,6 +577,10 @@ struct AudioClipJson {
     fade_in_ms: u64,
     #[serde(default, deserialize_with = "whole_u64")]
     fade_out_ms: u64,
+    #[serde(default)]
+    fade_in_curve: FadeCurve,
+    #[serde(default)]
+    fade_out_curve: FadeCurve,
     #[serde(default = "unit_speed")]
     speed: f64,
     #[serde(default)]
@@ -611,15 +615,17 @@ impl AudioClipJson {
                 "source_start_ms": { "type": "integer", "minimum": 0 },
                 "gain": GainJson::schema(),
                 "fade_in_ms": {
-                    "description": "Milliseconds the clip rises from silence over at its start, on an equal-power curve.",
+                    "description": "Milliseconds the clip rises from silence over at its start, on `fade_in_curve`.",
                     "type": "integer",
                     "minimum": 0
                 },
                 "fade_out_ms": {
-                    "description": "Milliseconds the clip falls to silence over at its end, on an equal-power curve.",
+                    "description": "Milliseconds the clip falls to silence over at its end, on `fade_out_curve`.",
                     "type": "integer",
                     "minimum": 0
                 },
+                "fade_in_curve": { "$ref": "#/$defs/audioFadeCurve" },
+                "fade_out_curve": { "$ref": "#/$defs/audioFadeCurve" },
                 "speed": {
                     "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
                     "type": "number",
@@ -644,6 +650,17 @@ impl AudioClipJson {
             "additionalProperties": false
         })
     }
+}
+
+#[cfg(feature = "metadata")]
+fn fade_curve_schema() -> Value {
+    json!({
+        "x-lumen-type": "AudioFadeCurve",
+        "description": "A fade's shape, `equal_power` by default: `sin` of the way through it, which keeps the loudness of a crossfade between different sounds. `linear`, and `s_curve`, which eases in and out, keep the level of a crossfade between two takes of the same sound. A clip fading out while another fades in, over the same time on the same curve, crossfades into it.",
+        "type": "string",
+        "enum": ["equal_power", "linear", "s_curve"],
+        "default": "equal_power"
+    })
 }
 
 /// A gain as the document holds it: a number of at least 0, or an `=expression` parsed once
@@ -768,6 +785,8 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
             gain: gain(&clip.gain, format!("/audio/clips/{index}/gain")),
             fade_in_ms: clip.fade_in_ms,
             fade_out_ms: clip.fade_out_ms,
+            fade_in_curve: clip.fade_in_curve,
+            fade_out_curve: clip.fade_out_curve,
             speed: clip.speed,
             reverse: clip.reverse,
             loop_ms: clip.loop_ms,
@@ -865,6 +884,7 @@ pub fn schema_defs() -> Vec<(&'static str, Value)> {
         ("audio", AudioJson::schema()),
         ("audioTrack", AudioTrackJson::schema()),
         ("audioClip", AudioClipJson::schema()),
+        ("audioFadeCurve", fade_curve_schema()),
     ]
 }
 

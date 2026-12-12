@@ -251,8 +251,8 @@ export class LumenPreviewSession {
     attachment.worker = worker;
     attachment.transport.audio = new LumenAudioEngine({
       ...this.#audioOptions,
+      mixer: { postMessage: (message, transfer) => attachment.post(message, transfer) },
       probeAudio: (blob, signal) => this.#callEngine(() => ({ kind: "audio-index", blob }), signal),
-      workerUrl: this.#runtime.audioWorker,
       workletUrl: this.#runtime.audioWorklet,
       onClockChange: () => attachment.transport.correctClock(),
       onError: (message) => this.#reportError("audio_failed", "audio", message),
@@ -600,6 +600,9 @@ export class LumenPreviewSession {
       case "audio-source-released":
         transport.audio?.removeSource(event.source);
         break;
+      case "chunk":
+        transport.audio?.receiveChunk(event);
+        break;
       case "engine-call-settled":
         this.#settleEngineCall(event);
         break;
@@ -701,7 +704,11 @@ export class LumenPreviewSession {
     audio.loadSource(source, input).then(
       () => {
         if (live === this.#live) {
-          live.post({ failure: null, requestId, type: "audio-source-settled" });
+          live.post({
+            failure: null,
+            requestId,
+            type: "audio-source-settled",
+          });
         }
       },
       (error: unknown) => {
@@ -840,7 +847,6 @@ export function mountPreview<Composition extends LumenPreviewComposition = Lumen
 interface RuntimeUrls {
   worker: string;
   wasm: string;
-  audioWorker: string;
   audioWorklet: string;
 }
 
@@ -859,7 +865,6 @@ function resolveRuntime(
   return {
     worker: locate(runtime.worker),
     wasm: locate(runtime.wasm),
-    audioWorker: locate(runtime.audioWorker),
     audioWorklet: locate(runtime.audioWorklet),
   };
 }

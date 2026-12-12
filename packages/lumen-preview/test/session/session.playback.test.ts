@@ -262,7 +262,7 @@ describe("LumenPreviewSession: playback", () => {
 
         const { loadId } = worker.ofType("load").at(-1) as { loadId: number };
         worker.emit({
-          audioTimelineJson: null,
+          audioRevision: null,
           fps: 10,
           height: 720,
           loadId,
@@ -396,7 +396,7 @@ describe("LumenPreviewSession: playback", () => {
 
         session.setInputs({ composition: composition("second"), range: { start: 20, end: 50 } });
         worker.emit({
-          audioTimelineJson: audioTimeline(),
+          audioRevision: audioTimeline(),
           fps: 10,
           height: 720,
           loadId: worker.ofType("load").at(-1)?.loadId as number,
@@ -577,7 +577,7 @@ describe("LumenPreviewSession: playback", () => {
         update(session, { composition: composition("second"), onTimeUpdate });
         const { loadId } = worker.ofType("load").at(-1) as { loadId: number };
         worker.emit({
-          audioTimelineJson: audioTimeline(),
+          audioRevision: audioTimeline(),
           fps: 10,
           height: 720,
           loadId,
