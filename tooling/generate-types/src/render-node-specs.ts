@@ -109,7 +109,9 @@ function paramSpec(kind: string, id: string, schema: unknown): Json {
     name: text(owner, param, "title"),
     kind: text(owner, param, "x-lumen-kind"),
     description: text(owner, param, "description"),
-    acceptsExpressions: acceptsExpressions(param),
+    acceptsExpressions: acceptsExpressions(param) && !param["x-lumen-media"],
+    ...(param["x-lumen-media"] ? { bindingOnly: true } : {}),
+    ...(param["x-lumen-readType"] ? { readType: text(owner, param, "x-lumen-readType") } : {}),
   };
   if ("default" in param) spec.defaultValue = param.default;
   const options = enumOptions(owner, param["x-lumen-enumOptions"]);
@@ -154,6 +156,7 @@ function nodeSpec(nodeSchema: unknown): Json {
       return {
         name: text(owner, port, "name"),
         kind: oneOf(`${owner} output kind`, port.kind, portKinds),
+        ...(port.semantic ? { semantic: text(owner, port, "semantic") } : {}),
       };
     }),
     params,
