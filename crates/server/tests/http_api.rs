@@ -1389,7 +1389,7 @@ fn decode_yuv(path: &Path) -> Vec<YuvVideoFrame> {
 }
 
 #[test]
-fn renders_stills_read_as_video_with_gpu() {
+fn stills_bound_to_a_declared_video_fail_as_the_wrong_kind_with_gpu() {
     let media = MediaServer::start();
     let server = Server::start(&["--allow-media-host", "localhost"]);
     for (alias, path) in [("photo.jpg", "/photo.jpg"), ("image.png", "/image.png")] {
@@ -1402,7 +1402,11 @@ fn renders_stills_read_as_video_with_gpu() {
         ) else {
             return;
         };
-        assert_eq!(progress["status"], "succeeded", "{alias}: {progress}");
+        assert_eq!(progress["status"], "failed", "{alias}: {progress}");
+        assert_eq!(
+            progress["error"]["media"]["code"], "media.wrong_kind",
+            "{alias}: {progress}"
+        );
     }
 }
 
@@ -1976,6 +1980,69 @@ fn renders_and_checks_read_names_bound_to_uploaded_media_with_gpu() {
             assert_eq!(error_code(refused), code, "{path}");
         }
     }
+}
+
+#[test]
+fn a_name_shown_and_heard_needs_a_video_with_sound() {
+    let server = Server::start(&[]);
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let (talk, silent) = (dir.path().join("talk.mp4"), dir.path().join("silent.mp4"));
+    write_video_with_sound(&talk, true);
+    write_video(&silent);
+    let talk = media_id(&upload(
+        &server,
+        "talk.mp4",
+        "video/mp4",
+        &fs::read(talk).unwrap(),
+    ));
+    let silent = media_id(&upload(
+        &server,
+        "silent.mp4",
+        "video/mp4",
+        &fs::read(silent).unwrap(),
+    ));
+    // `card` shows its `reel` and plays its sound.
+    let composition = json!({
+        "timeline": { "fps": 24, "duration_frames": 6 },
+        "render_settings": { "width": 16, "height": 16 },
+        "assets": { "film": "video" },
+        "compositions": { "card": {
+            "props": { "reel": { "type": "asset", "kind": "video" } },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": { "source": "=prop('reel')" } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
+            "audio": {
+                "tracks": [{ "id": "main" }],
+                "clips": [{
+                    "id": "voice", "source_id": "=prop('reel')", "track_id": "main",
+                    "start_ms": 0, "duration_ms": 250
+                }]
+            }
+        } },
+        "nodes": [
+            { "id": 1, "type": "clip", "params": { "composition": "card", "props": { "reel": "film" } } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    });
+
+    let body = |id: &str| json!({ "composition": composition, "assets": bound(&[("film", id)]) });
+    assert_eq!(
+        server.check(&body(&talk)),
+        json!({ "ok": true, "diagnostics": [] })
+    );
+    let checked = server.check(&body(&silent));
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        [(
+            "media.wrong_kind".to_string(),
+            "/nodes/0/params/props/reel".to_string()
+        )]
+    );
+    let refused = server.post(&body(&silent));
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[test]

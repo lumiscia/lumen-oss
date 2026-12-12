@@ -1614,11 +1614,17 @@ fn source_errors(
             Found::Media {
                 source, kinds, at, ..
             } => match composition.assets().get(source) {
-                // What is bound must be the declared kind however it is read, and a video read
-                // for its sound must also have sound.
+                // What is bound must be the declared kind however it is read, and must also give
+                // each other kind it is read as: a video read for its sound must have sound.
                 Some(&declared) => {
+                    let mut checks = vec![vec![declared]];
                     let reads = crate::composition::asset_reads(declared, &kinds);
-                    (source, vec![vec![declared], reads], at)
+                    checks.extend(
+                        (reads.into_iter())
+                            .filter(|read| *read != declared)
+                            .map(|read| vec![read]),
+                    );
+                    (source, checks, at)
                 }
                 None => (source, vec![kinds], at),
             },

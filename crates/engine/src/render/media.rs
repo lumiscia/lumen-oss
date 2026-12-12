@@ -192,6 +192,17 @@ impl LocalMediaStore {
             .inspect_err(|error| {
                 tracing::warn!(source, %error, "failed opening video media resolver");
             })?;
+            // Uploads classify a file this way too, so a still is never a video on any host.
+            if resolver.is_image() {
+                let wanted = [AssetKind::Video];
+                let failure = MediaFailure::wrong_kind(
+                    source,
+                    &wanted,
+                    Some(AssetKind::Image),
+                    "the file is an image",
+                );
+                return Err(failure.into());
+            }
             tracing::info!(
                 source,
                 width = resolver.metadata().width,
@@ -981,6 +992,39 @@ mod tests {
         assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
         let other = resolver::<dyn FontResolver>(&store, "other").err().unwrap();
         assert_eq!(other.code(), "media.not_found");
+    }
+
+    #[test]
+    fn a_bound_file_must_hold_the_kind_it_is_opened_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        image::RgbaImage::new(4, 4)
+            .save(root.join("still.png"))
+            .unwrap();
+        let video = [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=32x16:rate=30:duration=0.2",
+        ];
+        if !ffmpeg(
+            &[&video[..], &["-c", "libx264"]].concat(),
+            &root.join("clip.mp4"),
+        ) {
+            return;
+        }
+        let bindings = MediaBindings::from_json(
+            r#"{ "film": { "file": "still.png" }, "photo": { "file": "clip.mp4" } }"#,
+        )
+        .unwrap();
+        let store = LocalMediaStore::new(root, &RenderConfig::default()).with_bindings(bindings);
+        for (name, kind) in [("film", AssetKind::Video), ("photo", AssetKind::Image)] {
+            let Err(error) = store.resolve(name, kind) else {
+                panic!("`{name}` resolved as {kind}");
+            };
+            assert_eq!(error.code(), "media.wrong_kind", "{name}: {error}");
+            assert!(error.to_string().contains(name), "{error}");
+        }
     }
 
     #[test]
