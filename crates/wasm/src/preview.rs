@@ -1,13 +1,17 @@
-use std::cell::{Ref, RefCell, RefMut};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    collections::{HashMap, HashSet},
+};
 
 use lumen_engine::{
     composition::Composition,
     media::{
-        AssetKind, ChromaSubsampling, ColorPrimaries, Rotation, TransferFunction, VideoMetadata,
-        YuvChroma, YuvColor, YuvFormat, YuvFrame, YuvLayout, YuvMatrix, YuvPlane,
-        collect_frame_requirements,
+        AssetKind, ChromaSubsampling, ColorPrimaries, FrameRequirements, Rotation,
+        TransferFunction, VideoFrameRequirement, VideoMetadata, YuvChroma, YuvColor, YuvFormat,
+        YuvFrame, YuvLayout, YuvMatrix, YuvPlane, collect_frame_requirements,
     },
 };
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use crate::{
@@ -26,6 +30,25 @@ fn parse_file_kind(name: &str) -> Result<AssetKind, JsValue> {
             "unknown file kind `{name}`, expected `model`, `environment` or `lut`"
         ))
     })
+}
+
+/// Composition frames decoded ahead of the playhead unless `setLookahead` says otherwise.
+const DEFAULT_LOOKAHEAD_FRAMES: u32 = 8;
+
+/// The frames `start..end` a playback covers. One that loops wraps round to `start`.
+#[derive(Debug, Clone, Copy)]
+struct PlaybackRange {
+    start: u32,
+    end: u32,
+    looping: bool,
+}
+
+/// The media missing for the playhead's frame, then for each frame of the decode-ahead window in
+/// the order it plays, leaving out what an earlier entry already names.
+#[derive(Debug, Default, Serialize)]
+struct FramePlan {
+    now: FrameRequirements,
+    ahead: Vec<FrameRequirements>,
 }
 
 /// The GPU device is created once per controller and kept across composition and media changes.
@@ -47,6 +70,10 @@ struct PreviewState {
     current_frame: u32,
     /// Kept across loads and `clear`.
     render_scale: f32,
+    /// Kept across loads and `clear`.
+    lookahead: u32,
+    /// Kept across loads and `clear`. Without one, lookahead wraps round the timeline.
+    playback_range: Option<PlaybackRange>,
 }
 
 impl Default for PreviewState {
@@ -62,6 +89,8 @@ impl Default for PreviewState {
             fps: 30.0,
             current_frame: 0,
             render_scale: 1.0,
+            lookahead: DEFAULT_LOOKAHEAD_FRAMES,
+            playback_range: None,
         }
     }
 }
@@ -109,6 +138,64 @@ impl PreviewState {
         self.composition.is_some()
     }
 
+    /// The frames played after the playhead, as far as the lookahead reaches: wrapped round a
+    /// looping range or the whole timeline, and stopping at the end of a range that doesn't loop.
+    fn decode_ahead_frames(&self) -> impl Iterator<Item = u32> + '_ {
+        let current = i64::from(self.current_frame);
+        let (start, end, looping) = match self.playback_range {
+            Some(range) => (i64::from(range.start), i64::from(range.end), range.looping),
+            None => (0, i64::from(self.duration_frames), true),
+        };
+        // The playhead is already in the plan. Visit each other frame at most once.
+        let first = (current + 1).max(start);
+        let remaining = if looping {
+            end - start - i64::from((start..end).contains(&current))
+        } else {
+            end - first
+        };
+        (0..remaining.min(i64::from(self.lookahead))).map(move |offset| {
+            let position = first + offset;
+            if position >= end {
+                (start + (position - start).rem_euclid(end - start)) as u32
+            } else {
+                position as u32
+            }
+        })
+    }
+
+    /// What to load for the playhead and decode ahead of it. Records the window's video frames in
+    /// the media store, so eviction keeps them. A frame whose requirements can't be collected yet
+    /// ends the window.
+    fn plan(&self, media: &WasmMediaStore) -> Result<FramePlan, JsValue> {
+        let composition = self
+            .composition
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("composition not loaded"))?;
+        let mut planned = Planned::default();
+        let now = collect_frame_requirements(composition, media, self.current_frame)
+            .map_err(|error| js_error(&error))?;
+        let now = planned.missing(media, now);
+        let mut window: HashMap<String, HashMap<u32, u32>> = HashMap::new();
+        let mut ahead = Vec::new();
+        for (step, frame) in (1..).zip(self.decode_ahead_frames()) {
+            let Ok(requirements) = collect_frame_requirements(composition, media, frame) else {
+                break;
+            };
+            for video in &requirements.videos {
+                let frames = window.entry(video.stream_id.clone()).or_default();
+                for frame in &video.frames {
+                    frames.entry(*frame).or_insert(step);
+                }
+            }
+            let missing = planned.missing(media, requirements);
+            if !missing.images.is_empty() || !missing.videos.is_empty() {
+                ahead.push(missing);
+            }
+        }
+        media.set_decode_ahead(window).map_err(JsValue::from_str)?;
+        Ok(FramePlan { now, ahead })
+    }
+
     fn invalidate_renderer(&mut self) {
         if let GpuSlot::Ready(renderer) = &mut self.gpu {
             renderer.invalidate();
@@ -121,6 +208,47 @@ impl PreviewState {
         } else {
             frame.min(self.duration_frames - 1)
         }
+    }
+}
+
+/// What a plan already names, so each image and video frame is loaded once.
+#[derive(Default)]
+struct Planned {
+    images: HashSet<String>,
+    videos: HashSet<(String, u32)>,
+}
+
+impl Planned {
+    /// `requirements` without what the store holds or the plan already names.
+    fn missing(
+        &mut self,
+        media: &WasmMediaStore,
+        requirements: FrameRequirements,
+    ) -> FrameRequirements {
+        let images = requirements
+            .images
+            .into_iter()
+            .filter(|image| !media.has_image(image) && self.images.insert(image.clone()))
+            .collect();
+        let videos = requirements
+            .videos
+            .into_iter()
+            .filter_map(|video| {
+                let frames: Vec<u32> = video
+                    .frames
+                    .into_iter()
+                    .filter(|frame| {
+                        !media.has_video_frame(&video.stream_id, *frame)
+                            && self.videos.insert((video.stream_id.clone(), *frame))
+                    })
+                    .collect();
+                (!frames.is_empty()).then_some(VideoFrameRequirement {
+                    stream_id: video.stream_id,
+                    frames,
+                })
+            })
+            .collect();
+        FrameRequirements { images, videos }
     }
 }
 
@@ -271,6 +399,47 @@ impl LumenPreviewController {
         let requirements = collect_frame_requirements(composition, &self.media, frame)
             .map_err(|error| js_error(&error))?;
         serde_json::to_string(&requirements).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// What the playhead's frame needs that isn't loaded, then what each frame of the
+    /// decode-ahead window adds, as the JSON of `{ now, ahead }`: `now` is the frame requirements
+    /// to load before rendering, and `ahead` the requirements to load next, in order. The media
+    /// store keeps the window's frames over others when it evicts.
+    #[wasm_bindgen(js_name = "planFrames")]
+    pub fn plan_frames(&self) -> Result<String, JsValue> {
+        let plan = self.state()?.plan(&self.media)?;
+        serde_json::to_string(&plan).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// How many composition frames after the playhead `planFrames` decodes ahead: 8 by default,
+    /// and none for a count that isn't above 0.
+    #[wasm_bindgen(js_name = "setLookahead")]
+    pub fn set_lookahead(&self, frames: f64) -> Result<(), JsValue> {
+        self.state_mut()?.lookahead = if frames.is_finite() && frames >= 1.0 {
+            frames.min(f64::from(u32::MAX)) as u32
+        } else {
+            0
+        };
+        Ok(())
+    }
+
+    /// Limits the decode-ahead window to the frames `start..end`, wrapping round to `start` when
+    /// `looping` and stopping at `end` otherwise.
+    #[wasm_bindgen(js_name = "setPlaybackRange")]
+    pub fn set_playback_range(&self, start: u32, end: u32, looping: bool) -> Result<(), JsValue> {
+        self.state_mut()?.playback_range = Some(PlaybackRange {
+            start,
+            end,
+            looping,
+        });
+        Ok(())
+    }
+
+    /// Lets the decode-ahead window wrap round the whole timeline again.
+    #[wasm_bindgen(js_name = "clearPlaybackRange")]
+    pub fn clear_playback_range(&self) -> Result<(), JsValue> {
+        self.state_mut()?.playback_range = None;
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = "removeImageSource")]
@@ -1180,5 +1349,89 @@ mod tests {
         upload_one(&controller, "b", 15);
 
         assert!(ready_at_playhead(&controller));
+    }
+
+    fn window(controller: &LumenPreviewController, frame: u32) -> Vec<u32> {
+        controller.set_frame(frame).expect("seek");
+        controller
+            .state()
+            .expect("state")
+            .decode_ahead_frames()
+            .collect()
+    }
+
+    #[test]
+    fn decode_ahead_wraps_round_a_loop_and_stops_at_the_end_of_a_range_that_does_not() {
+        let controller = controller(8);
+        controller
+            .load_composition(&COMPOSITION_JSON.replace("200", "10"))
+            .expect("load composition");
+        controller.set_lookahead(4.0).expect("lookahead");
+        assert_eq!(window(&controller, 7), [8, 9, 0, 1], "the timeline wraps");
+
+        controller.set_lookahead(6.0).expect("lookahead");
+        controller.set_playback_range(2, 6, false).expect("range");
+        assert_eq!(window(&controller, 3), [4, 5]);
+        controller.set_playback_range(2, 6, true).expect("range");
+        assert_eq!(window(&controller, 3), [4, 5, 2]);
+        controller
+            .set_lookahead(f64::from(u32::MAX))
+            .expect("lookahead");
+        assert_eq!(window(&controller, 5), [2, 3, 4]);
+
+        controller.set_lookahead(-1.0).expect("lookahead");
+        assert_eq!(window(&controller, 3), [] as [u32; 0]);
+    }
+
+    fn plan(controller: &LumenPreviewController) -> serde_json::Value {
+        serde_json::from_str(&controller.plan_frames().expect("plan")).expect("plan json")
+    }
+
+    #[test]
+    fn a_plan_names_each_missing_frame_once_in_the_order_it_plays() {
+        let controller = controller(1 << 20);
+        register(&controller, "a", 15.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(3.0).expect("lookahead");
+        upload_one(&controller, "a", 0);
+        upload_one(&controller, "b", 2);
+
+        // At half the rate, `a` shows each of its frames for two composition frames.
+        assert_eq!(
+            plan(&controller),
+            serde_json::json!({
+                "now": { "images": [], "videos": [{ "streamId": "b", "frames": [0] }] },
+                "ahead": [
+                    { "images": [], "videos": [{ "streamId": "b", "frames": [1] }] },
+                    { "images": [], "videos": [{ "streamId": "a", "frames": [1] }] },
+                    { "images": [], "videos": [{ "streamId": "b", "frames": [3] }] },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn eviction_keeps_the_planned_window_over_frames_behind_the_playhead() {
+        // Room for four frames.
+        let controller = controller(16);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(1.0).expect("lookahead");
+        upload(&controller.media, 0);
+        controller.set_frame(1).expect("seek");
+        upload(&controller.media, 1);
+        plan(&controller);
+
+        upload(&controller.media, 2);
+        assert!(controller.media.has_video_frame("a", 2));
+        assert!(controller.media.has_video_frame("b", 2));
+        assert!(!controller.media.has_video_frame("a", 0));
+        assert!(!controller.media.has_video_frame("b", 0));
     }
 }

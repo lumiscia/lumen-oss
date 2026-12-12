@@ -2,6 +2,13 @@ export interface LumenPreviewStats {
   frame: number;
   timelineFps: number;
   targetFrameDurationMs: number;
+  /** Worker load through binding and composition setup, excluding background audio decode. */
+  bindMs: number;
+  /** Frame selection and waiting for required media, including decode and upload. */
+  prepareMs: number;
+  /** Wall time in the draw call, including submission. */
+  drawMs: number;
+  /** Total frame time, including preparation and drawing. */
   renderMs: number;
   actualFps: number;
 }
@@ -20,6 +27,9 @@ export const EMPTY_PREVIEW_STATS: LumenPreviewStats = {
   frame: 0,
   timelineFps: 0,
   targetFrameDurationMs: 0,
+  bindMs: 0,
+  prepareMs: 0,
+  drawMs: 0,
   renderMs: 0,
   actualFps: 0,
 };

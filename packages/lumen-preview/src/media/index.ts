@@ -8,7 +8,6 @@ export {
   decodeVideoFramePixels,
   syncVideoFrameToTarget,
 } from "./canvas.js";
-export { createInputSource } from "./decoder-source.js";
 export { toUint8Array } from "./buffer.js";
 export {
   DEFAULT_BLOB_CACHE_BYTES,
@@ -16,12 +15,6 @@ export {
   fetchBlob,
   sourceInputToBlob,
 } from "./source.js";
-export {
-  estimateVideoFrameCount,
-  normalizeFps,
-  type CreateVideoTimelineOptions,
-  type VideoTimeline,
-} from "./timeline.js";
 export {
   DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
   createVideoRegistration,

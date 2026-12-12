@@ -52,9 +52,18 @@ mountPreview(document.body, {
 });
 ```
 
-A video's `formats` lists the container formats to try, in order, out of `"mp4"`, `"quicktime"`, `"webm"`, `"matroska"`, `"mpeg-ts"`, `"hls"`, `"wave"`, `"ogg"`, `"flac"`, `"mp3"` and `"adts"`; without it, every one is tried. A format the preview doesn't know fails the load as `load_failed` before anything is fetched. A source can also be `{ kind: "url", url, options }` or `{ kind: "blob", blob, options }`, whose options set how much of the file is cached and, for a URL, how many requests read it at once and a `requestInit` with fields that can be copied to the worker, such as `credentials` and `headers` as an object or pairs.
+Browser video uses the Rust container index and WebCodecs. A video's optional `formats` list can restrict it to `"mp4"` or `"webm"`. Unknown format IDs fail before fetching. Support also depends on the browser's installed decoders.
 
-Every kind, fonts included, loads the same way. The engine lists what the composition reads, and only those entries are fetched; the rest of `media` is left alone. When an expression computes a source, any entry could be read, so every entry is also read as the kind that expression reads, unless its `kind` or blob type says it holds another, or a node already reads it as one of them. An entry that could be either of several kinds says which with `kind` or its blob's type; a `File` named `*.cube`, or a URL or path ending in `.cube`, is a LUT without one.
+| Video container    | Picture        | Sound                  |
+| ------------------ | -------------- | ---------------------- |
+| Non-fragmented MP4 | H.264 (`avc1`) | AAC-LC, mono or stereo |
+| WebM               | VP9 profile 0  | Opus, mono or stereo   |
+
+Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
+
+URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once. Audio loads the whole source.
+
+The engine lists what the composition reads, including template asset bindings. Only those entries are fetched. To vary the picture over time, use a switch between nodes with fixed sources.
 
 Each source is `pending` until it is fetched, read and handed to the renderer, then `ready` or `failed`. An image is decoded and a model, environment map or LUT read in full first, so a file that isn't one fails here, with the code a render would give. A video is ready once its stream is opened and its length and size read; its frames decode as playback reaches them, so a corrupt frame later in a video fails the render that needs it. The state's `media` counts the sources, and `whenReady()` resolves once a frame of the current composition is drawn and nothing it needs is pending:
 
@@ -205,7 +214,7 @@ const ok = diagnostics.every((diagnostic) => diagnostic.severity !== "error");
 
 Warnings never stop a composition from loading. A composition `loadComposition` rejects throws an `Error` with the same `diagnostics`.
 
-`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, dynamic, fonts }`. Each `media` entry is a source as written, the kinds it is read as, and where it is used, in a node of the root or of a template or in an audio clip. A source an expression computes is in `dynamic`, and the font families text names are in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
+`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, dynamic, fonts }`. Each `media` entry is a source as written, the kinds it is read as, and where it is used, in a node of the root or of a template or in an audio clip. The compatibility field `dynamic` is empty. Text font families are listed in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
 
 ```ts
 const { mediaDependencies } = await loadLumenBindings();
@@ -238,15 +247,16 @@ const { animations, materials, cameras } = modelInfo(new Uint8Array(await file.a
 
 `mountPreview` takes these options, and `session.setInputs()` changes them while it plays, without loading or restarting anything. A frame is a frame of the composition's timeline, as in `preview.seek(frame)`.
 
-| Option         | Default | Effect                                                                                                                                                |
-| -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.  |
-| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                             |
-| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                          |
-| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                           |
-| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                      |
-| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                |
-| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself. |
+| Option         | Default | Effect                                                                                                                                                                                                                                     |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.                                                                                       |
+| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                                                                                                                  |
+| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                                                                                                               |
+| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                                                                                                                |
+| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                                                                                                           |
+| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                                                                                                     |
+| `onStats`      | none    | Reports load time (`bindMs`), media preparation including decode waits (`prepareMs`), draw submission (`drawMs`), total frame time (`renderMs`) and playback FPS. Times are wall-clock milliseconds. GPU work can finish after submission. |
+| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself.                                                                                      |
 
 ```ts
 const session = mountPreview(document.body, {

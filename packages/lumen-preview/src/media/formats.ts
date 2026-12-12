@@ -1,18 +1,6 @@
 import type { MediaInputFormat } from "./types.js";
 
-const MEDIA_INPUT_FORMATS = {
-  adts: true,
-  flac: true,
-  hls: true,
-  matroska: true,
-  mp3: true,
-  mp4: true,
-  "mpeg-ts": true,
-  ogg: true,
-  quicktime: true,
-  wave: true,
-  webm: true,
-} satisfies Record<MediaInputFormat, true>;
+const MEDIA_INPUT_FORMATS = { mp4: true, webm: true } satisfies Record<MediaInputFormat, true>;
 
 export function isMediaInputFormat(id: unknown): id is MediaInputFormat {
   return typeof id === "string" && Object.hasOwn(MEDIA_INPUT_FORMATS, id);

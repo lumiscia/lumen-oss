@@ -19,11 +19,11 @@ export type LumenPreviewMediaKind = MediaSourceKind;
 export interface LumenPreviewMediaEntry {
   /** The rate source frames are numbered at, for a video. Defaults to the stream's own rate. */
   fps?: number | null;
-  /** The container formats to try for a video, in order, instead of all of them. */
+  /** Limit the video to these container formats. */
   formats?: readonly MediaInputFormat[];
   /**
-   * Needed only for a source that only an expression names, when its blob's type doesn't say. A
-   * kind the composition doesn't read the source as fails as `media.wrong_kind`.
+   * Disambiguates the source when a node can read several kinds. An incompatible kind
+   * fails as `media.wrong_kind`.
    */
   kind?: LumenPreviewMediaKind;
   source: MediaSourceInput;
@@ -34,8 +34,7 @@ export interface LumenPreviewMediaEntry {
 /**
  * The media of each source the composition names, under the source as written: a name or path such
  * as `media_in.source`, `model_3d.source`, `render_3d.environment_map` or an audio clip's
- * `source_id` holds, or an `asset:<id>`. Entries the composition doesn't name aren't loaded,
- * unless an expression computes a source.
+ * `source_id` holds, or an `asset:<id>`. Entries the composition doesn't name aren't loaded.
  */
 export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | LumenPreviewMediaEntry>>;
 

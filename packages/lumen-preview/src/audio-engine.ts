@@ -32,6 +32,10 @@ export interface LumenAudioEngineOptions {
 
 /** The engine's options, with where its worker and worklet are served. */
 export interface LumenAudioEngineConfig extends LumenAudioEngineOptions {
+  probeAudio?: (
+    blob: Blob,
+    signal: AbortSignal,
+  ) => Promise<import("./audio-decode.js").AudioIndex | null>;
   workerUrl: string;
   workletUrl: string;
 }
@@ -180,7 +184,11 @@ export class LumenAudioEngine {
     try {
       const { decodeStereo } = await import("./audio-decode.js");
       if (entry.abort.signal.aborted) return null;
-      const samples = await decodeStereo(entry.source, entry.abort.signal);
+      const samples = await decodeStereo(
+        entry.source,
+        entry.abort.signal,
+        this.#options.probeAudio,
+      );
       if (this.#sources.get(id) !== entry) {
         return null;
       }
