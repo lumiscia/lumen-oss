@@ -1,4 +1,9 @@
-import type { LumenComposition, MediaSourceKind } from "@lumiscia/lumen-types";
+import type {
+  AssetNameRecord,
+  DeclaredAssetName,
+  LumenComposition,
+  MediaSourceKind,
+} from "@lumiscia/lumen-types";
 
 import type { LumenAudioEngineOptions } from "../audio-engine.js";
 import type { LumenLogLevel } from "../runtime.js";
@@ -43,10 +48,29 @@ export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | Lumen
  * `media_in.source` holds, or a font family. The composition says which: a name it uses as a font
  * family is read as a font, and any other as media. Each value is what `media` takes. A name may not
  * also be in `media` or `fonts`, nor be empty, an `asset:` or `lumen:` reference or start with `=`.
+ * `Name` limits it to those names, each required.
  */
-export type LumenPreviewAssets = Readonly<
-  Record<string, MediaSourceInput | LumenPreviewMediaEntry>
+export type LumenPreviewAssets<Name extends string = string> = AssetNameRecord<
+  Name,
+  MediaSourceInput | LumenPreviewMediaEntry
 >;
+
+/**
+ * `Options` for `Composition`: one that declared its assets with `composition({ assets })` needs
+ * an `assets` entry for each of their names, and no other.
+ */
+export type WithDeclaredAssets<
+  Options extends LumenPreviewSessionInputs,
+  Composition extends LumenPreviewComposition,
+> = Omit<Options, "assets" | "composition"> & {
+  composition?: Composition | null | undefined;
+} & DeclaredAssetsInput<DeclaredAssetName<Composition>>;
+
+type DeclaredAssetsInput<Name extends string> = string extends Name
+  ? { assets?: LumenPreviewAssets | undefined }
+  : [Name] extends [never]
+    ? { assets?: LumenPreviewAssets<never> | undefined }
+    : { assets: LumenPreviewAssets<Name> };
 
 /** Bytes or a URL for each font family the composition names. */
 export type LumenPreviewFonts = Readonly<Record<string, MediaSourceInput>>;

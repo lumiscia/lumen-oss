@@ -45,6 +45,7 @@ import type {
   LumenPreviewComposition,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenRuntime,
   LumenRuntimeFile,
 } from "./types.js";
@@ -836,11 +837,15 @@ function isRenderScale(renderScale: number | undefined): renderScale is number {
   return renderScale !== undefined && Number.isFinite(renderScale) && renderScale > 0;
 }
 
-export function mountPreview(
+/**
+ * Mounts a preview session on `host`. A composition that declared assets needs an `assets` entry
+ * for each of their names.
+ */
+export function mountPreview<Composition extends LumenPreviewComposition = LumenPreviewComposition>(
   host: HTMLElement,
-  options: LumenPreviewSessionOptions,
+  options: WithDeclaredAssets<LumenPreviewSessionOptions, Composition>,
 ): LumenPreviewSession {
-  const session = new LumenPreviewSession(options);
+  const session = new LumenPreviewSession(options as LumenPreviewSessionOptions);
   void session.attach(host);
   return session;
 }

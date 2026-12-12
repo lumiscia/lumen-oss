@@ -14,6 +14,7 @@ export type {
   LumenPreviewMediaKind,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenRuntime,
   LumenRuntimeFile,
 } from "./types.js";

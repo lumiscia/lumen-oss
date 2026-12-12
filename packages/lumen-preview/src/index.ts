@@ -31,6 +31,7 @@ export type {
   LumenPreviewMediaKind,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
+  WithDeclaredAssets,
   LumenPreviewStats,
   LumenPreviewStatsCallback,
   LumenPreviewTimeUpdate,
