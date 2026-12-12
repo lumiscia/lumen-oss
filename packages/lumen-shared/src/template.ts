@@ -10,11 +10,16 @@ import {
   isFrameRate,
   templateJSON,
 } from "./composition.js";
+import { isAssetRef } from "./assets.js";
+import { assetAlias } from "./asset-params.js";
 import { grouped } from "./expression-core.js";
 import { literal } from "./expression.js";
 import { quote } from "./quote.js";
 import type { Expr, Value } from "./expression.js";
 import type {
+  AssetPropDeclaration,
+  AssetPropKind,
+  ClipOptions,
   ClipValue,
   CompositionDefinition,
   CompositionDefinitionOptions,
@@ -32,7 +37,8 @@ import type {
 /**
  * Reads a template prop by name, as `prop('title')`. `prop.string(..)`, `prop.number(..)`,
  * `prop.color(..)`, `prop.vec2(..)` and `prop.vec3(..)` declare props for `defineComposition`,
- * with an optional default.
+ * with an optional default. `prop.asset(kind)` declares the name of a media file of that kind,
+ * which the template's media sources read; it has no default, so every clip binds it.
  */
 export const prop = Object.assign((name: string): Expr => readProp(name), {
   string: (defaultValue?: string) => declaration("string", defaultValue),
@@ -40,6 +46,10 @@ export const prop = Object.assign((name: string): Expr => readProp(name), {
   color: (defaultValue?: Color) => declaration("color", defaultValue),
   vec2: (defaultValue?: Vec2) => declaration("vec2", defaultValue),
   vec3: (defaultValue?: Vec3) => declaration("vec3", defaultValue),
+  asset: <TKind extends AssetPropKind>(kind: TKind): AssetPropDeclaration<TKind> => ({
+    type: "asset",
+    kind,
+  }),
 });
 
 function readProp<T extends Value = Value>(name: string): Expr<T> {
@@ -124,6 +134,7 @@ export function defineComposition<
   composition.addOutput(root as NodeSource<"raster">);
 
   const { audio, connections, nodes } = templateJSON(composition);
+  const assetProps = Object.keys(props).filter((prop) => props[prop]?.type === "asset");
   const template: CompositionTemplate = {
     ...(size === undefined ? {} : { render_settings: { height: size.height, width: size.width } }),
     ...(duration === undefined
@@ -135,32 +146,44 @@ export function defineComposition<
     connections,
   };
   const captured = captureClipTemplate(name, template, composition);
+  const clip = ({ id, props: values, ...timing }: ClipOptions<PropDeclarations> = {}) => {
+    const bound = (values ?? {}) as Readonly<Record<string, unknown>>;
+    const unbound = assetProps.find((prop) => bound[prop] === undefined || bound[prop] === "");
+    if (unbound !== undefined) {
+      throw new Error(
+        `Asset prop \`${unbound}\` of \`${name}\` is not set; bind it to a media name or forward an asset prop.`,
+      );
+    }
+    const node: NodeInput<"clip"> = {
+      ...(id === undefined ? {} : { id }),
+      type: "clip",
+      params: {
+        composition: name,
+        ...timing,
+        ...(values === undefined ? {} : { props: literalProps(values, props) }),
+      },
+    };
+    return Object.assign(node, { [clipTemplate]: captured }) as unknown as ClipValue<
+      SourceOutput<TSource>
+    >;
+  };
   return {
     name,
     template,
-    clip: ({ id, props: values, ...timing } = {}) => {
-      const node: NodeInput<"clip"> = {
-        ...(id === undefined ? {} : { id }),
-        type: "clip",
-        params: {
-          composition: name,
-          ...timing,
-          ...(values === undefined ? {} : { props: literalProps(values) }),
-        },
-      };
-      return Object.assign(node, { [clipTemplate]: captured }) as unknown as ClipValue<
-        SourceOutput<TSource>
-      >;
-    },
+    clip: clip as CompositionDefinition<TProps, SourceOutput<TSource>>["clip"],
   };
 }
 
 /** Text starting with `=` is escaped as `==`. `addNode` lowers the expressions. */
-function literalProps(values: object): ClipProps {
+function literalProps(values: object, props: PropDeclarations): ClipProps {
   return Object.fromEntries(
-    Object.entries(values).map(([name, value]: [string, unknown]) => [
-      name,
-      typeof value === "string" ? literal(value) : value,
-    ]),
+    Object.entries(values).map(([name, value]: [string, unknown]) => {
+      if (isAssetRef(value)) {
+        const prop = props[name];
+        if (prop?.type !== "asset") throw new TypeError(`Prop ${name} does not take an asset.`);
+        return [name, assetAlias(value, [prop.kind], `Prop ${name}`)];
+      }
+      return [name, typeof value === "string" ? literal(value) : value];
+    }),
   ) as ClipProps;
 }

@@ -1,3 +1,4 @@
+import { Composition } from "../src/composition.js";
 import { frame, hex, progress, rgb, uppercase, vec2, vec3 } from "../src/expression.js";
 import { defineComposition, prop } from "../src/template.js";
 
@@ -50,3 +51,46 @@ const plain = defineComposition({ name: "plain", build: (c) => c.addNode({ type:
 plain.clip({ props: { title: "x" } });
 // @ts-expect-error defaults match the declared type
 prop.number("1");
+
+const card = defineComposition({
+  name: "card",
+  props: { photo: prop.asset("image"), reel: prop.asset("video"), title: prop.string() },
+  build(c, p) {
+    c.addAudio({ source: p.reel, startSeconds: 0, durationSeconds: 1 });
+    // @ts-expect-error an image prop is no audio source
+    c.addAudio({ source: p.photo, startSeconds: 0, durationSeconds: 1 });
+    return c.addNode({ type: "media_in", params: { source: p.photo } });
+  },
+});
+card.clip({ start: 10, props: { photo: "a.png", reel: "b.mp4" } });
+card.clip({ props: { photo: "a.png", reel: "b.mp4", title: "x" } });
+// @ts-expect-error asset props are bound by every clip
+card.clip();
+// @ts-expect-error asset props are bound by every clip
+card.clip({ start: 10 });
+// @ts-expect-error each asset prop is bound
+card.clip({ props: { photo: "a.png" } });
+// @ts-expect-error an asset prop takes a name
+card.clip({ props: { photo: 1, reel: "b.mp4" } });
+// @ts-expect-error an asset prop takes a name or an asset prop's read
+card.clip({ props: { photo: uppercase("a.png"), reel: "b.mp4" } });
+defineComposition({
+  name: "deck",
+  props: { hero: prop.asset("image"), intro: prop.asset("video") },
+  build(c, p) {
+    c.addNode(card.clip({ props: { photo: p.hero, reel: p.intro } }));
+    // @ts-expect-error a forwarded asset prop holds the same kind
+    return c.addNode(card.clip({ props: { photo: p.intro, reel: p.intro } }));
+  },
+});
+// @ts-expect-error an asset prop holds a kind of media a source reads
+prop.asset("font");
+// @ts-expect-error an asset prop has no default
+prop.asset("image", "a.png");
+defineComposition({
+  name: "defaulted",
+  // @ts-expect-error an asset prop has no default
+  props: { photo: { type: "asset", kind: "image", default: "a.png" } },
+  build: (c) => c.addNode({ type: "background" }),
+});
+new Composition().addAudio({ source: "music.mp3", startSeconds: 0, durationSeconds: 1 });

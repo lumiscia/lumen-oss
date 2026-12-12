@@ -94,7 +94,7 @@ console.log(uploaded.interview.id);
 
 The picture refers to `interview` in the composition. The result holds media records under the same names. Each must finish validation as the declared kind. The batch runs up to four uploads concurrently by default. Pass `{ concurrency: 2, signal: AbortSignal.timeout(60_000) }` as the third argument to limit concurrency and waiting time. An `AssetUploadError` retains `uploaded` and `failed` so you can retry a subset. Cancelling rejects with the signal's reason. The upload endpoint accepts images, video, audio, fonts, models and environments.
 
-The existing render API still needs direct references for uploaded files. Upload a file with `lumen.uploadMedia` and write `assetSource(upload)`, which is `asset:<id>`, in the source of the node or audio clip that uses it. The `media` option of `render` only maps an alias used in the composition to a remote `http` or `https` URL. `examples/node` uploads a clip this way.
+Pass the result to `await lumen.check(film, { assets: uploaded })` and `await lumen.render(film, { assets: uploaded })`. Both send only the validated media ID for each name. You can also bind an existing upload with `{ assets: { interview: { media: id } } }`.
 
 ```ts
 import { assetSource } from "@lumiscia/lumen-sdk";

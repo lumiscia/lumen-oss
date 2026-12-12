@@ -13,7 +13,7 @@ import {
 import { assetAlias, lowerAssetParams } from "./asset-params.js";
 import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
-import { Expr, type FunctionDefinition } from "./expression.js";
+import { Expr, literal, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
 import { isNodeOutput, withAccessors } from "./output.js";
 import type {
@@ -547,7 +547,9 @@ export class Composition {
           ...(name === undefined ? {} : { name }),
           source_id: isAssetRef(source)
             ? assetAlias(source, ["audio", "video"], "An audio clip")
-            : source,
+            : typeof source === "string"
+              ? literal(source)
+              : source.toString(),
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
           ...(speed === undefined ? {} : { speed }),
           start_ms: milliseconds(startSeconds),

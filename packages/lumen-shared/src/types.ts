@@ -417,7 +417,7 @@ export interface AudioTrackOptions {
 /** A clip of an audio source, with every time in seconds. */
 export interface AudioClipOptions {
   /** The audio source's id, as registered with the host, or an audio or video asset. */
-  readonly source: string | AssetRef<string, "audio" | "video">;
+  readonly source: string | AssetRef<string, "audio" | "video"> | AssetRead<"audio" | "video">;
   /** Where the clip starts on the timeline, in seconds. */
   readonly startSeconds: number;
   readonly durationSeconds: number;
@@ -544,33 +544,83 @@ export type PropType = CompositionPropDeclaration["type"];
 
 /**
  * A template prop, declared with `prop.string(..)`, `prop.number(..)`, `prop.color(..)`,
- * `prop.vec2(..)` or `prop.vec3(..)`.
+ * `prop.vec2(..)`, `prop.vec3(..)` or `prop.asset(..)`.
  */
 export type PropDeclaration<TType extends PropType = PropType> = Extract<
   CompositionPropDeclaration,
   { readonly type: TType }
 >;
 
+/** The kinds of media an asset prop can hold. */
+export type AssetPropKind = PropDeclaration<"asset">["kind"];
+
+/** An asset prop holding `TKind` media, declared with `prop.asset(..)`. It has no default. */
+export interface AssetPropDeclaration<TKind extends AssetPropKind = AssetPropKind> {
+  readonly type: "asset";
+  readonly kind: TKind;
+  readonly default?: never;
+}
+
+declare const assetKind: unique symbol;
+
+/**
+ * A read of an asset prop holding `TKind` media, as a bare `=prop('name')`. A media source in the
+ * template reads it, and a clip of another template can forward it to an asset prop of the same
+ * kind.
+ */
+export type AssetRead<TKind extends AssetPropKind = AssetPropKind> = Expr<string> & {
+  readonly [assetKind]: TKind;
+};
+
+type ValuePropType = Exclude<PropType, "asset">;
+
 type PropValueByType = {
-  readonly [TType in PropType]: NonNullable<PropDeclaration<TType>["default"]>;
+  readonly [TType in ValuePropType]: NonNullable<PropDeclaration<TType>["default"]>;
 };
 
 export type PropDeclarations = Readonly<
-  Record<string, { [TType in PropType]: PropDeclaration<TType> }[PropType]>
+  Record<
+    string,
+    { [TType in ValuePropType]: PropDeclaration<TType> }[ValuePropType] | AssetPropDeclaration
+  >
 >;
+
+/** The `Expr` that reads a prop declared as `TProp`. */
+type PropRead<TProp> =
+  TProp extends AssetPropDeclaration<infer TKind>
+    ? AssetRead<TKind>
+    : TProp extends PropDeclaration<infer TType extends ValuePropType>
+      ? ParamExpr<PropValueByType[TType]>
+      : never;
 
 /** A typed `prop('name')` read for each declared prop. */
 export type PropReads<TProps extends PropDeclarations> = {
-  readonly [TName in keyof TProps]: ParamExpr<PropValueByType[TProps[TName]["type"]]>;
+  readonly [TName in keyof TProps]: PropRead<TProps[TName]>;
 };
 
-/** Prop values for a clip. Strings are literal text; pass an `Expr` for an expression. */
+/** The names of the asset props in `TProps`, which every clip binds. */
+type AssetPropName<TProps extends PropDeclarations> = {
+  [TName in keyof TProps]: TProps[TName] extends AssetPropDeclaration ? TName : never;
+}[keyof TProps];
+
+/**
+ * Prop values for a clip. Strings are literal text; pass an `Expr` for an expression. Each asset
+ * prop is required: the name of its media, or a forwarded read of an asset prop of the same kind.
+ */
 export type ClipPropInputs<TProps extends PropDeclarations> = [keyof TProps] extends [never]
   ? Readonly<Record<string, never>>
   : {
-      readonly [TName in keyof TProps]?:
-        | PropValueByType[TProps[TName]["type"]]
-        | ParamExpr<PropValueByType[TProps[TName]["type"]]>;
+      readonly [TName in Exclude<keyof TProps, AssetPropName<TProps>>]?: TProps[TName] extends {
+        readonly type: infer TType extends ValuePropType;
+      }
+        ? PropValueByType[TType] | ParamExpr<PropValueByType[TType]>
+        : never;
+    } & {
+      readonly [TName in AssetPropName<TProps>]: TProps[TName] extends AssetPropDeclaration<
+        infer TKind
+      >
+        ? string | AssetRead<TKind> | AssetRef<string, TKind>
+        : never;
     };
 
 /**
@@ -620,10 +670,9 @@ export interface RootDefinitionOptions<
 export type ClipOptions<TProps extends PropDeclarations> = Omit<
   NonNullable<NodeInput<"clip">["params"]>,
   "composition" | "props"
-> & {
-  readonly id?: number;
-  readonly props?: ClipPropInputs<TProps>;
-};
+> & { readonly id?: number } & ([AssetPropName<TProps>] extends [never]
+    ? { readonly props?: ClipPropInputs<TProps> }
+    : { readonly props: ClipPropInputs<TProps> });
 
 export interface CompositionDefinition<
   TProps extends PropDeclarations = PropDeclarations,
@@ -633,7 +682,11 @@ export interface CompositionDefinition<
   readonly template: CompositionTemplate;
   /**
    * A `clip` node playing the template, which outputs what the template does; adding it
-   * registers the template.
+   * registers the template. A template with asset props needs the options that bind them.
    */
-  readonly clip: (options?: ClipOptions<TProps>) => ClipValue<TOutput>;
+  readonly clip: (
+    ...options: [AssetPropName<TProps>] extends [never]
+      ? [options?: ClipOptions<TProps>]
+      : [options: ClipOptions<TProps>]
+  ) => ClipValue<TOutput>;
 }
