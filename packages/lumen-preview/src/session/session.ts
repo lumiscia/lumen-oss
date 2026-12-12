@@ -615,15 +615,26 @@ export class LumenPreviewSession {
     if (this.#live?.load !== load || this.#ready || !load.isShown || !media || load.mediaPending) {
       return;
     }
-    const failure = media.find((entry) => entry.failure)?.failure ?? null;
-    this.#settleReady(
-      failure && {
-        code: "audio_failed",
-        diagnostics: [],
-        media: failure,
-        message: `${failure.source}: ${failure.details}`,
-      },
-    );
+    // Only audio can fail without failing the load. Each failure is reported here, once per load.
+    const attempt = this.#readyAttempt;
+    let first: LumenPreviewError | null = null;
+    for (const { failure } of media) {
+      if (failure) {
+        const reported = this.#reportError(
+          "audio_failed",
+          "audio",
+          `${failure.source}: ${failure.details}`,
+          [],
+          failure,
+        );
+        first ??= reported;
+        // The onError just called may have loaded or attached again.
+        if (attempt !== this.#readyAttempt) {
+          return;
+        }
+      }
+    }
+    this.#settleReady(first);
   }
 
   #restartReady(): void {
@@ -672,8 +683,9 @@ export class LumenPreviewSession {
           source,
           wanted: ["audio"],
         };
+        // Reported with the load's readiness, which the worker settles from this answer.
+        reportConsoleError("audio", error);
         live.post({ failure, requestId, type: "audio-source-settled" });
-        this.#reportError("audio_failed", "audio", error, [], failure);
       },
     );
   }
