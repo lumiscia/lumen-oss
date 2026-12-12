@@ -174,9 +174,20 @@ fn resolve_encoder_with(
         audio_encoder(&encoder::audio_config(format == OutputFormat::Webm))
             .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
     }
-    config
+    let choice = config
         .resolve(&request)
-        .map_err(|message| Error::new(ErrorCode::InvalidQuality, message, false))
+        .map_err(|message| Error::new(ErrorCode::InvalidQuality, message, false))?;
+    if codec.is_none() {
+        // Only FFmpeg knows what an encoder the host pins encodes.
+        let encodes = lumen_ffmpeg::encoder_info(&choice.first().encoder)
+            .ok()
+            .and_then(|info| lumen_ffmpeg::EncodeCodec::of(info.codec));
+        if let Some(encodes) = encodes {
+            output::check_video(format, Some(encodes), request.alpha.unwrap_or(false))
+                .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
+        }
+    }
+    Ok(choice)
 }
 
 /// What [`crate::json::check`] finds in `payload`, with fonts resolved as a render with

@@ -1091,6 +1091,25 @@ fn planning_checks_the_container_against_the_codec_that_will_be_used() {
     if let Err(error) = plan(Some("web")) {
         assert_eq!(error.code(), ErrorCode::InvalidQuality, "{error}");
     }
+
+    // An encoder the host pins is checked by the codec FFmpeg says it encodes.
+    if lumen_ffmpeg::encoder_info(&"prores_ks".into()).is_err() {
+        eprintln!("prores_ks not in this FFmpeg build; skipping the pinned encoder");
+        return;
+    }
+    let error = super::resolve_encoder(
+        &quality,
+        &transparent(),
+        OutputFormat::Mp4,
+        lumen_ffmpeg::QualityRequest {
+            preset: Some("master".to_string()),
+            encoder: Some("prores_ks".to_string()),
+            ..lumen_ffmpeg::QualityRequest::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidOutput, "{error}");
+    assert!(error.to_string().contains("not prores"), "{error}");
 }
 
 /// A composition with audio is refused while resolving, before any render is queued or GPU work
