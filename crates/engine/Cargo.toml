@@ -11,7 +11,7 @@ name = "lumen_engine"
 path = "src/lib.rs"
 
 [features]
-ffmpeg = ["dep:lumen-ffmpeg"]
+ffmpeg = ["dep:lumen-ffmpeg", "dep:lumen-media"]
 image = ["dep:image", "dep:tiff", "dep:moxcms"]
 # The node schemas, and the JSON Schema of the payloads the engine returns.
 metadata = ["dep:schemars", "lumen-3d?/metadata"]
@@ -65,6 +65,7 @@ lyon_tessellation = "1.0.23"
 svgtypes = "0.16.1"
 lumen-ffmpeg = { workspace = true, optional = true }
 lumen-gpu = { workspace = true }
+lumen-media = { workspace = true, optional = true }
 lumen-3d = { workspace = true, optional = true }
 lumen-text = { workspace = true }
 bytemuck = { version = "1.25.0", features = ["derive"] }

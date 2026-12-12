@@ -1,14 +1,13 @@
-use std::{collections::VecDeque, ptr};
+use std::{collections::VecDeque, num::NonZeroU32, ptr};
+
+use lumen_media::{AudioTimeline, ResampleStart, Rounding};
 
 use crate::{
     FfmpegError, FfmpegErrorKind, Result,
     ffi::{self, AvFrame, CodecContextGuard, sys},
     format::{InputContext, Packet, Rational},
 };
-use sys::{
-    AVRounding::{self, AV_ROUND_UP},
-    AVSampleFormat::AV_SAMPLE_FMT_FLT,
-};
+use sys::{AVRounding::AV_ROUND_UP, AVSampleFormat::AV_SAMPLE_FMT_FLT};
 
 /// Interleaved f32 audio. `samples` counts frames, so `interleaved_f32` holds `samples * channels`
 /// values.
@@ -326,16 +325,7 @@ const FORWARD_SCAN_SAMPLES: i64 = 2 * 48_000;
 /// This is the back-off the `ffmpeg` command applies to `-ss` on inputs with B-frame video.
 const SEEK_PREROLL_SAMPLES: i64 = 3 * 48_000 / 23;
 
-/// How far a frame's timestamp may be from the samples before it, at the least, without being a
-/// gap. Vorbis frames are stamped off by up to a quarter of their block.
-const JITTER_MS: i64 = 15;
-
 const CHANNELS: usize = 2;
-const OUTPUT_RATE: i64 = 48_000;
-const OUTPUT_TIME_BASE: sys::AVRational = sys::AVRational {
-    num: 1,
-    den: 48_000,
-};
 
 /// Reads ranges of one audio stream as 48 kHz stereo f32.
 ///
@@ -352,11 +342,7 @@ pub struct AudioRangeReader {
     input: InputContext,
     decoder: AudioDecoder,
     resampler: Option<AudioResampler>,
-    /// The timestamp of position 0, in output samples.
-    origin: i64,
-    /// How far a timestamp may be from the sample clock, in output samples, before it is a gap or
-    /// an overlap and not rounding.
-    tolerance: i64,
+    timeline: AudioTimeline,
     /// Where the resampler's next output sample goes, unknown until a run's first frame.
     clock: Option<i64>,
     /// Where the next frame starts in source samples if the timestamps hold.
@@ -386,12 +372,16 @@ impl AudioBlock {
     }
 }
 
-fn rescale(value: i64, from: sys::AVRational, to: sys::AVRational) -> i64 {
-    unsafe { sys::av_rescale_q(value, from, to) }
-}
-
-fn gcd(a: i64, b: i64) -> i64 {
-    if b == 0 { a } else { gcd(b, a % b) }
+fn time_base(rational: Rational) -> Result<lumen_media::TimeBase> {
+    rational.as_time_base().ok_or_else(|| {
+        FfmpegError::new(
+            "AudioRangeReader::open",
+            format!(
+                "time base {}/{} is not positive",
+                rational.numerator, rational.denominator
+            ),
+        )
+    })
 }
 
 impl AudioRangeReader {
@@ -401,18 +391,12 @@ impl AudioRangeReader {
         let input = InputContext::open(path)?;
         let stream_index = input.best_audio_stream()?.stream_index;
         let decoder = AudioDecoder::open(&input, stream_index)?;
-        let time_base = decoder.time_base();
-        let tolerance = rescale(
-            1,
-            sys::AVRational {
-                num: time_base.numerator,
-                den: time_base.denominator,
-            },
-            OUTPUT_TIME_BASE,
-        )
-        .max(OUTPUT_RATE * JITTER_MS / 1000);
-        let (origin, origin_time_base) = input.playback_start();
-        let origin = rescale(origin, origin_time_base, OUTPUT_TIME_BASE);
+        let (start, start_time_base) = input.playback_start();
+        let timeline = AudioTimeline::new(
+            time_base(decoder.time_base())?,
+            start,
+            time_base(start_time_base.into())?,
+        );
         // Demuxers skip the streams marked discarded, so other streams' packets are never read.
         unsafe {
             for index in 0..(*input.ptr).nb_streams as usize {
@@ -425,8 +409,7 @@ impl AudioRangeReader {
             input,
             decoder,
             resampler: None,
-            origin,
-            tolerance,
+            timeline,
             clock: None,
             next_source: 0,
             hint: 0,
@@ -507,15 +490,7 @@ impl AudioRangeReader {
             self.decoded_any = decoded_any;
             return Ok(());
         }
-        let time_base = self.decoder.time_base();
-        let timestamp = rescale(
-            target + self.origin,
-            OUTPUT_TIME_BASE,
-            sys::AVRational {
-                num: time_base.numerator,
-                den: time_base.denominator,
-            },
-        );
+        let timestamp = self.timeline.timestamp(target);
         self.input
             .seek_stream(self.decoder.stream_index(), timestamp)?;
         self.decoder.flush();
@@ -587,11 +562,13 @@ impl AudioRangeReader {
     /// add up. Later leaves silence. Earlier drops the samples that overlap, all of them if the
     /// frame is wholly behind. A frame without a timestamp continues the clock.
     fn place_frame(&mut self, mut frame: DecodedAudioFrame) -> Result<()> {
-        let rate = frame.sample_rate();
-        let to_source = |output: i64| unsafe {
-            sys::av_rescale_rnd(output, rate, OUTPUT_RATE, AVRounding::AV_ROUND_NEAR_INF)
-        };
-        let tolerance = to_source(self.tolerance);
+        let rate = u32::try_from(frame.sample_rate())
+            .ok()
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| {
+                FfmpegError::new("AudioRangeReader::read", "decoded audio has no sample rate")
+            })?;
+        let tolerance = self.timeline.source_tolerance(rate);
 
         let mut continues = self
             .resampler
@@ -603,21 +580,23 @@ impl AudioRangeReader {
         let mut expected = if continues {
             Some(self.next_source)
         } else {
-            self.clock.map(to_source)
+            self.clock
+                .map(|clock| lumen_media::source_samples(clock, rate, Rounding::Nearest))
         };
-        let start = frame.pts().map(|pts| self.source_position(pts, rate));
-        let delta = start
-            .zip(expected)
-            .map_or(0, |(start, expected)| start - expected);
-        if delta > tolerance {
+        let start = frame
+            .pts()
+            .map(|pts| self.timeline.source_position(pts, rate));
+        let delta = lumen_media::audio_adjustment(start, expected, tolerance);
+        if delta > 0 {
             self.end_segment()?;
             continues = false;
             expected = None;
-        } else if delta < -tolerance {
-            if -delta >= frame.samples() as i64 {
+        } else if delta < 0 {
+            let overlap = delta.unsigned_abs();
+            if overlap >= frame.samples() as u64 {
                 return Ok(());
             }
-            frame.trim_start((-delta) as usize);
+            frame.trim_start(overlap as usize);
         }
 
         let position = if continues {
@@ -630,19 +609,14 @@ impl AudioRangeReader {
             self.next_source = expected;
             clock
         } else {
-            // The resampler's output falls on whole output samples only from a source sample that
-            // is one too, so a run starts at the last such sample and silence fills in.
-            let source = start.unwrap_or_else(|| unsafe {
-                sys::av_rescale_rnd(self.hint, rate, OUTPUT_RATE, AV_ROUND_UP)
-            });
-            let divisor = gcd(rate, OUTPUT_RATE);
-            let period = rate / divisor;
-            let padding = source.rem_euclid(period);
+            let source =
+                start.unwrap_or_else(|| lumen_media::source_samples(self.hint, rate, Rounding::Up));
+            let run = ResampleStart::new(source, rate);
             let mut resampler = AudioResampler::new(&frame, AudioResamplerConfig::default())?;
-            resampler.inject_silence(padding as usize)?;
+            resampler.inject_silence(run.padding as usize)?;
             self.resampler = Some(resampler);
             self.next_source = source;
-            (source - padding) / period * (OUTPUT_RATE / divisor)
+            run.position
         };
         self.next_source += frame.samples() as i64;
 
@@ -652,29 +626,6 @@ impl AudioRangeReader {
         let converted = resampler.convert(&frame)?;
         self.push_block(position, converted);
         Ok(())
-    }
-
-    /// A timestamp of the stream as source samples after position 0.
-    fn source_position(&self, pts: i64, rate: i64) -> i64 {
-        let time_base = self.decoder.time_base();
-        rescale(
-            pts,
-            sys::AVRational {
-                num: time_base.numerator,
-                den: time_base.denominator,
-            },
-            sys::AVRational {
-                num: 1,
-                den: rate as i32,
-            },
-        ) - unsafe {
-            sys::av_rescale_rnd(
-                self.origin,
-                rate,
-                OUTPUT_RATE,
-                AVRounding::AV_ROUND_NEAR_INF,
-            )
-        }
     }
 
     fn feed_decoder(&mut self) -> Result<()> {
@@ -687,5 +638,79 @@ impl AudioRangeReader {
             self.failure.get_or_insert(error);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lumen_media::{Rounding, TimeBase, rescale};
+
+    use super::sys::{self, AVRounding};
+
+    /// The shared timing rules rescale without FFmpeg, so they must round as it does, in the time
+    /// bases containers actually use and the odd ones they sometimes carry.
+    #[test]
+    fn shared_rescale_matches_ffmpeg_in_awkward_time_bases() {
+        let bases = [
+            (1, 48_000),
+            (1, 44_100),
+            (1, 22_050),
+            (1, 11_025),
+            (1, 90_000),
+            (1, 1000),
+            (1, 600),
+            (1, 15_360),
+            (1001, 30_000),
+            (1001, 24_000),
+            (3, 1000),
+            (1, 7),
+            (7, 3),
+            (1, i32::MAX as u32),
+        ];
+        let values = [
+            0,
+            1,
+            -1,
+            2,
+            -2,
+            147,
+            -147,
+            719,
+            -721,
+            1_234_567,
+            -1_234_567,
+            3_000_000_007,
+            -3_000_000_007,
+            1 << 40,
+            -(1 << 40),
+        ];
+        let roundings = [
+            (Rounding::Nearest, AVRounding::AV_ROUND_NEAR_INF),
+            (Rounding::Up, AVRounding::AV_ROUND_UP),
+            (Rounding::Down, AVRounding::AV_ROUND_DOWN),
+        ];
+        for (from_num, from_den) in bases {
+            for (to_num, to_den) in bases {
+                let from = TimeBase::new(from_num, from_den).unwrap();
+                let to = TimeBase::new(to_num, to_den).unwrap();
+                let b = i64::from(from_num) * i64::from(to_den);
+                let c = i64::from(from_den) * i64::from(to_num);
+                for value in values {
+                    // FFmpeg reports a result past the i64 range as i64::MIN; the shared one saturates.
+                    if (i128::from(value) * i128::from(b) / i128::from(c)).unsigned_abs() >= 1 << 62
+                    {
+                        continue;
+                    }
+                    for (rounding, av_rounding) in roundings {
+                        let expected = unsafe { sys::av_rescale_rnd(value, b, c, av_rounding) };
+                        assert_eq!(
+                            rescale(value, from, to, rounding),
+                            expected,
+                            "{value} from {from_num}/{from_den} to {to_num}/{to_den} {rounding:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
