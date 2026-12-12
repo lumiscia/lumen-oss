@@ -11,16 +11,12 @@ export interface MediaSourceDefaults {
   urlCacheBytes: number;
 }
 
-function isRequest(value: unknown): value is Request {
-  return typeof Request !== "undefined" && value instanceof Request;
-}
-
 export function isBlob(value: unknown): value is Blob {
   return typeof Blob !== "undefined" && value instanceof Blob;
 }
 
-export function isUrlLike(value: unknown): value is string | URL | Request {
-  return typeof value === "string" || value instanceof URL || isRequest(value);
+export function isUrlLike(value: unknown): value is string | URL {
+  return typeof value === "string" || value instanceof URL;
 }
 
 export function isBufferSource(value: unknown): value is BufferSource {
@@ -61,8 +57,7 @@ export async function sourceInputToBlob(
 
 /**
  * Whether two inputs read the same bytes. URLs compare by address and the `kind` wrappers by what
- * they wrap and the value of their options, so a recreated wrapper doesn't reload. Requests only
- * match themselves, because two with the same address can carry different credentials.
+ * they wrap and the value of their options, so a recreated wrapper doesn't reload.
  */
 export function sameMediaInput(left: MediaSourceInput, right: MediaSourceInput): boolean {
   const [leftPayload, leftOptions] = mediaInputIdentity(left);
@@ -91,12 +86,12 @@ function mediaInputIdentity(input: MediaSourceInput): [payload: unknown, options
 }
 
 export async function fetchBlob(
-  source: string | URL | Request,
+  source: string | URL,
   requestInit?: RequestInit,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  // A signal passed to `fetch` replaces the one on a `Request` and the one in `requestInit`.
-  const signals = [signal, requestInit?.signal, isRequest(source) ? source.signal : undefined];
+  // A signal passed to `fetch` replaces the one in `requestInit`.
+  const signals = [signal, requestInit?.signal];
   const aborts = signals.filter((entry): entry is AbortSignal => entry != null);
   const response = await fetch(
     source,

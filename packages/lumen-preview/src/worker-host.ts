@@ -50,7 +50,7 @@ export interface LumenPreviewWorkerHostOptions {
 /** A read-only call to the worker. */
 export type LumenPreviewEngineCall =
   | { blob: Blob; kind: "audio-index" }
-  | { compositionJson: string; fonts: string[] | null; kind: "check" }
+  | { compositionJson: string; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
 
@@ -646,7 +646,7 @@ export function createLumenPreviewWorkerHost({
   function engineResult(call: Exclude<LumenPreviewEngineCall, { kind: "audio-index" }>): unknown {
     switch (call.kind) {
       case "check":
-        return previewBindings.check(call.compositionJson, call.fonts);
+        return previewBindings.check(call.compositionJson);
       case "evaluate":
         return previewBindings.evaluate(call.compositionJson, call.request);
       case "media-dependencies":

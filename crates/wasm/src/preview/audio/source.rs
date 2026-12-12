@@ -13,7 +13,7 @@ struct Block {
     samples: Vec<f32>,
 }
 
-pub(super) struct PreviewSource {
+pub(in crate::preview) struct PreviewSource {
     samples: Float32Array,
     len: usize,
     blocks: [RefCell<Block>; 2],

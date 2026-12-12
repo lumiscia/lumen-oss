@@ -79,23 +79,18 @@ function blobByteSource(blob: Blob, cacheBytes: number, signal: AbortSignal): By
 }
 
 async function urlByteSource(
-  url: string | URL | Request,
+  url: string | URL,
   requestInit: MediaRequestInit | undefined,
   defaults: Pick<MediaSourceDefaults, "blobCacheBytes">,
   cacheBytes: number,
   signal: AbortSignal,
 ): Promise<ByteSource> {
-  const aborts = [signal, url instanceof Request ? url.signal : undefined].filter(
-    (entry): entry is AbortSignal => entry !== undefined,
-  );
-  const requestSignal = aborts.length > 1 ? AbortSignal.any(aborts) : signal;
   const request = (range?: [number, number]) => {
-    const headers = new Headers(url instanceof Request ? url.headers : undefined);
-    new Headers(requestInit?.headers).forEach((value, name) => headers.set(name, value));
+    const headers = new Headers(requestInit?.headers);
     if (range) {
       headers.set("Range", `bytes=${range[0]}-${range[1] - 1}`);
     }
-    return fetch(url, { ...requestInit, headers, signal: requestSignal });
+    return fetch(url, { ...requestInit, headers, signal });
   };
   const loadWhole = async (response?: Response) => {
     const whole = response ?? (await request());
@@ -105,7 +100,7 @@ async function urlByteSource(
     return blobByteSource(await whole.blob(), defaults.blobCacheBytes, signal);
   };
 
-  if (requestInit?.integrity || (url instanceof Request && url.integrity)) return loadWhole();
+  if (requestInit?.integrity) return loadWhole();
 
   const probe = await request([0, Math.max(readAheadBytes(cacheBytes), MIN_PROBE_BYTES)]);
   const probeRange = probe.status === 206 ? contentRange(probe) : null;

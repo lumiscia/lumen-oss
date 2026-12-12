@@ -161,10 +161,9 @@ export class LumenPreviewSession {
    * What is wrong with `composition`, as the bindings' `check` returns it, worked out in the
    * preview's worker. A composition with errors resolves with them.
    */
-  check(composition: LumenPreviewComposition, fonts?: string[] | null): Promise<Diagnostic[]> {
+  check(composition: LumenPreviewComposition): Promise<Diagnostic[]> {
     return this.#callEngine(() => ({
       compositionJson: compositionJson(composition),
-      fonts: fonts ?? null,
       kind: "check",
     }));
   }
@@ -520,7 +519,7 @@ export class LumenPreviewSession {
       });
       live.sentInputs = next.inputs;
     } catch (error) {
-      // A source that can't cross to a worker, such as a Request, throws here.
+      // A source that can't cross to a worker throws here.
       this.#loadFailed(live, load, error);
     }
   }

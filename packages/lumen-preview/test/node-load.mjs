@@ -38,7 +38,6 @@ const diagnostics = check(
     ],
     connections: [{ from_node: 1, from_port: "output", to_node: 2, to_port: "source" }],
   }),
-  [],
 );
 assert.deepEqual(
   diagnostics.map(({ severity, code, path, node }) => ({ severity, code, path, node })),
@@ -56,7 +55,6 @@ const oversized = check(
     ],
     connections: [{ from_node: 1, from_port: "output", to_node: 2, to_port: "source" }],
   }),
-  [],
 );
 assert.deepEqual(
   oversized.map(({ code, path }) => ({ code, path })),

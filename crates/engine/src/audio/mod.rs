@@ -29,7 +29,9 @@ use crate::{
     error::{At, GraphValidationError, LumenError, MediaError},
     expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar},
     media::AssetKind,
-    node::{ClipPropValue, ClipProps, Deferred, compositing::clip::PLAY_TO_END},
+    node::{
+        ClipPropValue, ClipProps, Deferred, MediaParam, MediaSource, compositing::clip::PLAY_TO_END,
+    },
     scope::FrameTime,
 };
 
@@ -317,7 +319,7 @@ impl AudioClip {
     }
 
     /// Calls `f` with the media source of a clip that plays a media file.
-    pub fn for_each_media_source<'a>(&'a self, f: &mut dyn FnMut(crate::node::MediaSource<'a>)) {
+    pub fn for_each_media_source<'a>(&'a self, f: &mut dyn FnMut(MediaSource<'a>)) {
         if let AudioContent::Media(media) = &self.content {
             media.for_each_media_source(f);
         }
@@ -325,11 +327,10 @@ impl AudioClip {
 }
 
 /// A clip of a media file, timed in seconds.
-#[derive(Debug, Clone, PartialEq, lumen_macros::MediaSources)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MediaAudio {
     /// The media's name, or in a template a bare `prop('name')` of an asset prop that holds
     /// audio or a video, whose sound plays.
-    #[media(audio)]
     pub source: Deferred<String>,
     /// Where the clip starts in the timeline it is in, and how long it plays.
     pub start_seconds: f64,
@@ -354,6 +355,17 @@ pub struct MediaAudio {
 }
 
 impl MediaAudio {
+    /// The clip's media param, `source`.
+    pub const MEDIA_PARAMS: &[MediaParam] = &[MediaParam {
+        param: "source",
+        kinds: &[AssetKind::Audio],
+    }];
+
+    /// Calls `f` with the clip's source.
+    pub fn for_each_media_source<'a>(&'a self, f: &mut dyn FnMut(MediaSource<'a>)) {
+        f(MediaSource::new(&Self::MEDIA_PARAMS[0], &self.source));
+    }
+
     /// What is wrong with the clip's source, times, speed, pan and end, each with its key.
     fn problems(&self, props: Option<&BTreeMap<String, PropDef>>) -> Vec<(&'static str, String)> {
         let mut problems = Vec::new();
@@ -442,15 +454,6 @@ pub struct CompositionAudio {
 }
 
 impl CompositionAudio {
-    /// The keys of the params that place the composition in time, which take only values known
-    /// before the first frame.
-    pub const TIMING_PARAMS: &[&str] = &[
-        "start_frame",
-        "duration_frames",
-        "range_start_frame",
-        "range_end_frame",
-    ];
-
     /// The timing params by key, each an expression or a literal.
     pub(crate) fn timing(&self) -> [(&'static str, Option<&Deferred<f64>>); 4] {
         [

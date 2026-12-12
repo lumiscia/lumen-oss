@@ -5,7 +5,6 @@ import type { Picture } from "./video-decoder.js";
 export type MediaSourceInput =
   | string
   | URL
-  | Request
   | Blob
   | BufferSource
   | BlobMediaSourceInput
@@ -53,7 +52,7 @@ export interface BufferMediaSourceInput {
 
 export interface UrlMediaSourceInput {
   kind: "url";
-  url: string | URL | Request;
+  url: string | URL;
   options?: UrlMediaSourceOptions;
 }
 

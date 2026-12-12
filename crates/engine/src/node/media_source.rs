@@ -45,12 +45,6 @@ impl MediaSourceField for Deferred<String> {
     }
 }
 
-impl MediaSourceField for String {
-    fn media_value(&self) -> MediaValue<'_> {
-        MediaValue::Literal(self)
-    }
-}
-
 impl<'a> MediaSource<'a> {
     /// The source `field` holds for `param`.
     // Called by the derive macros' output.

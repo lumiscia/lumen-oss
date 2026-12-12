@@ -52,10 +52,10 @@ export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
 export interface LumenPreviewBindings {
   MediaIndexer?: import("./media/indexed-media.js").IndexerConstructor;
   /**
-   * Checks a composition without loading it. With `fonts`, also warns of families none of them
-   * provides.
+   * Checks a composition without loading it, warning of text families that name no declared
+   * `font` asset.
    */
-  check(compositionJson: string, fonts?: string[] | null): Diagnostic[];
+  check(compositionJson: string): Diagnostic[];
   /**
    * One param of a root node as a render would evaluate it at a frame, in the JSON that sets the
    * param, without rendering. A copy of an `instance_3d` is chosen with `instance`. Throws, with

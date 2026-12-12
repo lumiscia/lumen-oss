@@ -365,19 +365,12 @@ describe("LumenMediaBridge", () => {
       await expect(loading).resolves.toBeUndefined();
     });
 
-    it("keeps a session for equal inputs and replaces it for a different request", async () => {
+    it("keeps a session for equal inputs", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
 
       await bridge.registerVideoSource("clip", { kind: "url", url: "https://a.test/v.mp4" }, FPS);
       await bridge.registerVideoSource("clip", { kind: "url", url: "https://a.test/v.mp4" }, FPS);
       expect(mock.inputs).toHaveLength(1);
-
-      const request = (token: string) =>
-        new Request("https://a.test/v.mp4", { headers: { Authorization: token } });
-      await bridge.registerVideoSource("clip", request("a"), FPS);
-      expect(mock.inputs).toHaveLength(2);
-      await bridge.registerVideoSource("clip", request("b"), FPS);
-      expect(mock.inputs).toHaveLength(3);
     });
   });
 
