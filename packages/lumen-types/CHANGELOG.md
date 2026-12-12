@@ -1,5 +1,11 @@
 # @lumiscia/lumen-types
 
+## 0.7.1
+
+### Patch Changes
+
+- 32186e1: `text_2d` and `text_3d` now accept a numeric expression as their `content` in TypeScript, as `text` already did, so `n.text_2d({ content: frame })` type-checks and shows the frame number.
+
 ## 0.7.0
 
 ### Minor Changes

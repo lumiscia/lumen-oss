@@ -1,5 +1,22 @@
 # @lumiscia/lumen-preview
 
+## 0.7.1
+
+### Patch Changes
+
+- f142502: Encoding a video's audio track takes less CPU: about half a second less per minute of audio, which is a third of the whole render when the picture is cheap to draw. The encoded audio is unchanged.
+- 52fa4da: `channels` now gives the same pixels on a layer smaller than the frame as on one that fills it. With `alpha` set to `one`, the whole frame becomes opaque instead of a box a little larger than the layer, and an `alpha` taken from `other` now covers all of `other` rather than only the part that overlaps `source`'s box.
+- 53a8a6d: A render that names no codec is now refused up front when its container can't hold the codec its quality preset, the host's default or the encoder the host pins will write, instead of failing after the render has started.
+- 451c7aa: Evaluating a per-copy param of an `instance_2d` or `instance_3d` whose `copies` are listed literally now returns that copy's value, and asking for a copy the node doesn't place fails with a diagnostic that names the copy and the count.
+- d16c844: When a browser refuses to start audio, the preview now reports it through `onError` and keeps playing on the video clock instead of stalling. Audio sources that fail to load are now reported through `onError` once each, matching what `whenReady` resolves with.
+- 6174186: The browser preview now reads video whose frames sit on a regular grid with some slots skipped, such as a 30 fps recording that drops frames, at the grid's rate when the renderer does, so preview and render show the same source frame for such clips.
+- 744fa2c: Renders that show many different images bind much faster: images behind kept layers are checked for changes without looking their files up again each frame, and images no kept layer shows any more are no longer checked at all. A render reads each image file as it was when the render first opened it.
+- 346a98c: Nodes reached only through a `merge_3d` whose `visible` is `false` are no longer compiled or prepared, so a broken shader behind a hidden branch no longer fails the render.
+- 2a86367: Unloading a composition from the preview now frees the media and fonts it loaded, instead of keeping them until the preview is destroyed. Loading a composition again after an unload sends its media and fonts again.
+- 6c54d41: A video's `formats` in the preview's `media` now reach the preview's worker as Mediabunny formats, so the preview reads the video with only those formats. A format the preview can't send fails the load with an error naming the source.
+- Updated dependencies [32186e1]
+  - @lumiscia/lumen-types@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

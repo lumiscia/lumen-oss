@@ -1,5 +1,14 @@
 # @lumiscia/lumen-shared
 
+## 0.7.1
+
+### Patch Changes
+
+- f7949d8: `addNode` no longer gives a nested node value an automatic id that the added node, or another node in the same call, asks for explicitly. `addNode({ id: 0, type: "blur", inputs: { source: nodes.background() } })` now adds the blur as node `0` instead of throwing.
+- 32186e1: `text_2d` and `text_3d` now accept a numeric expression as their `content` in TypeScript, as `text` already did, so `n.text_2d({ content: frame })` type-checks and shows the frame number.
+- Updated dependencies [32186e1]
+  - @lumiscia/lumen-types@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes
