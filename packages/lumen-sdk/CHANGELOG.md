@@ -1,5 +1,14 @@
 # @lumiscia/lumen-sdk
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [f7949d8]
+- Updated dependencies [32186e1]
+  - @lumiscia/lumen-shared@0.7.1
+  - @lumiscia/lumen-types@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

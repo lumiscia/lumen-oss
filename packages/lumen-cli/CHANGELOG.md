@@ -1,5 +1,12 @@
 # @lumiscia/lumen-cli
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [32186e1]
+  - @lumiscia/lumen-types@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes
