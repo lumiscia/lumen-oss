@@ -47,8 +47,12 @@ export type DiagnosticCode =
   | "graph.multiple_media_outputs"
   /** Nodes read each other in a cycle. */
   | "graph.cycle"
-  /** A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration` other than -1. */
+  /** A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration_frames` other than -1. */
   | "clip.invalid"
+  /** A `media_in` or `clip` timing param, or a clip prop a template's timing param reads, depends on the frame, the time or a node's properties. Timing takes literals, `fps`, `width`, `height`, media metadata, props bound to such values, and arithmetic on them. */
+  | "timing.not_static"
+  /** A clip reverses, loops or ping-pongs content of unknown length: its `source` input, or a template without a timeline of its own. Set `range_end_frame`. */
+  | "timing.unknown_length"
   /** `prop()` is used outside a template, names an undeclared prop, or doesn't name it with a string literal. */
   | "expression.invalid_prop_read"
   /** A timeline, canvas or prop default can't render, such as an `fps` of 0. */
@@ -145,7 +149,9 @@ export const diagnosticCodes = [
   { code: "graph.missing_media_output", severity: "error", foundBy: "check", meaning: "A graph has no `media_output` node." },
   { code: "graph.multiple_media_outputs", severity: "error", foundBy: "check", meaning: "A graph has more than one `media_output` node." },
   { code: "graph.cycle", severity: "error", foundBy: "check", meaning: "Nodes read each other in a cycle." },
-  { code: "clip.invalid", severity: "error", foundBy: "check", meaning: "A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration` other than -1." },
+  { code: "clip.invalid", severity: "error", foundBy: "check", meaning: "A clip names a composition that doesn't exist, sets props it doesn't declare or of the wrong kind, plays a composition and a `source` together, or has a negative `duration_frames` other than -1." },
+  { code: "timing.not_static", severity: "error", foundBy: "check", meaning: "A `media_in` or `clip` timing param, or a clip prop a template's timing param reads, depends on the frame, the time or a node's properties. Timing takes literals, `fps`, `width`, `height`, media metadata, props bound to such values, and arithmetic on them." },
+  { code: "timing.unknown_length", severity: "error", foundBy: "check", meaning: "A clip reverses, loops or ping-pongs content of unknown length: its `source` input, or a template without a timeline of its own. Set `range_end_frame`." },
   { code: "expression.invalid_prop_read", severity: "error", foundBy: "check", meaning: "`prop()` is used outside a template, names an undeclared prop, or doesn't name it with a string literal." },
   { code: "settings.invalid", severity: "error", foundBy: "check", meaning: "A timeline, canvas or prop default can't render, such as an `fps` of 0." },
   { code: "audio.invalid", severity: "error", foundBy: "check", meaning: "Audio tracks or clips are duplicated, unknown, too many in one composition, or have invalid timing or gain, or a gain expression reads a node, a glyph, text or an undeclared prop." },

@@ -45,7 +45,7 @@ fn every_program() -> Scene {
                 "content": "text", "font_size": 12, "position": "=vec2(frame, 8)",
                 "opacity": "=1 - frame / 60", "motion_blur": 180
             } },
-            { "id": 5, "type": "clip", "params": { "composition": "inner", "start": 30 } },
+            { "id": 5, "type": "clip", "params": { "composition": "inner", "start_frame": 30 } },
             { "id": 6, "type": "exposure", "params": { "exposure": 0.2 } },
             { "id": 7, "type": "hue_saturation", "params": { "saturation": 0.8 } },
             { "id": 8, "type": "levels", "params": { "gamma": 1.1 } },

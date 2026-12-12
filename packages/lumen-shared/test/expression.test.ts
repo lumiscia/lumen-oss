@@ -336,7 +336,7 @@ function fixture() {
     build: (c, p) =>
       c.addNode({ type: "text", params: { content: uppercase(p.title), position: p.offset } }),
   });
-  composition.addNode(card.clip({ start: sec(1), props: { offset: vec2(frame, 0) } }));
+  composition.addNode(card.clip({ start_frame: sec(1), props: { offset: vec2(frame, 0) } }));
   const output = composition.addNode({ type: "media_output" });
   composition
     .connect(title, fade, { toPort: "source" })

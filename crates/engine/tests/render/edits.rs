@@ -223,18 +223,18 @@ fn edits_render_like_a_fresh_renderer() {
         Edit {
             name: "clip props",
             scene: moving_square(
-                json!({ "composition": "small", "duration": 3, "props": { "x": 2 } }),
+                json!({ "composition": "small", "duration_frames": 3, "props": { "x": 2 } }),
             ),
             apply: |scene| scene["nodes"][0]["params"]["props"] = json!({ "x": 20 }),
             frame: 0.0,
             probe: (21, 2),
         },
         Edit {
-            name: "clip offset",
+            name: "clip range start",
             scene: moving_square(
-                json!({ "composition": "small", "duration": 3, "props": { "x": 2 } }),
+                json!({ "composition": "small", "duration_frames": 3, "props": { "x": 2 } }),
             ),
-            apply: |scene| scene["nodes"][0]["params"]["offset"] = json!(20),
+            apply: |scene| scene["nodes"][0]["params"]["range_start_frame"] = json!(20),
             frame: 0.0,
             probe: (23, 2),
         },

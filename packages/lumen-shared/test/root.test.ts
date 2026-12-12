@@ -20,7 +20,7 @@ test("two placements share a template but have independent props and timing", ()
   });
   const layers = [
     card.clip({ props: { title: "=Hello" } }),
-    card.clip({ start: 30, props: { title: "World", level: 0.5 } }),
+    card.clip({ start_frame: 30, props: { title: "World", level: 0.5 } }),
   ];
   const root = n.multimerge({ layers });
   const music = { source: "theme", startSeconds: 0, durationSeconds: 2 };
@@ -38,7 +38,7 @@ test("two placements share a template but have independent props and timing", ()
   expect(film.compositions?.card?.nodes[0]?.params).toEqual({ content: "=prop('title')" });
   expect(film.nodes.filter((node) => node.type === "clip").map((node) => node.params)).toEqual([
     { composition: "card", props: { title: "==Hello" } },
-    { composition: "card", start: 30, props: { title: "World", level: 0.5 } },
+    { composition: "card", start_frame: 30, props: { title: "World", level: 0.5 } },
   ]);
 });
 

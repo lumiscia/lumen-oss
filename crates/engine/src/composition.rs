@@ -2,6 +2,7 @@
 mod asset_prop_tests;
 mod expressions;
 mod nesting;
+mod timing;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -22,8 +23,23 @@ use crate::{
 
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
 pub struct TimelineSettings {
-    pub fps: f64,
+    fps: f64,
     pub duration_frames: u32,
+}
+
+impl TimelineSettings {
+    /// A timeline of `duration_frames` frames at the rate `fps` stands for: 29.97 is kept as
+    /// 30000/1001, so everything that reads the timeline converts by the rate it plays at.
+    pub fn new(fps: f64, duration_frames: u32) -> Self {
+        Self {
+            fps: lumen_media::frames::exact_rate(fps),
+            duration_frames,
+        }
+    }
+
+    pub fn fps(&self) -> f64 {
+        self.fps
+    }
 }
 
 #[derive(Debug, Clone, lumen_macros::StructuralHash)]
@@ -111,6 +127,9 @@ pub struct CompositionBuilder {
 #[derive(Debug, lumen_macros::StructuralHash)]
 pub struct CompositionTemplate {
     pub scene: Scene,
+    /// Whether the template sets a timeline of its own, rather than taking the root's, so its
+    /// duration is a length a clip can reverse or loop.
+    pub has_duration: bool,
     pub props: BTreeMap<String, PropDef>,
     /// Plays wherever a `clip` plays the template, in the clip's time.
     #[structural_hash(skip)] // Audio is independent of what frames record and of GPU caches.
@@ -690,6 +709,7 @@ impl CompositionBuilder {
                 &self.compositions,
             ));
         }
+        errors.extend(timing::timing_problems(&self.scene, &self.compositions));
         if let Some(audio) = &self.audio {
             errors.extend(audio.problems(None).into_iter().map(|(field, details)| {
                 GraphValidationError::InvalidAudio {
@@ -863,51 +883,61 @@ impl CompositionBuilder {
     }
 
     /// The kind each template outputs: that of the node its `media_output` reads, followed
-    /// through the clips that play other templates. A template without an output to follow, or
-    /// that plays itself, outputs a raster; validation reports either.
+    /// through time remaps and the clips that play other templates. A template without an output
+    /// to follow, or that plays itself, outputs a raster; validation reports either.
     fn template_outputs(&self) -> TemplateOutputs {
         let mut outputs = TemplateOutputs::new();
         for start in self.compositions.keys() {
             // The templates whose output is the next one's, until one outputs a node of its own.
             let mut chain = Vec::new();
-            let mut in_chain = std::collections::HashSet::new();
+            let mut visited = std::collections::HashSet::new();
             let mut name = start.as_str();
+            let mut source = None;
             let kind = loop {
-                if let Some(&kind) = outputs.get(name) {
+                if source.is_none()
+                    && let Some(&kind) = outputs.get(name)
+                {
                     break kind;
                 }
-                if !in_chain.insert(name) {
-                    break PortKind::Raster;
-                }
-                chain.push(name);
                 let Some(template) = self.compositions.get(name) else {
                     break PortKind::Raster;
                 };
                 let graph = &template.scene.graph;
-                let source = graph
-                    .nodes
-                    .values()
-                    .filter_map(|node| match node {
-                        NodeKind::MediaOutput(output) => Some(output),
-                        _ => None,
-                    })
-                    .min_by_key(|output| output.id)
-                    .and_then(|output| output.source);
-                let Some(source) =
-                    source.and_then(|source| Some((source, graph.nodes.get(&source.node)?)))
-                else {
+                if source.is_none() {
+                    chain.push(name);
+                    source = graph
+                        .nodes
+                        .values()
+                        .filter_map(|node| match node {
+                            NodeKind::MediaOutput(output) => Some(output),
+                            _ => None,
+                        })
+                        .min_by_key(|output| output.id)
+                        .and_then(|output| output.source);
+                }
+                let Some(read) = source else {
                     break PortKind::Raster;
                 };
-                match source {
-                    (source, NodeKind::Clip(clip)) if source.port == OutputPort::DEFAULT => {
+                let Some(node) = graph.nodes.get(&read.node) else {
+                    break PortKind::Raster;
+                };
+                if !visited.insert((name, read.node)) {
+                    break PortKind::Raster;
+                }
+                match node {
+                    NodeKind::Clip(clip) if read.port == OutputPort::DEFAULT => {
                         match clip.template_name() {
-                            Some(next) => name = next,
+                            Some(next) => (name, source) = (next, None),
                             None => break PortKind::Raster,
                         }
                     }
-                    (source, node) => {
-                        break node.port_kind(source.port).unwrap_or(PortKind::Raster);
+                    NodeKind::TimeRemap(remap) if read.port == OutputPort::DEFAULT => {
+                        match remap.source {
+                            Some(input) => source = Some(input),
+                            None => break PortKind::Raster,
+                        }
                     }
+                    node => break node.port_kind(read.port).unwrap_or(PortKind::Raster),
                 }
             };
             for name in chain {
@@ -935,7 +965,7 @@ impl CompositionBuilder {
 /// The setting at `field`, one of the pointers [`settings_problems`] reports.
 fn setting(scene: &Scene, field: &str) -> Option<f64> {
     match field {
-        "/timeline/fps" => Some(scene.timeline.fps),
+        "/timeline/fps" => Some(scene.timeline.fps()),
         "/timeline/duration_frames" => Some(f64::from(scene.timeline.duration_frames)),
         "/render_settings/width" => Some(f64::from(scene.render_settings.width)),
         "/render_settings/height" => Some(f64::from(scene.render_settings.height)),
@@ -953,12 +983,12 @@ fn settings_problems(scene: &Scene) -> Vec<(String, String)> {
     } = scene;
     let mut problems = Vec::new();
     // The range of a positive `f32`, so a frame's time in seconds stays finite.
-    if !(timeline.fps as f32 > 0.0 && timeline.fps <= f64::from(f32::MAX)) {
+    if !(timeline.fps() as f32 > 0.0 && timeline.fps() <= f64::from(f32::MAX)) {
         problems.push((
             "/timeline/fps".to_string(),
             format!(
                 "`timeline.fps` must be a positive number from 1.4e-45 to 3.4e38, got {}",
-                timeline.fps
+                timeline.fps()
             ),
         ));
     }

@@ -360,6 +360,14 @@ pub enum GraphValidationError {
     #[code("clip.invalid")]
     #[error("{at}: {details}")]
     InvalidClip { at: At, details: String },
+    /// `at` is the timing param, or the clip prop that feeds one.
+    #[code("timing.not_static")]
+    #[error("{at}: {details}")]
+    NotStaticTiming { at: At, details: String },
+    /// `at` is the param that needs the content's length.
+    #[code("timing.unknown_length")]
+    #[error("{at}: {details}")]
+    UnknownLength { at: At, details: String },
     /// `at` is the node's whole `params`.
     #[code("expression.invalid_prop_read")]
     #[error("{at}: {details}")]
@@ -406,6 +414,8 @@ impl GraphValidationError {
             | Self::MultipleMediaOutputs { at, .. }
             | Self::InvalidClip { at, .. }
             | Self::InvalidPropRead { at, .. }
+            | Self::NotStaticTiming { at, .. }
+            | Self::UnknownLength { at, .. }
             | Self::InvalidSettings { at, .. }
             | Self::InvalidAudio { at, .. } => Some(at),
             Self::InvalidFromPort(invalid) => Some(&mut invalid.at),

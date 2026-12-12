@@ -46,7 +46,7 @@
         "type": "clip",
         "params": {
           "composition": "card",
-          "start": "=1s",
+          "start_frame": "=1s",
           "props": { "offset": "=vec2(frame, 0)" }
         },
         "id": 2

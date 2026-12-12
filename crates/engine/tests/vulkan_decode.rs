@@ -983,8 +983,8 @@ fn a_failed_first_import_moves_a_source_with_two_bound_frames_to_the_cpu() {
     let (mut other_renderer, _) = hardware().expect("second device");
     let (mut software_renderer, software_store) = software();
     let nodes = json!([
-        { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source, "range_start": 0 } },
-        { "id": 2, "type": "media_in", "params": { "kind": "video", "source": source, "range_start": 1 } },
+        { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source, "range_start_frame": 0 } },
+        { "id": 2, "type": "media_in", "params": { "kind": "video", "source": source, "range_start_frame": 1 } },
         { "id": 3, "type": "opacity", "in": { "source": 2 }, "params": { "opacity": 0.5 } },
         { "id": 4, "type": "multimerge", "in": { "layers": [1, 3] } },
     ]);

@@ -1,4 +1,6 @@
-use lumen_engine::node::{NodeKind, NodeSchemaDef, PortKind};
+use lumen_engine::node::{
+    NodeKind, NodeSchemaDef, PortKind, compositing::clip::Clip, source::media_in::MediaIn,
+};
 use serde_json::{Value, json};
 
 const SOURCE_ID: i64 = 100;
@@ -136,7 +138,8 @@ fn expression_support_matches_engine_parsing() {
             }
 
             // `=frame` changes, so loading leaves its value to rendering and only asks whether the
-            // param takes an expression. A pivot only applies with `custom_pivot` on.
+            // param takes an expression, except a timing param, which takes only values known
+            // before the first frame. A pivot only applies with `custom_pivot` on.
             let mut params = json!({ param.id: "=frame" });
             if node.kind == "transform" && param.id.starts_with("pivot_") {
                 params["custom_pivot"] = json!(true);
@@ -145,7 +148,13 @@ fn expression_support_matches_engine_parsing() {
             let engine_accepts = lumen_engine::json::parse_value(&expression).is_ok();
             // Media is named before rendering, so a media param takes no expression but a
             // template's bare read of an asset prop, which the schema's strings can't tell apart.
-            let frame_accepted = param.accepts_expressions && param.media.is_none();
+            let timing = match node.kind {
+                "clip" => Clip::TIMING_PARAMS,
+                "media_in" => MediaIn::TIMING_PARAMS,
+                _ => &[],
+            };
+            let frame_accepted =
+                param.accepts_expressions && param.media.is_none() && !timing.contains(&param.id);
             assert_eq!(engine_accepts, frame_accepted, "{label} engine");
             assert_eq!(
                 validator.is_valid(&expression),
@@ -998,7 +1007,7 @@ fn enforced_ranges_match_engine_parsing() {
     let rows = [
         ("background", "width", json!(0), json!(-1)),
         ("background", "height", json!(0), json!(-1)),
-        ("clip", "duration", json!(-1), json!(-2)),
+        ("clip", "duration_frames", json!(-1), json!(-2)),
         ("text", "font_size", json!(0), json!(-1)),
         ("text", "font_weight", json!(1), json!(0)),
         ("text", "max_width", json!(0), json!(-1)),
@@ -1103,11 +1112,21 @@ fn literal_params_match_engine_parsing() {
         (
             "clip duration between -1 and 0",
             "clip",
-            json!({ "duration": -0.5 }),
+            json!({ "duration_frames": -0.5 }),
             false,
         ),
-        ("clip speed of 0", "clip", json!({ "speed": 0 }), false),
-        ("clip speed above 0", "clip", json!({ "speed": 0.01 }), true),
+        (
+            "clip on_end that isn't a value",
+            "clip",
+            json!({ "on_end": "bounce" }),
+            false,
+        ),
+        (
+            "clip ping_pong over a range",
+            "clip",
+            json!({ "on_end": "ping_pong", "range_end_frame": 10 }),
+            true,
+        ),
         (
             "matte listed twice",
             "render_3d",

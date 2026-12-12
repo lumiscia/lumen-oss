@@ -1486,20 +1486,29 @@ impl<'a> FrameCx<'a> {
         result
     }
 
-    /// Runs `walk` on the node the scene template `clip` outputs at this frame, in the
-    /// template's frame, scope and path, or returns `None` while the clip is hidden. A failure
-    /// names the template.
+    /// Runs `walk` on the scene node a `clip` or `time_remap` reads at this frame, in its frame,
+    /// scope and path, or returns `None` while a clip is hidden. A failure names the template.
     #[cfg(feature = "3d")]
-    pub(crate) fn walk_clip<T>(
+    pub(crate) fn walk_retimed<T>(
         &mut self,
-        clip: &Clip,
+        node: &NodeKind,
         walk: impl FnOnce(&mut Self, NodeId) -> crate::Result<T>,
     ) -> crate::Result<Option<T>> {
-        let Some(routed) = clip.route(&self.scope, self.frame, self.media)? else {
+        let routed = match node {
+            NodeKind::Clip(clip) => clip.route(&self.scope, self.frame, self.media)?,
+            NodeKind::TimeRemap(remap) => Some(crate::scope::route_time_remap(
+                &self.scope,
+                remap,
+                self.frame,
+                self.media,
+            )?),
+            _ => unreachable!("only clips and time remaps retime a scene"),
+        };
+        let Some(routed) = routed else {
             return Ok(None);
         };
         let outer = self.depth;
-        self.depth = outer.record(&self.scope, clip.id)?;
+        self.depth = outer.record(&self.scope, node.id())?;
         let template = routed.scope.template_name();
         let result = self.in_routed(routed, |cx, input| walk(cx, input.node));
         self.depth = outer;

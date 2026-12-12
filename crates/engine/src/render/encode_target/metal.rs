@@ -52,7 +52,7 @@ impl MetalTarget {
         let mut config = VideoEncoderConfig::cpu_rgba(
             width,
             height,
-            Rational::from_fps(composition.timeline().fps)?,
+            Rational::from_fps(composition.timeline().fps())?,
             encoder,
         );
         config.mode = EncodeMode::GpuTexture(GpuBackend::Metal);

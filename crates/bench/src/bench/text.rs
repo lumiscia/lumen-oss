@@ -263,10 +263,7 @@ fn run_case(
     );
     let composition = CompositionBuilder::new(
         graph,
-        TimelineSettings {
-            fps: 30.0,
-            duration_frames: iterations as u32 + 1,
-        },
+        TimelineSettings::new(30.0, iterations as u32 + 1),
         RenderSettings {
             width: 1400,
             height: 900,

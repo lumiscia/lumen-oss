@@ -1545,7 +1545,7 @@ export type ChannelsAlpha = ChannelSource;
 export type ChannelsBlue = ChannelSource;
 export type ChannelsGreen = ChannelSource;
 export type ChannelsRed = ChannelSource;
-export type ClipEnd = "hide" | "hold" | "loop";
+export type ClipOnEnd = PlaybackEnd;
 /** A value for a template prop: a literal of the prop's type, or an expression in the clip's time. */
 export type ClipPropValue = number | string | Vec2 | Vec3 | Color;
 /** Prop values a `clip` passes to its template, by prop name. */
@@ -1697,7 +1697,6 @@ export type LensDistortionFit = LensFit;
 export type LensFit = "none" | "fill";
 export type Light3dKind = "directional" | "point" | "spot" | "ambient";
 export type Light3dLight = Light3dKind;
-export type LoopMode = "clamp" | "repeat" | "ping_pong";
 export type MaskMode = "alpha" | "luma" | "red" | "green" | "blue";
 export type Material3dAlphaMode = MaterialAlphaMode;
 export type Material3dSampling = RasterSampling;
@@ -1706,7 +1705,7 @@ export type MaterialAlphaMode = "blend" | "mask";
 export type MatteNames = readonly string[];
 export type MediaInAlpha = AlphaMode;
 export type MediaInKind = MediaInSourceKind;
-export type MediaInLoopMode = LoopMode;
+export type MediaInOnEnd = PlaybackEnd;
 export type MediaInSourceKind = "image" | "video";
 export type MergeBlendMode = BlendMode;
 export type MergeMaskMode = MaskMode;
@@ -1721,6 +1720,7 @@ export type PaintKind = "linear_gradient" | "radial_gradient" | "conic_gradient"
 export type Palette = readonly Color[];
 export type PixelSortDirection = SortDirection;
 export type PixelSortKey = SortKey;
+export type PlaybackEnd = "hide" | "hold" | "loop" | "ping_pong";
 export type PosterizeMode = "levels" | "palette";
 export type Projection3d = "perspective" | "orthographic";
 export type RadialBlurEdge = EdgeMode;
@@ -2059,21 +2059,27 @@ export interface ClipNode extends CompositionNodeBase<"clip"> {
      * `render_3d` to take.
      */
     readonly composition?: string;
+    /** Frames the clip shows for, -1 or at least 0; -1 shows it to the end of this composition. */
+    readonly duration_frames?: ExpressionValue<number>;
     /**
-     * Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source
-     * to the end of this composition.
+     * What fills the clip's duration once the range runs out: nothing, its last frame, the
+     * range again, or the range back and forth, showing its first and last frames once a turn.
+     * A literal.
      */
-    readonly duration?: ExpressionValue<number>;
-    /** What the clip shows after its window: nothing, its last frame, or the window again. */
-    readonly end?: ClipEnd;
-    /** Frames of the content skipped at the start, in the content's frames. */
-    readonly offset?: ExpressionValue<number>;
+    readonly on_end?: PlaybackEnd;
     /** Values for the template's props by name; expressions run in this composition's time. */
     readonly props?: ClipProps;
-    /** Playback rate of the content; must be greater than 0. */
-    readonly speed?: ExpressionValue<number>;
+    /** Content frame the range ends before; the template's end when unset. */
+    readonly range_end_frame?: ExpressionValue<number>;
+    /** First frame of the content to play, in the content's frames. */
+    readonly range_start_frame?: ExpressionValue<number>;
+    /**
+     * Plays the frames forward play shows in reverse order, from the range's last to
+     * `range_start_frame`. A literal.
+     */
+    readonly reverse?: boolean;
     /** Frame the clip starts at, in this composition's frames. */
-    readonly start?: ExpressionValue<number>;
+    readonly start_frame?: ExpressionValue<number>;
   };
 }
 
@@ -3146,16 +3152,22 @@ export interface MediaInNode extends CompositionNodeBase<"media_in"> {
     readonly alpha?: ExpressionValue<AlphaMode>;
     /** Type of external media source. */
     readonly kind?: ExpressionValue<MediaInSourceKind>;
-    /** Behavior when playback leaves the source range. */
-    readonly loop_mode?: ExpressionValue<LoopMode>;
-    /** First source frame past the range; the source's end when unset. */
-    readonly range_end?: ExpressionValue<number>;
-    /** First source frame to include. */
-    readonly range_start?: ExpressionValue<number>;
+    /**
+     * What shows once playback is past the range: nothing, its last frame, the range again, or
+     * the range back and forth, showing its first and last frames once a turn. A literal.
+     */
+    readonly on_end?: PlaybackEnd;
+    /** Source frame the range ends before; the source's end when unset. */
+    readonly range_end_frame?: ExpressionValue<number>;
+    /** First source frame of the range. */
+    readonly range_start_frame?: ExpressionValue<number>;
+    /**
+     * Plays the frames forward play shows in reverse order, from the range's last to
+     * `range_start_frame`. A literal.
+     */
+    readonly reverse?: boolean;
     /** External media source: a path, or a name the host binds to media. */
     readonly source?: ExpressionValue<string>;
-    /** Playback speed multiplier. */
-    readonly speed?: ExpressionValue<number>;
   };
 }
 
@@ -4410,17 +4422,14 @@ export interface Text3dNode extends CompositionNodeBase<"text_3d"> {
   };
 }
 
-/** Evaluates a raster input at another frame. */
+/** Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given. */
 export interface TimeRemapNode extends CompositionNodeBase<"time_remap"> {
   readonly params?: {
-    /** Source frame to sample. */
+    /**
+     * Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a
+     * frame within 1e-9 of a whole one is that frame.
+     */
     readonly frame?: ExpressionValue<number>;
-    /** Enables looping between the configured loop bounds. */
-    readonly loop_enabled?: ExpressionValue<boolean>;
-    /** Frame the loop range ends before; the loop plays `loop_start` up to but not including it. */
-    readonly loop_end?: ExpressionValue<number>;
-    /** First frame in the loop range. */
-    readonly loop_start?: ExpressionValue<number>;
   };
 }
 
@@ -6018,7 +6027,7 @@ export const nodeInputPorts = {
    * `glyph_*` params of a `text` node have no counterpart.
    */
   "text_3d": { "material": { kind: "material", optional: true, variadic: false }, "side_material": { kind: "material", optional: true, variadic: false } },
-  /** Evaluates a raster input at another frame. */
+  /** Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given. */
   "time_remap": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Transforms a raster into the composition canvas bounds. */
   "transform": { "source": { kind: "raster", optional: false, variadic: false } },

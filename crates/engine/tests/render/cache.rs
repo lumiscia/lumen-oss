@@ -187,7 +187,7 @@ fn static_template_parts_are_kept_per_clip_instance() {
         { "id": 5, "type": "media_output" }
     ]);
     let first = json!({ "id": 1, "type": "clip", "params": { "composition": "tile", "props": { "g": 40 } } });
-    let second = json!({ "id": 2, "type": "clip", "params": { "composition": "tile", "start": 2, "props": { "g": 200 } } });
+    let second = json!({ "id": 2, "type": "clip", "params": { "composition": "tile", "start_frame": 2, "props": { "g": 200 } } });
     let both = tile_clips(json!([first, second]), template.clone());
     let one = tile_clips(json!([first]), template);
     let gpu = gpu();
@@ -855,7 +855,7 @@ fn a_held_clip_whose_props_differ_between_blur_samples_is_drawn_for_each() {
         }},
         "nodes": [
             {"id": 1, "type": "clip", "params": {
-                "composition": "tile", "duration": 1, "end": "hold", "props": {"g": "=frame * 60"}
+                "composition": "tile", "on_end": "hold", "props": {"g": "=frame * 60"}
             }},
             {"id": 2, "type": "motion_blur"},
             {"id": 3, "type": "media_output"}
@@ -930,7 +930,7 @@ fn a_template_read_with_other_props_in_one_frame_gets_their_values() {
         }},
         "nodes": [
             {"id": 1, "type": "clip", "params": {
-                "composition": "tile", "duration": 1, "end": "hold",
+                "composition": "tile", "on_end": "hold",
                 "props": {"g": "=if(frame < 2.5, 40, 200)"}
             }},
             {"id": 2, "type": "motion_blur"},

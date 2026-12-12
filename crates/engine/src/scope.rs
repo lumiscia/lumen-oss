@@ -6,6 +6,8 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+pub use lumen_media::frames::{FrameTime, snap_frame};
+
 use crate::{
     composition::{Composition, Scene, SceneId, TemplateRef},
     error::{At, LumenError, RenderError},
@@ -20,76 +22,6 @@ use crate::{
         required_input,
     },
 };
-
-/// How far a computed time may sit from a whole frame and still be that frame.
-///
-/// Times meant to land on a frame, like seconds times a frame rate, miss it by a few `f64`
-/// rounding steps, each about 1e-10 of a frame or less over the first million frames (over nine
-/// hours at 30 fps).
-const FRAME_SNAP: f64 = 1e-9;
-
-/// `frame`, or the whole frame it is within [`FRAME_SNAP`] of. Only for a time that arithmetic
-/// may have rounded: a time given just below a whole frame stays there.
-pub(crate) fn snap_frame(frame: f64) -> f64 {
-    let whole = frame.round();
-    if (frame - whole).abs() <= FRAME_SNAP {
-        whole
-    } else {
-        frame
-    }
-}
-
-/// A point in a composition's time, in its frames, as `num / den`.
-///
-/// A clip converts time between frame rates by multiplying numerators and denominators, so
-/// whole frames stay exact through any depth of nested clips and are divided once, where the
-/// time is used.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameTime {
-    num: f64,
-    den: f64,
-}
-
-impl FrameTime {
-    /// `f64` represents integers up to this exactly.
-    const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
-
-    /// `num / den`. Parts too large to stay exact are divided out.
-    pub fn new(num: f64, den: f64) -> Self {
-        if num.abs() <= Self::EXACT_LIMIT && den <= Self::EXACT_LIMIT {
-            Self { num, den }
-        } else {
-            Self::from(num / den)
-        }
-    }
-
-    pub fn num(self) -> f64 {
-        self.num
-    }
-
-    pub fn den(self) -> f64 {
-        self.den
-    }
-
-    /// The time in frames.
-    pub fn value(self) -> f64 {
-        self.num / self.den
-    }
-
-    /// This time moved by `frames`.
-    pub fn offset(self, frames: f64) -> Self {
-        Self::new(self.num + frames * self.den, self.den)
-    }
-}
-
-impl From<f64> for FrameTime {
-    fn from(frame: f64) -> Self {
-        Self {
-            num: frame,
-            den: 1.0,
-        }
-    }
-}
 
 /// Most nodes that count towards a [`Depth`] a walk of the graph may be inside at once, from the
 /// output through clips and the compositions they play. Recording recurses once per such node, so
@@ -194,7 +126,7 @@ impl<'a> Scope<'a> {
     ) -> ExpressionContext<'s> {
         ExpressionContext {
             frame: frame.value(),
-            fps: self.scene.timeline.fps,
+            fps: self.scene.timeline.fps(),
             width: self.scene.render_settings.width,
             height: self.scene.render_settings.height,
             graph: Some(&self.scene.graph),

@@ -107,6 +107,35 @@ impl Graph {
         Ok(target.set_input(&to_port, OutputRef::new(from_node, from_port))?)
     }
 
+    /// The kind `source` outputs, and the template it plays when a clip outputs it. A clip
+    /// outputs what the template it plays does, and a time remap what its input does. `None`
+    /// when `source` isn't a node.
+    pub(crate) fn source_kind(
+        &self,
+        templates: &TemplateOutputs,
+        mut source: OutputRef,
+    ) -> Option<(PortKind, Option<&str>)> {
+        // Time remaps read in a loop are a cycle, which validation reports.
+        for _ in 0..=self.nodes.len() {
+            let node = self.nodes.get(&source.node)?;
+            match node {
+                NodeKind::Clip(clip) if source.port == OutputPort::DEFAULT => {
+                    let template = clip.template_name();
+                    let kind = template.and_then(|name| templates.get(name)).copied();
+                    return Some((kind.unwrap_or(PortKind::Raster), template));
+                }
+                NodeKind::TimeRemap(remap) if source.port == OutputPort::DEFAULT => {
+                    match remap.source {
+                        Some(input) => source = input,
+                        None => return Some((PortKind::Raster, None)),
+                    }
+                }
+                _ => return Some((node.port_kind(source.port)?, None)),
+            }
+        }
+        Some((PortKind::Raster, None))
+    }
+
     /// The `media_output` node of a graph that passed [`Graph::validate`].
     pub(crate) fn output(&self) -> NodeId {
         self.nodes
@@ -160,26 +189,19 @@ impl Graph {
             #[cfg(not(feature = "3d"))]
             check_supported(node, &mut errors);
             let template_output = in_template && matches!(node, NodeKind::MediaOutput(_));
+            // A time remap takes a scene as well as a raster.
+            let takes_scene = template_output || matches!(node, NodeKind::TimeRemap(_));
             check_inputs(
                 node,
                 |source| {
-                    let node = self.nodes.get(&source.node)?;
-                    // A clip outputs what the template it plays does.
-                    let (kind, template) = match node {
-                        NodeKind::Clip(clip) if source.port == OutputPort::DEFAULT => {
-                            let template = clip.template_name();
-                            let kind = template.and_then(|name| templates.get(name)).copied();
-                            (kind.unwrap_or(PortKind::Raster), template)
-                        }
-                        _ => (node.port_kind(source.port)?, None),
-                    };
+                    let (kind, template) = self.source_kind(templates, source)?;
                     Some(Source {
                         kind,
-                        output: node.output_port_def(source.port),
+                        output: self.nodes.get(&source.node)?.output_port_def(source.port),
                         template,
                     })
                 },
-                |input, kind| kind == input.kind || (template_output && kind == PortKind::Scene),
+                |input, kind| kind == input.kind || (takes_scene && kind == PortKind::Scene),
                 &mut errors,
             );
             errors.extend(

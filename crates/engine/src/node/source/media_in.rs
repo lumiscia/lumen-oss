@@ -1,25 +1,15 @@
 use std::ops::Range;
 
+use lumen_media::frames::PlaybackRange;
+
 use crate::error::{MediaError, RenderError};
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
+use crate::node::playback::PlaybackEnd;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
-use crate::scope::{FrameTime, snap_frame};
+use crate::scope::FrameTime;
 
 use crate::gpu::MediaTextureKey;
-
-/// What playback does once it leaves the source range.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
-)]
-#[repr(i64)]
-#[delegate(kind = "enum", expressions)]
-pub enum LoopMode {
-    #[default]
-    Clamp = 0,
-    Repeat = 1,
-    PingPong = 2,
-}
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
@@ -53,11 +43,19 @@ pub enum MediaInKind {
     },
     Video {
         stream_id: String,
-        range: Range<u32>,
-        speed: f64,
-        loop_mode: LoopMode,
+        playback: VideoPlayback,
         alpha: AlphaMode,
     },
+}
+
+/// Which of a video's frames play, and how.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoPlayback {
+    /// The source frames to play, up to but not including the end, which is clamped to the
+    /// source's frame count.
+    pub range: Range<u32>,
+    pub reverse: bool,
+    pub end: PlaybackEnd,
 }
 
 /// Binds an external image or video frame as a GPU texture.
@@ -70,18 +68,20 @@ pub struct MediaInParams {
     #[meta(role = "source_id")]
     #[media(image, video, by = kind)]
     pub source: String,
-    /// First source frame to include.
+    /// First source frame of the range.
     #[meta(min = 0, step = 1)]
-    pub range_start: i64,
-    /// First source frame past the range; the source's end when unset.
+    pub range_start_frame: i64,
+    /// Source frame the range ends before; the source's end when unset.
     #[meta(min = 0, step = 1)]
-    pub range_end: Option<i64>,
-    /// Playback speed multiplier.
-    #[meta(step = 0.1)]
-    pub speed: f64,
-    /// Behavior when playback leaves the source range.
-    #[meta()]
-    pub loop_mode: LoopMode,
+    pub range_end_frame: Option<i64>,
+    /// Plays the frames forward play shows in reverse order, from the range's last to
+    /// `range_start_frame`. A literal.
+    #[meta(constant)]
+    pub reverse: bool,
+    /// What shows once playback is past the range: nothing, its last frame, the range again, or
+    /// the range back and forth, showing its first and last frames once a turn. A literal.
+    #[meta(constant)]
+    pub on_end: PlaybackEnd,
     /// Whether a video's colour is already multiplied by its alpha. Images ignore it.
     #[meta()]
     pub alpha: AlphaMode,
@@ -92,10 +92,10 @@ impl Default for MediaInParams {
         Self {
             kind: MediaInSourceKind::Image,
             source: String::new(),
-            range_start: 0,
-            range_end: None,
-            speed: 1.0,
-            loop_mode: LoopMode::Clamp,
+            range_start_frame: 0,
+            range_end_frame: None,
+            reverse: false,
+            on_end: PlaybackEnd::Hold,
             alpha: AlphaMode::Straight,
         }
     }
@@ -120,167 +120,87 @@ impl MediaIn {
             },
             MediaInSourceKind::Video => MediaInKind::Video {
                 stream_id: params.source,
-                range: saturate_frame(params.range_start)
-                    ..params.range_end.map_or(u32::MAX, saturate_frame),
-                speed: params.speed,
-                loop_mode: params.loop_mode,
+                playback: VideoPlayback {
+                    range: saturate_frame(params.range_start_frame)
+                        ..params.range_end_frame.map_or(u32::MAX, saturate_frame),
+                    reverse: params.reverse,
+                    end: params.on_end,
+                },
                 alpha: params.alpha,
             },
         })
     }
 }
 
+impl MediaIn {
+    /// The params that place the video in time, which take only values known before the first
+    /// frame.
+    pub const TIMING_PARAMS: &[&str] = &[
+        "source",
+        "range_start_frame",
+        "range_end_frame",
+        "reverse",
+        "on_end",
+    ];
+}
+
 fn saturate_frame(frame: i64) -> u32 {
     u32::try_from(frame).unwrap_or(if frame < 0 { 0 } else { u32::MAX })
 }
 
-/// The error for a `range` that holds none of the `frame_count` frames of `media_source`.
-pub(crate) fn empty_range(media_source: &str, range: &Range<u32>, frame_count: u32) -> MediaError {
-    let end = if range.end == u32::MAX {
-        String::new()
-    } else {
-        range.end.to_string()
-    };
-    MediaError::EmptyRange {
-        media_source: media_source.to_string(),
-        range: format!("{}..{end}", range.start),
-        frame_count,
-    }
-}
-
-/// The source position at the whole `frame`, by the exact rates and floored. `None` when the speed
-/// or a rate isn't a simple fraction, or the whole numbers divided are too large to be exact. A
-/// quotient of whole numbers an `f64` holds never rounds up to the next one.
-fn exact_source_frame(frame: f64, media_fps: f64, comp_fps: f64, speed: f64) -> Option<f64> {
-    const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
-    let (mut num, mut den) = simple_fraction(speed)?;
-    if media_fps != comp_fps {
-        let (media_num, media_den) = rate_fraction(media_fps)?;
-        let (comp_num, comp_den) = rate_fraction(comp_fps)?;
-        num *= media_num;
-        den *= comp_num;
-        if media_den != comp_den {
-            num *= comp_den;
-            den *= media_den;
+impl VideoPlayback {
+    /// The frame of `stream_id` shown at `time`, a time of the composition at `fps`, or `None`
+    /// while it shows nothing. The video has `frame_count` frames at `source_fps`, its rate at
+    /// full precision. A range holding none of them is an error.
+    ///
+    /// The time is converted to the video's frames by the rates' exact fractions, NTSC rates
+    /// included, played through the range as a `clip` plays its content, and floored, so a frame
+    /// stays on screen until the next one starts.
+    pub(crate) fn source_frame(
+        &self,
+        stream_id: &str,
+        time: FrameTime,
+        fps: f64,
+        frame_count: u32,
+        source_fps: f64,
+    ) -> Result<Option<u32>, MediaError> {
+        let start = self.range.start;
+        let end = self.range.end.min(frame_count);
+        if end <= start {
+            return Err(self.empty_range(stream_id, frame_count));
         }
-    }
-    let position = frame * num;
-    (position.abs() < EXACT_LIMIT && den < EXACT_LIMIT).then(|| (position / den).floor())
-}
-
-/// The fraction a frame rate stands for. One within 1.5 millionths of `n / 1001` stands for that
-/// NTSC rate: the nearest `f32` to it, or a short spelling like 29.97.
-fn rate_fraction(fps: f64) -> Option<(f64, f64)> {
-    if fps.fract() != 0.0 {
-        let num = (fps * 1.001).round() * 1000.0;
-        let ntsc = num / 1001.0;
-        if (fps - ntsc).abs() <= ntsc * 1.5e-6 {
-            return Some((num, 1001.0));
-        }
-    }
-    simple_fraction(fps)
-}
-
-/// The simplest fraction within rounding of `value`, such as 7/10 for 0.7, if its denominator is
-/// at most 10,000.
-fn simple_fraction(value: f64) -> Option<(f64, f64)> {
-    let mut whole = value.floor();
-    let mut rest = value - whole;
-    let (mut last_num, mut last_den) = (1.0, 0.0);
-    let (mut num, mut den) = (whole, 1.0);
-    // The continued fraction of `value`.
-    while rest > 0.0 && (num / den - value).abs() > value.abs() * (4.0 * f64::EPSILON) {
-        let inverse = 1.0 / rest;
-        whole = inverse.floor();
-        rest = inverse - whole;
-        (last_num, num) = (num, whole * num + last_num);
-        (last_den, den) = (den, whole * den + last_den);
-        if den > 10_000.0 {
-            return None;
-        }
-    }
-    num.is_finite().then_some((num, den))
-}
-
-/// Maps a (possibly fractional) composition frame to the source frame shown at that instant.
-/// The source position is floored, so a frame stays on screen until the next one starts.
-///
-/// `range` is the source frames to play, up to but not including its end, which is clamped to
-/// the source's `frame_count`.
-///
-/// A whole frame at a simple `speed` converts by the exact fractions that the speed and NTSC rates
-/// stand for, and any other by the rates as stored, to within `f64` rounding.
-pub(crate) fn map_to_source_frame(
-    frame: impl Into<FrameTime>,
-    composition_fps: f64,
-    source_fps: f32,
-    frame_count: u32,
-    range: &Range<u32>,
-    speed: f64,
-    loop_mode: LoopMode,
-) -> Option<u32> {
-    let start = i64::from(range.start);
-    let end = i64::from(range.end.min(frame_count));
-    if end <= start {
-        return None;
-    }
-    let span = end - start;
-    let frame = frame.into();
-    // A source rate equal to the composition's as an `f32` is the composition's rate.
-    let media_fps =
-        if source_fps.is_finite() && source_fps > 0.0 && source_fps != composition_fps as f32 {
-            f64::from(source_fps)
-        } else {
-            composition_fps
-        };
-    let scale = speed.abs();
-    // The exact rates are only for whole frames at simple speeds. Other times and speeds can come
-    // from the rates as stored, such as `1s`, a clip's time or `fps / 24`, and land on whole source
-    // frames only with the same rates.
-    let whole = frame.den() == 1.0 && frame.num().fract() == 0.0;
-    let exact = whole
-        .then(|| exact_source_frame(frame.num(), media_fps, composition_fps, scale))
-        .flatten();
-    // The time is divided once, after it is multiplied out, so whole frames convert exactly.
-    // Matching rates skip the conversion, which can round a frame just below an integer (e.g.
-    // a looped `time_remap` target) up onto the next one. A clip's time is instead the rates as
-    // stored times whole numbers, and dividing them back out puts it within a few rounding steps
-    // of where it lands, so it is snapped to a whole source frame. A source's rate is an `f32`
-    // of the rate it stands for.
-    let relative = if let Some(exact) = exact {
-        exact
-    } else {
-        let position = if media_fps == composition_fps {
-            (frame.num() * scale) / frame.den()
-        } else {
-            let media_fps = rate_fraction(media_fps).map_or(media_fps, |(num, den)| num / den);
-            (frame.num() * media_fps * scale) / (frame.den() * composition_fps)
-        };
-        if frame.den() == 1.0 {
-            position.floor()
-        } else {
-            snap_frame(position).floor()
-        }
-    } as i64;
-    let offset = match loop_mode {
-        LoopMode::Clamp => relative.clamp(0, span - 1),
-        LoopMode::Repeat => relative.rem_euclid(span),
-        LoopMode::PingPong => {
-            let period = (span * 2 - 2).max(1);
-            let offset = relative.rem_euclid(period);
-            if offset < span {
-                offset
+        // A source rate equal to the composition's as an `f32` is the composition's rate.
+        let source_fps =
+            if source_fps.is_finite() && source_fps > 0.0 && source_fps as f32 != fps as f32 {
+                source_fps
             } else {
-                period - offset
-            }
+                fps
+            };
+        let range = PlaybackRange {
+            start: f64::from(start),
+            length: Some(f64::from(end - start)),
+            reverse: self.reverse,
+            end: self.end.into(),
+        };
+        let step = FrameTime::from(1.0).at_rate(fps, source_fps);
+        Ok(range
+            .content_time(time.at_rate(fps, source_fps), step)
+            .map(|frame| frame.whole_frame() as u32))
+    }
+
+    /// The error for a range that holds none of the `frame_count` frames of `media_source`.
+    fn empty_range(&self, media_source: &str, frame_count: u32) -> MediaError {
+        let end = if self.range.end == u32::MAX {
+            String::new()
+        } else {
+            self.range.end.to_string()
+        };
+        MediaError::EmptyRange {
+            media_source: media_source.to_string(),
+            range: format!("{}..{end}", self.range.start),
+            frame_count,
         }
-    };
-    let offset = if speed >= 0.0 {
-        offset
-    } else {
-        span - 1 - offset
-    };
-    u32::try_from(start + offset).ok()
+    }
 }
 
 impl MediaIn {
@@ -359,9 +279,7 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
             }
             MediaInKind::Video {
                 stream_id,
-                range,
-                speed,
-                loop_mode,
+                playback,
                 alpha,
             } => {
                 let (identity, resolver) = resolve_as::<dyn VideoFrameResolver>(media, &stream_id)?;
@@ -379,17 +297,16 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
                         },
                     );
                 }
-                let metadata = resolver.metadata();
-                let source_frame = map_to_source_frame(
+                let Some(source_frame) = playback.source_frame(
+                    &stream_id,
                     cx.frame_time(),
                     fps,
-                    metadata.fps,
-                    metadata.frame_count,
-                    &range,
-                    speed,
-                    loop_mode,
-                )
-                .ok_or_else(|| empty_range(&stream_id, &range, metadata.frame_count))?;
+                    resolver.metadata().frame_count,
+                    resolver.exact_fps(),
+                )?
+                else {
+                    return Ok(cx.transparent(size));
+                };
                 cx.video_texture(
                     self.id,
                     &identity,
@@ -416,8 +333,8 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
         use crate::node::Deferred;
         let (MediaInSourceKindDelegate::Video, Deferred::Value(start), Some(Deferred::Value(end))) = (
             &self.params.kind,
-            &self.params.range_start,
-            &self.params.range_end,
+            &self.params.range_start_frame,
+            &self.params.range_end_frame,
         ) else {
             return Vec::new();
         };
@@ -425,9 +342,9 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
             return Vec::new();
         }
         vec![(
-            "range_end",
+            "range_end_frame",
             format!(
-                "must be greater than range_start ({}), got {end}; the range holds no frames",
+                "must be greater than range_start_frame ({}), got {end}; the range holds no frames",
                 (*start).max(0)
             ),
         )]
@@ -436,40 +353,68 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoopMode, map_to_source_frame};
-    use crate::scope::FrameTime;
+    use super::VideoPlayback;
+    use crate::{node::playback::PlaybackEnd, scope::FrameTime};
 
     struct Row {
         name: &'static str,
         composition_fps: f32,
-        source_fps: f32,
-        speed: f64,
-        mode: LoopMode,
-        range: std::ops::Range<u32>,
+        source_fps: f64,
+        playback: VideoPlayback,
         frame_count: u32,
-        frames: Vec<(f64, u32)>,
+        frames: Vec<(f64, Option<u32>)>,
     }
 
-    fn forward(name: &'static str, source_fps: f32, frames: Vec<(f64, u32)>) -> Row {
+    fn map(row: &Row, frame: impl Into<FrameTime>) -> Option<u32> {
+        row.playback
+            .source_frame(
+                "clip.mp4",
+                frame.into(),
+                f64::from(row.composition_fps),
+                row.frame_count,
+                row.source_fps,
+            )
+            .unwrap()
+    }
+
+    fn playback(range: std::ops::Range<u32>, reverse: bool, end: PlaybackEnd) -> VideoPlayback {
+        VideoPlayback {
+            range,
+            reverse,
+            end,
+        }
+    }
+
+    fn forward(name: &'static str, source_fps: f64, frames: Vec<(f64, u32)>) -> Row {
         Row {
             name,
             composition_fps: 30.0,
             source_fps,
-            speed: 1.0,
-            mode: LoopMode::Clamp,
-            range: 0..u32::MAX,
+            playback: playback(0..u32::MAX, false, PlaybackEnd::Hold),
             frame_count: 100,
-            frames,
+            frames: frames
+                .into_iter()
+                .map(|(frame, source)| (frame, Some(source)))
+                .collect(),
         }
     }
 
-    fn ping_pong(name: &'static str, speed: f64, sources: [u32; 8]) -> Row {
+    fn ranged(name: &'static str, playback: VideoPlayback, frames: Vec<(f64, u32)>) -> Row {
         Row {
-            speed,
-            mode: LoopMode::PingPong,
+            playback,
+            frame_count: 10,
+            ..forward(name, 30.0, frames)
+        }
+    }
+
+    fn ping_pong(name: &'static str, reverse: bool, sources: [u32; 8]) -> Row {
+        Row {
             frame_count: 4,
-            frames: (0..).map(f64::from).zip(sources).collect(),
-            ..forward(name, 30.0, Vec::new())
+            ..ranged(
+                name,
+                playback(0..u32::MAX, reverse, PlaybackEnd::PingPong),
+                (0..).map(f64::from).zip(sources).collect(),
+            )
         }
     }
 
@@ -499,37 +444,13 @@ mod tests {
                 30.0,
                 vec![(1.0, 1), (1.5, 1), (1.999, 1)],
             ),
-            forward(
-                "a frame just below a source frame stays on the one before",
-                15.0,
-                vec![(6.0_f64.next_down(), 2)],
-            ),
-            Row {
-                composition_fps: 24.0,
-                speed: 0.96,
-                ..forward(
-                    "a PAL to film conform plays one source frame per frame",
-                    25.0,
-                    vec![(1.0, 1), (2.0, 2), (23.0, 23)],
-                )
-            },
-            Row {
-                composition_fps: 24.0,
-                speed: 0.7,
-                frame_count: 2000,
-                ..forward(
-                    "a decimal speed reaches whole frames, and stays below them just before",
-                    24.0,
-                    vec![(90.0, 63), (90.0_f64.next_down(), 62), (180.0, 126)],
-                )
-            },
             Row {
                 composition_fps: 24.0,
                 frame_count: 2000,
                 ..forward(
                     "an NTSC source reaches whole frames",
                     30_000.0 / 1001.0,
-                    vec![(800.0, 999), (1001.0, 1250), (1001.0_f64.next_down(), 1249)],
+                    vec![(800.0, 999), (1001.0, 1250)],
                 )
             },
             Row {
@@ -541,6 +462,11 @@ mod tests {
                     vec![(4.0, 5), (800.0, 1000), (8000.0, 10_000)],
                 )
             },
+            forward(
+                "a rate whose f32 metadata is rounded converts exactly",
+                10.0 / 3.0,
+                vec![(9.0, 1), (18.0, 2), (17.0, 1)],
+            ),
             Row {
                 composition_fps: 29.97,
                 frame_count: 2000,
@@ -551,156 +477,72 @@ mod tests {
                 )
             },
             Row {
-                composition_fps: 24.0,
-                speed: 0.7,
-                frame_count: 2000,
-                ..forward(
-                    "an NTSC source at a decimal speed reaches whole frames",
-                    30_000.0 / 1001.0,
-                    vec![(143.0, 125), (572.0, 500)],
+                frame_count: 100,
+                ..ranged(
+                    "reverse plays the half-open range from its last frame and holds the first",
+                    playback(30..35, true, PlaybackEnd::Hold),
+                    vec![(0.0, 34), (1.0, 33), (4.0, 30), (99.0, 30)],
                 )
             },
+            ranged(
+                "a range with only a start plays from it to the source's end",
+                playback(4..u32::MAX, false, PlaybackEnd::Hold),
+                vec![(0.0, 4), (5.0, 9), (50.0, 9)],
+            ),
+            ranged(
+                "the range's end is the first frame past it, and a time before it shows its start",
+                playback(2..5, false, PlaybackEnd::Loop),
+                vec![(0.0, 2), (2.0, 4), (3.0, 2), (-1.0, 2)],
+            ),
+            ranged(
+                "a one-frame range ping-pongs in place",
+                playback(2..3, false, PlaybackEnd::PingPong),
+                vec![(0.0, 2), (1.0, 2), (7.0, 2)],
+            ),
             Row {
-                speed: -1.0,
-                range: 2..7,
-                frame_count: 10,
-                ..forward(
-                    "negative speed plays the range in reverse and clamps",
-                    30.0,
-                    vec![(0.0, 6), (3.0, 3), (99.0, 2)],
-                )
-            },
-            Row {
-                range: 4..u32::MAX,
-                frame_count: 10,
-                ..forward(
-                    "a range with only a start plays from it to the source's end",
-                    30.0,
-                    vec![(0.0, 4), (5.0, 9), (50.0, 9)],
-                )
-            },
-            Row {
-                range: 2..5,
-                mode: LoopMode::Repeat,
-                frame_count: 10,
-                ..forward(
-                    "the range's end is the first frame past it",
-                    30.0,
-                    vec![(0.0, 2), (2.0, 4), (3.0, 2), (-1.0, 4)],
-                )
-            },
-            Row {
-                range: 2..3,
-                mode: LoopMode::PingPong,
-                frame_count: 10,
-                ..forward(
-                    "a one-frame range ping-pongs in place",
-                    30.0,
-                    vec![(0.0, 2), (1.0, 2), (7.0, 2)],
-                )
-            },
-            Row {
-                range: 5..50,
-                mode: LoopMode::Repeat,
                 frame_count: 8,
-                ..forward(
+                ..ranged(
                     "a range past the source's end is cut to it",
-                    30.0,
+                    playback(5..50, false, PlaybackEnd::Loop),
                     vec![(0.0, 5), (2.0, 7), (3.0, 5)],
                 )
             },
             ping_pong(
                 "ping pong bounces off both ends",
-                1.0,
+                false,
                 [0, 1, 2, 3, 2, 1, 0, 1],
             ),
             ping_pong(
-                "negative ping pong starts at the end",
-                -1.0,
+                "reversed ping pong starts at the end",
+                true,
                 [3, 2, 1, 0, 1, 2, 3, 2],
             ),
+            Row {
+                frames: vec![(2.0, Some(4)), (3.0, None), (50.0, None)],
+                ..ranged(
+                    "hide shows nothing past the range",
+                    playback(2..5, false, PlaybackEnd::Hide),
+                    Vec::new(),
+                )
+            },
         ];
         for row in rows {
-            for (frame, expected) in row.frames {
-                let mapped = map_to_source_frame(
-                    frame,
-                    f64::from(row.composition_fps),
-                    row.source_fps,
-                    row.frame_count,
-                    &row.range,
-                    row.speed,
-                    row.mode,
-                );
-                assert_eq!(mapped, Some(expected), "{}: frame {frame}", row.name);
+            for &(frame, expected) in &row.frames {
+                assert_eq!(map(&row, frame), expected, "{}: frame {frame}", row.name);
             }
         }
     }
 
     #[test]
-    fn an_empty_range_maps_no_frame() {
+    fn an_empty_range_is_an_error() {
         for range in [3..3, 20..30] {
-            assert_eq!(
-                map_to_source_frame(0.0, 30.0, 30.0, 10, &range, 1.0, LoopMode::Clamp),
-                None,
-                "{range:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn times_from_stored_rates_land_on_whole_source_frames() {
-        let map = |frame: FrameTime, fps: f32, source_fps, speed| {
-            let range = 0..u32::MAX;
-            map_to_source_frame(
-                frame,
-                f64::from(fps),
-                source_fps,
-                10_000,
-                &range,
-                speed,
-                LoopMode::Clamp,
-            )
-        };
-        let film = 24_000.0 / 1001.0;
-        let second = f64::from(29.97_f32);
-        assert_eq!(map(second.into(), 29.97, 30.0, 1.0), Some(30));
-        assert_eq!(map(second.into(), 29.97, film, 1.001), Some(24));
-        // A 24 fps template in a film-rate composition, and a 29.97 one in a 24 fps composition.
-        let clip = FrameTime::new(24.0, 24_000.0 / 1001.0);
-        assert_eq!(map(clip, 24.0, film, 1.0), Some(1));
-        let clip = FrameTime::new(1001.0 * second, 24.0);
-        assert_eq!(map(clip, 29.97, film, 1.0), Some(1000));
-        for fps in [film, 23.976, 30_000.0 / 1001.0, 29.97] {
-            let conformed = f64::from(fps) / 24.0;
-            assert_eq!(map(1.0.into(), fps, 24.0, conformed), Some(1), "{fps}");
-        }
-        let fast = second / 30.0 * 64.0;
-        assert_eq!(map(1.0.into(), 29.97, 30.0, fast), Some(64));
-        assert_eq!(map(1.0.into(), 29.97, 0.125, second / 0.125), Some(1));
-    }
-
-    #[test]
-    fn looped_remap_target_keeps_its_source_frame() {
-        use crate::node::processing::time_remap::{TimeRemapParams, remap_frame};
-        let params = TimeRemapParams {
-            frame: 1.0 / 49.0 * 49.0,
-            loop_enabled: true,
-            loop_start: 1,
-            loop_end: 2,
-        };
-        let target = remap_frame(crate::node::NodeId::new(1), &params).unwrap();
-        for fps in [24.0, 30.0, 60.0] {
-            assert_eq!(
-                map_to_source_frame(
-                    target,
-                    f64::from(fps),
-                    fps,
-                    10,
-                    &(0..u32::MAX),
-                    1.0,
-                    LoopMode::Clamp
-                ),
-                Some(1)
+            let playback = playback(range.clone(), false, PlaybackEnd::Hold);
+            let error = playback
+                .source_frame("clip.mp4", 0.0.into(), 30.0, 10, 30.0)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("holds none of the 10 frames"),
+                "{range:?}: {error}"
             );
         }
     }

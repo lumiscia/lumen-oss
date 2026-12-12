@@ -37,7 +37,7 @@ pub(super) fn expression_problems(
 ) -> Vec<LumenError> {
     let graph = &scene.graph;
     let ctx = ExpressionContext {
-        fps: scene.timeline.fps,
+        fps: scene.timeline.fps(),
         width: scene.render_settings.width,
         height: scene.render_settings.height,
         ..ExpressionContext::default()
@@ -359,7 +359,9 @@ fn unscoped_read(node: &NodeKind, param: Option<&str>, part: &ExprNode) -> Optio
                  lists `{name}` in its `data` holds, in its per-copy params"
             ))
         }
-        ExprNode::Builtin(builtin, _) if builtin.reads_media() => {
+        ExprNode::Builtin(builtin, args)
+            if builtin.reads_media() && !crate::json::timing::is_prop_read(args) =>
+        {
             Some(crate::expr::media_read_outside_timing(*builtin))
         }
         _ => None,

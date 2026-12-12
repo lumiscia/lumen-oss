@@ -134,15 +134,16 @@ fn renders_once_unless_it_samples() {
 
 #[test]
 fn video_blurs_across_the_source_frames_its_sub_frames_show() {
-    // Source frame n is red n, played 8 source frames a composition frame. At frame 0 the samples
+    // Source frame n is red n, remapped to 8 source frames a composition frame. At frame 0 the samples
     // fall at -3/8, -1/8, 1/8 and 3/8 of a frame, which show source frames 0, 0, 1 and 3.
     let video = || {
         scene(
             (1, 1),
             json!([
-                { "id": 1, "type": "media_in",
-                  "params": { "kind": "video", "source": "v", "speed": 8 } },
-                motion_blur(2, 1, 4, 360.0),
+                { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
+                { "id": 3, "type": "time_remap", "params": { "frame": "=frame * 8" },
+                  "in": { "source": 1 } },
+                motion_blur(2, 3, 4, 360.0),
             ]),
         )
         .frames(4)
@@ -155,8 +156,8 @@ fn video_blurs_across_the_source_frames_its_sub_frames_show() {
     let switching = scene(
         (1, 1),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "a", "speed": 0 } },
-            { "id": 3, "type": "media_in", "params": { "kind": "video", "source": "b", "speed": 0 } },
+            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "a", "range_end_frame": 1 } },
+            { "id": 3, "type": "media_in", "params": { "kind": "video", "source": "b", "range_end_frame": 1 } },
             { "id": 4, "type": "switch", "params": { "selected_layer": "=if(frame < 1, 0, 1)" },
               "in": { "layers": [1, 3] } },
             motion_blur(2, 4, 8, 180.0),

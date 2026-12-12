@@ -1337,7 +1337,7 @@ fn template_cycle_checks_visit_each_template_once() {
 fn explicit_zero_duration_hides_the_clip_and_negative_literals_are_rejected() {
     let shown_at = |duration: Value, frame: f64| {
         let comp = parse_value(&clip_composition(
-            serde_json::json!({ "composition": "card", "duration": duration }),
+            serde_json::json!({ "composition": "card", "duration_frames": duration }),
             card_nodes("#000000"),
         ))
         .unwrap();
@@ -1349,17 +1349,204 @@ fn explicit_zero_duration_hides_the_clip_and_negative_literals_are_rejected() {
     };
     assert!(!shown_at(serde_json::json!(0), 0.0));
     assert!(shown_at(serde_json::json!(-1), 59.0));
-    assert!(shown_at(serde_json::json!("=20 - frame"), 9.0));
-    assert!(!shown_at(serde_json::json!("=20 - frame"), 30.0));
+    assert!(shown_at(serde_json::json!("=fps - 10"), 19.0));
+    assert!(!shown_at(serde_json::json!("=fps - 10"), 20.0));
 
     let error = clip_error(
-        serde_json::json!({ "composition": "card", "duration": -2 }),
+        serde_json::json!({ "composition": "card", "duration_frames": -2 }),
         "#000000",
     );
     assert!(
-        error.contains("`duration` must be -1 or at least 0, got -2"),
+        error.contains("`duration_frames` must be -1 or at least 0, got -2"),
         "{error}"
     );
+}
+
+/// The code, path and message of each diagnostic `document` checks with.
+fn diagnostics(document: &Value) -> Vec<(String, String, String)> {
+    check_value(document, None, None)
+        .into_iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.code.to_string(),
+                diagnostic.path.to_string(),
+                diagnostic.message,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn timing_params_take_only_values_known_before_the_first_frame() {
+    let mut document = clip_composition(
+        serde_json::json!({ "composition": "card", "start_frame": "=fps * 2", "duration_frames": "=time * fps" }),
+        card_nodes("#000000"),
+    );
+    document["nodes"][1] = serde_json::json!({ "id": 3, "type": "media_in", "params": {
+        "kind": "video", "source": "a.mp4", "range_start_frame": "=node(1, 'start_frame')"
+    } });
+    document["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "id": 2, "type": "media_output" }));
+    let found = diagnostics(&document);
+    let not_static = |path: &str, read: &str| {
+        found.iter().any(|(code, at, message)| {
+            code == "timing.not_static" && at == path && message.contains(read)
+        })
+    };
+    assert!(
+        not_static("/nodes/0/params/duration_frames", "reads `time`"),
+        "{found:?}"
+    );
+    assert!(
+        not_static("/nodes/1/params/range_start_frame", "reads node 1"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|(code, ..)| code == "timing.not_static")
+            .count(),
+        2,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_prop_a_template_times_by_is_bound_to_a_value_known_before_the_first_frame() {
+    let placed = |at: Value, index: Value| {
+        let mut document = clip_composition(
+            serde_json::json!({ "composition": "outer", "props": { "at": at, "index": index } }),
+            card_nodes("#000000"),
+        );
+        // `outer` forwards `at` to the start of a clip of `card`, and `index` to its paint.
+        document["compositions"]["outer"] = serde_json::json!({
+            "props": { "at": { "type": "number" }, "index": { "type": "number" } },
+            "nodes": [
+                { "id": 1, "type": "clip", "params": {
+                    "composition": "card",
+                    "start_frame": "=prop('at') + 1",
+                    "props": { "index": "=prop('index')" }
+                } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        });
+        document["compositions"]["card"]["nodes"] = card_nodes("=rgb(prop('index'), 0, 0)");
+        diagnostics(&document)
+    };
+    assert_eq!(
+        placed(serde_json::json!(4), serde_json::json!("=frame")),
+        []
+    );
+    assert_eq!(
+        placed(serde_json::json!("=fps / 2"), serde_json::json!(1)),
+        []
+    );
+    let found = placed(serde_json::json!("=frame / 2"), serde_json::json!(1));
+    assert!(
+        matches!(found.as_slice(), [(code, path, message)]
+            if code == "timing.not_static"
+                && path == "/nodes/0/params/props/at"
+                && message.contains("prop `at` of `outer` sets its timing")
+                && message.contains("reads `frame`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn reversing_or_looping_content_of_unknown_length_asks_for_range_end_frame() {
+    let check = |clip: Value, timeline: bool| {
+        let mut document = clip_composition(clip, card_nodes("#000000"));
+        if timeline {
+            document["compositions"]["card"]["timeline"] =
+                serde_json::json!({ "duration_frames": 20 });
+        }
+        diagnostics(&document)
+    };
+    let unknown = |found: &[(String, String, String)], param: &str, content: &str| {
+        matches!(found, [(code, path, message)]
+            if code == "timing.unknown_length"
+                && *path == format!("/nodes/0/params/{param}")
+                && message.contains(content)
+                && message.contains("set `range_end_frame`"))
+    };
+    let found = check(
+        serde_json::json!({ "composition": "card", "reverse": true }),
+        false,
+    );
+    assert!(
+        unknown(&found, "reverse", "no duration of its own"),
+        "{found:?}"
+    );
+    let found = check(
+        serde_json::json!({ "composition": "card", "on_end": "ping_pong" }),
+        false,
+    );
+    assert!(
+        unknown(&found, "on_end", "no duration of its own"),
+        "{found:?}"
+    );
+    for known in [
+        check(
+            serde_json::json!({ "composition": "card", "on_end": "loop" }),
+            true,
+        ),
+        check(
+            serde_json::json!({ "composition": "card", "reverse": true, "range_end_frame": 10 }),
+            false,
+        ),
+    ] {
+        assert_eq!(known, [], "{known:?}");
+    }
+
+    let mut source = clip_composition(
+        serde_json::json!({ "on_end": "loop" }),
+        card_nodes("#000000"),
+    );
+    source["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "id": 3, "type": "background" }));
+    source["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "from_node": 3, "to_node": 1, "to_port": "source" }));
+    let found = diagnostics(&source);
+    assert!(
+        unknown(&found, "on_end", "a `source` input has no length"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn reverse_and_on_end_take_literals_only() {
+    let mut source = clip_composition(serde_json::json!({}), card_nodes("#000000"));
+    source["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "id": 3, "type": "media_in", "params": { "kind": "video" } }));
+    source["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "from_node": 3, "to_node": 1, "to_port": "source" }));
+    for (node, param, value) in [
+        (0, "reverse", "=fps > 0"),
+        (0, "on_end", "='loop'"),
+        (2, "reverse", "=fps > 0"),
+        (2, "on_end", "='loop'"),
+    ] {
+        let mut document = source.clone();
+        document["nodes"][node]["params"][param] = serde_json::json!(value);
+        let found = diagnostics(&document);
+        assert!(
+            found
+                .iter()
+                .any(|(_, path, _)| *path == format!("/nodes/{node}/params/{param}")),
+            "{param} of node {node}: {found:?}"
+        );
+    }
 }
 
 #[test]
@@ -2353,15 +2540,17 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
 fn literal_values_every_render_rejects_fail_check_at_the_param() {
     let rows = [
         (
-            serde_json::json!({ "type": "clip", "params": { "speed": 0 } }),
-            "speed",
-            "must be greater than 0, got 0",
+            serde_json::json!({ "type": "clip",
+              "params": { "range_start_frame": 10, "range_end_frame": 4 } }),
+            "range_end_frame",
+            "must be greater than range_start_frame (10), got 4",
         ),
         (
-            serde_json::json!({ "type": "media_in",
-              "params": { "kind": "video", "source": "a.mp4", "range_start": 10, "range_end": 4 } }),
-            "range_end",
-            "must be greater than range_start (10), got 4",
+            serde_json::json!({ "type": "media_in", "params": {
+                "kind": "video", "source": "a.mp4", "range_start_frame": 10, "range_end_frame": 4
+            } }),
+            "range_end_frame",
+            "must be greater than range_start_frame (10), got 4",
         ),
         (
             serde_json::json!({ "type": "time_remap", "params": { "frame": 1e16 } }),

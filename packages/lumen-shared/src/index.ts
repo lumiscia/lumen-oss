@@ -44,6 +44,8 @@ export type {
   Size,
   TemplateOutput,
   TimelineInput,
+  TimeRemapReference,
+  TimeRemapValue,
   TypedNode,
   WgslArrayElement,
   WgslShader,
