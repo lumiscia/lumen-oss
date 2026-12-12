@@ -13,7 +13,7 @@ test("two placements share a template but have independent props and timing", ()
   const props = defineProps({ title: prop.string("Untitled"), level: prop.number(1) });
   const card = defineComposition({
     name: "card",
-    duration: 30,
+    timeline: { duration_frames: 30 },
     props,
     root: n.text({ content: props.title }),
     audio: [{ source: "hit", startSeconds: 0, durationSeconds: 1, gain: props.level }],
@@ -24,9 +24,12 @@ test("two placements share a template but have independent props and timing", ()
   ];
   const root = n.multimerge({ layers });
   const music = { source: "theme", startSeconds: 0, durationSeconds: 2 };
-  const timeline = { durationFrames: 60 };
-  const film = composition({ root, timeline, audio: [music] }).toJSON();
-  expect(film).toEqual(new Composition({ timeline }).addAudio(music).addOutput(root).toJSON());
+  const timeline = { duration_frames: 60 };
+  const compositions = [card];
+  const film = composition({ compositions, root, timeline, audio: [music] }).toJSON();
+  expect(film).toEqual(
+    new Composition({ compositions, timeline }).addAudio(music).addOutput(root).toJSON(),
+  );
   expect(Object.keys(film.compositions ?? {})).toEqual(["card"]);
   expect(film.compositions?.card).toMatchObject({
     props: {

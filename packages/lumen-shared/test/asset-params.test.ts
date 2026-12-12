@@ -65,7 +65,7 @@ describe("asset references as clip props", () => {
         return c.addNode({ type: "media_in", params: { source: photo } });
       },
     });
-    const composition = new Composition();
+    const composition = new Composition({ compositions: [card] });
     composition.addNode(card.clip({ props: { music: assets.clip, photo: assets.logo } }));
 
     expect(composition.toJSON().nodes[0]).toMatchObject({

@@ -131,7 +131,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
       name: "card",
       build: () => ripple.node({ strength: 1 }),
     });
-    const root = new Composition();
+    const root = new Composition({ compositions: [card] });
     root.addNode(card.clip());
     root.addNode({ ...ripple.node({ strength: 0.5 }), id: 5 });
     const json = root.toJSON();
@@ -157,8 +157,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     const tint = wgslShader({ name: "tint", uniforms: { amount: "f32" }, shader: body });
     const background = n.background({ paint: "#ff0000" });
     const json = new Composition({
-      timeline: { durationFrames: 1 },
-      renderSettings: { width: 64, height: 64 },
+      timeline: { duration_frames: 1 },
+      render_settings: { width: 64, height: 64 },
     })
       .addOutput(tint.node({ amount: 0.5 }, { source: background }))
       .toJSON();
@@ -178,7 +178,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
       name: "card",
       build: () => n.wgsl_shader({ shader: "shader:grain" }),
     });
-    const root = new Composition();
+    const root = new Composition({ compositions: [card] });
     root.addNode(card.clip());
     expect(() => root.toJSON()).toThrow("uses shader `grain`");
     root.addNode(grain.node({ strength: 1 }));

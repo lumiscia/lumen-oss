@@ -10,7 +10,7 @@ pnpm add @lumiscia/lumen-react @lumiscia/lumen-shared
 import { Composition } from "@lumiscia/lumen-shared";
 import { Player, createLumenPreview, useLumenPreview } from "@lumiscia/lumen-react";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } });
+const composition = new Composition({ timeline: { duration_seconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
 const title = composition.addNode({
   type: "text",

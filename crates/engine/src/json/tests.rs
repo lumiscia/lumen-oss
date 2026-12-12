@@ -1290,6 +1290,32 @@ fn templates_that_instantiate_themselves_are_rejected() {
 }
 
 #[test]
+fn a_template_nothing_places_is_a_warning_at_its_key() {
+    let mut comp = clip_composition(
+        serde_json::json!({ "composition": "card" }),
+        card_nodes("#000000"),
+    );
+    let card = comp["compositions"]["card"].clone();
+    let mut plays_card = card.clone();
+    plays_card["nodes"][0] =
+        serde_json::json!({ "id": 1, "type": "clip", "params": { "composition": "lower/third" } });
+    comp["compositions"]["spare"] = plays_card;
+    comp["compositions"]["lower/third"] = card;
+    let unused: Vec<_> = check_value(&comp, None, None)
+        .into_iter()
+        .map(|diagnostic| (diagnostic.code, diagnostic.severity, diagnostic.path))
+        .collect();
+    assert_eq!(
+        unused,
+        [(
+            "composition.unused",
+            crate::diagnostic::Severity::Warning,
+            "/compositions/spare".to_string()
+        )]
+    );
+}
+
+#[test]
 fn build_rejects_templates_that_instantiate_themselves() {
     let mut comp = parse_value(&clip_composition(
         serde_json::json!({ "composition": "card" }),
@@ -2473,7 +2499,8 @@ fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
             media(3, "gone"),
             media(4, "staged.png"),
             media(5, "unbound.png"),
-            { "id": 6, "type": "media_output" }
+            { "id": 6, "type": "media_output" },
+            { "id": 7, "type": "clip", "params": { "composition": "card" } }
         ],
         "connections": [{ "from_node": 1, "to_node": 6, "to_port": "source" }],
         "audio": {
@@ -2892,6 +2919,9 @@ fn shader_document(entries: Value, shaders: &[&str], intro: &str) -> Value {
         );
         connections.push(serde_json::json!({ "from_node": 1, "to_node": id, "to_port": "source" }));
     }
+    nodes.push(
+        serde_json::json!({ "id": 98, "type": "clip", "params": { "composition": "intro" } }),
+    );
     nodes.push(serde_json::json!({ "id": 99, "type": "media_output" }));
     connections.push(serde_json::json!({ "from_node": 2, "to_node": 99, "to_port": "source" }));
     serde_json::json!({

@@ -50,7 +50,7 @@ pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 ```ts
 import { Composition } from "@lumiscia/lumen-shared";
 
-export const composition = new Composition({ timeline: { durationSeconds: 3 } });
+export const composition = new Composition({ timeline: { duration_seconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
 const title = composition.addNode({
   type: "text",
@@ -65,7 +65,7 @@ Or as nested node values, with the same node names, ports and JSON:
 ```ts
 import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
-export const composition = new Composition({ timeline: { durationSeconds: 3 } }).addOutput(
+export const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
   n.merge({
     base: n.background({ paint: [24, 28, 36, 255] }),
     overlay: n.text({ content: "Hello, Lumen", font_size: 120, position: [96, 480] }),

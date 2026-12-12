@@ -9,19 +9,19 @@ const background = composition.addNode({ type: "background" });
 const merge = composition.addNode({ type: "merge" });
 const output = composition.addNode({ type: "media_output" });
 
-composition.connect(background, merge, { toPort: "base" });
-composition.connect(merge, output, { toPort: "source" });
-composition.connect(merge.id, output.id, { toPort: "source" });
-composition.connect<"merge">(background, merge, { toPort: "base" });
+composition.connect(background, merge, { to_port: "base" });
+composition.connect(merge, output, { to_port: "source" });
+composition.connect(merge.id, output.id, { to_port: "source" });
+composition.connect<"merge">(background, merge, { to_port: "base" });
 
 // @ts-expect-error the target port is required
 composition.connect(merge, output);
 // @ts-expect-error merge has no `source` input
-composition.connect(background, merge, { toPort: "source" });
+composition.connect(background, merge, { to_port: "source" });
 // @ts-expect-error background has no inputs
-composition.connect(merge, background, { toPort: "source" });
+composition.connect(merge, background, { to_port: "source" });
 // @ts-expect-error no node has an `input` port
-composition.connect(merge.id, output.id, { toPort: "input" });
+composition.connect(merge.id, output.id, { to_port: "input" });
 
 composition.addNode({ type: "merge", inputs: { base: background, overlay: merge.id } });
 composition.addNode({ type: "multimerge", inputs: { layers: [background, merge] } });
@@ -37,11 +37,11 @@ composition.addNode({ type: "background", inputs: { source: merge } });
 const box = composition.addNode({ type: "shape_3d", params: { position: [0, 1, 0] } });
 const group = composition.addNode({ type: "merge_3d", inputs: { objects: [box] } });
 const render = composition.addNode({ type: "render_3d", inputs: { scene: group } });
-composition.connect(box, group, { toPort: "objects" });
-composition.connect(render, output, { toPort: "source" });
+composition.connect(box, group, { to_port: "objects" });
+composition.connect(render, output, { to_port: "source" });
 
 // @ts-expect-error a scene goes through a render_3d before a raster input
-composition.connect(box, output, { toPort: "source" });
+composition.connect(box, output, { to_port: "source" });
 // @ts-expect-error a scene goes through a render_3d before a raster input
 composition.addNode({ type: "opacity", inputs: { source: group } });
 // @ts-expect-error background outputs a raster, not a scene
@@ -82,7 +82,7 @@ composition.addNode({
   type: "opacity",
   inputs: { source: nodes.render_3d({ scene: group }).out.normal },
 });
-composition.connect(render.out.depth, output, { toPort: "source" });
+composition.connect(render.out.depth, output, { to_port: "source" });
 // @ts-expect-error render_3d has no `roughness` output
 void render.out.roughness;
 // @ts-expect-error `out` holds the outputs beside the default `output`
@@ -148,13 +148,13 @@ const hero = composition.addNode({
   params: { mattes: ["hero"] },
   inputs: { scene: group },
 });
-composition.connect(hero.mattes.hero, merge, { toPort: "mask" });
+composition.connect(hero.mattes.hero, merge, { to_port: "mask" });
 // @ts-expect-error a matte read by name feeds only a `mask`
-composition.connect(hero.mattes.hero, merge, { toPort: "base" });
+composition.connect(hero.mattes.hero, merge, { to_port: "base" });
 // @ts-expect-error `mattes` lists no `villain`
 void hero.mattes.villain;
 const addedProducts = composition.addNode(products);
-composition.connect(addedProducts.mattes.floor, merge, { toPort: "mask" });
+composition.connect(addedProducts.mattes.floor, merge, { to_port: "mask" });
 // @ts-expect-error `mattes` lists no `hero`
 void addedProducts.mattes.hero;
 // @ts-expect-error a render without `mattes` names none

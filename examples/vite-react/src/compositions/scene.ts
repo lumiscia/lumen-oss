@@ -15,8 +15,8 @@ export function createScene(): Composition {
   const fill = n.light_3d({ light: "ambient", intensity: 0.4 });
   return new Composition({
     assets: defineAssets({ [CLIP]: "video", [FOX]: "model" }),
-    renderSettings: { width: W, height: H },
-    timeline: { fps: FPS, durationSeconds: SECONDS },
+    render_settings: { width: W, height: H },
+    timeline: { fps: FPS, duration_seconds: SECONDS },
   }).addOutput(
     n.merge({
       base: n.background({ paint: SKY }),

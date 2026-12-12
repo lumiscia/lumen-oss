@@ -1,21 +1,22 @@
 import type {
   AssetKind,
+  AssetRefRecord,
   ClipProps,
   Color,
   CompositionTemplate,
+  Timeline,
   Vec2,
   Vec3,
 } from "@lumiscia/lumen-types";
 
 import {
-  Composition,
-  captureClipTemplate,
-  clipTemplate,
-  frameCounts,
-  frameRates,
-  isFrameCount,
-  isFrameRate,
+  clipDefinition,
+  recordDefinition,
+  registry,
+  templateComposition,
   templateJSON,
+  timelineJSON,
+  unionAssets,
 } from "./composition.js";
 import { isAssetRef } from "./assets.js";
 import { assetAlias } from "./asset-params.js";
@@ -24,12 +25,14 @@ import { literal } from "./expression.js";
 import { quote } from "./quote.js";
 import type { Expr, Value } from "./expression.js";
 import type {
+  AnyCompositionDefinition,
   AssetPropDeclaration,
   AssetPropKind,
   ClipOptions,
   ClipValue,
   CompositionDefinition,
   CompositionDefinitionOptions,
+  DefinitionAssets,
   NodeInput,
   NodeSource,
   PropDeclaration,
@@ -86,42 +89,57 @@ export function defineProps<TProps extends PropDeclarations>(props: TProps): Def
   return Object.assign(reads, { [declarations]: props });
 }
 
-/** Define a raster or scene once. Each clip supplies its own timing and prop values. */
+/**
+ * Define a raster or scene once. Each clip supplies its own timing and prop values. A clip in the
+ * template may place only the definitions `compositions` lists.
+ */
 export function defineComposition<
   TProps extends PropDeclarations = Record<never, never>,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+  TAssets extends AssetRefRecord = Record<never, never>,
+  const TDefinitions extends readonly AnyCompositionDefinition[] = readonly [],
 >(
-  options: RootDefinitionOptions<TProps, TSource>,
-): CompositionDefinition<TProps, SourceOutput<TSource>>;
+  options: RootDefinitionOptions<TProps, TSource, TAssets, TDefinitions>,
+): CompositionDefinition<TProps, SourceOutput<TSource>, TAssets & DefinitionAssets<TDefinitions>>;
 export function defineComposition<
   TProps extends PropDeclarations = Record<never, never>,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+  TAssets extends AssetRefRecord = Record<never, never>,
+  const TDefinitions extends readonly AnyCompositionDefinition[] = readonly [],
 >(
-  options: CompositionDefinitionOptions<TProps, TSource>,
-): CompositionDefinition<TProps, SourceOutput<TSource>>;
+  options: CompositionDefinitionOptions<TProps, TSource, TAssets, TDefinitions>,
+): CompositionDefinition<TProps, SourceOutput<TSource>, TAssets & DefinitionAssets<TDefinitions>>;
 export function defineComposition<
-  TProps extends PropDeclarations = Record<never, never>,
-  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput>,
+  TAssets extends AssetRefRecord,
+  const TDefinitions extends readonly AnyCompositionDefinition[],
 >(
-  options: CompositionDefinitionOptions<TProps, TSource> | RootDefinitionOptions<TProps, TSource>,
-): CompositionDefinition<TProps, SourceOutput<TSource>> {
-  const { name, size, fps, duration } = options;
-  if (fps !== undefined && duration === undefined) {
-    throw new Error(`Composition \`${name}\` sets \`fps\` without a \`duration\`.`);
-  }
-  if (duration !== undefined && !isFrameCount(duration)) {
+  options:
+    | CompositionDefinitionOptions<TProps, TSource, TAssets, TDefinitions>
+    | RootDefinitionOptions<TProps, TSource, TAssets, TDefinitions>,
+): CompositionDefinition<TProps, SourceOutput<TSource>, TAssets & DefinitionAssets<TDefinitions>> {
+  const { name, compositions = [] } = options;
+  const label = `\`timeline\` of composition \`${name}\``;
+  const duration = options.timeline?.duration_frames ?? options.timeline?.duration_seconds;
+  if (duration !== undefined && typeof duration !== "number") {
     throw new TypeError(
-      `Composition \`${name}\`'s \`duration\` must be ${frameCounts}, got ${duration}.`,
+      `The ${label} takes its duration as a number; a template's duration cannot be an expression.`,
     );
   }
-  if (fps !== undefined && !isFrameRate(fps)) {
-    throw new TypeError(`Composition \`${name}\`'s \`fps\` must be ${frameRates}, got ${fps}.`);
+  const timeline =
+    options.timeline === undefined ? undefined : timelineJSON(options.timeline, label);
+  if (timeline !== undefined && timeline.duration_frames === undefined) {
+    throw new TypeError(`The ${label} needs \`duration_frames\` or \`duration_seconds\`.`);
   }
+  const size = options.render_settings;
+  registry(compositions, [name]);
+  const assets = unionAssets(options.assets, compositions, `\`${name}\``);
 
   if ((options.root === undefined) === (options.build === undefined)) {
     throw new TypeError("A template takes exactly one of `root` and `build`.");
   }
-  const composition = new Composition();
+  const composition = templateComposition(name, compositions);
   let props: PropDeclarations;
   let root: TSource;
   if (options.build !== undefined) {
@@ -144,15 +162,12 @@ export function defineComposition<
   const assetProps = Object.keys(props).filter((prop) => props[prop]?.type === "asset");
   const template: CompositionTemplate = {
     ...(size === undefined ? {} : { render_settings: { height: size.height, width: size.width } }),
-    ...(duration === undefined
-      ? {}
-      : { timeline: { duration_frames: duration, ...(fps === undefined ? {} : { fps }) } }),
+    ...(timeline === undefined ? {} : { timeline: timeline as Timeline }),
     ...(Object.keys(props).length === 0 ? {} : { props }),
     ...(audio === undefined ? {} : { audio }),
     nodes,
     connections,
   };
-  const captured = captureClipTemplate(name, template, composition);
   const clip = ({ id, props: values, ...timing }: ClipOptions<PropDeclarations> = {}) => {
     const bound = (values ?? {}) as Readonly<Record<string, unknown>>;
     const unbound = assetProps.find((prop) => bound[prop] === undefined || bound[prop] === "");
@@ -170,15 +185,26 @@ export function defineComposition<
         ...(values === undefined ? {} : { props: literalProps(values, props) }),
       },
     };
-    return Object.assign(node, { [clipTemplate]: captured }) as unknown as ClipValue<
-      SourceOutput<TSource>
-    >;
+    // Non-enumerable, so it never reaches the JSON.
+    Object.defineProperty(node, clipDefinition, { value: definition });
+    return node as ClipValue;
   };
-  return {
+  const definition = Object.freeze({
     name,
+    props,
     template,
-    clip: clip as CompositionDefinition<TProps, SourceOutput<TSource>>["clip"],
-  };
+    assets,
+    compositions: Object.freeze(
+      Object.fromEntries(compositions.map((listed) => [listed.name, listed])),
+    ),
+    clip,
+  }) as unknown as CompositionDefinition<
+    TProps,
+    SourceOutput<TSource>,
+    TAssets & DefinitionAssets<TDefinitions>
+  >;
+  recordDefinition(definition, composition);
+  return definition;
 }
 
 /** Text starting with `=` is escaped as `==`. `addNode` lowers the expressions. */

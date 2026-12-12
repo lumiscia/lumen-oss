@@ -16,7 +16,7 @@ export type DefinedAssets<D extends AssetDeclarations> = {
       ? { readonly width: Expr<number>; readonly height: Expr<number> }
       : {}) &
     (D[K] extends "video" | "audio"
-      ? { readonly durationSeconds: Expr<number>; readonly duration: Expr<number> }
+      ? { readonly duration_seconds: Expr<number>; readonly duration_frames: Expr<number> }
       : {}) &
     (D[K] extends "video" ? { readonly fps: Expr<number>; readonly frames: Expr<number> } : {});
 };
@@ -32,8 +32,8 @@ function reference(name: string, kind: AssetKind): AssetRef {
   }
   if (kind === "video" || kind === "audio") {
     Object.defineProperties(ref, {
-      durationSeconds: { get: () => mediaDuration(name) },
-      duration: { get: () => mediaDuration(name).mul(fps) },
+      duration_seconds: { get: () => mediaDuration(name) },
+      duration_frames: { get: () => mediaDuration(name).mul(fps) },
     });
   }
   if (kind === "video") {

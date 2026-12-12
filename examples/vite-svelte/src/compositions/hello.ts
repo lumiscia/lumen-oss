@@ -8,8 +8,8 @@ import { CLIP, FPS, H, SECONDS, W } from "../theme.js";
 export function createHello(): Composition {
   return new Composition({
     assets: defineAssets({ [CLIP]: "video" }),
-    renderSettings: { width: W, height: H },
-    timeline: { fps: FPS, durationSeconds: SECONDS },
+    render_settings: { width: W, height: H },
+    timeline: { fps: FPS, duration_seconds: SECONDS },
   })
     .addOutput(n.merge({ base: footage(CLIP), overlay: title("Hello from Lumen") }))
     .addAudio({ source: CLIP, startSeconds: 0, durationSeconds: SECONDS });

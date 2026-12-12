@@ -301,6 +301,11 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         meaning: "`assets` declares an asset nothing reads.",
     },
     CodeDoc {
+        code: "composition.unused",
+        found_by: FoundBy::Check,
+        meaning: "`compositions` holds a template nothing places.",
+    },
+    CodeDoc {
         code: "font.fallback",
         found_by: FoundBy::CheckAndRender,
         meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.",

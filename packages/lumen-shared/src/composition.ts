@@ -2,7 +2,6 @@ import {
   lumenSchemaVersion,
   type AssetRefRecord,
   type CompositionNode,
-  type CompositionTemplate,
   type Connection,
   type ExpressionString,
   type LumenComposition,
@@ -13,10 +12,18 @@ import {
 import { assetAlias, lowerAssetParams } from "./asset-params.js";
 import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
-import { Expr, literal, round, type FunctionDefinition } from "./expression.js";
+import {
+  Expr,
+  ceil,
+  fps as timelineFps,
+  literal,
+  round,
+  type FunctionDefinition,
+} from "./expression.js";
 import { literalOf } from "./literal.js";
 import { isNodeOutput, withAccessors } from "./output.js";
 import type {
+  AnyCompositionDefinition,
   AudioClipOptions,
   AudioTrackOptions,
   ClipValue,
@@ -57,19 +64,10 @@ export interface ShaderDefinition {
 }
 
 /**
- * A template with the nested templates, functions and shaders its `build` needed, as of its
- * definition.
+ * The definition whose `clip()` made a clip node value. `addNode` checks it against the definition
+ * listed under its name; it registers nothing, and a spread copy drops it.
  */
-export interface ClipTemplate {
-  readonly name: string;
-  readonly template: CompositionTemplate;
-  readonly compositions: readonly ClipTemplate[];
-  readonly functions: readonly FunctionDefinition[];
-  readonly shaders: readonly ShaderDefinition[];
-}
-
-/** The template a clip node input plays, which `addNode` registers. Spreading the input keeps it. */
-export const clipTemplate = Symbol("clipTemplate");
+export const clipDefinition = Symbol("clipDefinition");
 
 /** The shader a `wgsl_shader` node input names, which `addNode` registers. Spreading keeps it. */
 export const shaderDefinition = Symbol("shaderDefinition");
@@ -79,9 +77,16 @@ const shaderReference = "shader:";
 /** The composition each node handle belongs to. */
 const owners = new WeakMap<object, Composition>();
 
-let dependenciesOf: (
-  composition: Composition,
-) => Pick<ClipTemplate, "compositions" | "functions" | "shaders">;
+/** What a definition's template uses beside its graph, which registering it adds. */
+interface Dependencies {
+  readonly functions: readonly FunctionDefinition[];
+  readonly shaders: readonly ShaderDefinition[];
+}
+
+/** The dependencies of each definition `defineComposition` made. */
+const definitions = new WeakMap<AnyCompositionDefinition, Dependencies>();
+
+let dependenciesOf: (composition: Composition) => Dependencies;
 
 let serializeTemplate: (composition: Composition) => LumenComposition;
 
@@ -91,6 +96,111 @@ let serializeTemplate: (composition: Composition) => LumenComposition;
  */
 export function templateJSON(composition: Composition): LumenComposition {
   return serializeTemplate(composition);
+}
+
+let placing: (
+  composition: Composition,
+  owner: string,
+  listed: readonly AnyCompositionDefinition[],
+) => void;
+
+/**
+ * A composition for the graph of the template `owner`, whose clips may place only the
+ * definitions it lists in `compositions`.
+ */
+export function templateComposition(
+  owner: string,
+  compositions: readonly AnyCompositionDefinition[],
+): Composition {
+  const composition = new Composition();
+  placing(composition, owner, compositions);
+  return composition;
+}
+
+/** Records `definition`, whose template `composition` built, so a composition can register it. */
+export function recordDefinition(
+  definition: AnyCompositionDefinition,
+  composition: Composition,
+): void {
+  definitions.set(definition, dependenciesOf(composition));
+}
+
+/**
+ * `listed` and every definition they list in turn, by name. `path` holds the names of the
+ * definitions listing them.
+ */
+export function registry(
+  listed: readonly AnyCompositionDefinition[],
+  path: readonly string[] = [],
+): Map<string, AnyCompositionDefinition> {
+  const registered = new Map<string, AnyCompositionDefinition>();
+  const visit = (definition: AnyCompositionDefinition, path: readonly string[]): void => {
+    if (!definitions.has(definition)) {
+      throw new TypeError("`compositions` takes definitions from `defineComposition`.");
+    }
+    const { name } = definition;
+    if (path.includes(name)) {
+      const loop = [...path.slice(path.indexOf(name)), name].map((step) => `\`${step}\``);
+      throw new Error(
+        `Composition \`${name}\` reaches itself through \`compositions\`: ${loop.join(" → ")}.`,
+      );
+    }
+    const existing = registered.get(name);
+    if (existing === definition) {
+      return;
+    }
+    if (existing !== undefined) {
+      throw new Error(`Two different compositions are named \`${name}\`.`);
+    }
+    registered.set(name, definition);
+    for (const next of Object.values(definition.compositions)) {
+      visit(next, [...path, name]);
+    }
+  };
+  for (const definition of listed) {
+    visit(definition, path);
+  }
+  return registered;
+}
+
+/**
+ * A frozen record of `own`, each entry a reference under its own alias, and the assets of each
+ * of `definitions`. One name declared as two kinds throws.
+ */
+export function unionAssets(
+  own: AssetRefRecord | undefined,
+  definitions: readonly AnyCompositionDefinition[],
+  owner: string,
+): AssetRefRecord {
+  const declared: Record<string, AssetRefRecord[string]> = Object.create(null);
+  const declarers: Record<string, string> = Object.create(null);
+  const declare = (ref: AssetRefRecord[string], by: string): void => {
+    const existing = declared[ref.name];
+    if (existing !== undefined && existing.kind !== ref.kind) {
+      throw new TypeError(
+        `Asset "${ref.name}" is declared as ${existing.kind} by ${declarers[ref.name]} and as ${ref.kind} by ${by}.`,
+      );
+    }
+    declared[ref.name] ??= ref;
+    declarers[ref.name] ??= by;
+  };
+  for (const [key, ref] of Object.entries(own ?? {})) {
+    if (!isAssetRef(ref)) {
+      throw new TypeError(`\`assets.${key}\` must be a reference from \`defineAssets\`.`);
+    }
+    if (ref.name !== key) {
+      throw new TypeError(
+        `\`assets.${key}\` is the asset "${ref.name}"; declare it under its own name.`,
+      );
+    }
+    declare(ref, owner);
+  }
+  for (const definition of definitions) {
+    for (const ref of Object.values(definition.assets)) {
+      declare(ref, `\`${definition.name}\``);
+    }
+  }
+  return Object.freeze(declared);
 }
 
 /**
@@ -137,19 +247,18 @@ function fromPort(source: NodeSource): Pick<Connection, "from_port" | "matte"> {
     : { from_port: source.output, matte: source.matte };
 }
 
-/** Captures what `composition`, a template's built nodes, has registered so far. */
-export function captureClipTemplate(
-  name: string,
-  template: CompositionTemplate,
-  composition: Composition,
-): ClipTemplate {
-  return { name, template, ...dependenciesOf(composition) };
-}
-
 export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
-  /** The assets `assets` declared, by alias, which the JSON declares in its `assets`. */
+  /**
+   * The assets `assets` and the registered definitions declare, by name, which the JSON declares
+   * in its `assets`.
+   */
   readonly assets: Assets;
-  readonly #compositions = new Map<string, ClipTemplate>();
+  /**
+   * The definitions `compositions` lists and those they list in turn, by name, which the JSON
+   * holds in its `compositions`.
+   */
+  readonly compositions: Readonly<Record<string, AnyCompositionDefinition>>;
+  readonly #compositions: ReadonlyMap<string, AnyCompositionDefinition>;
   readonly #connections: Connection[] = [];
   readonly #functions = new Map<string, FunctionDefinition>();
   readonly #nodeIds = new Set<number>();
@@ -159,6 +268,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   /** The node each node value became. */
   readonly #values = new WeakMap<object, CompositionNode>();
   #nextNodeId = 0;
+  /** The template whose graph this is, or none for a root. */
+  #owner: string | undefined;
+  /** The definitions a clip may place, by name: those `compositions` lists. */
+  #placeable: ReadonlyMap<string, AnyCompositionDefinition>;
   #audio: LumenComposition["audio"];
   #blendSpace: LumenComposition["blend_space"];
   #metadata: LumenComposition["metadata"] | undefined;
@@ -167,24 +280,45 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
 
   static {
     dependenciesOf = (composition) => ({
-      compositions: [...composition.#compositions.values()],
       functions: [...composition.#functions.values()],
       shaders: [...composition.#shaders].map(([name, source]) => ({ name, source })),
     });
     serializeTemplate = (composition) => composition.#serialize();
+    placing = (composition, owner, listed) => {
+      composition.#owner = owner;
+      composition.#placeable = byName(listed);
+    };
   }
 
   constructor(options: CompositionOptions<Assets> = {}) {
-    this.assets = declaredAssets(options.assets) as Assets;
+    const listed = options.compositions ?? [];
+    this.#compositions = registry(listed);
+    this.#placeable = byName(listed);
+    for (const definition of this.#compositions.values()) {
+      const { functions, shaders } = definitions.get(definition) as Dependencies;
+      for (const fn of functions) {
+        this.addFunction(fn);
+      }
+      for (const shader of shaders) {
+        this.#addShader(shader);
+      }
+    }
+    this.compositions = Object.freeze(Object.fromEntries(this.#compositions));
+    this.assets = unionAssets(options.assets, listed, "the root") as Assets;
     this.#audio = options.audio && {
       ...options.audio,
       clips: options.audio.clips.map((clip) => ({ ...clip })),
       tracks: options.audio.tracks.map((track) => ({ ...track })),
     };
-    this.#blendSpace = options.blendSpace;
+    this.#blendSpace = options.blend_space;
     this.#metadata = options.metadata;
-    this.#renderSettings = renderSettings(options.renderSettings);
-    this.#timeline = timeline(options.timeline);
+    this.#renderSettings = renderSettings(options.render_settings);
+    const { fps = defaultTimeline.fps, ...duration } = options.timeline ?? {};
+    const timeline = timelineJSON({ fps, ...duration }, "`timeline`");
+    this.#timeline = {
+      duration_frames: timeline.duration_frames ?? defaultTimeline.duration_frames,
+      fps,
+    };
   }
 
   /**
@@ -211,8 +345,6 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     const nodes = this.#nodes.length;
     const connections = this.#connections.length;
     const nextNodeId = this.#nextNodeId;
-    const compositions = this.#compositions.size;
-    const functions = this.#functions.size;
     const shaders = this.#shaders.size;
     try {
       return this.#add(node);
@@ -224,12 +356,6 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       }
       this.#connections.length = connections;
       this.#nextNodeId = nextNodeId;
-      for (const name of [...this.#compositions.keys()].slice(compositions)) {
-        this.#compositions.delete(name);
-      }
-      for (const name of [...this.#functions.keys()].slice(functions)) {
-        this.#functions.delete(name);
-      }
       for (const name of [...this.#shaders.keys()].slice(shaders)) {
         this.#shaders.delete(name);
       }
@@ -310,14 +436,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
    */
   #addResolved(node: NodeInput, asInput: boolean, reserved: ReadonlySet<number>): CompositionNode {
     const {
-      [clipTemplate]: template,
       [shaderDefinition]: shader,
       inputs,
       ...input
-    } = node as NodeInput & {
-      readonly [clipTemplate]?: ClipTemplate;
-      readonly [shaderDefinition]?: ShaderDefinition;
-    };
+    } = node as NodeInput & { readonly [shaderDefinition]?: ShaderDefinition };
     const sources = Object.entries(
       (inputs ?? {}) as Readonly<Record<string, NodeSource | readonly NodeSource[]>>,
     ).map(([toPort, from]) => ({
@@ -336,7 +458,12 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
           : `Node \`${id}\` already exists.`,
       );
     }
-    const addTemplate = template === undefined ? undefined : this.#planTemplate(template);
+    if (input.type === "clip") {
+      this.#checkPlacement(
+        (input.params as { readonly composition?: unknown } | undefined)?.composition,
+        (node as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
+      );
+    }
     if (shader !== undefined) {
       this.#addShader(shader);
     }
@@ -349,7 +476,6 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     } as CompositionNode);
 
     // Everything that can throw is above, so a failed addition adds nothing for this node.
-    addTemplate?.();
     this.#nodeIds.add(id);
     if (input.id === undefined) {
       this.#nextNodeId = id + 1;
@@ -395,34 +521,23 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   }
 
   /**
-   * Checks that `template` fits, registers its shaders and returns the function that registers
-   * its compositions and functions.
+   * Throws unless a clip may place the composition `name`: one `compositions` lists, and, for a
+   * clip `definition.clip()` made, that definition itself. An empty name plays the clip's `source`.
    */
-  #planTemplate(template: ClipTemplate): () => void {
-    const added = new Map<string, ClipTemplate>();
-    for (const next of [template, ...template.compositions]) {
-      const existing = this.#compositions.get(next.name) ?? added.get(next.name);
-      if (existing === next) {
-        continue;
-      }
-      if (existing !== undefined) {
-        throw new Error(`Composition \`${next.name}\` already exists.`);
-      }
-      added.set(next.name, next);
+  #checkPlacement(name: unknown, definition: AnyCompositionDefinition | undefined): void {
+    if (typeof name !== "string" || name === "") {
+      return;
     }
-    const functions = template.functions.filter((definition) => this.#isNewFunction(definition));
-    for (const shader of template.shaders) {
-      this.#addShader(shader);
+    const listed = this.#placeable.get(name);
+    if (listed !== undefined && (definition === undefined || definition === listed)) {
+      return;
     }
-
-    return () => {
-      for (const [name, next] of added) {
-        this.#compositions.set(name, next);
-      }
-      for (const definition of functions) {
-        this.#functions.set(functionName(definition), definition);
-      }
-    };
+    const owner = this.#owner === undefined ? "the root" : `\`${this.#owner}\``;
+    throw new Error(
+      listed === undefined
+        ? `A clip in ${owner} places composition \`${name}\`, which ${owner} does not list; add it to the \`compositions\` of ${owner}.`
+        : `A clip in ${owner} places a composition \`${name}\` other than the one ${owner} lists under that name; list the definition the clip comes from instead.`,
+    );
   }
 
   /**
@@ -525,7 +640,7 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       from_node: this.#sourceId(sourceNode(source)),
       ...fromPort(source),
       to_node: this.#ownedNodeId(to),
-      to_port: options.toPort,
+      to_port: options.to_port,
     });
     return this;
   }
@@ -697,21 +812,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   }
 }
 
-/** A frozen copy of `assets`, each entry a reference under its own alias. */
-function declaredAssets(assets: AssetRefRecord | undefined): AssetRefRecord {
-  const declared: Record<string, AssetRefRecord[string]> = Object.create(null);
-  for (const [key, ref] of Object.entries(assets ?? {})) {
-    if (!isAssetRef(ref)) {
-      throw new TypeError(`\`assets.${key}\` must be a reference from \`defineAssets\`.`);
-    }
-    if (ref.name !== key) {
-      throw new TypeError(
-        `\`assets.${key}\` is the asset "${ref.name}"; declare it under its own name.`,
-      );
-    }
-    declared[key] = ref;
-  }
-  return Object.freeze(declared);
+function byName(
+  definitions: readonly AnyCompositionDefinition[],
+): Map<string, AnyCompositionDefinition> {
+  return new Map(definitions.map((definition) => [definition.name, definition]));
 }
 
 function isPlainObject(value: unknown): value is object {
@@ -760,44 +864,56 @@ function exactRate(fps: number): number {
   return Math.abs(fps - ntsc) <= ntsc * 1.5e-6 ? ntsc : fps;
 }
 
-function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
-  if ("duration_frames" in input) {
-    throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
-  }
-  const { durationFrames, durationSeconds, duration, fps = defaultTimeline.fps, ...rest } = input;
+/**
+ * `input` as a document's `timeline`, which `label` names in errors. Seconds need `fps` to become
+ * the frames that cover them.
+ */
+export function timelineJSON(
+  input: TimelineInput,
+  label: string,
+): { readonly duration_frames?: number | ExpressionString; readonly fps?: number } {
+  const {
+    duration_frames: durationFrames,
+    duration_seconds: durationSeconds,
+    fps,
+    ...rest
+  } = input;
   const unknown = Object.entries(rest).find(([, value]) => value !== undefined)?.[0];
   if (unknown !== undefined) {
     throw new TypeError(
-      `\`timeline\` takes \`durationFrames\`, \`durationSeconds\` and \`fps\`, not \`${unknown}\`.`,
+      `The ${label} takes \`duration_frames\`, \`duration_seconds\` and \`fps\`, not \`${unknown}\`.`,
     );
   }
   if (durationFrames !== undefined && durationSeconds !== undefined) {
     throw new TypeError(
-      "Pass either `durationFrames` or `durationSeconds` in `timeline`, not both.",
+      `Pass either \`duration_frames\` or \`duration_seconds\` in ${label}, not both.`,
     );
   }
-  if (!isFrameRate(fps)) {
-    throw new TypeError(`\`fps\` in \`timeline\` must be ${frameRates}, got ${fps}.`);
+  if (fps !== undefined && !isFrameRate(fps)) {
+    throw new TypeError(`\`fps\` in ${label} must be ${frameRates}, got ${fps}.`);
   }
-  if (duration !== undefined) {
-    if (
-      !(duration instanceof Expr) ||
-      durationFrames !== undefined ||
-      durationSeconds !== undefined
-    ) {
-      throw new TypeError("Pass duration as a frame expression on its own.");
+  const rate = fps === undefined ? {} : { fps };
+  if (durationFrames instanceof Expr) {
+    return { duration_frames: durationFrames.toString(), ...rate };
+  }
+  if (durationSeconds instanceof Expr) {
+    return { duration_frames: ceil(durationSeconds.mul(timelineFps)).toString(), ...rate };
+  }
+  if (durationSeconds === undefined) {
+    if (durationFrames !== undefined && !isFrameCount(durationFrames)) {
+      throw new TypeError(
+        `\`duration_frames\` in ${label} must be ${frameCounts}, got ${durationFrames}.`,
+      );
     }
-    return { duration_frames: duration.toString(), fps };
+    return durationFrames === undefined ? rate : { duration_frames: durationFrames, ...rate };
   }
-  const frames =
-    durationSeconds === undefined
-      ? (durationFrames ?? defaultTimeline.duration_frames)
-      : Math.ceil(durationSeconds * exactRate(fps) - frameSnap);
+  if (fps === undefined) {
+    throw new TypeError(`The ${label} needs \`fps\` to turn \`duration_seconds\` into frames.`);
+  }
+  const frames = Math.ceil(durationSeconds * exactRate(fps) - frameSnap);
   if (!isFrameCount(frames)) {
     throw new TypeError(
-      durationSeconds === undefined
-        ? `\`durationFrames\` in \`timeline\` must be ${frameCounts}, got ${frames}.`
-        : `\`durationSeconds\` in \`timeline\` must come to ${frameCounts} at ${fps} fps, got ${durationSeconds} seconds, which is ${frames} frames.`,
+      `\`duration_seconds\` in ${label} must come to ${frameCounts} at ${fps} fps, got ${durationSeconds} seconds, which is ${frames} frames.`,
     );
   }
   return { duration_frames: frames, fps };

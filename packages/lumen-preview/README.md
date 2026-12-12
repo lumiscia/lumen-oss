@@ -13,7 +13,7 @@ import { createLumenPreview, mountPreview } from "@lumiscia/lumen-preview";
 import { runtime } from "@lumiscia/lumen-preview/urls";
 import { Composition } from "@lumiscia/lumen-shared";
 
-const composition = new Composition({ timeline: { durationSeconds: 3 } });
+const composition = new Composition({ timeline: { duration_seconds: 3 } });
 const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
 const title = composition.addNode({
   type: "text",

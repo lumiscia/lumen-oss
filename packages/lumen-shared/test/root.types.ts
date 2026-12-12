@@ -15,13 +15,13 @@ const card = defineComposition({
   props,
   root: n.text({ content: props.title, font_size: props.size }),
 });
-composition({ root: card.clip({ props: { title: "Hello" } }) });
+composition({ compositions: [card], root: card.clip({ props: { title: "Hello" } }) });
 // @ts-expect-error size expects a number
 card.clip({ props: { size: "large" } });
 // @ts-expect-error undeclared prop
 card.clip({ props: { caption: "Hello" } });
 const scene = defineComposition({ name: "scene", root: n.shape_3d() });
-composition({ root: n.render_3d({ scene: scene.clip() }) });
+composition({ compositions: [scene], root: n.render_3d({ scene: scene.clip() }) });
 // @ts-expect-error a scene still needs rendering
 composition({ root: scene.clip() });
 // @ts-expect-error a template has one root
@@ -40,6 +40,7 @@ const reel = defineComposition({
 });
 const declared = composition({
   assets: media,
+  compositions: [reel],
   root: n.multimerge({
     layers: [reel.clip({ props: { shot: media.opening } }), n.media_in({ source: media.logo })],
   }),
@@ -50,3 +51,36 @@ const undeclared: Readonly<Record<string, AssetRef>> = composition({ root: n.tex
 void [declaredRefs, loose, undeclared];
 // @ts-expect-error only declared aliases are there
 void declared.assets.closing;
+
+const badgeAssets = defineAssets({ badge: "image", sting: "audio" });
+const badge = defineComposition({
+  name: "badge",
+  assets: { badge: badgeAssets.badge },
+  root: n.media_in({ source: badgeAssets.badge }),
+});
+const titled = defineComposition({
+  name: "titled",
+  assets: { sting: badgeAssets.sting },
+  compositions: [badge],
+  root: badge.clip(),
+});
+const titledRefs: {
+  readonly badge: AssetRef<"badge", "image">;
+  readonly sting: AssetRef<"sting", "audio">;
+} = titled.assets;
+const film = composition({ assets: media, compositions: [titled], root: titled.clip() });
+const filmRefs: {
+  readonly opening: AssetRef<"opening", "video">;
+  readonly badge: AssetRef<"badge", "image">;
+  readonly sting: AssetRef<"sting", "audio">;
+} = film.assets;
+void [titledRefs, filmRefs];
+// @ts-expect-error a definition declares only its own assets and those of what it lists
+void badge.assets.sting;
+// @ts-expect-error root options use the document's key names
+composition({ renderSettings: { width: 1, height: 1 }, root: n.text() });
+composition({ render_settings: { width: 1 }, blend_space: "srgb", root: n.text() });
+composition({
+  timeline: { fps: 30, duration_seconds: media.opening.duration_seconds },
+  root: n.text(),
+});
