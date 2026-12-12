@@ -81,30 +81,24 @@ class FakeController {
       ids.clear();
     }
   }
-  currentFrame() {
-    return this.#frame;
-  }
   durationFrames() {
     return 30;
   }
   fps() {
     return 30;
   }
-  frameRequirements(frame: number) {
+  planFrames() {
     const videos = (framesOf.get(this.#composition ?? "") ?? []).map((streamId) => ({
-      frames: [frame],
+      frames: [this.#frame],
       streamId,
     }));
-    return JSON.stringify({ images: [], videos });
+    return JSON.stringify({ ahead: [], now: { images: [], videos } });
   }
   hasFile(kind: FileMediaKind, id: string) {
     return stored[kind].has(id);
   }
   hasImage(id: string) {
     return stored.image.has(id);
-  }
-  hasVideoFrame() {
-    return false;
   }
   height() {
     return this.#composition === "B" ? 2 : 1;
@@ -138,6 +132,9 @@ class FakeController {
     stored.image.add(id);
   }
   setLogLevel() {}
+  setLookahead() {}
+  setPlaybackRange() {}
+  clearPlaybackRange() {}
   setRenderScale(scale: number) {
     this.#scale = scale;
   }
@@ -315,6 +312,23 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(calls.slice(3)).toEqual(["model fox", "load B"]);
     expect(drawn.at(-1)).toBe("B");
+  });
+
+  it("leaves standalone audio to Web Audio without a video index", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    receive({
+      type: "engine-call",
+      requestId: 7,
+      call: { kind: "audio-index", blob: new Blob(["RIFF....WAVE"]) },
+    });
+    await settle();
+    expect(sent).toContainEqual({
+      type: "engine-call-settled",
+      requestId: 7,
+      error: null,
+      result: null,
+    });
   });
 
   it("answers engine calls without loading or drawing anything", async () => {
@@ -512,6 +526,11 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(drawn.at(-1)).toBe("B");
     expect(testCanvas).toEqual({ height: 2, width: 2 });
+    expect(sent.find((event) => event.type === "frame" && event.loadId === 2)).toMatchObject({
+      bindMs: 0,
+      prepareMs: 150,
+      renderMs: 150,
+    });
     expect(sent.filter((event) => event.type === "waiting").at(-1)).toMatchObject({
       waiting: false,
     });
