@@ -127,7 +127,7 @@ fn video_source(directory: &std::path::Path) -> Option<Source> {
     let media = TestMedia::default().yuv_video("plate", width, height, (*frame).clone());
     Some(media_source(
         "video",
-        json!({ "kind": "video", "source": "plate" }),
+        json!({ "source": "plate" }),
         media,
         3,
     ))

@@ -50,8 +50,7 @@ fn a_planes_height_follows_the_canvas_of_its_source() {
 
 #[test]
 fn a_clip_content_is_padded_or_cropped_to_the_canvas_it_declares() {
-    let image_out =
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } });
+    let image_out = json!({ "id": 1, "type": "media_in", "params": { "source": "plate" } });
     let image_of = |width: u32, color: fn(u32) -> [u8; 4]| {
         let pixels = (0..64)
             .flat_map(|_| (0..width).flat_map(color))
@@ -476,9 +475,8 @@ fn a_clip_canvas_larger_than_the_device_allows_fails_naming_the_clip() {
         .limits()
         .max_texture_dimension_2d;
     let width = max + 1;
-    let mut wide = wide_clip(
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } }),
-    );
+    let mut wide =
+        wide_clip(json!({ "id": 1, "type": "media_in", "params": { "source": "plate" } }));
     wide.0["compositions"]["wide"]["render_settings"]["width"] = json!(width);
     let error = gpu()
         .renderer()

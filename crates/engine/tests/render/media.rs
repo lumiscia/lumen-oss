@@ -20,12 +20,15 @@ fn solid((width, height): (u32, u32), color: [u8; 4]) -> Vec<u8> {
     color.repeat(width as usize * height as usize)
 }
 
+/// A `media_in` of `params`, whose source is declared as an image.
 fn media_in(params: Value) -> Scene {
+    let source = params["source"].as_str().expect("a source").to_string();
     scene(
         CANVAS,
         json!([{ "id": 1, "type": "media_in", "params": params }]),
     )
     .frames(12)
+    .assets(json!({ source: "image" }))
 }
 
 /// An image of `source` that the engine tells from another by `id`.
@@ -39,13 +42,14 @@ fn a_missing_source_only_fails_the_frames_that_reach_it() {
     let composition: lumen_engine::composition::Composition = scene(
         CANVAS,
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "gone" } },
+            { "id": 1, "type": "media_in", "params": { "source": "gone" } },
             { "id": 2, "type": "background", "params": { "paint": "#00ff00" } },
             { "id": 3, "type": "switch", "params": { "selected_layer": "=if(frame < 5, 0, 1)" },
               "in": { "layers": [1, 2] } },
         ]),
     )
     .frames(12)
+    .assets(json!({ "gone": "image" }))
     .into();
     let media = TestMedia::default();
     let mut renderer = gpu.renderer();
@@ -67,7 +71,7 @@ fn a_missing_source_only_fails_the_frames_that_reach_it() {
 fn a_missing_source_reports_where_it_is_used() {
     let gpu = gpu();
     let composition: lumen_engine::composition::Composition =
-        media_in(json!({ "kind": "image", "source": "gone.png" })).into();
+        media_in(json!({ "source": "gone.png" })).into();
     let error = gpu
         .renderer()
         .render(
@@ -103,7 +107,8 @@ fn media_of_another_size_renders_at_its_own_size() {
               "in": { "layers": [1, 2] } },
         ]),
     )
-    .frames(12);
+    .frames(12)
+    .assets(json!({ "large": "image", "small": "image" }));
     bound.0["compositions"] = json!({ "plate": {
         "props": { "image": { "type": "asset", "kind": "image" } },
         "nodes": [
@@ -182,11 +187,12 @@ fn images_a_failed_recording_bound_are_freed() {
     let composition = scene(
         CANVAS,
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             { "id": 2, "type": "opacity", "in": { "source": 1 }, "params": { "opacity": "=1 / (frame - frame)" } },
         ]),
     )
     .frames(12)
+    .assets(json!({ "plate": "image" }))
     .into();
     for attempt in 0..5 {
         let media = plate(&format!("plate:{attempt}"), CANVAS, RED);
@@ -213,7 +219,7 @@ fn video_frames_do_not_overwrite_cached_images() {
         CANVAS,
         json!([
             { "id": 1, "type": "media_in", "params": { "source": "a" } },
-            { "id": 2, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+            { "id": 2, "type": "media_in", "params": { "source": "clip" } },
             { "id": 3, "type": "media_in", "params": { "source": "b" } },
             { "id": 4, "type": "media_in", "params": { "source": "c" } },
             { "id": 5, "type": "switch", "params": { "selected_layer": "=if(frame < 4, frame, 0)" },
@@ -221,6 +227,7 @@ fn video_frames_do_not_overwrite_cached_images() {
         ]),
     )
     .frames(12)
+    .assets(json!({ "a": "image", "b": "image", "c": "image", "clip": "video" }))
     .into();
     for (frame, expected) in [RED, BLUE, GREEN, YELLOW, RED].into_iter().enumerate() {
         let shown = render(&mut renderer, &composition, frame as f64, &media);
@@ -270,7 +277,9 @@ fn canvas_sized_media_passthrough_writes_external_targets() {
         .image("plate", CANVAS.0, CANVAS.1, solid(CANVAS, color))
         .still_video("plate", CANVAS.0, CANVAS.1, solid(CANVAS, color));
     for kind in ["image", "video"] {
-        let composition = media_in(json!({ "kind": kind, "source": "plate" })).into();
+        let composition = media_in(json!({ "source": "plate" }))
+            .assets(json!({ "plate": kind }))
+            .into();
         let mut renderer = gpu.renderer();
         render(&mut renderer, &composition, 0.0, &media);
         let pixels = render_external(&mut renderer, &composition, &media);

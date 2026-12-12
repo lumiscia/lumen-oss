@@ -832,6 +832,7 @@ fn measure_text_value(
             &mut text_system,
             ctx.media,
             &span.font_family,
+            false,
         )?;
     }
     Ok(text_system.measure(&request))

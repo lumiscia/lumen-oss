@@ -24,8 +24,10 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
     let known_font: Option<&dyn Fn(&str) -> bool> = fonts.is_some().then_some(&known_font);
     let checked = lumen_engine::json::read_document(composition_json).and_then(|root| {
         let preflight = lumen_engine::json::timing_preflight(&root)?;
-        Ok(lumen_engine::json::check_value(
-            &preflight.document,
+        let composition = lumen_engine::json::parse_value(&preflight.document)?;
+        Ok(lumen_engine::json::check_composition(
+            &composition,
+            &root,
             known_font,
             None,
         ))
@@ -33,7 +35,7 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
     utils::diagnostics_value(&checked.unwrap_or_else(|error| error.into_diagnostics()))
 }
 
-/// What a composition needs before it renders: `{ media, dynamic, fonts }`, as
+/// What a composition needs before it renders: `{ media, fonts }`, as
 /// `Composition::media_dependencies` lists them. Throws as `loadComposition` would on a
 /// composition the engine rejects, with its `diagnostics`.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "mediaDependencies")]

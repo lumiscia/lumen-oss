@@ -147,7 +147,7 @@ export function captureClipTemplate(
 }
 
 export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
-  /** The assets `assets` declared, by alias. None reach the JSON. */
+  /** The assets `assets` declared, by alias, which the JSON declares in its `assets`. */
   readonly assets: Assets;
   readonly #compositions = new Map<string, ClipTemplate>();
   readonly #connections: Connection[] = [];
@@ -643,7 +643,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     return this;
   }
 
-  /** Throws when a `wgsl_shader` names a shader that no node added defines. */
+  /**
+   * The composition's JSON, declaring the assets `assets` holds. Throws when a `wgsl_shader` names
+   * a shader that no node added defines.
+   */
   toJSON(): LumenComposition {
     const graphs = [this.#nodes, ...[...this.#compositions.values()].map((t) => t.template.nodes)];
     for (const node of graphs.flat()) {
@@ -658,7 +661,11 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
         );
       }
     }
-    return JSON.parse(JSON.stringify(this.#serialize())) as LumenComposition;
+    const assets = Object.values(this.assets).map((ref) => [ref.name, ref.kind]);
+    const json = this.#serialize();
+    return JSON.parse(
+      JSON.stringify(assets.length > 0 ? { assets: Object.fromEntries(assets), ...json } : json),
+    ) as LumenComposition;
   }
 
   #serialize(): LumenComposition {

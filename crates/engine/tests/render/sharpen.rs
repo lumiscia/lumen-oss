@@ -128,13 +128,14 @@ fn bounded_sources_sharpen_like_full_canvas_ones() {
     let composition: Composition = scene(
         (64, 32),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "tile" } },
+            { "id": 1, "type": "media_in", "params": { "source": "tile" } },
             { "id": 2, "type": "transform", "in": { "source": 1 },
               "params": { "translate_x": 8, "translate_y": 4, "sampling": "nearest" } },
             { "id": 3, "type": "sharpen", "in": { "source": 2 },
               "params": { "amount": 1, "radius": 2 } }
         ]),
     )
+    .assets(json!({ "tile": "image" }))
     .into();
     let gpu = gpu();
     let shown = |full_frame: bool| {

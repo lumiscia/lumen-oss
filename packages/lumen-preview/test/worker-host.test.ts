@@ -204,7 +204,6 @@ const inventories = new Map<string, MediaInventory>();
 
 function needs(json: string, media: [source: string, kind: MediaSourceKind][]) {
   inventories.set(json, {
-    dynamic: [],
     fonts: [],
     media: media.map(([source, kind]) => ({
       kinds: [kind],
@@ -301,7 +300,7 @@ beforeEach(() => {
       LumenPreviewController: FakeController,
       mediaDependencies: (json: string) => {
         calls.push(`inventory ${json}`);
-        return inventories.get(json) ?? { dynamic: [], fonts: [], media: [] };
+        return inventories.get(json) ?? { fonts: [], media: [] };
       },
     } as unknown as LumenPreviewBindings,
   });
@@ -693,7 +692,6 @@ describe("createLumenPreviewWorkerHost", () => {
     gpuReady.resolve();
     await startWorker();
     inventories.set("A", {
-      dynamic: [],
       fonts: [{ family: "Brand", uses: [] }],
       media: [
         {

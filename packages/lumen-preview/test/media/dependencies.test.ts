@@ -15,7 +15,6 @@ const rules = JSON.parse(rulesSource) as Rules;
 
 function inventory(media: { source: string; kinds: MediaSourceKind[] }[]): MediaInventory {
   return {
-    dynamic: [],
     fonts: [],
     media: media.map(({ kinds, source }) => ({
       kinds,

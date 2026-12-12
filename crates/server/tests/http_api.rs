@@ -335,8 +335,9 @@ fn media_composition(kind: &str, source: &str) -> Value {
     json!({
         "timeline": { "fps": 24, "duration_frames": 1 },
         "render_settings": { "width": 16, "height": 16 },
+        "assets": { source: kind },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": kind, "source": source } },
+            { "id": 1, "type": "media_in", "params": { "source": source } },
             { "id": 2, "type": "media_output" }
         ],
         "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
@@ -1231,15 +1232,10 @@ fn corrupt_media_errors_do_not_reveal_where_it_is_staged_with_gpu() {
         );
     }
 
-    let Some((_, progress)) = render_outcome(
-        &server,
-        &json!({ "composition": media_composition("image", ".") }),
-    ) else {
-        return;
-    };
-    assert_eq!(progress["status"], "failed", "{progress}");
-    let error = progress["error"]["message"].as_str().unwrap_or_default();
-    assert!(!error.contains(&*temp.to_string_lossy()), "{error}");
+    let refused = server.post(&json!({ "composition": media_composition("image", ".") }));
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refused = refused.json::<Value>().expect("error body").to_string();
+    assert!(!refused.contains(&*temp.to_string_lossy()), "{refused}");
 }
 
 #[test]
@@ -1251,21 +1247,21 @@ fn renders_read_only_manifest_media_with_gpu() {
     let server = serving_from(fixtures.path(), &["--allow-media-host", "localhost"]);
 
     // Both fallbacks a render could use are pointed at the fixture: the working directory and the
-    // font directory, so a source resolving through either one would render.
+    // font directory, so a source resolving through either one would render. A name the manifest
+    // doesn't stage is refused before the render starts.
     for source in [
         "secret.png".to_string(),
         format!("file://{}", secret.display()),
         secret.display().to_string(),
     ] {
-        let Some((_, progress)) = render_outcome(
-            &server,
-            &json!({ "composition": image_composition(&source) }),
-        ) else {
-            return;
-        };
-        assert_eq!(progress["status"], "failed", "{source} must not render");
-        let error = progress["error"]["message"].as_str().unwrap_or_default();
-        assert!(error.contains(&source), "{source}: {error}");
+        let refused = server.post(&json!({ "composition": image_composition(&source) }));
+        assert_eq!(
+            refused.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{source} must not render"
+        );
+        let refused = refused.json::<Value>().expect("error body").to_string();
+        assert!(refused.contains(&source), "{source}: {refused}");
     }
 
     let Some((id, progress)) = render_outcome(
@@ -1737,11 +1733,11 @@ fn timing_expressions_read_uploaded_media_before_the_render_with_gpu() {
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
     let mut timed = solid_composition();
     timed["timeline"]["duration_frames"] = json!("=media_width('pixel') * 3");
+    timed["assets"] = json!({ "pixel": "image" });
     let body = json!({ "composition": timed, "assets": {"pixel": {"media": image}} });
-    assert_eq!(
-        server.check(&body),
-        json!({ "ok": true, "diagnostics": [] })
-    );
+    let checked = server.check(&body);
+    assert_eq!(checked["ok"], true, "{checked}");
+    assert_eq!(checked["diagnostics"], json!([]), "{checked}");
     if let Some((_, progress)) = render_outcome(&server, &body) {
         assert_eq!(progress["status"], "succeeded", "{progress}");
     }
@@ -1749,6 +1745,7 @@ fn timing_expressions_read_uploaded_media_before_the_render_with_gpu() {
     // Manifest media is fetched only once the render starts.
     let mut fetched = solid_composition();
     fetched["timeline"]["duration_frames"] = json!("=media_frames('clip')");
+    fetched["assets"] = json!({ "clip": "video" });
     let body = json!({
         "composition": fetched,
         "media": { "clip": "https://example.com/clip.mp4" },
@@ -1828,7 +1825,9 @@ fn renders_and_checks_resolve_names_bound_to_upload_ids() {
     }
 
     // A composition can't hold an upload's id: it names the media and the request binds it.
-    let body = json!({ "composition": image_composition(&format!("asset:{image}")) });
+    let mut stored = image_composition(&format!("asset:{image}"));
+    stored.as_object_mut().unwrap().remove("assets");
+    let body = json!({ "composition": stored });
     let checked = server.check(&body);
     assert_eq!(
         codes_and_paths(&checked["diagnostics"]),

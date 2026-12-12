@@ -1009,9 +1009,10 @@ impl<'a> FrameCx<'a> {
     pub(crate) fn bind_text(&mut self, text: &TextInstance) -> crate::Result<TextDraw> {
         let expr = held_context(&self.scope, self.path, self.held, self.frame, self.media);
         let mut fallbacks = Vec::new();
+        let composition = self.composition;
         let draw = text.bind(
             expr,
-            self.media,
+            &|family| composition.requires_font(family),
             &mut self.bound,
             self.rec,
             &mut fallbacks,
@@ -1630,8 +1631,9 @@ fn in_scene(error: LumenError, template: Option<&str>) -> LumenError {
     }
 }
 
-/// Says where `node` names the source `error` failed on, when `error` is a media failure that
-/// doesn't say yet and the node names the source in one param.
+/// Says where `node` names the source `error` failed on, and as which of the kinds its declaration
+/// allows it is read, when `error` is a media failure that doesn't say yet and the node names the
+/// source in one param.
 pub(crate) fn locate_media_failure(
     node: &NodeKind,
     scope: &Scope<'_>,
@@ -1654,12 +1656,15 @@ pub(crate) fn locate_media_failure(
             .find(|(_, family)| *family == failure.source)
             .map(|(param, _)| (param, vec![crate::media::AssetKind::Font]));
     }
-    let Some((param, kinds)) = named.or_else(|| match params.as_slice() {
+    let Some((param, mut kinds)) = named.or_else(|| match params.as_slice() {
         [(only, kinds)] => Some(((*only).to_string(), kinds.clone())),
         _ => None,
     }) else {
         return error;
     };
+    if let Some(&declared) = scope.root.assets().get(&failure.source) {
+        kinds = crate::composition::asset_reads(declared, &kinds);
+    }
     let at = crate::media::NodeParamAt {
         template: scope.template_name().map(str::to_string),
         node: node.id(),

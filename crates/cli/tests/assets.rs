@@ -47,11 +47,12 @@ fn write(path: &Path, value: &Value) -> String {
     path.to_str().unwrap().to_string()
 }
 
-/// `node` shown full frame, with `music` played under it.
-fn composition(node: Value) -> Value {
+/// `source`, an asset of `kind`, shown full frame, with `music` played under it.
+fn composition(kind: &str, source: &str) -> Value {
     json!({
         "timeline": { "fps": 30, "duration_frames": 2 },
         "render_settings": { "width": 16, "height": 16 },
+        "assets": { source: kind, "music": "audio" },
         "audio": {
             "tracks": [{ "id": "main" }],
             "clips": [{
@@ -59,13 +60,12 @@ fn composition(node: Value) -> Value {
                 "start_ms": 0, "duration_ms": 60
             }]
         },
-        "nodes": [node, { "id": 2, "type": "media_output" }],
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "source": source } },
+            { "id": 2, "type": "media_output" }
+        ],
         "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
     })
-}
-
-fn media_in(kind: &str, source: &str) -> Value {
-    json!({ "id": 1, "type": "media_in", "params": { "kind": kind, "source": source } })
 }
 
 /// 0.1 s of a stereo 16-bit square wave.
@@ -102,10 +102,11 @@ fn check_follows_bindings_and_rejects_a_bad_assets_file() {
     fs::create_dir_all(root.join("clips")).unwrap();
     fs::write(root.join("clips/a.png"), b"").unwrap();
     fs::write(root.join("clips/a.wav"), b"").unwrap();
-    let composition = write(
-        &root.join("c.json"),
-        &composition(media_in("image", "logo")),
+    let by_path = write(
+        &root.join("path.json"),
+        &composition("image", "clips/a.png"),
     );
+    let composition = write(&root.join("c.json"), &composition("image", "logo"));
     let check = |assets: &Value| {
         let assets = write(&root.join("assets.json"), assets);
         lumen(None, root, &["check", &composition, "--assets", &assets])
@@ -129,6 +130,45 @@ fn check_follows_bindings_and_rejects_a_bad_assets_file() {
     );
     assert!(
         stdout.contains("`music` is bound to `../outside.wav`: parent traversal"),
+        "{stdout}"
+    );
+
+    // A declared name with no binding is a path under the media root, and a binding of it wins
+    // with no fallback to that path.
+    let output = lumen(
+        None,
+        root,
+        &[
+            "check",
+            &by_path,
+            "--assets",
+            &write(
+                &root.join("assets.json"),
+                &json!({ "music": { "file": "clips/a.wav" } }),
+            ),
+        ],
+    );
+    succeeded(output);
+    let output = lumen(
+        None,
+        root,
+        &[
+            "check",
+            &by_path,
+            "--assets",
+            &write(
+                &root.join("assets.json"),
+                &json!({
+                    "clips/a.png": { "file": "clips/missing.png" },
+                    "music": { "file": "clips/a.wav" }
+                }),
+            ),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("`clips/a.png` is bound to `clips/missing.png`"),
         "{stdout}"
     );
 
@@ -184,7 +224,7 @@ fn render_reads_bound_images_videos_and_audio() {
     );
 
     let centre = |kind: &str, source: &str| {
-        let composition = write(&root.join("c.json"), &composition(media_in(kind, source)));
+        let composition = write(&root.join("c.json"), &composition(kind, source));
         let still = root.join("still.png");
         let still_path = still.to_str().unwrap();
         succeeded(lumen(
@@ -210,10 +250,7 @@ fn render_reads_bound_images_videos_and_audio() {
         [r, g, b]
     );
 
-    let composition = write(
-        &root.join("c.json"),
-        &composition(media_in("video", "interview")),
-    );
+    let composition = write(&root.join("c.json"), &composition("video", "interview"));
     let video = root.join("out.mp4");
     let video_path = video.to_str().unwrap();
     succeeded(lumen(

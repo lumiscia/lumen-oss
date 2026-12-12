@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 
-import { Composition } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets } from "@lumiscia/lumen-shared";
 import { apiVersion } from "@lumiscia/lumen-types";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 
@@ -114,13 +114,15 @@ describeIntegration("a Lumen API host, through the SDK", () => {
         fileName: "clip.mp4",
       });
 
+      const assets = defineAssets({ clip: "video" });
       const composition = new Composition({
+        assets,
         renderSettings: { width: 64, height: 64 },
         timeline: { fps: 24, durationFrames: 1 },
       });
       const clip = composition.addNode({
         type: "media_in",
-        params: { kind: "video", source: "clip" },
+        params: { source: assets.clip },
       });
       composition.addNode({ type: "media_output", inputs: { source: clip } });
 

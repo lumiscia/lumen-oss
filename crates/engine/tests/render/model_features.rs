@@ -134,8 +134,13 @@ fn matte() -> Value {
 }
 
 /// `models`, each a `model_3d`'s params, seen by an orthographic camera 4 units tall, with `others`
-/// added to the scene.
+/// added to the scene. Each model's source is declared.
 fn view(render: Value, models: &[Value], others: Vec<Value>) -> Scene {
+    let assets: serde_json::Map<String, Value> = models
+        .iter()
+        .filter_map(|params| params["source"].as_str())
+        .map(|source| (source.to_string(), json!("model")))
+        .collect();
     let mut nodes: Vec<Value> = models
         .iter()
         .enumerate()
@@ -148,7 +153,7 @@ fn view(render: Value, models: &[Value], others: Vec<Value>) -> Scene {
         .map(|node| node["id"].as_u64().unwrap() as u32)
         .collect();
     nodes.push(merge(30, &ids, json!({})));
-    render_3d_with(render, nodes)
+    render_3d_with(render, nodes).assets(Value::Object(assets))
 }
 
 fn source(name: &str) -> Value {
@@ -313,6 +318,7 @@ fn a_wired_material_shades_a_model_in_place_of_its_own_and_can_keep_its_colours(
                 merge(30, &[1, 20], json!({})),
             ],
         )
+        .assets(json!({ "lit.glb": "model", "unlit.glb": "model" }))
     };
     check(vec![
         Case::new(
@@ -484,6 +490,8 @@ fn morphed_normals_of_different_lengths_and_directions_light_as_their_unit_norma
 /// The nodes of a ground 6 units across, seen from straight above by a camera that leaves out
 /// everything over it, lit from straight above by a light casting sharp shadows, with `model`.
 fn shadowed_ground(model: Value) -> Scene {
+    let source = model["params"]["source"].as_str().expect("a model source");
+    let assets = json!({ source: "model" });
     crate::support::scene(
         crate::support::scene::SIZE,
         json!([
@@ -502,6 +510,7 @@ fn shadowed_ground(model: Value) -> Scene {
               "in": { "scene": 90 } },
         ]),
     )
+    .assets(assets)
 }
 
 /// A level square half a unit up, which its one morph target raises 1 towards the light, and a
@@ -651,6 +660,7 @@ fn a_motion_blurred_pose_is_kept_only_while_every_sample_sees_it_hold() {
               "in": { "source": 4 } },
         ]),
     )
+    .assets(json!({ "slide.glb": "model" }))
     .frames(2)
     .fps(1.0)
     .into();
@@ -858,7 +868,7 @@ fn a_models_camera_views_the_scene_as_a_camera_3d_in_its_place_does() {
             .map(|node| node["id"].as_u64().unwrap() as u32)
             .collect();
         nodes.push(merge(30, &ids, json!({})));
-        render_3d_with(json!({}), nodes)
+        render_3d_with(json!({}), nodes).assets(json!({ "set.glb": "model" }))
     };
     let camera_3d = json!({ "id": 2, "type": "camera_3d", "params": { "position": [1, 0.5, 5] } });
     let default_camera = json!({ "id": 2, "type": "camera_3d", "params": {} });

@@ -4,15 +4,19 @@ import { createLumenPreview } from "@lumiscia/lumen-preview/preview";
 import { Player } from "../src/index.js";
 
 type LumenComposition = Extract<LumenPreviewComposition, { readonly nodes: unknown }>;
-type Ref<Name extends string> = {
+type Ref<Name extends string, Kind extends string = "image"> = {
   readonly type: "asset";
   readonly name: Name;
-  readonly kind: "image";
+  readonly kind: Kind;
 };
 
 declare const film: {
   toJSON(): LumenComposition;
   readonly assets: { readonly logo: Ref<"logo">; readonly badge: Ref<"badge"> };
+};
+declare const titled: {
+  toJSON(): LumenComposition;
+  readonly assets: { readonly logo: Ref<"logo">; readonly serif: Ref<"serif", "font"> };
 };
 declare const json: LumenComposition;
 const preview = createLumenPreview();
@@ -31,4 +35,6 @@ void [
   />,
   // @ts-expect-error a declared composition needs its assets
   <Player preview={preview} composition={film} />,
+  // @ts-expect-error the browser has no fonts of its own to look a declared font up in
+  <Player preview={preview} composition={titled} assets={{ logo: "logo.png" }} />,
 ];

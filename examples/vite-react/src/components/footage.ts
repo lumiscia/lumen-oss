@@ -8,6 +8,6 @@ export function footage(source: string): NodeValue<"raster"> {
     width: W,
     height: H,
     mode: "fill",
-    source: n.media_in({ kind: "video", source }),
+    source: n.media_in({ source }),
   });
 }

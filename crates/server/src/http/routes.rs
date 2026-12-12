@@ -210,11 +210,12 @@ fn load_composition(
         .map_err(|error| ApiError::invalid_composition(&error))?;
     let asset_errors = lumen_engine::json::check_composition(
         &composition,
-        &value,
+        &input.composition,
         None,
         Some(&BoundSources {
             assets: assets.as_ref(),
             bindings,
+            staged: &staged,
         }),
     );
     if asset_errors.iter().any(|diagnostic| diagnostic.is_error()) {
@@ -259,19 +260,13 @@ pub(super) async fn check_render(
     let report = tokio::task::spawn_blocking(move || {
         let _held = (admission, slot);
         let staged = |name: &str| input.media.contains_key(name);
-        let assets: Arc<dyn AssetResolver> = Arc::new(assets);
-        match render::resolve_uploaded_timing(
+        check_composition(
             &input.composition,
             &staged,
-            Arc::clone(&assets),
+            Arc::new(assets),
             &bindings,
             &config,
-        ) {
-            Ok(composition) => {
-                check_composition(&composition, &staged, assets.as_ref(), &bindings, &config)
-            }
-            Err(error) => render::CheckReport::new(error.into_diagnostics()),
-        }
+        )
     })
     .await
     .map_err(|error| {

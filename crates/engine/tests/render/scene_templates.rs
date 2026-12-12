@@ -279,6 +279,7 @@ fn particles_in_two_templates_place_over_their_own_surfaces() {
     .frames(2);
     scene.0["compositions"] =
         json!({ "a": scatter_over("left.glb"), "b": scatter_over("right.glb") });
+    scene = scene.assets(json!({ "left.glb": "model", "right.glb": "model" }));
     let composition: Composition = scene.into();
     let gpu = gpu();
     let mut renderer = gpu.renderer();

@@ -1,7 +1,8 @@
-import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
 import { gradient } from "../components/backdrop.js";
 import { runningFox } from "../components/fox.js";
+import { FOX } from "../media.js";
 import { FPS, H, SECONDS, W } from "../theme.js";
 
 /** The glTF fox running over a shadow catcher, with an orbiting camera. */
@@ -27,6 +28,7 @@ export function createAnimatedModel(): Composition {
     target: [0, 0.45, 0],
   });
   return new Composition({
+    assets: defineAssets({ [FOX]: "model" }),
     renderSettings: { width: W, height: H },
     timeline: { fps: FPS, durationSeconds: SECONDS },
   }).addOutput(

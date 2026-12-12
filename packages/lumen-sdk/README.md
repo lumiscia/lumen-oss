@@ -102,20 +102,21 @@ const uploaded = await lumen.uploadAssets(assets, { interview: clipFile, logo: l
 console.log(uploaded.interview.id);
 ```
 
-The picture refers to `interview` in the composition. The result holds media records under the same names. Each must finish validation as the declared kind. The batch runs up to four uploads concurrently by default. Pass `{ concurrency: 2, signal: AbortSignal.timeout(60_000) }` as the third argument to limit concurrency and waiting time. An `AssetUploadError` retains `uploaded` and `failed` so you can retry a subset. Cancelling rejects with the signal's reason. The upload endpoint accepts images, video, audio, fonts, models and environments.
+The picture refers to `interview` in the composition. The result holds media records under the same names. Each must finish validation as the declared kind. Any declared asset can be left out: `lumen.uploadAssets(assets, { logo: logoFile })` uploads only the logo. The batch runs up to four uploads concurrently by default. Pass `{ concurrency: 2, signal: AbortSignal.timeout(60_000) }` as the third argument to limit concurrency and waiting time. An `AssetUploadError` retains `uploaded` and `failed` so you can retry a subset. Cancelling rejects with the signal's reason. The upload endpoint accepts images, video, audio, fonts, models and environments.
 
 Pass the result to `await lumen.check(film, { assets: uploaded })` and `await lumen.render(film, { assets: uploaded })`. Both send only the validated media ID for each name. You can also bind an existing upload with `{ assets: { interview: { media: id } } }`.
 
 Pass `onProgress` in the third argument to hear as each asset starts uploading, waits for validation, and is `validated` or `failed`, with how many of the batch have settled.
 
-Declare the assets on the composition with `composition({ assets, root })` and `render` and `check` require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. The declarations stay out of the JSON. A composition without `assets`, or plain JSON, takes any names.
+Every media source a composition reads must be declared: `composition({ assets, root })` writes each name and kind into the JSON's `assets`, which the host checks the composition against. `render` and `check` then require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. Fonts are the exception: a declared font with no binding is looked up by its family on the host, and the render fails if the host has no such font. A composition without `assets` in TypeScript, or plain JSON, takes any names.
 
 Bind a single upload by passing its name and uploaded media to the render.
 
 ```ts
 const clip = await lumen.uploadMedia({ body: file, fileName: "clip.mp4" });
-composition.addNode({ type: "media_in", params: { kind: "video", source: "clip" } });
-await lumen.render(composition, { assets: { clip } });
+const assets = defineAssets({ clip: "video" });
+const film = composition({ assets, root: n.media_in({ source: assets.clip }) });
+await lumen.render(film, { assets: { clip } });
 ```
 
 A composition never holds an upload's id: a source or font family written `asset:<id>` fails as `node.invalid_param`.

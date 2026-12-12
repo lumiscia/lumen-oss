@@ -73,8 +73,9 @@ fn video_composition(source: &str) -> Value {
     json!({
         "timeline": { "fps": 30, "duration_frames": FRAMES },
         "render_settings": { "width": WIDTH, "height": HEIGHT },
+        "assets": { source: "video" },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source } },
+            { "id": 1, "type": "media_in", "params": { "source": source } },
             { "id": 2, "type": "media_output" },
         ],
         "connections": [

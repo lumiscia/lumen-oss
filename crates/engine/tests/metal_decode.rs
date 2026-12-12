@@ -97,8 +97,9 @@ fn composition(source: &str, (width, height): (u32, u32)) -> Composition {
     lumen_engine::json::parse_value(&json!({
         "timeline": { "fps": 30, "duration_frames": 30 },
         "render_settings": { "width": width, "height": height },
+        "assets": { source: "video" },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source } },
+            { "id": 1, "type": "media_in", "params": { "source": source } },
             { "id": 9999, "type": "media_output" },
         ],
         "connections": [{ "from_node": 1, "to_node": 9999, "to_port": "source" }],

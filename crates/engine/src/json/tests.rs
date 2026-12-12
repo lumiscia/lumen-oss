@@ -16,6 +16,7 @@ fn audio_composition(audio: Value) -> Result<Composition, ParseError> {
     parse_value(&serde_json::json!({
         "timeline": { "fps": 30, "duration_frames": 90 },
         "render_settings": { "width": 16, "height": 16 },
+        "assets": { "voice": "audio" },
         "audio": audio,
         "nodes": [
             { "id": 1, "type": "background", "params": { "width": 16, "height": 16 } },
@@ -371,6 +372,7 @@ fn positional_arrays_are_rejected_where_objects_belong() {
         "metadata": { "name": "card" },
         "timeline": { "fps": 30, "duration_frames": 90 },
         "render_settings": { "width": 16, "height": 16 },
+        "assets": { "voice": "audio" },
         "audio": {
             "tracks": [{ "id": "track-1" }],
             "clips": [{
@@ -455,6 +457,7 @@ fn audio_gain_must_be_a_finite_non_negative_number() {
         parse_value(&serde_json::json!({
             "timeline": { "fps": 30, "duration_frames": 90 },
             "render_settings": { "width": 16, "height": 16 },
+            "assets": { "voice": "audio" },
             "audio": {
                 "tracks": [{ "id": "track-1", "gain": track_gain }],
                 "clips": [{
@@ -2337,7 +2340,7 @@ fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
         "timeline": { "duration_frames": 1 },
         "render_settings": { "width": 16, "height": 16 },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "asset:m_1" } },
+            { "id": 1, "type": "media_in", "params": { "source": "asset:m_1" } },
             { "id": 2, "type": "text", "params": {
                 "font_family": "lumen:brand",
                 "content": [{ "text": "a", "font_family": "asset:font" }, { "text": "b" }]
@@ -2380,15 +2383,18 @@ fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
 #[test]
 fn model_sources_must_reference_model_assets() {
     let model = |id: u64, source: &str| serde_json::json!({ "id": id, "type": "model_3d", "params": { "source": source } });
+    let mut document = scene_document(
+        serde_json::json!([model(4, "robot"), model(5, "photo"), model(6, "gone")]),
+        serde_json::json!([]),
+    );
+    document["assets"] = serde_json::json!({ "robot": "model", "photo": "model", "gone": "model" });
     let diagnostics = check_value(
-        &scene_document(
-            serde_json::json!([model(4, "robot"), model(5, "photo"), model(6, "gone")]),
-            serde_json::json!([]),
-        ),
+        &document,
         None,
         Some(&BoundSources {
             assets: &Assets,
             bindings: &bound_names(),
+            staged: &|_| false,
         }),
     );
     let assets: Vec<_> = codes_and_paths(&diagnostics)
@@ -2415,72 +2421,55 @@ fn model_sources_must_reference_model_assets() {
 
 #[test]
 fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
-    let media = |id: u64, kind: &str, source: &str| serde_json::json!({ "id": id, "type": "media_in", "params": { "kind": kind, "source": source } });
+    let media = |id: u64, source: &str| serde_json::json!({ "id": id, "type": "media_in", "params": { "source": source } });
+    let clip = |id: &str, source: &str| serde_json::json!({ "id": id, "source_id": source, "track_id": "t", "start_ms": 0, "duration_ms": 10 });
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
         "render_settings": { "width": 16, "height": 16 },
+        "assets": {
+            "photo": "image", "clip": "video", "gone": "video", "staged.png": "image",
+            "unbound.png": "image", "robot": "image", "voice": "audio", "brand": "audio"
+        },
         "compositions": {
             "card": {
-                "nodes": [
-                    media(1, "image", "clip"),
-                    { "id": 2, "type": "media_output" }
-                ],
+                "nodes": [media(1, "robot"), { "id": 2, "type": "media_output" }],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
-                "audio": {
-                    "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
-                    "clips": [
-                        { "id": "c", "source_id": "gone", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
-                    ]
-                }
+                "audio": { "tracks": [{ "id": "t" }], "clips": [clip("c", "gone")] }
             }
         },
         "nodes": [
-            media(1, "image", "photo"),
-            media(2, "video", "clip"),
-            media(3, "video", "gone"),
-            media(4, "image", "photo.png"),
-            { "id": 5, "type": "text", "params": {
-                "font_family": "brand",
-                "content": [{ "text": "a", "font_family": "photo" }, { "text": "b" }]
-            } },
-            { "id": 6, "type": "media_output" },
-            media(7, "=if(frame < 5, 0, 1)", "clip"),
-            media(8, "=if(frame < 5, 0, 1)", "photo"),
-            media(9, "=if(frame < 5, 0, 1)", "brand"),
-            media(10, "=if(frame < 5, 0, 1)", "voice")
+            media(1, "photo"),
+            media(2, "clip"),
+            media(3, "gone"),
+            media(4, "staged.png"),
+            media(5, "unbound.png"),
+            { "id": 6, "type": "media_output" }
         ],
-        "connections": [{ "from_node": 5, "to_node": 6, "to_port": "source" }],
+        "connections": [{ "from_node": 1, "to_node": 6, "to_port": "source" }],
         "audio": {
-            "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
-            "clips": [
-                { "id": "a", "source_id": "voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                { "id": "b", "source_id": "brand", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
-            ]
+            "tracks": [{ "id": "t" }],
+            "clips": [clip("a", "voice"), clip("b", "brand"), clip("v", "clip")]
         }
     });
-    let unknown = |_: &str| false;
     let bindings = bound_names();
+    let staged = |name: &str| name == "staged.png";
     let sources = BoundSources {
         assets: &Assets,
         bindings: &bindings,
+        staged: &staged,
     };
     assert_eq!(
-        codes_and_paths(&check_value(&document, Some(&unknown), Some(&sources))),
+        codes_and_paths(&check_value(&document, None, Some(&sources))),
         [
             ("media.not_found", "/nodes/2/params/source", Some(3)),
-            (
-                "media.wrong_kind",
-                "/nodes/4/params/content/0/font_family",
-                Some(5)
-            ),
-            ("media.wrong_kind", "/nodes/8/params/source", Some(9)),
-            ("media.wrong_kind", "/nodes/9/params/source", Some(10)),
+            ("media.not_found", "/nodes/4/params/source", Some(5)),
             (
                 "media.wrong_kind",
                 "/compositions/card/nodes/0/params/source",
                 Some(1)
             ),
             ("media.wrong_kind", "/audio/clips/1/source_id", None),
+            ("media.wrong_kind", "/audio/clips/2/source_id", None),
             (
                 "media.not_found",
                 "/compositions/card/audio/clips/0/source_id",
@@ -2488,7 +2477,7 @@ fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
             ),
         ]
     );
-    // Without a checker, bound names aren't checked, nor fonts.
+    // Without a checker, bound names aren't checked.
     assert!(check_value(&document, None, None).is_empty());
     let no_assets = check_value(
         &document,
@@ -2496,9 +2485,10 @@ fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
         Some(&BoundSources {
             assets: &NoAssets,
             bindings: &bindings,
+            staged: &staged,
         }),
     );
-    assert_eq!(no_assets.len(), 13);
+    assert_eq!(no_assets.len(), 9);
     assert!(
         no_assets
             .iter()
@@ -2537,6 +2527,80 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
 }
 
 #[test]
+fn media_reads_declared_assets_of_kinds_they_can_read() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "assets": {
+            "photo.png": "image", "song.mp3": "audio", "film.mp4": "video",
+            "Brand": "font", "spare.png": "image", "=bad": "image"
+        },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "source": "missing.png" } },
+            { "id": 2, "type": "media_in", "params": { "source": "song.mp3" } },
+            { "id": 3, "type": "media_in", "params": { "source": "photo.png", "range_end": 4 } },
+            { "id": 4, "type": "media_in", "params": { "source": "film.mp4", "range_end": 4 } },
+            { "id": 5, "type": "text", "params": { "content": "a", "font_family": "photo.png" } },
+            { "id": 6, "type": "text", "params": { "content": "a", "font_family": "Brand" } },
+            { "id": 7, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 7, "to_port": "source" }],
+        "audio": {
+            "tracks": [{ "id": "t" }],
+            "clips": [
+                { "id": "a", "source_id": "film.mp4", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
+                { "id": "b", "source_id": "photo.png", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+            ]
+        }
+    });
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [
+            ("document.invalid", "/assets/=bad", None),
+            ("asset.undeclared", "/nodes/0/params/source", Some(1)),
+            ("asset.wrong_kind", "/nodes/1/params/source", Some(2)),
+            ("asset.wrong_kind", "/nodes/4/params/font_family", Some(5)),
+            ("asset.wrong_kind", "/audio/clips/1/source_id", None),
+            ("node.invalid_param", "/nodes/2/params/range_end", Some(3)),
+        ]
+    );
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        messages[1].contains(
+            "`missing.png` is not a declared asset: declare it in `assets`, such as \
+             `\"missing.png\": \"image\"`"
+        ),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("`song.mp3` is declared as audio, and this reads an image or a video"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[5].contains("`range_end` is set, but the source is an image"),
+        "{messages:?}"
+    );
+
+    // Each declared asset is read, except one, which is a warning.
+    let mut valid = document.clone();
+    let assets = valid["assets"].as_object_mut().unwrap();
+    assets.remove("=bad");
+    assets.insert("missing.png".into(), "image".into());
+    valid["nodes"][1]["params"]["source"] = "photo.png".into();
+    valid["nodes"][2]["params"] = serde_json::json!({ "source": "photo.png" });
+    valid["nodes"][4]["params"]["font_family"] = "Brand".into();
+    valid["audio"]["clips"][1]["source_id"] = "song.mp3".into();
+    let diagnostics = check_value(&valid, None, None);
+    let unused: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.starts_with("asset."))
+        .map(|diagnostic| (diagnostic.code, diagnostic.path.as_str()))
+        .collect();
+    assert_eq!(unused, [("asset.unused", "/assets/spare.png")]);
+}
+
+#[test]
 fn literal_values_every_render_rejects_fail_check_at_the_param() {
     let rows = [
         (
@@ -2547,7 +2611,7 @@ fn literal_values_every_render_rejects_fail_check_at_the_param() {
         ),
         (
             serde_json::json!({ "type": "media_in", "params": {
-                "kind": "video", "source": "a.mp4", "range_start_frame": 10, "range_end_frame": 4
+                "source": "a.mp4", "range_start_frame": 10, "range_end_frame": 4
             } }),
             "range_end_frame",
             "must be greater than range_start_frame (10), got 4",
@@ -2580,6 +2644,7 @@ fn literal_values_every_render_rejects_fail_check_at_the_param() {
         let document = serde_json::json!({
             "timeline": { "fps": 30, "duration_frames": 10 },
             "render_settings": { "width": 16, "height": 16 },
+            "assets": { "a.mp4": "video" },
             "nodes": [{ "id": 1, "type": "media_output" }, node],
             "connections": []
         });

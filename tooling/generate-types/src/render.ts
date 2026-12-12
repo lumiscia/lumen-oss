@@ -38,7 +38,6 @@ interface PortSchema {
 
 interface MediaSourceSchema {
   readonly kinds: readonly string[];
-  readonly selectedBy?: string;
 }
 
 interface NodeVariant {
@@ -94,16 +93,9 @@ function mediaSources(kind: string, params: JsonSchema): NodeVariant["mediaSourc
     const media = object(param)["x-lumen-media"];
     if (media === undefined) return [];
     const what = `${kind}.${id} \`x-lumen-media\``;
-    const { kinds, selectedBy } = object(media);
-    if (selectedBy !== undefined) requireString(selectedBy, `${what} \`selectedBy\``);
+    const { kinds } = object(media);
     return [
-      [
-        id,
-        {
-          kinds: array(kinds).map((value) => requireString(value, `${what} kind`)),
-          ...(selectedBy === undefined ? {} : { selectedBy: selectedBy as string }),
-        },
-      ] as const,
+      [id, { kinds: array(kinds).map((value) => requireString(value, `${what} kind`)) }] as const,
     ];
   });
 }
@@ -217,11 +209,9 @@ const renderNodeNamedOutputTableMember = (node: NodeVariant): string =>
   `  ${quote(node.kind)}: [${namedOutputs(node).map(quote).join(", ")}],`;
 
 const renderNodeMediaSourceTableMember = (node: NodeVariant): string => {
-  const params = node.mediaSources.map(([id, media]) => {
-    const selectedBy =
-      media.selectedBy === undefined ? "" : `, selectedBy: ${quote(media.selectedBy)}`;
-    return `${quote(id)}: { kinds: [${media.kinds.map(quote).join(", ")}]${selectedBy} }`;
-  });
+  const params = node.mediaSources.map(
+    ([id, media]) => `${quote(id)}: { kinds: [${media.kinds.map(quote).join(", ")}] }`,
+  );
   return `  ${quote(node.kind)}: ${params.length === 0 ? "{}" : `{ ${params.join(", ")} }`},`;
 };
 
@@ -450,10 +440,8 @@ ${nodes
 
 /** How a param that names media reads it. */
 export interface MediaSourceParam {
-  /** The kinds the param accepts, the first being the one it reads while nothing picks another. */
+  /** The kinds the param accepts, any of which a declared asset it reads may be. */
   readonly kinds: readonly [MediaSourceKind, ...MediaSourceKind[]];
-  /** The param whose value, an option named after one of \`kinds\`, picks the kind it reads. */
-  readonly selectedBy?: string;
 }
 
 type NodeMediaSourceTable = {

@@ -602,9 +602,13 @@ fn document_envelope_matches_engine_parsing() {
             "id": "a", "source_id": "voice", "track_id": "main", "start_ms": 0, "duration_ms": 100
         }]
     });
+    base["assets"] = json!({ "voice": "audio" });
     let own = lumen_engine::SCHEMA_VERSION;
     let rows: Vec<Row> = vec![
         ("unknown root key", "/editor", json!(1), true),
+        ("video asset", "/assets/voice", json!("video"), true),
+        ("unknown asset kind", "/assets/voice", json!("text"), false),
+        ("non-object assets", "/assets", json!(1), false),
         ("$schema", "/$schema", json!("lumen.json"), true),
         ("non-string $schema", "/$schema", json!(1), false),
         (
@@ -1181,11 +1185,7 @@ fn media_params_carry_the_kinds_they_accept() {
         declared,
         [
             ("color_grade", "lut_source", json!({ "kinds": ["lut"] })),
-            (
-                "media_in",
-                "source",
-                json!({ "kinds": ["image", "video"], "selectedBy": "kind" })
-            ),
+            ("media_in", "source", json!({ "kinds": ["image", "video"] })),
             ("model_3d", "source", json!({ "kinds": ["model"] })),
             (
                 "render_3d",

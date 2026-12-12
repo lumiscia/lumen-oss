@@ -20,7 +20,7 @@ use half::f16;
 
 use crate::media::{CpuMediaFrame, LinearMediaFrame};
 use crate::node::processing::resize::ResizeMode;
-use crate::node::source::media_in::MediaInSourceKindDelegate;
+use crate::node::source::media_in::MediaInSourceKind;
 use crate::node::{Deferred, Node, NodeId, NodeKind};
 
 use super::color::{linear_to_srgb, srgb_to_linear};
@@ -140,12 +140,11 @@ impl ShownSizes {
         let NodeKind::MediaIn(media) = node else {
             return;
         };
-        if matches!(media.params.kind, MediaInSourceKindDelegate::Video) {
+        if media.kind == MediaInSourceKind::Video {
             return;
         }
         let (shown, reduced) = magnified.readers(media.id);
-        let sized = root && matches!(media.params.kind, MediaInSourceKindDelegate::Image);
-        let shown = shown.filter(|_| sized);
+        let shown = shown.filter(|_| root);
         let uses = match &media.params.source {
             Deferred::Value(source) => self.sources.entry(source.clone()).or_default(),
             Deferred::Expr(_) => self.any_source.get_or_insert_with(Uses::default),
@@ -795,7 +794,7 @@ mod tests {
     /// `limit` on a side. The last reader is the graph's output.
     fn read_by(readers: serde_json::Value, limit: u32) -> Decoded {
         let mut nodes = vec![serde_json::json!({
-            "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" }
+            "id": 1, "type": "media_in", "params": { "source": "photo" }
         })];
         let mut connections = Vec::new();
         for mut reader in readers.as_array().unwrap().clone() {
@@ -814,6 +813,7 @@ mod tests {
         let composition: Composition = crate::json::parse_value(&serde_json::json!({
             "timeline": { "fps": 30, "duration_frames": 1 },
             "render_settings": { "width": 400, "height": 200 },
+            "assets": { "photo": "image" },
             "nodes": nodes,
             "connections": connections,
         }))

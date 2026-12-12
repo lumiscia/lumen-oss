@@ -62,12 +62,13 @@ fn amount_zero_returns_the_source_exactly() {
             })
             .collect(),
     );
-    let source =
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } });
+    let source = json!({ "id": 1, "type": "media_in", "params": { "source": "photo" } });
     let gpu = gpu();
     let mut renderer = gpu.renderer();
-    let plain = scene((16, 16), json!([source.clone()]));
-    let zero = grained((16, 16), source, json!({ "amount": 0, "roughness": 0.5 }));
+    let photo_asset = json!({ "photo": "image" });
+    let plain = scene((16, 16), json!([source.clone()])).assets(photo_asset.clone());
+    let zero =
+        grained((16, 16), source, json!({ "amount": 0, "roughness": 0.5 })).assets(photo_asset);
     let expected = render(&mut renderer, &plain.into(), 0.0, &photo);
     let actual = render(&mut renderer, &zero.into(), 0.0, &photo);
     assert_eq!(actual.rgba, expected.rgba);

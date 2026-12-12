@@ -80,6 +80,7 @@ fn missing_media_and_stored_media_ids_are_errors() {
         json!({
             "timeline": { "duration_frames": 1 },
             "render_settings": { "width": 16, "height": 16 },
+            "assets": { source: "image" },
             "nodes": [
                 { "id": 1, "type": "media_in", "params": { "source": source } },
                 { "id": 2, "type": "media_output" }

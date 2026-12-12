@@ -13,11 +13,11 @@ const assets = defineAssets({
 });
 
 describe("asset references in node params", () => {
-  test("lower to their alias, a media_in's kind taken from the reference", () => {
+  test("lower to their alias", () => {
     const composition = new Composition();
     composition.addNode(nodes.media_in({ source: assets.clip }));
-    composition.addNode({ type: "media_in", params: { source: assets.logo, kind: "image" } });
-    composition.addNode(nodes.media_in({ source: "plain.mp4", kind: "video" }));
+    composition.addNode({ type: "media_in", params: { source: assets.logo } });
+    composition.addNode(nodes.media_in({ source: "plain.mp4" }));
     composition.addNode({ type: "color_grade", params: { lut_source: assets.grade } });
     composition.addNode(
       nodes.text({
@@ -27,23 +27,21 @@ describe("asset references in node params", () => {
     );
 
     expect(composition.toJSON().nodes.map((node) => node.params)).toEqual([
-      { source: "clip", kind: "video" },
-      { source: "logo", kind: "image" },
-      { source: "plain.mp4", kind: "video" },
+      { source: "clip" },
+      { source: "logo" },
+      { source: "plain.mp4" },
       { lut_source: "grade" },
       { content: [{ text: "Hi", font_family: "font" }, { text: "!" }], font_family: "font" },
     ]);
   });
 
-  test("refuse an asset of a kind the param doesn't read, or a kind that disagrees", () => {
+  test("refuse an asset of a kind the param doesn't read", () => {
     const composition = new Composition();
     // @ts-expect-error a media_in reads images and videos
     expect(() => composition.addNode(nodes.media_in({ source: assets.music }))).toThrow(
       '`media_in` param `source` takes image or video assets, but asset "music" is audio.',
     );
-    expect(() =>
-      composition.addNode(nodes.media_in({ source: assets.clip, kind: "image" })),
-    ).toThrow('`media_in` param `kind` is "image", but asset "clip" is video.');
+
     // @ts-expect-error a font family reads fonts
     expect(() => composition.addNode(nodes.text_2d({ font_family: assets.logo }))).toThrow(
       /takes font assets, but asset "logo" is image/,

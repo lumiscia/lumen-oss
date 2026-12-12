@@ -1071,9 +1071,10 @@ mod tests {
     const COMPOSITION_JSON: &str = r#"{
         "timeline": { "fps": 30, "duration_frames": 200 },
         "render_settings": { "width": 8, "height": 4 },
+        "assets": { "a": "video", "b": "video", "song": "audio" },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "a" } },
-            { "id": 2, "type": "media_in", "params": { "kind": "video", "source": "b" } },
+            { "id": 1, "type": "media_in", "params": { "source": "a" } },
+            { "id": 2, "type": "media_in", "params": { "source": "b" } },
             { "id": 3, "type": "merge", "params": {} },
             { "id": 4, "type": "media_output" }
         ],

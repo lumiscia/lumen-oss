@@ -1,5 +1,4 @@
 import type {
-  AssetNameRecord,
   AssetRef,
   Media,
   MediaKind,
@@ -21,12 +20,14 @@ export interface LumenOptions {
 
 /**
  * `media` and `assets` for a composition whose declared asset names are `Name`: each declared name
- * is bound in exactly one of them. `Remote` is the names `media` binds. When `Name` is `string`, as
- * for a composition that declared no assets, any names in either.
+ * is bound in at most one of them, and each but the fonts `Font` in one. `Remote` is the names
+ * `media` binds. The host looks an unbound font up and fails the render when it finds none. When
+ * `Name` is `string`, as for a composition that declared no assets, any names in either.
  */
 export type AssetBindingOptions<
   Name extends string = string,
   Remote extends string = never,
+  Font extends string = never,
 > = string extends Name
   ? {
       /** Remote media by the alias the composition uses, as an `http` or `https` URL. */
@@ -37,24 +38,29 @@ export type AssetBindingOptions<
   : {
       /** Remote media by alias, as an `http` or `https` URL. A declared name here needs no asset. */
       readonly media?: { readonly [Key in Remote]: string };
-    } & ([Exclude<Name, NoInfer<Remote>>] extends [never]
-      ? { readonly assets?: Readonly<Record<never, AssetBindingValue>> }
-      : {
-          /** Uploaded media for each declared name `media` doesn't bind. */
-          readonly assets: AssetNameRecord<Exclude<Name, NoInfer<Remote>>, AssetBindingValue>;
-        });
+    } & AssetsOption<Exclude<Name, NoInfer<Remote> | Font>, Exclude<Font, NoInfer<Remote>>>;
+
+type AssetsOption<Required extends string, Optional extends string> = [Required] extends [never]
+  ? { readonly assets?: { readonly [Key in Optional]?: AssetBindingValue } }
+  : {
+      /** Uploaded media for each declared name `media` doesn't bind. */
+      readonly assets: { readonly [Key in Required]: AssetBindingValue } & {
+        readonly [Key in Optional]?: AssetBindingValue;
+      };
+    };
 
 export type RenderOptions<
   Name extends string = string,
   Remote extends string = never,
-> = RenderSettings & AssetBindingOptions<Name, Remote>;
+  Font extends string = never,
+> = RenderSettings & AssetBindingOptions<Name, Remote, Font>;
 
 /** `check`'s options: `render`'s asset bindings and signal. */
-export type CheckOptions<Name extends string = string, Remote extends string = never> = Pick<
-  RenderSettings,
-  "signal"
-> &
-  AssetBindingOptions<Name, Remote>;
+export type CheckOptions<
+  Name extends string = string,
+  Remote extends string = never,
+  Font extends string = never,
+> = Pick<RenderSettings, "signal"> & AssetBindingOptions<Name, Remote, Font>;
 
 /** The options argument, which may be left out unless a declared asset needs a binding. */
 export type OptionsArgument<Options> = {} extends Options
@@ -156,15 +162,21 @@ export interface CreateUrlMediaOptions {
 }
 
 /** Asset references by key, such as what `defineAssets` returns. */
-export type AssetRefSet = { readonly [key: string]: AssetRef<string, MediaKind> };
+export type AssetRefSet = { readonly [key: string]: AssetRef };
+
+/** The keys of `Refs` whose assets upload: those of every kind but `lut`. */
+export type UploadableAssetKey<Refs extends AssetRefSet> = {
+  [Key in keyof Refs & string]: Refs[Key] extends AssetRef<string, MediaKind> ? Key : never;
+}[keyof Refs & string];
 
 /** A file for an asset: its body, or the body with `uploadMedia`'s other options. */
 export type UploadAssetFile = UploadMediaBody | Omit<UploadMediaOptions, "signal">;
 
-/** A file for each reference, under the same key. */
-export type UploadAssetFiles<Refs extends AssetRefSet> = {
-  readonly [Key in keyof Refs]: UploadAssetFile;
-};
+/** A file for each of the references `Key`, under the same key. */
+export type UploadAssetFiles<
+  Refs extends AssetRefSet,
+  Key extends UploadableAssetKey<Refs> = UploadableAssetKey<Refs>,
+> = { readonly [Name in Key]: UploadAssetFile };
 
 export interface UploadAssetsOptions<Key extends string = string> {
   /** How many files upload at once. Defaults to 4. */
@@ -208,7 +220,8 @@ export interface FailedAssetUpload<Ref extends AssetRef = AssetRef> {
   readonly media?: Media;
 }
 
-/** Validated media keyed by declaration name. */
-export type UploadAssetsResult<Refs extends AssetRefSet> = {
-  readonly [Key in keyof Refs]: UploadedAsset<Refs[Key]>;
-};
+/** Validated media for each of the references `Key`, keyed by declaration name. */
+export type UploadAssetsResult<
+  Refs extends AssetRefSet,
+  Key extends keyof Refs = UploadableAssetKey<Refs>,
+> = { readonly [Name in Key]: UploadedAsset<Refs[Name]> };

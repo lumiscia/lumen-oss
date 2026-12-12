@@ -387,7 +387,10 @@ pub(super) fn text_mesh(
     let layout = layout(params, SHAPE_EM);
     let (request, font_generation, missing) = {
         let mut system = text_system(media)?;
-        load_font_families(&mut system, media, &layout)?;
+        let composition = cx.composition();
+        load_font_families(&mut system, media, &layout, &|family| {
+            composition.requires_font(family)
+        })?;
         let missing: Vec<String> = used_font_families(&layout)
             .filter(|family| !family.is_empty() && !system.has_family(family))
             .map(str::to_string)

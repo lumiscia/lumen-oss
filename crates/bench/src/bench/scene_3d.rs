@@ -218,9 +218,21 @@ fn scene(
     );
     connections.push(json!({ "from_node": 99, "to_node": 100, "to_port": "scene" }));
     connections.push(json!({ "from_node": 100, "to_node": 100_000, "to_port": "source" }));
+    // Every source a benchmark scene may read; a scene that reads fewer leaves the rest unused.
+    let mut assets = json!({
+        "heavy.glb": "model",
+        "ground.glb": "model",
+        "rising.glb": "model",
+        "sky.hdr": "environment",
+        "plane": "image",
+    });
+    for card in 0..CARDS {
+        assets[format!("card {card}")] = json!("image");
+    }
     let document = json!({
         "timeline": { "fps": FPS, "duration_frames": 600 },
         "render_settings": { "width": size.0, "height": size.1 },
+        "assets": assets,
         "nodes": nodes,
         "connections": connections,
     });
@@ -287,7 +299,7 @@ fn plane_scene(source: PlaneSource, supersample: u32) -> Composition {
             "id": 1, "type": "background", "params": { "paint": "=rgb(frame % 255, 120, 200)" }
         }),
         _ => {
-            json!({ "id": 1, "type": "media_in", "params": { "source": "plane", "kind": "image" } })
+            json!({ "id": 1, "type": "media_in", "params": { "source": "plane" } })
         }
     };
     let shown = match source {
@@ -327,7 +339,7 @@ fn cards_scene(args: &Args) -> Composition {
         let (column, row) = (f64::from(card % 20), f64::from(card / 20));
         nodes.push(json!({
             "id": 1000 + card, "type": "media_in",
-            "params": { "source": format!("card {card}"), "kind": "image" }
+            "params": { "source": format!("card {card}") }
         }));
         nodes.push(json!({
             "id": 2000 + card, "type": "image_plane_3d", "params": {

@@ -11,15 +11,12 @@ use crate::scope::FrameTime;
 
 use crate::gpu::MediaTextureKey;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
-)]
-#[repr(i64)]
-#[delegate(kind = "enum", expressions)]
+/// What a `media_in` shows: the kind its source is declared as, or the asset prop it reads holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::StructuralHash)]
 pub enum MediaInSourceKind {
     #[default]
-    Image = 0,
-    Video = 1,
+    Image,
+    Video,
 }
 
 /// How a video's colour relates to its alpha.
@@ -61,12 +58,9 @@ pub struct VideoPlayback {
 /// Binds an external image or video frame as a GPU texture.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct MediaInParams {
-    /// Type of external media source.
-    #[meta(name = "Media type")]
-    pub kind: MediaInSourceKind,
-    /// External media source: a path, or a name the host binds to media.
+    /// A declared `image` or `video` asset, or an asset prop that holds one.
     #[meta(role = "source_id")]
-    #[media(image, video, by = kind)]
+    #[media(image, video)]
     pub source: String,
     /// First source frame of the range.
     #[meta(min = 0, step = 1)]
@@ -90,7 +84,6 @@ pub struct MediaInParams {
 impl Default for MediaInParams {
     fn default() -> Self {
         Self {
-            kind: MediaInSourceKind::Image,
             source: String::new(),
             range_start_frame: 0,
             range_end_frame: None,
@@ -108,13 +101,18 @@ pub struct MediaIn {
     pub id: NodeId,
     #[params]
     pub params: MediaInParamsDelegate,
+    /// Set from the composition's `assets` when it is built.
+    pub kind: MediaInSourceKind,
 }
+
+/// The params only a video plays by, which a `media_in` showing an image leaves unset.
+const PLAYBACK_PARAMS: [&str; 4] = ["range_start_frame", "range_end_frame", "reverse", "on_end"];
 
 impl MediaIn {
     /// What the node shows at `ctx`'s frame.
     pub fn resolve(&self, ctx: &crate::expr::ExpressionContext<'_>) -> crate::Result<MediaInKind> {
         let params = self.params.eval(&DelegateEvalContext::new(self.id, ctx))?;
-        Ok(match params.kind {
+        Ok(match self.kind {
             MediaInSourceKind::Image => MediaInKind::Image {
                 image_id: params.source,
             },
@@ -142,6 +140,22 @@ impl MediaIn {
         "reverse",
         "on_end",
     ];
+
+    /// The playback params set to other than their defaults.
+    pub(crate) fn playback_params_set(&self) -> Vec<&'static str> {
+        let defaults = MediaInParamsDelegate::default().json_properties();
+        self.params
+            .json_properties()
+            .into_iter()
+            .filter(|(id, value)| {
+                PLAYBACK_PARAMS.contains(id)
+                    && !defaults
+                        .iter()
+                        .any(|(default, set)| default == id && set == value)
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
 }
 
 fn saturate_frame(frame: i64) -> u32 {
@@ -323,19 +337,17 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
     // An image changes only with the media store, which `images_changed` watches. Video changes
     // with the frame.
     fn staticness(&self, reads_frame: bool) -> Staticness {
-        match self.params.kind {
-            MediaInSourceKindDelegate::Image => held(reads_frame),
-            _ => Staticness::Never,
+        match self.kind {
+            MediaInSourceKind::Image => held(reads_frame),
+            MediaInSourceKind::Video => Staticness::Never,
         }
     }
 
     fn literal_param_errors(&self) -> Vec<(&'static str, String)> {
         use crate::node::Deferred;
-        let (MediaInSourceKindDelegate::Video, Deferred::Value(start), Some(Deferred::Value(end))) = (
-            &self.params.kind,
-            &self.params.range_start_frame,
-            &self.params.range_end_frame,
-        ) else {
+        let (Deferred::Value(start), Some(Deferred::Value(end))) =
+            (&self.params.range_start_frame, &self.params.range_end_frame)
+        else {
             return Vec::new();
         };
         if saturate_frame(*end) > saturate_frame(*start) {

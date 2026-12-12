@@ -49,7 +49,7 @@ pub struct LocalMediaStore {
 impl LocalMediaStore {
     pub fn new(root: PathBuf, config: &RenderConfig) -> Self {
         let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
-        let fonts = FontCatalog::new(config.font_dir(), &root);
+        let fonts = FontCatalog::new(config.font_dir(), &root, config.system_fonts);
         tracing::info!(
             media_root = %root.display(),
             prefer_hardware_decode = video_options.prefer_hardware_decode,
@@ -1264,6 +1264,7 @@ mod tests {
         let sources = crate::media::BoundSources {
             assets: &assets,
             bindings: &bindings,
+            staged: &|name| name == "clips/a.png",
         };
 
         assert_eq!(
@@ -1314,11 +1315,16 @@ mod tests {
                 "{gone}"
             );
         }
+        // A name the host staged is read from its files, and one bound to nothing is missing.
         assert!(
             sources
                 .check_source("clips/a.png", &[AssetKind::Image])
                 .is_ok()
         );
+        let unbound = sources
+            .check_source("clips/b.png", &[AssetKind::Image])
+            .unwrap_err();
+        assert_eq!(unbound.code(), "media.not_found");
     }
 
     #[test]
@@ -1353,6 +1359,7 @@ mod tests {
             serde_json::json!({
                 "timeline": { "fps": 60000.0 / 1001.0, "duration_frames": duration_frames },
                 "render_settings": { "width": 32, "height": 16 },
+                "assets": { "clip.mp4": "video", "tone.wav": "audio", "missing.mp4": "video" },
                 "audio": {
                     "tracks": [{ "id": "a" }],
                     "clips": [{

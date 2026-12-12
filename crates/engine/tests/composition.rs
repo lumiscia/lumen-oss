@@ -28,7 +28,7 @@ use std::sync::{
 
 /// A one-frame scene of `nodes` on a `width` by `height` canvas. A node's `in` maps each input
 /// port to a node id, or to an array of them for a variadic port, and the last node feeds the
-/// output.
+/// output. It declares `clip` as a video.
 fn scene((width, height): (u32, u32), nodes: Value) -> Composition {
     let Value::Array(mut nodes) = nodes else {
         panic!("scene nodes must be an array");
@@ -54,6 +54,7 @@ fn scene((width, height): (u32, u32), nodes: Value) -> Composition {
     lumen_engine::json::parse_value(&json!({
         "timeline": { "fps": 24, "duration_frames": 12 },
         "render_settings": { "width": width, "height": height },
+        "assets": { "clip": "video" },
         "nodes": nodes,
         "connections": connections,
     }))
@@ -368,6 +369,7 @@ fn media_prediction_follows_direct_ports() {
                 source: Deferred::value("plate".to_string()),
                 ..Default::default()
             },
+            ..MediaIn::default()
         })),
     );
     graph.nodes.insert(
@@ -385,7 +387,21 @@ fn media_prediction_follows_direct_ports() {
             source: Some(NodeId::new(2).into()),
         })),
     );
-    let composition = build(graph).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut builder = CompositionBuilder::new(
+        graph,
+        TimelineSettings {
+            fps: 30.0,
+            duration_frames: 1,
+        },
+        RenderSettings {
+            width: 100,
+            height: 100,
+        },
+    );
+    builder.assets.insert("plate".to_string(), AssetKind::Image);
+    let composition = builder
+        .build()
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
 
     let requirements =
         collect_frame_requirements(&composition, &TestMediaStore::image("plate", 8, 4), 0).unwrap();
@@ -424,9 +440,7 @@ fn media_prediction_visits_shared_inputs_once() {
     }
 
     // Each merge reads the one below it twice, so a walk without memory reaches the clip 16 times.
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } }),
-    ];
+    let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "clip" } })];
     for level in 1..=4u64 {
         nodes.push(json!({
             "id": level + 1, "type": "merge", "in": { "base": level, "overlay": level }
@@ -469,7 +483,6 @@ fn media_prediction_follows_a_videos_range_and_on_end() {
 
     let predicted = |params: Value, frame: u32| {
         let mut params = params.as_object().unwrap().clone();
-        params.insert("kind".into(), json!("video"));
         params.insert("source".into(), json!("clip"));
         let composition = scene(
             (8, 4),
@@ -548,10 +561,11 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
         let composition = lumen_engine::json::parse_value(&json!({
             "timeline": { "fps": 24, "duration_frames": 1000 },
             "render_settings": { "width": 8, "height": 4 },
+            "assets": { "clip": "video" },
             "compositions": { "card": {
                 "timeline": { "fps": template_fps, "duration_frames": 1000 },
                 "nodes": [
-                    { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+                    { "id": 1, "type": "media_in", "params": { "source": "clip" } },
                     { "id": 2, "type": "media_output" }
                 ],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
@@ -666,7 +680,7 @@ fn media_prediction_sees_a_video_shown_on_an_image_plane() {
     let composition = scene(
         (8, 4),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+            { "id": 1, "type": "media_in", "params": { "source": "clip" } },
             { "id": 2, "type": "image_plane_3d", "in": { "source": 1 } },
             { "id": 3, "type": "merge_3d", "in": { "objects": [2] } },
             { "id": 4, "type": "render_3d", "in": { "scene": 3 } },

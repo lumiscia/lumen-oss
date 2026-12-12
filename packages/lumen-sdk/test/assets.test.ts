@@ -5,7 +5,7 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 import { AssetUploadError } from "../src/assets.js";
 import { Lumen } from "../src/client.js";
 import { LumenError } from "../src/errors.js";
-import type { UploadAssetFiles, UploadAssetsProgress, UploadedAsset } from "../src/types.js";
+import type { UploadAssetsProgress, UploadedAsset } from "../src/types.js";
 
 const assets = {
   interview: { type: "asset", name: "interview", kind: "video" },
@@ -192,31 +192,47 @@ describe("Lumen uploadAssets", () => {
     expect(host.requests.some((request) => request.includes("logo.png"))).toBe(false);
   });
 
-  test("a missing file or a bad concurrency rejects before any request", async () => {
+  test("uploads only the assets given a file", async () => {
     const host = fakeHost(() => validated("video"));
-    const files = { interview: file("a.mp4") } as unknown as UploadAssetFiles<typeof assets>;
 
-    await expect(host.lumen.uploadAssets(assets, files)).rejects.toThrow(
-      new LumenError("invalid_upload", 'No file was given for asset "logo".'),
+    const result = await host.lumen.uploadAssets(assets, { interview: file("a.mp4") });
+
+    expect(Object.keys(result)).toEqual(["interview"]);
+    expectTypeOf(result).toEqualTypeOf<{
+      readonly interview: UploadedAsset<typeof assets.interview>;
+    }>();
+    expect(host.requests.some((request) => request.includes("logo"))).toBe(false);
+  });
+
+  test("an undeclared or lut asset or a bad concurrency rejects before any request", async () => {
+    const host = fakeHost(() => validated("video"));
+    const graded = { ...assets, look: { type: "asset", name: "look", kind: "lut" } } as const;
+    const unknown = { closing: file("b.mp4") } as never;
+
+    await expect(host.lumen.uploadAssets(assets, unknown)).rejects.toThrow(
+      new LumenError("invalid_upload", 'Expected an uploadable asset named "closing".'),
     );
     await expect(
       host.lumen.uploadAssets({ logo: assets.logo }, { logo: file("a.png") }, { concurrency: 0 }),
     ).rejects.toMatchObject({ code: "invalid_upload" });
     expect(host.requests).toEqual([]);
-    // @ts-expect-error every declared asset needs a file
-    void host.lumen.uploadAssets(assets, { interview: file("a.mp4") }).catch(() => {});
+    // @ts-expect-error `closing` isn't declared
+    void host.lumen.uploadAssets(assets, { closing: file("b.mp4") }).catch(() => {});
+    // @ts-expect-error a lut doesn't upload
+    void host.lumen.uploadAssets(graded, { look: file("look.cube") }).catch(() => {});
   });
 });
 
 describe("declared composition assets", () => {
-  const declared = defineAssets({ interview: "video", logo: "image" });
+  const declared = defineAssets({ interview: "video", logo: "image", serif: "font" });
   const film = composition({ assets: declared, root: n.media_in({ source: declared.interview }) });
   const binding = { media: "m_1" };
   const lumen = new Lumen({ apiKey: "k", fetch: (() => Promise.reject(new Error("x"))) as never });
   const settle = (promise: Promise<unknown>) => void promise.catch(() => {});
 
-  test("render and check need a binding for each declared name", () => {
+  test("render and check need a binding for each declared name but fonts", () => {
     settle(lumen.render(film, { assets: { interview: binding, logo: binding } }));
+    settle(lumen.render(film, { assets: { interview: binding, logo: binding, serif: binding } }));
     settle(
       lumen.check(film, { assets: { logo: binding }, media: { interview: "https://x/a.mp4" } }),
     );

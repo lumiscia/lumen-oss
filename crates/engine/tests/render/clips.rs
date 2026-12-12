@@ -296,11 +296,12 @@ fn a_hidden_clip_records_nothing_upstream() {
     let composition = scene(
         (4, 4),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             { "id": 2, "type": "clip", "in": { "source": 1 }, "params": { "start_frame": 5 } },
         ]),
     )
     .frames(12)
+    .assets(json!({ "plate": "image" }))
     .into();
     let media = TestMedia::default().image("plate", 4, 4, vec![255; 4 * 4 * 4]);
     let gpu = gpu();
@@ -410,8 +411,7 @@ fn video_chain(fps: &[u32]) -> Scene {
         json!([node, { "id": 2, "type": "media_output" }])
     };
     let clip = |name: String| playing(json!({ "type": "clip", "params": { "composition": name } }));
-    let video =
-        playing(json!({ "type": "media_in", "params": { "kind": "video", "source": "v" } }));
+    let video = playing(json!({ "type": "media_in", "params": { "source": "v" } }));
     let last = fps.len() - 1;
     let templates: serde_json::Map<_, _> = (1..=last)
         .map(|index| {
@@ -425,7 +425,7 @@ fn video_chain(fps: &[u32]) -> Scene {
         .collect();
     let mut root = template(fps[0], clip("t1".to_string()));
     root["compositions"] = Value::Object(templates);
-    Scene(root)
+    Scene(root).assets(json!({ "v": "video" }))
 }
 
 #[test]

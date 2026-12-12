@@ -133,8 +133,9 @@ pub fn linear_average(frames: &[&[u8]]) -> Vec<u8> {
 fn image_scene(width: u32, height: u32) -> Composition {
     scene(
         (width, height),
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "image" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "image" } }]),
     )
+    .assets(json!({ "image": "image" }))
     .into()
 }
 
@@ -270,7 +271,7 @@ fn an_srgb_blur_keeps_the_mean_code() {
         let mut scene = chain(
             (64, 64),
             vec![
-                json!({ "type": "media_in", "params": { "kind": "image", "source": "stripes" } }),
+                json!({ "type": "media_in", "params": { "source": "stripes" } }),
                 json!({ "type": "blur", "params": { "radius": 8 } }),
             ],
         );
@@ -288,7 +289,8 @@ fn an_srgb_blur_keeps_the_mean_code() {
     assert!(linear > 127.5 + 19.0, "{linear}");
 }
 
-/// `nodes` as a line, each fed by the one before.
+/// `nodes` as a line, each fed by the one before, which may read the images `image`, `plate`,
+/// `stripes`, `clear` and `edge`, and the LUT `grade.cube`.
 fn chain(canvas: (u32, u32), nodes: Vec<Value>) -> Scene {
     let nodes = nodes.into_iter().enumerate().map(|(index, mut node)| {
         node["id"] = json!(index + 1);
@@ -297,7 +299,10 @@ fn chain(canvas: (u32, u32), nodes: Vec<Value>) -> Scene {
         }
         node
     });
-    scene(canvas, Value::Array(nodes.collect()))
+    scene(canvas, Value::Array(nodes.collect())).assets(json!({
+        "image": "image", "plate": "image", "stripes": "image", "clear": "image",
+        "edge": "image", "grade.cube": "lut"
+    }))
 }
 
 /// A channel of an output pixel as a straight sRGB code.
@@ -317,7 +322,7 @@ fn transparent_and_coloured_edges_have_no_dark_fringe() {
         chain(
             (4, 4),
             vec![
-                json!({ "type": "media_in", "params": { "kind": "image", "source": "clear" } }),
+                json!({ "type": "media_in", "params": { "source": "clear" } }),
                 json!({ "type": kind, "params": params }),
             ],
         )
@@ -353,11 +358,12 @@ fn transparent_and_coloured_edges_have_no_dark_fringe() {
                 (4, 4),
                 json!([
                     { "id": 1, "type": "background", "params": { "paint": grey } },
-                    { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "clear" } },
+                    { "id": 2, "type": "media_in", "params": { "source": "clear" } },
                     { "id": 3, "type": "merge", "in": { "base": 1, "overlay": 2 },
                       "params": { "blend_mode": "multiply" } },
                 ]),
-            ),
+            )
+            .assets(json!({ "clear": "image" })),
             Expect::Uniform(grey),
         )
         .media(hidden_red),
@@ -447,7 +453,7 @@ fn a_black_white_edge_filters_in_linear_light() {
         chain(
             (16, 1),
             vec![
-                json!({ "type": "media_in", "params": { "kind": "image", "source": "edge" } }),
+                json!({ "type": "media_in", "params": { "source": "edge" } }),
                 json!({ "type": "transform", "params": {
                     "translate_x": 0.5, "sampling": "linear"
                 } }),
@@ -900,7 +906,7 @@ fn grade_with_cube(text: &str, params: Value, pixels: &[[u8; 4]], straight: bool
     let composition: Composition = chain(
         (width, 1),
         vec![
-            json!({ "type": "media_in", "params": { "kind": "image", "source": "image" } }),
+            json!({ "type": "media_in", "params": { "source": "image" } }),
             json!({ "type": "color_grade", "params": params }),
         ],
     )
@@ -1058,7 +1064,7 @@ fn effects_at_neutral_settings_pass_translucent_pixels_through() {
     for blend_space in ["linear", "srgb"] {
         let mut texels = |effect: Option<(&str, Value)>| {
             let mut nodes = vec![
-                json!({ "type": "media_in", "params": { "kind": "image", "source": "plate" } }),
+                json!({ "type": "media_in", "params": { "source": "plate" } }),
                 json!({ "type": "exposure", "params": { "exposure": 2 } }),
             ];
             nodes.extend(effect.map(|(kind, params)| json!({ "type": kind, "params": params })));

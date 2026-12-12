@@ -104,6 +104,8 @@ struct DocumentJson {
     #[serde(default)]
     blend_space: BlendSpace,
     #[serde(default)]
+    assets: BTreeMap<String, AssetKind>,
+    #[serde(default)]
     compositions: BTreeMap<String, Object<TemplateJson>>,
     #[serde(default, deserialize_with = "present")]
     audio: Option<Object<AudioJson>>,
@@ -140,6 +142,15 @@ impl DocumentJson {
                 "audio": { "$ref": "#/$defs/audio" },
                 "render_settings": { "$ref": "#/$defs/renderSettings" },
                 "blend_space": { "$ref": "#/$defs/blendSpace" },
+                "assets": {
+                    "description": "The assets the composition and its templates read, each name with the kind of asset it is. Media params, audio clips, clip asset props and `media_*` reads name only these. A `font_family` naming a `font` asset requires that font. Hosts bind the names to files or uploaded media outside the document.",
+                    "type": "object",
+                    "propertyNames": { "minLength": 1, "not": { "pattern": "^(=|asset:|lumen:)" } },
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": ["video", "audio", "image", "font", "model", "environment", "lut"]
+                    }
+                },
                 "functions": {
                     "description": "Expression functions keyed by signature, such as `rise(start)`. Calls expand where they're used.",
                     "type": "object",
@@ -1081,7 +1092,8 @@ pub fn check_value(
     }
 }
 
-/// [`check_value`] for a composition already parsed from `root`.
+/// [`check_value`] for a composition already parsed from `root`, or from `root` with its timing
+/// expressions resolved. A declared asset only those expressions read counts as read.
 pub fn check_composition(
     composition: &Composition,
     root: &Value,
@@ -1097,6 +1109,22 @@ pub fn check_composition(
             checked(family) || known_font(family)
         }));
     }
+    let timed = timing::timing_reads(root);
+    diagnostics.extend(
+        crate::composition::unused_assets(composition)
+            .into_iter()
+            .filter(|name| !timed.contains(*name))
+            .map(|name| {
+                let warning = Warning {
+                    at: At::default(),
+                    kind: WarningKind::AssetUnused {
+                        name: name.to_string(),
+                    },
+                };
+                let path = format!("/assets/{}", crate::diagnostic::escape(name));
+                Diagnostic::from_warning(&warning, path)
+            }),
+    );
     diagnostics.truncate(MAX_DIAGNOSTICS);
     diagnostics
 }
@@ -1209,6 +1237,7 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
             timeline,
             render_settings,
         },
+        assets: document.assets,
         audio,
         compositions: templates,
         shaders: document.shaders,
@@ -1582,7 +1611,15 @@ fn source_errors(
     let mut errors = Vec::new();
     crate::media::walk_media(composition, &mut |found| {
         let (source, kinds, at) = match found {
-            Found::Media { source, kinds, at } => (source, kinds, at),
+            Found::Media {
+                source, kinds, at, ..
+            } => {
+                let kinds = match composition.assets().get(source) {
+                    Some(&declared) => crate::composition::asset_reads(declared, &kinds),
+                    None => kinds,
+                };
+                (source, kinds, at)
+            }
             Found::Font { family, at } if sources.checks_font(family) => {
                 (family, vec![AssetKind::Font], MediaLocation::Node(at))
             }
@@ -1596,8 +1633,9 @@ fn source_errors(
     errors
 }
 
-/// A warning for each family a text node names as a literal that `known_font` can't resolve. The
-/// bundled family always resolves, and a family checked as a source is an error instead.
+/// A diagnostic for each family a text node names as a literal that `known_font` can't resolve:
+/// an error for a family declared as a `font` asset, which must resolve, and a warning for any
+/// other. The bundled family always resolves.
 fn font_fallbacks(
     composition: &Composition,
     root: &Value,
@@ -1609,6 +1647,14 @@ fn font_fallbacks(
             return;
         };
         if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(family) {
+            return;
+        }
+        if composition.requires_font(family) {
+            let error = LumenError::from(crate::error::MediaError::from(
+                crate::error::MediaFailure::not_found(family, "no font has this family name"),
+            ))
+            .media_used_as(&[AssetKind::Font], || MediaLocation::Node(at));
+            warnings.push(Diagnostic::from_error(&error, root));
             return;
         }
         let warning = Warning {

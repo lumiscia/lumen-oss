@@ -691,7 +691,7 @@ fn motion_blur() -> Value {
 /// A 1080p video through a time remap, an exposure, a blur and a moving transform.
 fn remapped_media() -> Value {
     let nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "video" } }),
+        json!({ "id": 1, "type": "media_in", "params": { "source": "video" } }),
         json!({ "id": 2, "type": "time_remap", "params": { "frame": "=mod(frame * 0.5, 120)" } }),
         json!({ "id": 3, "type": "exposure", "params": { "exposure": "=sin(frame / 30) * 0.5" } }),
         json!({ "id": 4, "type": "blur", "params": { "radius": 6 } }),
@@ -701,7 +701,7 @@ fn remapped_media() -> Value {
         json!({ "id": 6, "type": "background", "params": { "paint": [8, 8, 10, 255] } }),
         json!({ "id": 7, "type": "merge" }),
     ];
-    graph(
+    let mut document = graph(
         600,
         nodes,
         vec![
@@ -712,7 +712,9 @@ fn remapped_media() -> Value {
             (6, 7, "base"),
             (5, 7, "overlay"),
         ],
-    )
+    );
+    document["assets"] = json!({ "video": "video" });
+    document
 }
 
 /// A `width` × `height` source of `kind` scaled around its centre to about `scale`, which an
@@ -730,13 +732,15 @@ fn minified(
     let swing = if scale == 1.0 { 0.0 } else { scale * 0.04 };
     let scale_at = format!("={scale} + {swing} * sin(frame / 10)");
     let nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": kind, "source": source } }),
+        json!({ "id": 1, "type": "media_in", "params": { "source": source } }),
         json!({ "id": 2, "type": "transform", "params": {
             "scale_x": scale_at, "scale_y": scale_at,
             "translate_x": centre.0 - width / 2.0, "translate_y": centre.1 - height / 2.0,
         } }),
     ];
-    graph(240, nodes, vec![(1, 2, "source")])
+    let mut document = graph(240, nodes, vec![(1, 2, "source")]);
+    document["assets"] = json!({ source: kind });
+    document
 }
 
 /// A shader whose source an expression selects, and a switch between two branches.

@@ -4,7 +4,10 @@
 //! composition loads: [`timing_preflight`] names the media they read, and [`resolve_timing`]
 //! writes their values into the document from that media's metadata.
 
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +15,7 @@ use serde_json::Value;
 use super::{DEFAULT_FPS, ParseError, StringParam, classify_string, dotted};
 use crate::{
     audio::AudioResolver,
-    error::{At, DocumentError, LumenError, MediaError},
+    error::{At, DocumentError, GraphValidationError, LumenError, MediaError},
     expr::{
         BuiltinFn, ExprNode, Expression, ExpressionContext, ExpressionValue, FunctionScope,
         GlobalVar, UnaryOp, functions::visit, quoted_source,
@@ -41,28 +44,20 @@ pub struct MediaTiming {
 pub struct TimingPreflight<'a> {
     /// When any expression needs media, use placeholders until the host supplies metadata.
     pub document: Cow<'a, Value>,
-    /// The candidate kinds of each media read. Width accepts image or video, duration audio or
-    /// video. A source read both ways must supply both values.
+    /// The declared kind of each asset the expressions read.
     pub inputs: BTreeMap<String, Vec<AssetKind>>,
 }
 
 pub fn timing_preflight(root: &Value) -> Result<TimingPreflight<'_>, ParseError> {
     let timings = timings(root).map_err(|errors| ParseError::new(root, errors))?;
-    let mut inputs = BTreeMap::new();
-    for timing in &timings {
-        visit(timing.expression.ast(), &mut |node| {
-            if let Some((function, name)) = media_read(node) {
-                let kinds = inputs
-                    .entry(name.to_string())
-                    .or_insert_with(|| vec![AssetKind::Video, AssetKind::Image, AssetKind::Audio]);
-                kinds.retain(|kind| match function {
-                    BuiltinFn::MediaWidth | BuiltinFn::MediaHeight => *kind != AssetKind::Audio,
-                    BuiltinFn::MediaDuration => *kind != AssetKind::Image,
-                    _ => *kind == AssetKind::Video,
-                });
-            }
-        });
-    }
+    let assets = declared_assets(root);
+    let inputs: BTreeMap<String, Vec<AssetKind>> = read_names(&timings)
+        .into_iter()
+        .filter_map(|name| {
+            let kind = *assets.get(&name)?;
+            Some((name, vec![kind]))
+        })
+        .collect();
     let document = if inputs.is_empty() {
         resolve_parsed(root, &timings, &mut |_| {
             Err("no metadata was given for it".into())
@@ -310,6 +305,7 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
         .unwrap_or_default();
     let _scope = FunctionScope::enter(&functions)
         .map_err(|error| vec![DocumentError::Function { error }.into()])?;
+    let assets = declared_assets(root);
     let mut timings = Vec::new();
     let mut errors = Vec::new();
     for (pointer, unit, source) in found {
@@ -322,7 +318,10 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
                 };
                 match problem(&timing.expression, matches!(unit, Unit::Parameter)) {
                     Some(problem) => errors.push(timing.error(problem)),
-                    None => timings.push(timing),
+                    None => match asset_problem(&timing, &assets) {
+                        Some(error) => errors.push(error),
+                        None => timings.push(timing),
+                    },
                 }
             }
             Err(error) => {
@@ -345,6 +344,87 @@ pub(crate) fn is_prop_read(args: &[ExprNode]) -> bool {
         [ExprNode::Builtin(BuiltinFn::Prop, name)]
             if matches!(name.as_slice(), [ExprNode::Literal(ExpressionValue::String(_))])
     )
+}
+
+/// The names `root`'s timing expressions read media of, or none when they don't parse.
+pub(super) fn timing_reads(root: &Value) -> BTreeSet<String> {
+    read_names(&timings(root).unwrap_or_default())
+}
+
+/// The names `timings` read media of.
+fn read_names(timings: &[Timing]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for timing in timings {
+        visit(timing.expression.ast(), &mut |node| {
+            if let Some((_, name)) = media_read(node) {
+                names.insert(name.to_string());
+            }
+        });
+    }
+    names
+}
+
+/// The kinds `root`'s `assets` declares, leaving out what isn't a declaration, which loading the
+/// composition reports.
+fn declared_assets(root: &Value) -> BTreeMap<String, AssetKind> {
+    (root
+        .get("assets")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten())
+    .filter_map(|(name, kind)| Some((name.clone(), AssetKind::deserialize(kind).ok()?)))
+    .collect()
+}
+
+/// An error for the first `media_*` read in `timing` of a name `assets` doesn't declare, or of an
+/// asset whose kind has no such value: a width of audio, a duration of an image, or a frame rate
+/// or frame count of anything but a video.
+fn asset_problem(timing: &Timing, assets: &BTreeMap<String, AssetKind>) -> Option<LumenError> {
+    let mut error = None;
+    visit(timing.expression.ast(), &mut |node| {
+        let Some((builtin, name)) = media_read(node).filter(|_| error.is_none()) else {
+            return;
+        };
+        let call = format!("`{}('{name}')`", builtin.name());
+        let source = &timing.expression.source;
+        let pointer = timing.pointer.as_str().into();
+        error = match assets.get(name) {
+            None => Some(
+                GraphValidationError::UndeclaredAsset {
+                    at: At::default(),
+                    field: pointer,
+                    details: format!(
+                        "`{}`: `={source}` reads {call}, and `{name}` is not a declared asset: \
+                         declare it in `assets`",
+                        dotted(&timing.pointer)
+                    ),
+                }
+                .into(),
+            ),
+            Some(&kind) => {
+                let reads = match builtin {
+                    BuiltinFn::MediaWidth | BuiltinFn::MediaHeight => {
+                        matches!(kind, AssetKind::Image | AssetKind::Video)
+                    }
+                    BuiltinFn::MediaDuration => matches!(kind, AssetKind::Audio | AssetKind::Video),
+                    _ => kind == AssetKind::Video,
+                };
+                (!reads).then(|| {
+                    GraphValidationError::AssetKindMismatch {
+                        at: At::default(),
+                        field: pointer,
+                        details: format!(
+                            "`{}`: `={source}` reads {call}, and `{name}` is declared as {kind}, \
+                             which has no such value",
+                            dotted(&timing.pointer)
+                        ),
+                    }
+                    .into()
+                })
+            }
+        };
+    });
+    error
 }
 
 /// `node` as a `media_*` read of a literal name.
@@ -508,6 +588,7 @@ mod tests {
             "timeline": { "fps": 30, "duration_frames": duration_frames },
             "render_settings": { "width": 64, "height": 36 },
             "functions": { "frames_of(name)": "ceil(media_duration(name) * fps)" },
+            "assets": { "intro.mp4": "video", "outro.mp4": "video", "song.mp3": "audio" },
             "audio": {
                 "tracks": [{ "id": "music" }],
                 "clips": [{
@@ -621,6 +702,12 @@ mod tests {
         assert_eq!(resolved["audio"]["clips"][0]["duration_ms"], json!(4201));
         let composition = crate::json::parse_value(&resolved).unwrap();
         assert_eq!(composition.timeline().duration_frames, 301);
+        // `intro.mp4` is read only by the expressions, which the check reads in `root`.
+        let unused: Vec<_> = crate::json::check_composition(&composition, &root, None, None)
+            .into_iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.path))
+            .collect();
+        assert_eq!(unused, [("asset.unused", "/assets/outro.mp4".to_string())]);
 
         let literal = document(json!(90), json!(1000));
         assert!(timing_media(&literal).is_empty());
@@ -644,7 +731,11 @@ mod tests {
             ),
             (
                 json!("=media_fps('song.mp3')"),
-                "`song.mp3` has no frame rate",
+                "`song.mp3` is declared as audio, which has no such value",
+            ),
+            (
+                json!("=media_frames('gone.mp4')"),
+                "`gone.mp4` is not a declared asset: declare it in `assets`",
             ),
             (
                 json!("=media_frames('outro.mp4')"),

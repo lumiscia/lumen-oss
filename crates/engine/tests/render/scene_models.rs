@@ -4,11 +4,12 @@ use lumen_engine::{composition::Composition, gpu::RenderTarget};
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, Quad, SIZE, fox, fox_media, gradient, image, material, merge, model, model_glb, ortho,
-    plane, plate, quads, render_3d, render_3d_with, rgba_png, texel_png, unlit, with_material,
+    CENTER, Quad, SIZE, declaring, fox, fox_media, gradient, image, material, merge, model,
+    model_glb, ortho, plane, plate, quads, render_3d, render_3d_with, rgba_png, texel_png, unlit,
+    with_material,
 };
 use crate::support::{
-    BLUE, CLEAR, Case, Expect, Frame, GREEN, RED, Scene, TestMedia, check, gpu, render, scene,
+    BLUE, CLEAR, Case, Expect, Frame, GREEN, RED, Scene, TestMedia, check, gpu, render,
 };
 
 #[test]
@@ -301,7 +302,7 @@ fn the_texture_input_shows_on_the_named_material_as_an_image_plane_shows_it() {
         Case::new(
             "filling the frame, one texel to a pixel",
             full,
-            Expect::Matches(scene(SIZE, json!([plate(1)])).into()),
+            Expect::Matches(declaring(json!([plate(1)])).into()),
         )
         .media(full_media)
         .tolerance(1),

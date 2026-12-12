@@ -264,7 +264,9 @@ fn plate() -> TestMedia {
 
 /// A square canvas of `nodes`, long enough to render at frame 3.
 fn canvas(size: u32, nodes: Value) -> Scene {
-    scene((size, size), nodes).frames(4)
+    scene((size, size), nodes)
+        .assets(json!({ "plate": "image" }))
+        .frames(4)
 }
 
 fn text(m: Moment, content: &str, size: u32, params: Value) -> Value {
@@ -283,7 +285,7 @@ fn moved_plate(m: Moment, x0: f64, speed: f64, rotate: f64) -> Scene {
     canvas(
         64,
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": PLATE } },
+            { "id": 1, "type": "media_in", "params": { "source": PLATE } },
             { "id": 2, "type": "transform", "in": { "source": 1 }, "params": {
                 "translate_x": x, "translate_y": 20, "rotate": rotate, "motion_blur": m.angle(),
             } },

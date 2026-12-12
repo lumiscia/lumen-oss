@@ -471,6 +471,7 @@ fn by_expression() -> crate::support::Scene {
     ])
     .frames(30)
     .fps(30.0)
+    .assets(json!({ "fox.glb": "model" }))
 }
 
 #[test]
@@ -484,7 +485,8 @@ fn instances_of_a_skinned_model_share_its_pose_and_animate() {
         vec![fox(10, -0.6), fox(11, 0.6), merge(12, &[10, 11])]
     })
     .frames(30)
-    .fps(30.0);
+    .fps(30.0)
+    .assets(json!({ "fox.glb": "model" }));
     check(vec![
         Case::new(
             "two walking foxes at several frames, which pose differently at each of them",

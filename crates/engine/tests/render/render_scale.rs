@@ -66,7 +66,7 @@ fn layered() -> Composition {
             { "id": 5, "type": "text", "params": {
                 "content": "Ag", "font_family": "Inter", "font_size": 20,
                 "position": [10, 36], "color": [255, 255, 255, 255] } },
-            { "id": 6, "type": "media_in", "params": { "kind": "image", "source": "photo" } },
+            { "id": 6, "type": "media_in", "params": { "source": "photo" } },
             { "id": 7, "type": "crop", "in": { "source": 6 },
               "params": { "x": 4, "y": 4, "width": 24, "height": 24 } },
             { "id": 8, "type": "resize", "in": { "source": 7 },
@@ -78,6 +78,7 @@ fn layered() -> Composition {
             { "id": 11, "type": "multimerge", "in": { "layers": [1, 3, 4, 5, 10] } },
         ]),
     )
+    .assets(json!({ "photo": "image" }))
     .into()
 }
 

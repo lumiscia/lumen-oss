@@ -15,8 +15,11 @@ use crate::support::{
 const CANVAS: (u32, u32) = (32, 16);
 const INTER: &[u8] = include_bytes!("../../../text/assets/inter/InterVariable-Latin.ttf");
 
+/// A scene of `nodes`, which may read the images `logo`, `red`, `blue`, `a` and `b`.
 fn canvas(nodes: Vec<Value>) -> Scene {
-    scene(CANVAS, json!(nodes)).frames(12)
+    scene(CANVAS, json!(nodes)).frames(12).assets(json!({
+        "logo": "image", "red": "image", "blue": "image", "a": "image", "b": "image"
+    }))
 }
 
 fn background(id: u32, color: [u8; 4]) -> Value {

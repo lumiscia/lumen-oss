@@ -22,7 +22,7 @@
       "type": "object"
     },
     "AssetKind": {
-      "description": "What an asset holds, which its store knows from checking it.",
+      "description": "What an asset holds, which its store knows from checking it, and what a composition's\n`assets` declares each name to be.",
       "oneOf": [
         {
           "enum": ["image", "video", "audio", "font"],
@@ -268,6 +268,24 @@
           "severity": "error"
         },
         {
+          "code": "asset.undeclared",
+          "foundBy": "check",
+          "meaning": "A media param, an audio clip, a clip's asset prop or a media metadata expression names something `assets` doesn't declare.",
+          "severity": "error"
+        },
+        {
+          "code": "asset.wrong_kind",
+          "foundBy": "check",
+          "meaning": "A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound.",
+          "severity": "error"
+        },
+        {
+          "code": "asset.unused",
+          "foundBy": "check",
+          "meaning": "`assets` declares an asset nothing reads.",
+          "severity": "warning"
+        },
+        {
           "code": "font.fallback",
           "foundBy": "check, render",
           "meaning": "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.",
@@ -455,32 +473,6 @@
         }
       ]
     },
-    "DynamicMediaUse": {
-      "description": "A media param set by an expression, whose source would be known only when a frame evaluates\nit. Validation rejects such params, so none is listed; the type stays for the inventory's\nwire format.",
-      "properties": {
-        "kinds": {
-          "items": {
-            "$ref": "#/$defs/AssetKind"
-          },
-          "type": "array"
-        },
-        "node": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "param": {
-          "description": "The param's path in the node's `params`, such as `source` or `content[1].font_family`.",
-          "type": "string"
-        },
-        "template": {
-          "description": "The template the node is in, absent for the root.",
-          "type": "string"
-        }
-      },
-      "required": ["node", "param", "kinds"],
-      "type": "object"
-    },
     "EvaluateRequest": {
       "additionalProperties": false,
       "description": "Which param of which node to evaluate, and when.",
@@ -646,13 +638,6 @@
     "MediaInventory": {
       "description": "Everything a composition needs before it renders, found without rendering it.",
       "properties": {
-        "dynamic": {
-          "description": "Always empty: every media source is named before rendering.",
-          "items": {
-            "$ref": "#/$defs/DynamicMediaUse"
-          },
-          "type": "array"
-        },
         "fonts": {
           "items": {
             "$ref": "#/$defs/FontDependency"
@@ -667,7 +652,7 @@
           "type": "array"
         }
       },
-      "required": ["media", "dynamic", "fonts"],
+      "required": ["media", "fonts"],
       "type": "object"
     },
     "MediaLocation": {

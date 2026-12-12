@@ -4,20 +4,25 @@ use serde_json::{Value, json};
 
 use lumen_engine::composition::Composition;
 
-use crate::support::{Frame, TestMedia, gpu, render, render_working_space, scene};
+use crate::support::{Frame, Scene, TestMedia, gpu, render, render_working_space, scene};
 
 const CANVAS: u32 = 256;
 /// The code of the grey that is half the light of white once encoded.
 const MID_GREY: u8 = 188;
 
+/// A scene of `nodes`, which may read the images `plate`, `red` and `blue`.
+fn images(canvas: (u32, u32), nodes: Value) -> Scene {
+    scene(canvas, nodes).assets(json!({ "plate": "image", "red": "image", "blue": "image" }))
+}
+
 /// `node` shown on the canvas with an image named `plate` for its source.
 fn composition(mut node: Value) -> Composition {
     node["id"] = json!(2);
     node["in"] = json!({ "source": 1 });
-    scene(
+    images(
         (CANVAS, CANVAS),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             node,
         ]),
     )
@@ -126,10 +131,10 @@ fn a_footprint_past_the_filters_span_reads_a_smaller_level() {
     let frame = draw(resize(16, 16), size, stripes());
     assert_grey(&inside(&frame, 16, 1), 3, "resize");
     // A cropped source's image is part of its texture, and shrinks the same.
-    let composition: Composition = scene(
+    let composition: Composition = images(
         (CANVAS, CANVAS),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             { "id": 2, "type": "crop", "in": { "source": 1 },
               "params": { "x": 72, "y": 72, "width": 256, "height": 256 } },
             { "id": 3, "type": "resize", "in": { "source": 2 },
@@ -256,10 +261,10 @@ fn working_texels(node: Value) -> Vec<[f32; 4]> {
     let mut node = node;
     node["id"] = json!(2);
     node["in"] = json!({ "source": 1 });
-    let composition: Composition = scene(
+    let composition: Composition = images(
         (16, 16),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             node,
         ]),
     )
@@ -379,10 +384,10 @@ fn a_zoom_changes_every_pixel_by_little_at_each_step() {
             [f64::from(cx) + 0.5, f64::from(cy)]
         };
         let frames = 500;
-        let composition: Composition = scene(
+        let composition: Composition = images(
             (width, height),
             json!([
-                { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+                { "id": 1, "type": "media_in", "params": { "source": "plate" } },
                 { "id": 2, "type": "transform", "in": { "source": 1 }, "params": {
                     "scale_x": "=1.1 - 0.002 * frame", "scale_y": "=1.1 - 0.002 * frame",
                     "custom_pivot": true, "pivot_x": pivot[0], "pivot_y": pivot[1] } },
@@ -433,14 +438,14 @@ fn a_chain_kept_for_one_source_is_not_read_for_another_that_changes() {
                 "params": { "scale_x": "=0.1 + 0.001 * frame", "scale_y": "=0.1 + 0.001 * frame",
                             "translate_x": shift } })
     };
-    let composition: Composition = scene(
+    let composition: Composition = images(
         (size, size),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "red" } },
+            { "id": 1, "type": "media_in", "params": { "source": "red" } },
             { "id": 2, "type": "resize", "in": { "source": 1 },
               "params": { "width": size, "height": size } },
             shrink(3, 2, -32),
-            { "id": 4, "type": "media_in", "params": { "kind": "image", "source": "blue" } },
+            { "id": 4, "type": "media_in", "params": { "source": "blue" } },
             { "id": 5, "type": "exposure", "in": { "source": 4 },
               "params": { "exposure": "=0.2 * frame" } },
             shrink(6, 5, 32),

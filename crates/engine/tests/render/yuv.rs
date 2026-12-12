@@ -269,8 +269,8 @@ fn yuv_frames_convert_to_premultiplied_rgba() {
         };
         let composition = scene(
             (width, height),
-            json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip", "alpha": alpha } }]),
-        )
+            json!([{ "id": 1, "type": "media_in", "params": { "source": "clip", "alpha": alpha } }]),
+        ).assets(json!({ "clip": "video" }))
         .into();
         let shown = gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
         for y in 0..height {
@@ -305,8 +305,8 @@ fn raw_rgba_video_is_premultiplied_unless_the_node_says_it_already_is() {
     ] {
         let composition = scene(
             (1, 1),
-            json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip", "alpha": alpha } }]),
-        )
+            json!([{ "id": 1, "type": "media_in", "params": { "source": "clip", "alpha": alpha } }]),
+        ).assets(json!({ "clip": "video" }))
         .into();
         let shown = gpu.with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
         let actual = shown.pixel(0, 0);
@@ -334,10 +334,10 @@ fn premultiplied_colour_above_its_alpha_keeps_its_light_as_rgba_video_does() {
         let composition = scene(
             (WIDTH, HEIGHT),
             json!([
-                { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip", "alpha": "premultiplied" } },
+                { "id": 1, "type": "media_in", "params": { "source": "clip", "alpha": "premultiplied" } },
                 { "id": 2, "type": "exposure", "in": { "source": 1 }, "params": { "exposure": -3 } },
             ]),
-        )
+        ).assets(json!({ "clip": "video" }))
         .into();
         gpu()
             .with_renderer(|renderer| render(renderer, &composition, 0.0, media))
