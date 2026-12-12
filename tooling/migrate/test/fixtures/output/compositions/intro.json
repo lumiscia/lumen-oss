@@ -1,0 +1,49 @@
+{
+  "nodes": [
+    { "id": 1, "type": "media_in", "params": { "source": "interview" } },
+    {
+      "id": 2,
+      "type": "text",
+      "params": {
+        "text": "asset:not-a-reference",
+        "font_family": "Roboto",
+        "content": [{ "text": "Hi", "font_family": "m_font" }]
+      }
+    },
+    {
+      "id": 3,
+      "type": "media_in",
+      "params": { "source": "=when(time > 1, 'asset:m_a', 'asset:m_b')" }
+    },
+    {
+      "id": 4,
+      "type": "clip",
+      "params": {
+        "composition": "card",
+        "props": { "photo": "m_photo", "title": "asset:m_title" }
+      }
+    },
+    { "id": 5, "type": "media_in", "params": { "source": "asset:m_taken" } },
+    { "id": 6, "type": "media_in", "params": { "source": "m_taken" } }
+  ],
+  "connections": [],
+  "audio": {
+    "tracks": [{ "id": "music" }],
+    "clips": [
+      {
+        "id": "a",
+        "track_id": "music",
+        "source_id": "interview",
+        "start_ms": 0,
+        "duration_ms": 1000
+      }
+    ]
+  },
+  "compositions": {
+    "card": {
+      "props": { "photo": { "type": "asset", "kind": "image" }, "title": { "type": "string" } },
+      "nodes": [{ "id": 1, "type": "model_3d", "params": { "source": "m_model" } }],
+      "connections": []
+    }
+  }
+}
