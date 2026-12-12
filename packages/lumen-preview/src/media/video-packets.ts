@@ -48,9 +48,14 @@ export class VideoPacketReader {
 
   async read(packet: number): Promise<VideoPacket> {
     const at = this.locate(packet);
-    const [start, end, timestamp, duration, key, alphaStart, alphaEnd] = Array.from(
-      this.batch.subarray(at, at + STRIDE),
-    ) as [number, number, number, number, number, number, number];
+    const batch = this.batch;
+    const start = batch[at]!;
+    const end = batch[at + 1]!;
+    const timestamp = batch[at + 2]!;
+    const duration = batch[at + 3]!;
+    const key = batch[at + 4]!;
+    const alphaStart = batch[at + 5]!;
+    const alphaEnd = batch[at + 6]!;
     const data = await this.bytes(packet, start, end);
     const alpha = alphaEnd > alphaStart ? await this.bytes(packet, alphaStart, alphaEnd) : null;
     return { data, alpha, timestamp, duration, key: key === 1 };

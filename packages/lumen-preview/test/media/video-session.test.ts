@@ -41,6 +41,9 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
     height: () => 90,
     packetCount: () => packets.length,
     rotation: () => 0,
+    previousSync(before: number) {
+      return packets.slice(0, before).findLastIndex((packet) => packet.key);
+    },
     seekFrame(frame: number) {
       const target = presentation[frame];
       if (target === undefined) {
@@ -267,18 +270,24 @@ describe("VideoSession decoding", () => {
     session.dispose();
   });
 
-  it("retries from the start when an AVC recovery point cannot open a decoder", async () => {
-    openWith(reorderedPackets(12));
+  it("retries an AVC recovery point locally and keeps distant seeks fast", async () => {
+    openWith(reorderedPackets(100));
     const session = createSession();
     const decode = vi.spyOn(FakeVideoDecoder.prototype, "decode").mockImplementationOnce(() => {
       throw new DOMException("Decoding error", "EncodingError");
     });
     try {
-      expect(await shownFrames(session, [6, 7])).toEqual([
-        [6, 6],
-        [7, 7],
+      expect(await shownFrames(session, [82, 83])).toEqual([
+        [82, 82],
+        [83, 83],
       ]);
-      expect(FakeVideoDecoder.decoded[0]).toBe(0);
+      expect(FakeVideoDecoder.decoded[0]).toBe(76);
+      FakeVideoDecoder.decoded = [];
+      await shownFrames(session, [42]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(40);
+      FakeVideoDecoder.decoded = [];
+      await shownFrames(session, [82]);
+      expect(FakeVideoDecoder.decoded[0]).toBe(76);
     } finally {
       decode.mockRestore();
       session.dispose();

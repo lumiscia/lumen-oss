@@ -51,7 +51,7 @@ export class VideoSession {
   private readonly abort = new AbortController();
   private cursor: DecodeCursor | null = null;
   private disposed = false;
-  private needsContinuousDecode = false;
+  private readonly recoveryStarts = new Map<number, number>();
   private operationQueue = Promise.resolve();
   private setupPromise: Promise<VideoSetup> | null = null;
 
@@ -212,9 +212,9 @@ export class VideoSession {
    * Decodes on from where the last frame left off when that reaches `frame` without passing a
    * key packet, and otherwise restarts at the key packet before it.
    */
-  private async decodeFrame(setup: VideoSetup, frame: number): Promise<VideoFrame> {
+  private async decodeFrame(setup: VideoSetup, frame: number, retries = 0): Promise<VideoFrame> {
     const { first: sync, target } = setup.timeline.seekFrame(frame);
-    const first = this.needsContinuousDecode ? 0 : sync;
+    const first = this.recoveryStarts.get(sync) ?? sync;
     const { packets } = setup;
     const timestamp = packets.timestamp(target);
 
@@ -263,7 +263,7 @@ export class VideoSession {
     } catch (error) {
       best?.close();
       // Some H.264 sync packets are recovery points in an open GOP. A browser may
-      // require an IDR to start decoding. Retry once from the beginning for this file.
+      // require an IDR. Try two earlier sync samples before falling back to packet zero.
       if (
         cursor.start > 0 &&
         setup.config.codec.startsWith("avc1") &&
@@ -271,9 +271,10 @@ export class VideoSession {
         error instanceof DOMException &&
         ["EncodingError", "DataError"].includes(error.name)
       ) {
-        this.needsContinuousDecode = true;
+        const earlier = retries < 2 ? (setup.index.previousSync(cursor.start) ?? 0) : 0;
+        this.recoveryStarts.set(sync, this.recoveryStarts.get(earlier) ?? earlier);
         this.closeCursor();
-        return this.decodeFrame(setup, frame);
+        return this.decodeFrame(setup, frame, retries + 1);
       }
       throw error;
     }

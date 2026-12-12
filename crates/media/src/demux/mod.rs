@@ -120,6 +120,8 @@ pub struct Track {
     pub preroll: i64,
     /// Presented video packets sorted by timestamp, then decode order.
     order: Vec<u32>,
+    /// Sync packets in decode order.
+    sync: Vec<u32>,
 }
 
 impl Track {
@@ -142,6 +144,7 @@ impl Track {
             sample_rate: 0,
             preroll: 0,
             order: Vec::new(),
+            sync: Vec::new(),
         }
     }
 
@@ -172,6 +175,7 @@ impl Track {
             let mut order = Vec::with_capacity(self.packets.len());
             for (i, packet) in self.packets.iter().enumerate() {
                 if packet.key {
+                    self.sync.push(i as u32);
                     earliest_sync = earliest_sync.min(packet.pts);
                 }
                 if (earliest_sync.max(self.start)..self.duration).contains(&packet.pts) {
@@ -229,10 +233,19 @@ impl Track {
         let first_at_pts =
             self.order[..at].partition_point(|&i| self.packets[i as usize].pts < pts);
         let target = self.order[first_at_pts] as usize;
-        let first = self.packets[..=target]
+        let end = self.sync.partition_point(|&key| key as usize <= target);
+        let first = self.sync[..end]
             .iter()
-            .rposition(|p| p.key && p.pts <= pts)?;
+            .rev()
+            .map(|&key| key as usize)
+            .find(|&key| self.packets[key].pts <= pts)?;
         Some(Seek { first, target })
+    }
+
+    /// An earlier decoder entry point when a browser refuses an AVC recovery point.
+    pub fn previous_sync(&self, before: u32) -> Option<u32> {
+        let end = self.sync.partition_point(|&key| key < before);
+        end.checked_sub(1).map(|i| self.sync[i])
     }
 
     /// Presented video packet indices in display order. Empty for audio, which presents in

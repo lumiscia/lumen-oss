@@ -33,6 +33,7 @@ export interface MediaIndex {
   duration(audio: boolean): number;
   packetCount(audio: boolean): number;
   writeBatch(audio: boolean, first: number, count: number): Float64Array;
+  previousSync(before: number): number | undefined;
   seekFrame(frame: number): Uint32Array | undefined;
   seekFrameAtRate(frame: number, fps: number): Uint32Array | undefined;
   free(): void;

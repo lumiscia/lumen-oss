@@ -5,7 +5,7 @@ import type { MediaRequestInit, MediaSourceInput } from "./types.js";
 /** Random access to the bytes of a media file. */
 export interface ByteSource {
   readonly size: number;
-  /** The bytes from `start` up to but not including `end`. The caller owns the returned array. */
+  /** The bytes from `start` up to but not including `end`. Reads can share storage. Never mutate or transfer the view. */
   read(start: number, end: number): Promise<Uint8Array>;
 }
 
@@ -65,7 +65,7 @@ function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource
     read: async (start, end) => {
       signal.throwIfAborted();
       checkRange(start, end, bytes.byteLength);
-      return bytes.slice(start, end);
+      return bytes.subarray(start, end);
     },
   };
 }
@@ -261,7 +261,7 @@ function cachedByteSource(
         position = stop;
       }
       if (parts.length === 1) {
-        return parts[0]!.slice();
+        return parts[0]!;
       }
       const bytes = new Uint8Array(end - start);
       let offset = 0;

@@ -290,6 +290,11 @@ impl MediaIndex {
         self.0.seek_frame(frame).map(seek_pair)
     }
 
+    #[wasm_bindgen(js_name = previousSync)]
+    pub fn previous_sync(&self, before: u32) -> Option<u32> {
+        self.0.video.previous_sync(before)
+    }
+
     /// Seek on the requested grid without rounding through the nominal frame rate.
     #[wasm_bindgen(js_name = seekFrameAtRate)]
     pub fn seek_frame_at_rate(&self, frame: u32, fps: f64) -> Option<Vec<u32>> {
