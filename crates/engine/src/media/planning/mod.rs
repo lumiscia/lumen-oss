@@ -1,6 +1,9 @@
 //! What a composition needs from its host before it renders: the media its nodes and audio
 //! clips name, and the font families its text uses.
 
+mod prediction;
+pub use prediction::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
+
 use std::{collections::HashMap, fmt};
 
 use serde::Serialize;

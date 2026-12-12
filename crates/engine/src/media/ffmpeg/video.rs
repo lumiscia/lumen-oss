@@ -1372,5 +1372,4 @@ fn preferred_gpu_backend(options: &FfmpegResolverOptions) -> GpuBackend {
 }
 
 #[cfg(test)]
-#[path = "video_tests.rs"]
 mod tests;

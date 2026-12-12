@@ -9,13 +9,8 @@ pub(crate) mod image;
 mod asset;
 #[cfg(all(test, feature = "image", feature = "ffmpeg"))]
 mod failures;
-#[cfg(feature = "image")]
-mod icc;
-mod identity;
-mod inventory;
-mod prediction;
+mod planning;
 mod resolver;
-mod sniff;
 mod store;
 mod yuv;
 
@@ -23,25 +18,22 @@ mod yuv;
 pub use ffmpeg::{FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver};
 
 pub use asset::{
-    ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, NoAssets, SourceChecker, asset_id,
-    resolve_asset, resolve_asset_of,
+    ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, MediaIdentity, NoAssets, Sniff,
+    SourceChecker, asset_id, resolve_asset, resolve_asset_of, sniff, sniff_kind,
 };
-pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
 pub use image::ImageFileResolver;
-pub use inventory::{
-    DynamicMediaUse, FontDependency, MediaDependency, MediaInventory, MediaLocation, MediaUse,
-    NodeParamAt,
+pub use planning::{
+    DynamicMediaUse, FontDependency, FrameRequirements, MediaDependency, MediaInventory,
+    MediaLocation, MediaUse, NodeParamAt, VideoFrameRequirement, collect_frame_requirements,
 };
-pub(crate) use inventory::{Found, walk as walk_media};
-pub use prediction::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
+pub(crate) use planning::{Found, walk as walk_media};
 #[cfg(feature = "ffmpeg")]
 pub use resolver::GpuVideoMediaFrame;
 pub use resolver::{
     CpuMediaFrame, FileResolver, FontResolver, GamutMatrix, ImageMetadata, ImageResolver,
     LinearMediaFrame, MAX_LUT_BYTES, MediaFrame, VideoFrameResolver, VideoMetadata,
 };
-pub use sniff::{Sniff, sniff, sniff_kind};
 pub use store::{
     EnvironmentFile, LutFile, MediaResolver, MediaStore, ModelFile, ResolvedMedia, ResolverKind,
     TextSession, resolve_as,

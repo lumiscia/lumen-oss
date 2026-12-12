@@ -1,5 +1,11 @@
 //! References to files in a host's asset store, written `asset:<id>` in a source field.
 
+mod identity;
+mod sniff;
+
+pub use identity::MediaIdentity;
+pub use sniff::{Sniff, sniff, sniff_kind};
+
 use std::fmt;
 use std::path::PathBuf;
 

@@ -4,11 +4,12 @@ use image::{ColorType, DynamicImage, ImageDecoder, metadata::Orientation};
 
 use crate::error::{MediaError, MediaFailure};
 
-use super::icc::ImageColor;
+mod icc;
 use super::{
     AssetKind, CpuMediaFrame, GamutMatrix, ImageMetadata, ImageResolver, LinearMediaFrame,
     MediaFrame, Sniff, sniff,
 };
+use icc::ImageColor;
 
 /// The memory the image decoder may use for one image.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
@@ -486,7 +487,7 @@ mod tests {
         let mut encoder =
             PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::NoFilter);
         encoder
-            .set_icc_profile(super::super::icc::tests::adobe_rgb())
+            .set_icc_profile(super::icc::tests::adobe_rgb())
             .expect("PNG takes a profile");
         encoder
             .write_image(

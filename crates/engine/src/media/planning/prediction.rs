@@ -10,7 +10,7 @@ use crate::{
     scope::{Depth, FrameTime, Routed, Scope},
 };
 
-use super::MediaStore;
+use crate::media::MediaStore;
 
 /// The images and video frames one frame of the composition reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -200,7 +200,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                 loop_mode,
                 ..
             } => {
-                let (_, resolver) = super::resolve_as::<dyn super::VideoFrameResolver>(
+                let (_, resolver) = crate::media::resolve_as::<dyn crate::media::VideoFrameResolver>(
                     self.media_store,
                     &stream_id,
                 )?;

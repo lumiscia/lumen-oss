@@ -7,8 +7,8 @@ use moxcms::{
     ColorProfile, DataColorSpace, ParsingOptions, ProfileClass, ToneCurveEvaluator, ToneReprCurve,
 };
 
-use super::yuv::icc_colorants_to_bt709;
 use crate::gpu::color::{linear_to_srgb, srgb_to_linear};
+use crate::media::yuv::icc_colorants_to_bt709;
 
 /// The largest profile read. Matrix/TRC profiles take a few KiB; ones this large carry lookup
 /// tables, which aren't read.
