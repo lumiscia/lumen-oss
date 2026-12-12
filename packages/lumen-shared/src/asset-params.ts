@@ -26,6 +26,13 @@ export function lowerAssetParams(
   params: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   const sources: Readonly<Record<string, MediaSourceParam>> = nodeMediaSources[type];
+  if (
+    !("font_family" in params) &&
+    !Array.isArray(params.content) &&
+    Object.keys(sources).length === 0
+  ) {
+    return params;
+  }
   const lowered = { ...params };
   for (const [name, value] of Object.entries(params)) {
     const param = Object.hasOwn(sources, name)

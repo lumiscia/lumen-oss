@@ -95,7 +95,7 @@ type ConnectedNodeInput<TKind extends NodeKind = NodeKind> = ConnectedNodeInputB
 type ConnectedNodeInputByKind = {
   readonly [TKind in NodeKind]: [NodeRequiredInputPortName<TKind>] extends [never]
     ? NodeInput<TKind>
-    : WithExpressionParams<CompositionNodeInput<TKind>> & {
+    : WithExpressionParams<TKind, CompositionNodeInput<TKind>> & {
         readonly inputs: ConnectedPorts<TKind>;
       };
 };

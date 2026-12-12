@@ -19,6 +19,9 @@ describe("defineAssets", () => {
   });
 
   test("refuses an unknown kind or an empty alias", () => {
+    for (const name of ["=frame", "asset:clip", "lumen:clip"]) {
+      expect(() => defineAssets({ [name]: "image" })).toThrow(/plain asset name/);
+    }
     // @ts-expect-error a kind must be an asset kind
     expect(() => defineAssets({ clip: "movie" })).toThrow(/unknown kind "movie"/);
     expect(() => defineAssets({ "": "image" })).toThrow(/must not be empty/);
