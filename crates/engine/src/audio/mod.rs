@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-pub use mix::{AudioMixer, PlanMixer};
+pub use mix::{AudioMixer, PlanMixer, PlanSource};
 pub use plan::{
     AudioPlan, AudioSegment, AudioVoice, CONTROL_FRAMES, MAX_ACTIVE_CLIPS, MAX_ACTIVE_VOICES,
     MAX_LOOP_RESTARTS, MAX_PLAN_SEGMENTS, MAX_PREVIEW_INTERVALS, MAX_PREVIEW_SEGMENTS, plan,

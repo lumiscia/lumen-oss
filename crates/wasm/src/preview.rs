@@ -253,11 +253,16 @@ impl Planned {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type PreviewSource = Vec<f32>;
+#[cfg(target_arch = "wasm32")]
+use crate::audio::PreviewSource;
+
 /// The loaded composition's audio plan and the sources it plays, which the page decodes and sends.
 /// Kept apart from [`PreviewState`], so mixing never waits on a render that holds it.
 #[derive(Default)]
 struct PreviewAudio {
-    mixer: PlanMixer,
+    mixer: PlanMixer<PreviewSource>,
     /// Counts the plans the mixer has been given that differ from the one before.
     revision: u32,
 }
@@ -320,7 +325,20 @@ impl LumenPreviewController {
 
     /// Holds `samples`, decoded interleaved stereo at 48 kHz, as the audio source `id`, which
     /// `mixAudio` reads from then on.
+    #[cfg(target_arch = "wasm32")]
     #[wasm_bindgen(js_name = "setAudioSource")]
+    pub fn set_audio_source(
+        &self,
+        id: String,
+        samples: js_sys::Float32Array,
+    ) -> Result<(), JsValue> {
+        self.audio_mut()?
+            .mixer
+            .set_source(id, PreviewSource::new(samples));
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn set_audio_source(&self, id: String, samples: Vec<f32>) -> Result<(), JsValue> {
         self.audio_mut()?.mixer.set_source(id, samples);
         Ok(())
@@ -382,7 +400,7 @@ impl LumenPreviewController {
     /// sources stay until they are removed.
     pub fn clear(&self) -> Result<(), JsValue> {
         self.update_state(PreviewState::clear)?;
-        self.audio_mut()?.mixer.set_plan(AudioPlan::default());
+        self.audio_mut()?.mixer = PlanMixer::default();
         self.change_media(WasmMediaStore::clear)
     }
 
@@ -1125,6 +1143,11 @@ mod tests {
             .load_composition(&composition.to_string())
             .expect("load the same composition");
         assert_eq!(controller.plan_audio().expect("plan"), Some(revision));
+        composition["audio"]["clips"][0]["id"] = serde_json::json!("renamed");
+        controller
+            .load_composition(&composition.to_string())
+            .expect("rename");
+        assert_eq!(controller.plan_audio().expect("rename"), Some(revision));
 
         // Source sample n is n / 1e6 on the left and its negative on the right.
         let samples: Vec<f32> = (0..96_000)

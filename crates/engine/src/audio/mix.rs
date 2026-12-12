@@ -428,17 +428,32 @@ fn clamp_mix(samples: &mut [f32]) {
     }
 }
 
+/// Stereo samples for an in-memory preview, including sources held outside the WASM heap.
+pub trait PlanSource {
+    /// The stereo frame, or silence beyond the source.
+    fn frame(&self, at: usize) -> [f32; 2];
+}
+
+impl PlanSource for Vec<f32> {
+    fn frame(&self, at: usize) -> [f32; 2] {
+        if at >= self.len() / AUDIO_CHANNELS {
+            return [0.0; AUDIO_CHANNELS];
+        }
+        [self[at * AUDIO_CHANNELS], self[at * AUDIO_CHANNELS + 1]]
+    }
+}
+
 /// Plays a whole [`AudioPlan`] from sources held decoded in memory, as interleaved stereo at
 /// [`super::AUDIO_SAMPLE_RATE`]. The browser preview mixes with it, so it mixes as
 /// [`AudioMixer`] does, and a range mixes alike in one call or split across several.
-pub struct PlanMixer {
+pub struct PlanMixer<S = Vec<f32>> {
     plan: AudioPlan,
     /// The samples each segment of the plan plays, first to last.
     spans: SpanIndex,
-    sources: HashMap<String, Vec<f32>>,
+    sources: HashMap<String, S>,
 }
 
-impl Default for PlanMixer {
+impl<S> Default for PlanMixer<S> {
     fn default() -> Self {
         Self {
             plan: AudioPlan::default(),
@@ -448,9 +463,13 @@ impl Default for PlanMixer {
     }
 }
 
-impl PlanMixer {
+impl<S: PlanSource> PlanMixer<S> {
     /// Plays `plan` from now on, and returns whether it differs from the one before.
     pub fn set_plan(&mut self, plan: AudioPlan) -> bool {
+        // Locations belong to diagnostics. An edit to a label must not restart playback.
+        for (old, new) in self.plan.voices.iter_mut().zip(&plan.voices) {
+            old.at.clone_from(&new.at);
+        }
         if plan == self.plan {
             return false;
         }
@@ -468,7 +487,7 @@ impl PlanMixer {
 
     /// Holds `samples`, interleaved stereo, as source `id`, replacing what it held. A last odd
     /// sample is ignored.
-    pub fn set_source(&mut self, id: String, samples: Vec<f32>) {
+    pub fn set_source(&mut self, id: String, samples: S) {
         self.sources.insert(id, samples);
     }
 
@@ -495,17 +514,14 @@ impl PlanMixer {
             let Some(source) = self.sources.get(&voice.source_id) else {
                 continue;
             };
-            let source_frames = source.len() / AUDIO_CHANNELS;
             let first = start.saturating_sub(segment.start);
             let last = end.min(segment.start + segment.frames) - segment.start;
             let read = |at: i64| {
-                Ok::<_, Infallible>(match usize::try_from(at) {
-                    Ok(at) if at < source_frames => {
-                        let at = at * AUDIO_CHANNELS;
-                        [f64::from(source[at]), f64::from(source[at + 1])]
-                    }
-                    _ => [0.0; AUDIO_CHANNELS],
-                })
+                Ok::<_, Infallible>(
+                    usize::try_from(at)
+                        .map(|at| source.frame(at).map(f64::from))
+                        .unwrap_or_default(),
+                )
             };
             let Ok(()) = play_segment(voice, segment, first..last, read, |i, value| {
                 let index = (segment.start + i - start) as usize * AUDIO_CHANNELS;
