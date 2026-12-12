@@ -47,7 +47,7 @@
 
 ## Release branches
 
-- Start work from the intended PR base. Small patches usually target `main`. Use the active integration branch for a batched patch, minor, or major release. The current batch uses `0.7.1` for fixes and `0.8.0` for features. Name new integration branches `integration/X.Y.Z`.
+- Start work from the intended PR base. Small patches usually target `main`. For batched patches, minor releases, and major releases, branch from and target `integration/X.Y.Z` for the intended release. Check the active integration branches before choosing a base.
 - Fix shared bugs on the oldest affected active line first. After a patch ships, merge `main` forward into each newer integration branch by PR. If conflicts need resolving, use `sync/main-into-X.Y.Z` and preserve the merge commit.
 - Keep patches compatible with the existing composition schema. Use patch changesets for fixes. For internal source edits with no release impact, use `pnpm changeset --empty`. Leave package and schema version bumps to Version Packages on `main`.
 - Integration PRs run a lightweight release check. Run focused tests before merging and check full CI on the latest integration push before promotion.
