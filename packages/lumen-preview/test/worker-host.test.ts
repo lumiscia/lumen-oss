@@ -129,6 +129,7 @@ class FakeController {
     calls.push(`${kind} ${id}`);
     stored[kind].add(id);
   }
+  setFont() {}
   setFrame(frame: number) {
     this.#frame = frame;
   }
@@ -574,6 +575,51 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(calls.filter((call) => call === "image shared")).toHaveLength(1);
     expect(video.opened - video.disposed).toBe(1);
     expect(drawn.at(-1)).toBe("B");
+  });
+
+  it("forgets the media and fonts it was sent when the composition unloads", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [["logo", "image"]]);
+    receive({
+      clock: { atEpochMs: 0, originMs: 0, rate: 0 },
+      compositionJson: "A",
+      fonts: [["Inter", "https://a.test/inter.ttf"]],
+      keepFonts: ["Inter"],
+      keepMedia: ["logo"],
+      loadId: 1,
+      media: [["logo", { source: "https://a.test/logo" }]],
+      type: "load",
+    });
+    await settle();
+    expect(lastMedia()?.media.map(({ kind, status }) => `${kind} ${status}`)).toEqual([
+      "image ready",
+      "font ready",
+    ]);
+    receive({ loadId: 2, type: "unload" });
+
+    // Loads that count on the worker still having what it was sent before the unload.
+    const reload = (loadId: number, compositionJson: string) =>
+      receive({
+        clock: { atEpochMs: 0, originMs: 0, rate: 0 },
+        compositionJson,
+        fonts: [],
+        keepFonts: ["Inter"],
+        keepMedia: ["logo"],
+        loadId,
+        media: [],
+        type: "load",
+      });
+    reload(3, "B");
+    await settle();
+    expect(lastMedia()?.media).toEqual([]);
+
+    reload(4, "A");
+    await settle();
+    expect(sent.find((event) => event.type === "load-failed")).toMatchObject({
+      loadId: 4,
+      media: { code: "media.not_found", source: "logo" },
+    });
   });
 
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {

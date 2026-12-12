@@ -33,6 +33,19 @@ pub enum ChannelSource {
     One = 11,
 }
 
+impl ChannelSource {
+    fn reads_other(self) -> bool {
+        matches!(
+            self,
+            Self::OtherRed
+                | Self::OtherGreen
+                | Self::OtherBlue
+                | Self::OtherAlpha
+                | Self::OtherLuma
+        )
+    }
+}
+
 impl ChannelSourceDelegate {
     fn reads_other(&self) -> bool {
         matches!(
@@ -106,8 +119,9 @@ pub struct Channels {
 struct ChannelsUniforms {
     picks: [u32; 4],
     origins: [i32; 4],
+    output_origin: [i32; 2],
     other_is_matte: u32,
-    _pad: [u32; 3],
+    _pad: u32,
 }
 
 const RECORD_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
@@ -149,18 +163,33 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
         }
         // Without `other`, no pick reads it, so the source stands in for the binding.
         let other = other.unwrap_or(source);
+        let display = source.domain.display_size();
+        // The output covers where its alpha can be above 0: the whole canvas for `one`, the area
+        // of `other` for its picks, and otherwise the area of `source`.
+        // The source's own bounds describe the output only while its alpha is the source's.
+        let (domain, bounds) = if params.alpha == ChannelSource::One {
+            (lumen_gpu::TextureDomain::full_frame(display), None)
+        } else if params.alpha.reads_other() {
+            (
+                lumen_gpu::TextureDomain::bounded(display, other.domain.data_rect),
+                None,
+            )
+        } else {
+            (source.domain, source.bounds)
+        };
         let uniforms = ChannelsUniforms {
-            picks: [params.red, params.green, params.blue, params.alpha].map(|pick| pick as u32),
+            picks: picks.map(|pick| pick as u32),
             origins: [
                 source.domain.data_rect.x,
                 source.domain.data_rect.y,
                 other.domain.data_rect.x,
                 other.domain.data_rect.y,
             ],
+            output_origin: [domain.data_rect.x, domain.data_rect.y],
             other_is_matte: u32::from(params.other_is_matte),
-            _pad: [0; 3],
+            _pad: 0,
         };
-        let size = source.domain.storage_size;
+        let size = domain.storage_size;
         let tex = cx.storage_target(size);
         let program = cx.program(&CHANNELS)?;
         let uniform = cx.rec.uniform(&uniforms);
@@ -174,7 +203,12 @@ impl crate::gpu::frame_graph::RecordNode for Channels {
             ],
             dispatch_for(size),
         );
-        Ok(crate::gpu::frame_graph::Raster { tex, ..source })
+        Ok(crate::gpu::frame_graph::Raster {
+            tex,
+            domain,
+            bounds,
+            ..source
+        })
     }
 
     fn magnification(&self) -> f64 {

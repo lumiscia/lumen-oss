@@ -393,6 +393,13 @@ impl GpuCompositionRenderer {
         self.graph.scene_walks()
     }
 
+    /// The sources the outputs recorded in the last frame read while something kept recorded,
+    /// counted once for each output.
+    #[cfg(feature = "test-hooks")]
+    pub fn recorded_source_reads(&self) -> usize {
+        self.graph.recorded_source_reads()
+    }
+
     /// The instance buffers kept on the GPU for placements frames draw again, one per list.
     #[cfg(all(feature = "test-hooks", feature = "3d"))]
     pub fn kept_instance_buffer_count(&self) -> usize {

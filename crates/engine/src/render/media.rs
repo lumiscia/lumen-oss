@@ -38,6 +38,9 @@ pub struct LocalMediaStore {
     audios: RwLock<HashMap<String, Opened<FfmpegAudioResolver>>>,
     images: RwLock<HashMap<String, Opened<ImageFileResolver>>>,
     videos: RwLock<HashMap<String, Opened<FfmpegVideoResolver>>>,
+    /// The file each image source under the root resolved to, found once per store, so a store
+    /// reads each image file as it was when it first opened it.
+    image_paths: RwLock<HashMap<String, String>>,
     fonts: FontCatalog,
     text: TextSession,
 }
@@ -61,6 +64,7 @@ impl LocalMediaStore {
             audios: RwLock::new(HashMap::new()),
             images: RwLock::new(HashMap::new()),
             videos: RwLock::new(HashMap::new()),
+            image_paths: RwLock::new(HashMap::new()),
             fonts,
             text: TextSession::default(),
         }
@@ -85,7 +89,7 @@ impl LocalMediaStore {
 
     /// The file `source` names: the asset it references, which must be of kind `kind` and is
     /// named by its id, or a path under the root, which is named by the file's metadata when it
-    /// is opened.
+    /// is opened. An image's path is found the first time only.
     fn stored_source(
         &self,
         source: &str,
@@ -105,11 +109,24 @@ impl LocalMediaStore {
                 Asset::Font(_) => unreachable!("resolve_asset returns the kind it is asked for"),
             };
         }
-        resolve_local_path_with_root(source, &self.root)
-            .map(|path| (path.to_string_lossy().to_string(), None))
+        if kind == AssetKind::Image
+            && let Some(path) = (self.image_paths.read())
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(source)
+        {
+            return Ok((path.clone(), None));
+        }
+        let path = resolve_local_path_with_root(source, &self.root)
+            .map(|path| path.to_string_lossy().to_string())
             .map_err(|error| {
-                local_path_failure(source, &[kind], &error, self.explain_missing_sources).into()
-            })
+                local_path_failure(source, &[kind], &error, self.explain_missing_sources)
+            })?;
+        if kind == AssetKind::Image {
+            (self.image_paths.write())
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(source.to_string(), path.clone());
+        }
+        Ok((path, None))
     }
 
     /// The fonts `font_family` names: the font asset it references, or the family's files.
@@ -673,6 +690,32 @@ mod tests {
         );
         assert!(failure("../secret.png").contains("parent traversal"));
         assert!(failure("https://example.com/image.png").contains("remote media source"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_reads_an_image_source_from_the_file_it_first_found() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        for (name, side) in [("a.png", 1), ("b.png", 2)] {
+            image::RgbaImage::new(side, side)
+                .save(root.join(name))
+                .unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("a.png"), root.join("link.png")).unwrap();
+        let store = LocalMediaStore::new(root.clone(), &RenderConfig::default());
+        let first = identity(&store, "link.png", AssetKind::Image);
+
+        std::fs::remove_file(root.join("link.png")).unwrap();
+        std::os::unix::fs::symlink(root.join("b.png"), root.join("link.png")).unwrap();
+        assert_eq!(identity(&store, "link.png", AssetKind::Image), first);
+        let size = |store: &LocalMediaStore| {
+            let image = resolver::<dyn ImageResolver>(store, "link.png").unwrap();
+            image.metadata().width
+        };
+        assert_eq!(size(&store), 1);
+        let next_job = LocalMediaStore::new(root, &RenderConfig::default());
+        assert_eq!(size(&next_job), 2);
     }
 
     /// A media root holding `font` as the job's `Roboto`.

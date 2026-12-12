@@ -291,7 +291,15 @@ export class LumenAudioEngine {
       stalled: true,
       workletReported: false,
     };
-    void Promise.all([this.#ensureWorklet(), this.#getContext().resume()])
+    let starting: Promise<[AudioWorkletNode | null, void]>;
+    try {
+      // A browser that refuses an AudioContext throws here, and fails like a worklet that won't load.
+      const resumed = this.#getContext().resume();
+      starting = Promise.all([this.#ensureWorklet(), resumed]);
+    } catch (error) {
+      starting = Promise.reject(error);
+    }
+    void starting
       .then(([node]) => {
         if (!node || generation !== this.#generation) {
           return;

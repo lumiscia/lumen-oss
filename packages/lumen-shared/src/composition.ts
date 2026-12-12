@@ -204,6 +204,7 @@ export class Composition {
    * `root` itself is always a new node.
    */
   #add(root: NodeInput): CompositionNode {
+    const reserved = this.#explicitIds(root);
     // Values whose inputs are being added. Meeting one again means it reads itself.
     const reading = new Set<NodeInput>();
     const stack: { readonly node: NodeInput; expanded: boolean }[] = [
@@ -215,7 +216,7 @@ export class Composition {
       if (top.expanded) {
         stack.pop();
         reading.delete(node);
-        added = this.#addResolved(node, node !== root);
+        added = this.#addResolved(node, node !== root, reserved);
         continue;
       }
       if (node !== root && this.#valueNode(node) !== undefined) {
@@ -235,8 +236,33 @@ export class Composition {
     return added as CompositionNode;
   }
 
-  /** Adds `node`, whose node values have all been added; `asInput` when another node reads it. */
-  #addResolved(node: NodeInput, asInput: boolean): CompositionNode {
+  /** The explicit ids of `root` and of the node values it reads that are yet to be added. */
+  #explicitIds(root: NodeInput): Set<number> {
+    const ids = new Set<number>();
+    const seen = new Set<NodeInput>();
+    const pending = [root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (seen.has(node) || (node !== root && this.#valueNode(node) !== undefined)) {
+        continue;
+      }
+      seen.add(node);
+      if (node.id !== undefined) {
+        ids.add(node.id);
+      }
+      for (const source of sourcesOf(node)) {
+        if (this.#isValue(source)) {
+          pending.push(source as NodeInput);
+        }
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Adds `node`, whose node values have all been added; `asInput` when another node reads it. An
+   * automatic id skips the `reserved` ids that nodes of the same addition ask for.
+   */
+  #addResolved(node: NodeInput, asInput: boolean, reserved: ReadonlySet<number>): CompositionNode {
     const {
       [clipTemplate]: template,
       [shaderDefinition]: shader,
@@ -256,7 +282,7 @@ export class Composition {
       })),
     }));
 
-    const id = input.id ?? this.#nextFreeNodeId();
+    const id = input.id ?? this.#nextFreeNodeId(reserved);
     if (this.#nodeIds.has(id)) {
       throw new Error(
         asInput
@@ -363,9 +389,9 @@ export class Composition {
     this.#shaders.set(name, source);
   }
 
-  #nextFreeNodeId(): number {
+  #nextFreeNodeId(reserved: ReadonlySet<number>): number {
     let id = this.#nextNodeId;
-    while (this.#nodeIds.has(id)) {
+    while (this.#nodeIds.has(id) || reserved.has(id)) {
       id += 1;
     }
     return id;

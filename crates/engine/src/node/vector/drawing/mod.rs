@@ -290,7 +290,7 @@ pub struct Text2dParams {
     /// and are left out with a `font.no_outlines` warning. A node outlines at most as many glyphs
     /// as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets
     /// another, and one glyph's outline has at most 4096 commands; more is a render error.
-    #[meta(multiline, recommended_rows = 4)]
+    #[meta(role = "text", multiline, recommended_rows = 4)]
     pub content: String,
     /// Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers
     /// to falls back as a `text` node's does.

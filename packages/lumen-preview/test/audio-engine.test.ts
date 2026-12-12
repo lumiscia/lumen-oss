@@ -270,6 +270,31 @@ describe("LumenAudioEngine", () => {
     expect(engine.isPlaying()).toBe(true);
   });
 
+  it("reports an AudioContext the browser refuses, and stops playing so the video clock leads", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          throw new DOMException("no audio output", "NotSupportedError");
+        }
+      },
+    );
+    const onError = vi.fn();
+    const engine = new LumenAudioEngine({
+      onError,
+      workerUrl: "worker.js",
+      workletUrl: "worklet.js",
+    });
+    engine.loadAudioTimeline(timelineJson("a"), LENGTH);
+
+    engine.play(0);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("no audio output"));
+    expect(engine.isPlaying()).toBe(false);
+    expect(engine.isClockRunning()).toBe(false);
+  });
+
   it("reports a worklet processor that fails, and builds a new one on the next play", async () => {
     const onError = vi.fn();
     const engine = new LumenAudioEngine({

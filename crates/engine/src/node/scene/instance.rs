@@ -2,10 +2,11 @@
 
 use serde_json::{Map, Value};
 
-use super::{InstanceCopies, Placement3d};
+use super::{InstanceCopies, InstanceCopy, Placement3d};
+use crate::expr::ExpressionContext;
 use crate::node::instance_count::copies_conflict;
+use crate::node::{Deferred, DelegateEvalContext, NodeId, NodeParams, OutputRef, ParamValue};
 pub use crate::node::{InstanceCount, MAX_INSTANCES};
-use crate::node::{NodeId, NodeParams, OutputRef};
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct Instance3dParams {
@@ -104,5 +105,46 @@ impl Instance3d {
     /// if anything is.
     pub(crate) fn copies_conflict(params: &Map<String, Value>) -> Option<String> {
         copies_conflict(params, &["count", "position", "rotation", "scale", "tint"])
+    }
+
+    /// Whether each copy has a value of its own for `param`.
+    pub(crate) fn is_per_copy(param: &str) -> bool {
+        matches!(param, "position" | "rotation" | "scale" | "tint")
+    }
+
+    /// The literal list it places its copies from, if it has any copies in it.
+    pub(crate) fn literal_copies(&self) -> Option<&InstanceCopies> {
+        match &self.params.copies {
+            Deferred::Value(copies) if !copies.0.is_empty() => Some(copies),
+            _ => None,
+        }
+    }
+
+    /// How many copies it places, at `expr`.
+    pub(crate) fn count(&self, expr: &ExpressionContext<'_>) -> crate::Result<u32> {
+        match self.literal_copies() {
+            Some(copies) => Ok(copies.0.len() as u32),
+            None => Ok(DelegateEvalContext::new(self.id, expr)
+                .eval_field("count", &self.params.count)?
+                .0),
+        }
+    }
+
+    /// The per-copy param `param` of copy `index` of its literal `copies`, in the JSON that sets
+    /// the param, if it places its copies from that list and has the copy.
+    pub(crate) fn literal_copy_param(&self, param: &str, index: u32) -> Option<Value> {
+        let InstanceCopy {
+            position,
+            rotation,
+            scale,
+            tint: [r, g, b],
+        } = self.literal_copies()?.0.get(index as usize)?;
+        Some(match param {
+            "position" => position.to_json_value(),
+            "rotation" => rotation.to_json_value(),
+            "scale" => scale.to_json_value(),
+            "tint" => [*r, *g, *b, 255].to_json_value(),
+            _ => return None,
+        })
     }
 }

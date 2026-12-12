@@ -2,14 +2,19 @@
 
 use exr::prelude::WritableImage;
 use lumen_3d::glam::Vec3;
-use lumen_engine::{composition::Composition, gpu::RenderTarget};
+use lumen_engine::{
+    composition::Composition,
+    gpu::{CacheBudgets, RenderTarget},
+};
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, GroundView, environment_file, every_pixel, light, lit_by, material, render_3d_with,
-    sphere, with_material,
+    CENTER, GroundView, SIZE, environment_file, every_pixel, light, lit_by, material,
+    render_3d_with, sphere, with_material,
 };
-use crate::support::{CLEAR, Case, Expect, Frame, TestMedia, check, frame_of, gpu, render};
+use crate::support::{
+    CLEAR, Case, Expect, Frame, TestMedia, check, filled_shape, frame_of, gpu, render, scene,
+};
 
 /// Linear `value` as an 8-bit sRGB channel.
 fn srgb8(value: f32) -> u8 {
@@ -405,4 +410,69 @@ fn an_environment_lit_render_is_kept_and_turning_its_map_redraws_without_reloadi
     for pair in turning.windows(2) {
         assert!(pair[0] != pair[1], "the reflection turns");
     }
+}
+
+#[test]
+fn a_colour_kept_from_a_draw_its_matte_made_is_drawn_again_when_the_environment_changes() {
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    // What is kept and not read in a frame goes at its end.
+    renderer.set_cache_budgets(CacheBudgets {
+        retained_outputs: 0,
+        ..renderer.cache_budgets()
+    });
+    let moving = filled_shape(
+        3,
+        json!({ "position": "=vec2(frame * 2, 4)", "width": 4, "height": 4 }),
+        json!({ "paint": [30, 220, 60, 255] }),
+    );
+    let mut nodes = sphere(json!({ "roughness": 1 }));
+    nodes.extend([
+        json!({ "id": 100, "type": "render_3d", "params": { "environment_map": "sky.hdr" },
+            "in": { "scene": 1 } }),
+        json!(moving),
+        json!({ "id": 11, "type": "transform", "params": {} }),
+        json!({ "id": 12, "type": "transform", "params": {} }),
+        // Frame 0 reads the matte first, so the colour reuses its draw; later frames read only
+        // the colour.
+        json!({ "id": 13, "type": "merge", "in": { "base": 11, "overlay": 3 } }),
+        json!({ "id": 14, "type": "merge", "in": { "base": 13, "overlay": 12 } }),
+        json!({ "id": 20, "type": "switch", "params": { "selected_layer": "=min(frame, 1)" },
+            "in": { "layers": [14, 12] } }),
+    ]);
+    let composition: Composition = scene(SIZE, json!(nodes))
+        .frames(3)
+        .connect([
+            json!({ "from_node": 100, "from_port": "matte", "to_node": 11, "to_port": "source" }),
+            json!({ "from_node": 100, "from_port": "color", "to_node": 12, "to_port": "source" }),
+        ])
+        .into();
+    let sky = |id: &str, level: f32| {
+        let file = environment_file(16, 8, |_| Vec3::splat(level));
+        TestMedia::default().environment_with_id("sky.hdr", id, file)
+    };
+    let (dim, bright) = (sky("sky#1", 0.2), sky("sky#2", 0.9));
+    let mut centres = Vec::new();
+    for (frame, media, kept) in [
+        (0, &dim, false),
+        (1, &dim, true),
+        (2, &dim, true),
+        (2, &bright, false),
+    ] {
+        let skipped = renderer.skipped_pass_count();
+        let drawn = render(&mut renderer, &composition, f64::from(frame), media);
+        reference.release_resources();
+        let expected = render(&mut reference, &composition, f64::from(frame), media);
+        assert!(drawn.rgba == expected.rgba, "frame {frame}, kept {kept}");
+        assert_eq!(
+            renderer.skipped_pass_count() > skipped,
+            kept,
+            "frame {frame}"
+        );
+        centres.push(drawn.pixel(CENTER, CENTER));
+    }
+    assert_ne!(
+        centres[2], centres[3],
+        "the brighter sky lights the sphere more"
+    );
 }
