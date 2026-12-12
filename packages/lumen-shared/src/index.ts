@@ -1,3 +1,4 @@
+export { defineAssets, isAssetRef } from "./assets.js";
 export { Composition } from "./composition.js";
 export * from "./expression.js";
 export { expressions } from "./expressions.js";

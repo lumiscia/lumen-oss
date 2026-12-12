@@ -21,8 +21,10 @@ export type {
   WebhookHeaders,
 } from "./webhooks.js";
 export type {
+  AssetRefSet,
   AssetSource,
   CreateUrlMediaOptions,
+  FailedAssetUpload,
   FailedRender,
   LumenOptions,
   QualityPreset,
@@ -32,6 +34,11 @@ export type {
   RenderProgress,
   RenderStatus,
   SucceededRender,
+  UploadAssetFile,
+  UploadAssetFiles,
+  UploadAssetsOptions,
+  UploadAssetsResult,
+  UploadedAsset,
   UploadMediaBody,
   UploadMediaOptions,
   WaitForRenderOptions,

@@ -1,4 +1,6 @@
 import type {
+  AssetRef,
+  Media,
   Render as WireRender,
   RenderFailure,
   RenderOutput,
@@ -130,3 +132,59 @@ export interface CreateUrlMediaOptions {
   readonly signal?: AbortSignal;
   readonly url: string | URL;
 }
+
+/** Asset references by key, such as what `defineAssets` returns. */
+export type AssetRefSet = { readonly [key: string]: AssetRef };
+
+/** A file for an asset: its body, or the body with `uploadMedia`'s other options. */
+export type UploadAssetFile = UploadMediaBody | Omit<UploadMediaOptions, "signal">;
+
+/** A file for each reference, under the same key. */
+export type UploadAssetFiles<Refs extends AssetRefSet> = {
+  readonly [Key in keyof Refs]: UploadAssetFile;
+};
+
+export interface UploadAssetsOptions {
+  /** How many files upload at once. Defaults to 4. */
+  readonly concurrency?: number;
+  /**
+   * Aborting fails every asset not yet ready with the signal's reason, and keeps the ones that
+   * already are.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/** An asset that uploaded and was validated as its declared kind. */
+export interface UploadedAsset<Ref extends AssetRef = AssetRef> {
+  readonly ref: Ref;
+  readonly media: Media;
+  /** What a node's source says to use the upload: `asset:<id>`. */
+  readonly source: AssetSource;
+}
+
+export interface FailedAssetUpload<Ref extends AssetRef = AssetRef> {
+  readonly ref: Ref;
+  /**
+   * A `LumenError`, the signal's abort reason, or what reading the body threw. The host rejecting
+   * the file is `media_rejected`, and validating it as another kind `asset_kind_mismatch`.
+   */
+  readonly error: unknown;
+  /** The media, when the host created it before the failure. Delete it if it won't be reused. */
+  readonly media?: Media;
+}
+
+/**
+ * What `uploadAssets` did with each asset. When `ok` is false, retry the keys in `failed` and keep
+ * the ones in `uploaded`.
+ */
+export type UploadAssetsResult<Refs extends AssetRefSet> =
+  | {
+      readonly ok: true;
+      readonly uploaded: { readonly [Key in keyof Refs]: UploadedAsset<Refs[Key]> };
+      readonly failed: { readonly [Key in keyof Refs]?: never };
+    }
+  | {
+      readonly ok: false;
+      readonly uploaded: { readonly [Key in keyof Refs]?: UploadedAsset<Refs[Key]> };
+      readonly failed: { readonly [Key in keyof Refs]?: FailedAssetUpload<Refs[Key]> };
+    };
