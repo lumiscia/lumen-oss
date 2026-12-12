@@ -852,11 +852,11 @@ mod tests {
             "tracks": [{ "id": "music", "gain": 0.5 }],
             "clips": [{
                 "id": "intro",
-                "source_id": "song",
+                "source": "song",
                 "track_id": "music",
-                "start_ms": 1000,
-                "duration_ms": 1500,
-                "source_start_ms": 250
+                "start_seconds": 1,
+                "duration_seconds": 1.5,
+                "range_start_seconds": 0.25
             }]
         });
         controller

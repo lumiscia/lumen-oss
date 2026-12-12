@@ -1475,36 +1475,11 @@ export const expressionReservedNames = [
 ] as const;
 
 export type AlphaMode = "straight" | "premultiplied";
-export type AudioClip = {
-  /** Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number. */
-  readonly duration_ms: ExpressionValue<number>;
-  readonly fade_in_curve?: AudioFadeCurve;
-  /** Milliseconds the clip rises from silence over at its start, on `fade_in_curve`. */
-  readonly fade_in_ms?: number;
-  readonly fade_out_curve?: AudioFadeCurve;
-  /** Milliseconds the clip falls to silence over at its end, on `fade_out_curve`. */
-  readonly fade_out_ms?: number;
-  /** Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props. */
-  readonly gain?: ExpressionValue<number>;
-  readonly id: string;
-  /** Milliseconds of source from `source_start_ms` that repeat until the clip ends. */
-  readonly loop_ms?: number;
-  readonly name?: string;
-  /** Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in. */
-  readonly pan?: number;
-  /** Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set. */
-  readonly reverse?: boolean;
-  /** The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays. */
-  readonly source_id: string;
-  readonly source_start_ms?: number;
-  /** Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed. */
-  readonly speed?: number;
-  readonly start_ms: number;
-  readonly track_id: string;
-};
+/** A clip of a media file, timed in seconds, or a placement of a composition's own audio, timed in frames as a `clip` node places its picture. */
+export type AudioClip = MediaAudioClip | CompositionAudioClip;
 /** A fade's shape, `equal_power` by default: `sin` of the way through it, which keeps the loudness of a crossfade between different sounds. `linear`, and `s_curve`, which eases in and out, keep the level of a crossfade between two takes of the same sound. A clip fading out while another fades in, over the same time on the same curve, crossfades into it. */
 export type AudioFadeCurve = "equal_power" | "linear" | "s_curve";
-/** Audio tracks and clips. A template's audio plays wherever a `clip` plays the template, following the clip's start, duration, offset, speed and end. */
+/** Audio tracks and clips. A template's audio plays wherever a clip of the timeline places the template. */
 export type AudioTimeline = {
   readonly clips: readonly AudioClip[];
   readonly tracks: readonly AudioTrack[];
@@ -1562,6 +1537,33 @@ export type ColorCurves = {
   readonly red?: ColorCurve;
 };
 export type ColorGradeInterpolation = RasterSampling;
+/** A placement of a template's own audio timeline, with the meanings a `clip` node's timing params have: it starts at `start_frame` of the composition it is in and plays the template's audio from `range_start_frame` on the template's clock. A `clip` node of a template is silent; its sound plays only through such a clip. */
+export type CompositionAudioClip = {
+  /** The template from `compositions` whose audio timeline plays. */
+  readonly composition: string;
+  /** Frames it plays for, -1 by default, which plays it to the end of the composition it is in. A literal or a value known before the first frame. */
+  readonly duration_frames?: ExpressionValue<number>;
+  readonly fade_in_curve?: AudioFadeCurve;
+  /** Seconds the clip rises from silence over at its start, on `fade_in_curve`. */
+  readonly fade_in_seconds?: number;
+  readonly fade_out_curve?: AudioFadeCurve;
+  /** Seconds the clip falls to silence over at its end, on `fade_out_curve`. */
+  readonly fade_out_seconds?: number;
+  /** Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props. */
+  readonly gain?: ExpressionValue<number>;
+  readonly id: string;
+  readonly name?: string;
+  /** What plays once the range runs out: `hide` or `hold`, silence, `hide` by default, or `loop`, the range again, which needs the content's length. */
+  readonly on_end?: "hide" | "hold" | "loop";
+  readonly props?: ClipProps;
+  /** Template frame the range ends before; the template's end when unset. */
+  readonly range_end_frame?: ExpressionValue<number>;
+  /** First frame of the template's audio to play, in the template's frames, 0 by default. */
+  readonly range_start_frame?: ExpressionValue<number>;
+  /** Frame of the composition the clip is in where it starts, 0 by default. A literal or a value known before the first frame. */
+  readonly start_frame?: ExpressionValue<number>;
+  readonly track_id: string;
+};
 /** A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind. */
 export type CompositionPropDeclaration = {
   readonly default?: string;
@@ -1703,6 +1705,38 @@ export type Material3dSampling = RasterSampling;
 export type MaterialAlphaMode = "blend" | "mask";
 /** Matte names, one for each channel of a `render_3d`'s `matte` output in turn: red, green, blue and alpha. Each is a literal, listed once. */
 export type MatteNames = readonly string[];
+/** A clip of a media file, timed in seconds, which may be fractional. */
+export type MediaAudioClip = {
+  /** Seconds the clip plays. In the root's audio it can be a timing expression, such as `=media_duration('song.mp3')`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions. */
+  readonly duration_seconds: ExpressionValue<number>;
+  readonly fade_in_curve?: AudioFadeCurve;
+  /** Seconds the clip rises from silence over at its start, on `fade_in_curve`. */
+  readonly fade_in_seconds?: number;
+  readonly fade_out_curve?: AudioFadeCurve;
+  /** Seconds the clip falls to silence over at its end, on `fade_out_curve`. */
+  readonly fade_out_seconds?: number;
+  /** Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props. */
+  readonly gain?: ExpressionValue<number>;
+  readonly id: string;
+  readonly name?: string;
+  /** What plays once the range runs out: `hide`, silence, by default, or `loop`, the range again, which needs `range_end_seconds`. */
+  readonly on_end?: "hide" | "loop";
+  /** Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in. */
+  readonly pan?: number;
+  /** Seconds into the source where the range ends. Without it the clip plays on through the source. */
+  readonly range_end_seconds?: number;
+  /** Seconds into the source where play starts, 0 by default. */
+  readonly range_start_seconds?: number;
+  /** Plays the range backwards: to `range_end_seconds`, or without it the source the clip covers, `duration_seconds` times `speed` from `range_start_seconds`. */
+  readonly reverse?: boolean;
+  /** The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays. */
+  readonly source: string;
+  /** Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed. */
+  readonly speed?: number;
+  /** Seconds into the composition the clip is in where it starts. */
+  readonly start_seconds: number;
+  readonly track_id: string;
+};
 export type MediaInAlpha = AlphaMode;
 export type MediaInOnEnd = PlaybackEnd;
 export type MergeBlendMode = BlendMode;

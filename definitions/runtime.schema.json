@@ -292,6 +292,12 @@
           "severity": "warning"
         },
         {
+          "code": "audio.silent_composition",
+          "foundBy": "check",
+          "meaning": "An audio clip places a composition whose audio, and the audio of what it places, plays no media, so the clip plays silence.",
+          "severity": "warning"
+        },
+        {
           "code": "font.fallback",
           "foundBy": "check, render",
           "meaning": "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.",
@@ -676,7 +682,7 @@
           "type": "object"
         },
         {
-          "description": "The `source_id` of a clip of an audio timeline, in the root or in a template.",
+          "description": "The `source` of a clip of an audio timeline, in the root or in a template, or the asset\nprop `prop` a clip placing a composition binds.",
           "properties": {
             "clip": {
               "type": "string"
@@ -686,6 +692,10 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "prop": {
+              "description": "The asset prop of the placed composition that the clip binds the media to.",
+              "type": "string"
             },
             "template": {
               "type": "string"

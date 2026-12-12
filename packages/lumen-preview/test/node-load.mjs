@@ -101,7 +101,9 @@ const inventory = mediaDependencies(
     connections: [{ from_node: 2, from_port: "output", to_node: 3, to_port: "source" }],
     audio: {
       tracks: [{ id: "t" }],
-      clips: [{ id: "a", source_id: "song.mp3", track_id: "t", start_ms: 0, duration_ms: 10 }],
+      clips: [
+        { id: "a", source: "song.mp3", track_id: "t", start_seconds: 0, duration_seconds: 0.01 },
+      ],
     },
   }),
 );
@@ -132,10 +134,10 @@ const synced = JSON.stringify({
     clips: [
       {
         id: "a",
-        source_id: "song",
+        source: "song",
         track_id: "music",
-        start_ms: 0,
-        duration_ms: "=round(media_duration('song') * 1000)",
+        start_seconds: 0,
+        duration_seconds: "=media_duration('song')",
       },
     ],
   },

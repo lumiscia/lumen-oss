@@ -1849,8 +1849,8 @@ fn interview_composition() -> Value {
     composition["audio"] = json!({
         "tracks": [{ "id": "main" }],
         "clips": [{
-            "id": "voice", "source_id": "interview", "track_id": "main",
-            "start_ms": 0, "duration_ms": 250
+            "id": "voice", "source": "interview", "track_id": "main",
+            "start_seconds": 0, "duration_seconds": 0.25
         }]
     });
     composition
@@ -1919,7 +1919,7 @@ fn renders_and_checks_read_names_bound_to_uploaded_media_with_gpu() {
         )]
     );
 
-    let audio_clip = "/audio/clips/0/source_id";
+    let audio_clip = "/audio/clips/0/source";
     for (composition, assets, code, path) in [
         (
             image_composition("hero"),
@@ -2019,11 +2019,18 @@ fn a_name_shown_and_heard_needs_a_video_with_sound() {
             "audio": {
                 "tracks": [{ "id": "main" }],
                 "clips": [{
-                    "id": "voice", "source_id": "=prop('reel')", "track_id": "main",
-                    "start_ms": 0, "duration_ms": 250
+                    "id": "voice", "source": "=prop('reel')", "track_id": "main",
+                    "start_seconds": 0, "duration_seconds": 0.25
                 }]
             }
         } },
+        "audio": {
+            "tracks": [{ "id": "main" }],
+            "clips": [{
+                "id": "card", "composition": "card", "track_id": "main",
+                "props": { "reel": "film" }
+            }]
+        },
         "nodes": [
             { "id": 1, "type": "clip", "params": { "composition": "card", "props": { "reel": "film" } } },
             { "id": 2, "type": "media_output" }
@@ -2041,7 +2048,7 @@ fn a_name_shown_and_heard_needs_a_video_with_sound() {
         codes_and_paths(&checked["diagnostics"]),
         [(
             "media.wrong_kind".to_string(),
-            "/nodes/0/params/props/reel".to_string()
+            "/audio/clips/0/props/reel".to_string()
         )]
     );
     let refused = server.post(&body(&silent));
@@ -2096,8 +2103,8 @@ fn bound_media_must_be_its_declared_kind_however_it_is_read() {
     heard["audio"] = json!({
         "tracks": [{ "id": "main" }],
         "clips": [{
-            "id": "voice", "source_id": "film", "track_id": "main",
-            "start_ms": 0, "duration_ms": 40
+            "id": "voice", "source": "film", "track_id": "main",
+            "start_seconds": 0, "duration_seconds": 0.04
         }]
     });
     let mut timed = solid_composition();
@@ -2105,7 +2112,7 @@ fn bound_media_must_be_its_declared_kind_however_it_is_read() {
     timed["timeline"]["duration_frames"] = json!("=ceil(media_duration('film') * fps)");
 
     for (composition, path) in [
-        (heard, "/audio/clips/0/source_id"),
+        (heard, "/audio/clips/0/source"),
         (timed, "/timeline/duration_frames"),
     ] {
         let body = json!({ "composition": composition, "assets": bound(&[("film", &tone)]) });

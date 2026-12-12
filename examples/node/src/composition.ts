@@ -15,5 +15,5 @@ export function createComposition() {
     timeline: { fps: FPS, duration_seconds: SECONDS },
   })
     .addOutput(n.merge({ base: footage(clip), overlay: title("Hello from Lumen") }))
-    .addAudio({ source: clip, startSeconds: 0, durationSeconds: SECONDS });
+    .addAudio({ source: clip, start_seconds: 0, duration_seconds: SECONDS });
 }

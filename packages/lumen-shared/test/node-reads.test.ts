@@ -146,8 +146,8 @@ describe("expressions reading nodes", () => {
     expect(() =>
       composition.addAudio({
         source: "music",
-        startSeconds: 0,
-        durationSeconds: 1,
+        start_seconds: 0,
+        duration_seconds: 1,
         gain: foreign.props.opacity,
       }),
     ).toThrow("is not a node of this composition");

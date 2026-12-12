@@ -206,6 +206,7 @@ fn empty_clip_sources(composition: &Composition) -> Vec<LumenError> {
                         track: clip.track_id.clone(),
                         clip: clip.id.clone(),
                         index,
+                        prop: None,
                     };
                     errors.push(Problem::Invalid(EMPTY_SOURCE.into()).error(at));
                 }
@@ -303,14 +304,14 @@ impl Problem {
                 pointer.into(),
                 String::new(),
             ),
-            MediaLocation::AudioClip {
-                template,
-                track,
-                clip,
-                index,
+            ref location @ MediaLocation::AudioClip {
+                ref template,
+                ref track,
+                ref clip,
+                ..
             } => (
                 At::default().in_template(template.as_deref()),
-                format!("/audio/clips/{index}/source_id").into(),
+                location.audio_clip_field().into(),
                 format!("audio clip `{clip}` on track `{track}`: "),
             ),
         };

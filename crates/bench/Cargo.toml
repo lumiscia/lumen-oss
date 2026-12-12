@@ -28,6 +28,10 @@ lumen-ffmpeg = { workspace = true }
 lumen-text = { workspace = true }
 
 [[bin]]
+name = "lumen-bench-audio"
+path = "src/bin/audio.rs"
+
+[[bin]]
 name = "lumen-bench-composition"
 path = "src/bin/composition.rs"
 

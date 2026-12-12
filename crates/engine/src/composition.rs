@@ -129,7 +129,7 @@ pub struct CompositionBuilder {
     /// checked without it, which never renders.
     pub metadata: Option<AssetMetadata>,
     /// The root's values that an expression set when the composition loaded, by JSON pointer:
-    /// `timeline.duration_frames` and audio clips' `duration_ms`. Kept for the assets they read.
+    /// `timeline.duration_frames` and audio clips' `duration_seconds`. Kept for the assets they read.
     #[structural_hash(skip)] // The values they gave are in the scene and the audio.
     pub load_expressions: Vec<(String, Expression)>,
 }
@@ -143,7 +143,7 @@ pub struct CompositionTemplate {
     /// duration is a length a clip can reverse or loop.
     pub has_duration: bool,
     pub props: BTreeMap<String, PropDef>,
-    /// Plays wherever a `clip` plays the template, in the clip's time.
+    /// Plays wherever an audio clip places the template, in the template's time.
     #[structural_hash(skip)] // Audio is independent of what frames record and of GPU caches.
     pub audio: Option<AudioTimeline>,
 }
@@ -417,16 +417,38 @@ impl Composition {
         self.parts.assets.get(family) == Some(&AssetKind::Font)
     }
 
-    /// Whether the root or any template has an audio clip, so a render may have sound.
+    /// Whether the root's audio plays a media file, or places a composition that does, so a
+    /// render may have sound.
     pub fn has_audio(&self) -> bool {
-        std::iter::once(self.audio())
-            .chain(
-                self.compositions()
-                    .values()
-                    .map(|template| template.audio.as_ref()),
-            )
-            .flatten()
-            .any(|audio| !audio.clips.is_empty())
+        self.audio()
+            .into_iter()
+            .flat_map(|audio| &audio.clips)
+            .any(|clip| {
+                clip.placed_composition()
+                    .is_none_or(|name| crate::audio::sounds(name, self.compositions()))
+            })
+    }
+
+    /// The audio clips that place a composition with no sound, each as the template it is in
+    /// (`None` for the root), its index in that timeline's clips and the composition it places.
+    pub(crate) fn silent_placements(&self) -> Vec<(Option<&str>, usize, &str)> {
+        let timelines = std::iter::once((None, self.audio())).chain(
+            self.compositions()
+                .iter()
+                .map(|(name, template)| (Some(name.as_str()), template.audio.as_ref())),
+        );
+        let mut silent = Vec::new();
+        for (template, audio) in timelines {
+            for (index, clip) in audio.into_iter().flat_map(|audio| &audio.clips).enumerate() {
+                if let Some(placed) = clip.placed_composition()
+                    && self.compositions().contains_key(placed)
+                    && !crate::audio::sounds(placed, self.compositions())
+                {
+                    silent.push((template, index, placed));
+                }
+            }
+        }
+        silent
     }
 
     /// Templates that `clip` nodes instantiate, by name.
@@ -439,14 +461,14 @@ impl Composition {
     pub(crate) fn unused_templates(&self) -> Vec<&str> {
         let mut unplaced: std::collections::BTreeSet<&str> =
             self.parts.compositions.keys().map(String::as_str).collect();
-        let graphs = std::iter::once(&self.parts.scene.graph).chain(
+        let scenes = std::iter::once((&self.parts.scene.graph, self.parts.audio.as_ref())).chain(
             self.parts
                 .compositions
                 .values()
-                .map(|template| &template.scene.graph),
+                .map(|template| (&template.scene.graph, template.audio.as_ref())),
         );
-        for graph in graphs {
-            for name in placed_templates(graph) {
+        for (graph, audio) in scenes {
+            for name in placed_templates(graph, audio) {
                 unplaced.remove(name);
             }
         }
@@ -732,49 +754,63 @@ impl CompositionBuilder {
                 self.metadata.as_ref(),
             ));
         }
-        errors.extend(timing::timing_problems(&self.scene, &self.compositions));
-        if let Some(audio) = &self.audio {
-            errors.extend(audio.problems(None).into_iter().map(|(field, details)| {
-                GraphValidationError::InvalidAudio {
-                    at: At::default(),
-                    field: format!("/audio{field}").into(),
-                    details,
-                }
-                .into()
-            }));
-        }
-        for (name, template) in &self.compositions {
-            let Some(audio) = &template.audio else {
+        errors.extend(timing::timing_problems(
+            &self.scene,
+            self.audio.as_ref(),
+            &self.compositions,
+        ));
+        let timelines = std::iter::once((None, None, self.audio.as_ref())).chain(
+            self.compositions.iter().map(|(name, template)| {
+                (
+                    Some(name.as_str()),
+                    Some(&template.props),
+                    template.audio.as_ref(),
+                )
+            }),
+        );
+        for (template, props, audio) in timelines {
+            let Some(audio) = audio else {
                 continue;
             };
-            errors.extend(audio.problems(Some(&template.props)).into_iter().map(
-                |(field, details)| {
-                    GraphValidationError::InvalidAudio {
-                        at: At::default().in_template(Some(name)),
-                        field: format!("/audio{field}").into(),
-                        details,
-                    }
-                    .into()
-                },
-            ));
+            errors.extend(audio.problems(template, props, &self.compositions));
+            for (index, clip) in audio.clips.iter().enumerate() {
+                let crate::audio::AudioContent::Composition(placement) = &clip.content else {
+                    continue;
+                };
+                if placement.composition.is_empty() {
+                    continue;
+                }
+                if let Err(details) =
+                    self.check_placement(&placement.composition, &placement.props, props)
+                {
+                    errors.push(
+                        GraphValidationError::InvalidAudio {
+                            at: At::default().in_template(template),
+                            field: format!("/audio/clips/{index}/composition").into(),
+                            details: format!("clip `{}`: {details}", clip.id),
+                        }
+                        .into(),
+                    );
+                }
+            }
         }
         if let Some(templates) = self.template_cycle() {
             errors.push(GraphValidationError::TemplateCycle { templates }.into());
         } else {
-            let played = crate::audio::played_templates(&self.scene, &self.compositions);
-            if played > crate::audio::MAX_PLAYED_TEMPLATES {
-                let limit = crate::audio::MAX_PLAYED_TEMPLATES;
-                let played = if played == u64::MAX {
+            let placed = crate::audio::audio_placements(self.audio.as_ref(), &self.compositions);
+            if placed > crate::audio::MAX_AUDIO_PLACEMENTS {
+                let limit = crate::audio::MAX_AUDIO_PLACEMENTS;
+                let placed = if placed == u64::MAX {
                     "more times than can be counted".to_string()
                 } else {
-                    format!("{played} times")
+                    format!("{placed} times")
                 };
                 errors.push(
                     GraphValidationError::InvalidAudio {
                         at: At::default(),
                         field: "/audio".into(),
                         details: format!(
-                            "clips play templates with sound {played}, counting the clips inside the templates they play, and at most {limit} are supported. Play a template with sound fewer times, or put its sound on the root's timeline"
+                            "audio clips place compositions {placed}, counting the placements inside the compositions they place, and at most {limit} are supported. Place a composition with sound fewer times, or put its sound on the root's timeline"
                         ),
                     }
                     .into(),
@@ -807,6 +843,22 @@ impl CompositionBuilder {
                 None => Ok(()),
             };
         };
+        if clip.source.is_some() && self.compositions.contains_key(name) {
+            return Err(
+                "a clip plays either a `composition` or its `source` input, not both".to_string(),
+            );
+        }
+        self.check_placement(name, clip.props(), outer)
+    }
+
+    /// Checks a placement of template `name` binding `values`: the template exists, and its
+    /// props bind literal values or forward compatible asset props of `outer`.
+    fn check_placement(
+        &self,
+        name: &str,
+        values: &crate::node::ClipProps,
+        outer: Option<&BTreeMap<String, PropDef>>,
+    ) -> Result<(), String> {
         let Some(template) = self.compositions.get(name) else {
             let defined = self
                 .compositions
@@ -822,12 +874,7 @@ impl CompositionBuilder {
                 }
             ));
         };
-        if clip.source.is_some() {
-            return Err(
-                "a clip plays either a `composition` or its `source` input, not both".to_string(),
-            );
-        }
-        for (prop, value) in &clip.props().0 {
+        for (prop, value) in &values.0 {
             let Some(def) = template.props.get(prop) else {
                 return Err(format!(
                     "composition `{name}` has no prop `{prop}`; {}",
@@ -853,7 +900,7 @@ impl CompositionBuilder {
             .props
             .iter()
             .find_map(|(prop, def)| match def.kind {
-                PropKind::Asset(kind) if !clip.props().0.contains_key(prop) => Some((prop, kind)),
+                PropKind::Asset(kind) if !values.0.contains_key(prop) => Some((prop, kind)),
                 _ => None,
             });
         if let Some((prop, kind)) = unbound {
@@ -970,9 +1017,11 @@ impl CompositionBuilder {
         outputs
     }
 
-    /// The templates the clips of template `name` play, in order.
+    /// The templates the clips and audio clips of template `name` place, in order.
     fn used_templates(&self, name: &str) -> std::vec::IntoIter<&str> {
-        let mut used = placed_templates(&self.compositions[name].scene.graph).collect::<Vec<_>>();
+        let template = &self.compositions[name];
+        let mut used =
+            placed_templates(&template.scene.graph, template.audio.as_ref()).collect::<Vec<_>>();
         used.sort_unstable();
         used.dedup();
         used.into_iter()
@@ -1031,12 +1080,22 @@ fn fingerprint(composition: &CompositionBuilder) -> u64 {
     crate::fingerprint::fingerprint(composition)
 }
 
-/// The names of the templates `graph` places: those its `clip` nodes play.
-fn placed_templates(graph: &Graph) -> impl Iterator<Item = &str> {
+/// The names of the templates a scene places: those its `clip` nodes play and its audio clips
+/// place.
+fn placed_templates<'a>(
+    graph: &'a Graph,
+    audio: Option<&'a AudioTimeline>,
+) -> impl Iterator<Item = &'a str> {
     graph
         .nodes
         .values()
         .filter_map(|node| as_clip(node)?.template_name())
+        .chain(
+            audio
+                .into_iter()
+                .flat_map(|audio| &audio.clips)
+                .filter_map(|clip| clip.placed_composition()),
+        )
 }
 
 fn as_clip(node: &NodeKind) -> Option<&Clip> {

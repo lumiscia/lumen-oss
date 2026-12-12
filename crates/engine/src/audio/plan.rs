@@ -1,49 +1,46 @@
 //! What each audio clip plays where, in root samples, with its gains evaluated.
 //!
-//! A clip of the root's timeline plays at its own time. A template's clip plays wherever a `clip`
-//! node reaching the root's output plays the template, at the template time that node shows, so
-//! its start, duration, range and `loop` place the sound as they place the frames, through any
-//! depth of nested clips. A `switch` plays only the selected layer's audio, and a `time_remap`
-//! plays its source's audio at the remapped time, resampled so pitch follows its rate; where the
-//! remapped time holds or runs backwards it is silent, as a `hold` past a clip's content, and a
-//! clip that reverses or ping-pongs its content, are.
+//! A plan compiles the root's audio timeline once: a clip of a media file becomes a voice, and a
+//! clip of a composition places that template's own timeline, compiled in the instance's scope,
+//! at an offset in samples. What is static is resolved there: sources, asset props, placement
+//! times, track mute and solo, and fixed gains. Planning a control interval then finds what
+//! sounds in it through each timeline's span index, follows a looping placement only into the
+//! restarts the interval reaches, and evaluates only the gains that are animated.
+//!
+//! Times are exact: frames become samples as exact fractions, seconds round once to the nearest
+//! sample, and placements add their offsets in samples.
 
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-    rc::Rc,
+use std::{borrow::Cow, collections::HashMap};
+
+use super::{
+    AUDIO_SAMPLE_RATE, AudioClip, AudioContent, AudioGain, AudioTimeline, AudioTrack,
+    CompositionAudio, FadeCurve, RangeEnd, frames_to_samples, seconds_to_sample,
 };
-
-use lumen_media::frames::RangeEnd;
-
-use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, FadeCurve, ms_to_sample};
 use crate::{
     composition::{Composition, TemplateRef},
     error::{LumenError, MediaError},
     expr::ExpressionValue,
     media::{MediaLocation, MediaStore},
     node::{
-        ClipPropValue, Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind,
-        compositing::clip::{Clip, ClipWindow},
-        processing::time_remap::{TimeRemap, remap_frame},
-        required_input,
+        ClipPropValue, Deferred,
+        compositing::clip::{PLAY_TO_END, PropFailure, bind_props},
     },
-    scope::{Depth, FrameTime, Scope, route},
+    scope::{FrameTime, MAX_GRAPH_DEPTH, Scope},
 };
 
-/// Root samples between the points where gains and clip timing are evaluated. Gains move
-/// linearly between them, so they change without zipper noise, and they are evaluated at least
-/// once per frame up to 93 fps.
+/// Root samples between the points where gains are evaluated. Gains move linearly between them,
+/// so they change without zipper noise, and they are evaluated at least once per frame up to
+/// 93 fps.
 pub const CONTROL_FRAMES: u64 = 512;
 
-/// Most clips and time remaps one control interval may be inside at once while finding what
+/// Most placements of compositions one control interval may be inside at once while finding what
 /// sounds, counting each restart of a loop in it separately.
 pub const MAX_ACTIVE_CLIPS: usize = 1024;
 
-/// Most clips of an audio timeline one control interval may sound.
+/// Most clips of media files one control interval may sound.
 pub const MAX_ACTIVE_VOICES: usize = 1024;
 
-/// Most times a looping clip may restart within one control interval.
+/// Most times a looping placement may restart within one control interval.
 pub const MAX_LOOP_RESTARTS: u64 = 32;
 
 /// Most segments one call of [`plan`] may return, 36 MB of segments. The server plans 30 s at a
@@ -58,21 +55,23 @@ pub const MAX_PREVIEW_INTERVALS: u64 = 1 << 20;
 
 const SAMPLE_RATE: f64 = AUDIO_SAMPLE_RATE as f64;
 
-/// What the mixer plays: the voices, and the segments of root samples each plays.
+/// What the mixer plays: the voices, the segments of root samples each plays, and the fades of
+/// the placements segments play inside.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioPlan {
     pub voices: Vec<AudioVoice>,
     pub segments: Vec<AudioSegment>,
+    pub envelopes: Vec<Envelope>,
 }
 
-/// An audio clip as one instance plays it: a clip of the root's timeline, or of a template's for
-/// one path of `clip` nodes that plays the template.
+/// A clip of a media file as one instance plays it: a clip of the root's timeline, or of a
+/// template's for one chain of placements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioVoice {
-    pub source_id: String,
-    /// The source sample at the clip's start.
+    pub source: String,
+    /// The source sample at the start of the clip's range.
     pub source_start: f64,
-    /// The clip's length and its fades, in samples of the composition the clip is in.
+    /// The clip's length and its fades, in samples.
     pub duration: f64,
     pub fade_in: f64,
     pub fade_out: f64,
@@ -80,30 +79,48 @@ pub struct AudioVoice {
     pub fade_out_curve: FadeCurve,
     /// Source samples the clip moves through per sample of its own.
     pub speed: f64,
-    /// Whether the clip plays its source range, or its loop, backwards.
+    /// Whether the clip plays its range backwards.
     pub reverse: bool,
-    /// Source samples from `source_start` that repeat, when the clip loops its source.
-    pub loop_length: Option<f64>,
+    /// Source samples in the clip's range, when it has an end.
+    pub range_length: Option<f64>,
+    /// Whether the range repeats until the clip ends.
+    pub loops: bool,
     /// Equal-power stereo pan, from -1, left, to 1, right.
     pub pan: f64,
     /// Where the composition has the clip, for the failure of a source that can't be read.
     pub at: MediaLocation,
 }
 
+/// The fades of the placements a segment plays inside, which multiply its gain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Envelope(pub Vec<PlacementFade>);
+
+/// A placement's fades: over `fade_in` samples from root sample `start`, and over `fade_out`
+/// samples to its end, `duration` samples on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacementFade {
+    pub start: f64,
+    pub duration: f64,
+    pub fade_in: f64,
+    pub fade_out: f64,
+    pub fade_in_curve: FadeCurve,
+    pub fade_out_curve: FadeCurve,
+}
+
 /// Root samples `start + i` for `i` in `0..frames`, where a voice plays its clip at
-/// `position + step * i` samples from the clip's start, at a gain moving linearly from `gain[0]`
-/// at `i = 0` to `gain[1]` at `i = frames`. Only positions in `[from, to)` sound: the clip, cut
-/// by the windows of the `clip` nodes that play it.
+/// `position + i` samples from the clip's start, at a gain moving linearly from `gain[0]` at
+/// `i = 0` to `gain[1]` at `i = frames`, inside the placements of `envelope`. Only positions in
+/// `[from, to)` sound: the clip, cut by its range and by the placements that play it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSegment {
     pub voice: usize,
     pub start: u64,
     pub frames: u64,
     pub position: f64,
-    pub step: f64,
     pub from: f64,
     pub to: f64,
     pub gain: [f64; 2],
+    pub envelope: Option<usize>,
 }
 
 /// What sounds in root samples `[start, start + frames)`. Every control interval that overlaps
@@ -129,8 +146,10 @@ pub(super) fn plan_within(
     if frames == 0 || !composition.has_audio() {
         return Ok(AudioPlan::default());
     }
-    let mut planner = Planner::new(composition, media);
     let last = start.saturating_add(frames - 1) / CONTROL_FRAMES;
+    let window = planned_window(start / CONTROL_FRAMES, last);
+    let compiled = Compiled::new(composition, media, Some(window))?;
+    let mut planner = Planner::new(&compiled);
     for interval in start / CONTROL_FRAMES..=last {
         planner.interval(interval * CONTROL_FRAMES)?;
         if planner.plan.segments.len() > max_segments {
@@ -141,7 +160,7 @@ pub(super) fn plan_within(
             )));
         }
     }
-    Ok(planner.plan)
+    Ok(planner.finish())
 }
 
 #[cfg(test)]
@@ -150,8 +169,14 @@ pub(super) fn clips_examined(
     start: u64,
     frames: u64,
 ) -> crate::Result<usize> {
-    let mut planner = Planner::new(composition, None);
-    for interval in start / CONTROL_FRAMES..=start.saturating_add(frames - 1) / CONTROL_FRAMES {
+    let last = start.saturating_add(frames - 1) / CONTROL_FRAMES;
+    let compiled = Compiled::new(
+        composition,
+        None,
+        Some(planned_window(start / CONTROL_FRAMES, last)),
+    )?;
+    let mut planner = Planner::new(&compiled);
+    for interval in start / CONTROL_FRAMES..=last {
         planner.interval(interval * CONTROL_FRAMES)?;
     }
     Ok(planner.examined)
@@ -176,15 +201,17 @@ pub(super) fn preview_plan_within(
         return Ok(AudioPlan::default());
     }
     let timeline = composition.timeline();
-    let seconds = f64::from(timeline.duration_frames) / timeline.fps();
-    let intervals = ((seconds * SAMPLE_RATE).ceil() as u64).div_ceil(CONTROL_FRAMES);
+    let samples = frames_to_samples(f64::from(timeline.duration_frames), timeline.fps());
+    let intervals = (samples.ceil() as u64).div_ceil(CONTROL_FRAMES);
     if intervals > MAX_PREVIEW_INTERVALS {
         return Err(limit(format!(
-            "the preview plans at most {MAX_PREVIEW_INTERVALS} control intervals of {CONTROL_FRAMES} samples ({:.0} s), and this timeline is {seconds:.0} s",
+            "the preview plans at most {MAX_PREVIEW_INTERVALS} control intervals of {CONTROL_FRAMES} samples ({:.0} s), and this timeline is {:.0} s",
             (MAX_PREVIEW_INTERVALS * CONTROL_FRAMES) as f64 / SAMPLE_RATE,
+            samples / SAMPLE_RATE,
         )));
     }
-    let mut planner = Planner::new(composition, media);
+    let compiled = Compiled::new(composition, media, None)?;
+    let mut planner = Planner::new(&compiled);
     for interval in 0..intervals {
         planner.interval(interval * CONTROL_FRAMES)?;
         if planner.plan.segments.len() > max_segments {
@@ -194,38 +221,28 @@ pub(super) fn preview_plan_within(
             )));
         }
     }
-    Ok(planner.plan)
+    Ok(planner.finish())
+}
+
+/// The root samples control intervals `first..=last` plan.
+fn planned_window(first: u64, last: u64) -> Window {
+    (
+        (first * CONTROL_FRAMES) as f64,
+        (last.saturating_add(1) * CONTROL_FRAMES) as f64,
+    )
+}
+
+/// Samples `[start, end)` of a timeline that a plan can sound, or `None` for all of them.
+type Window = (f64, f64);
+
+/// Whether samples `[start, end)` of a timeline lie outside `window`, by more than a sample so
+/// rounding never drops what plays at its edge.
+fn outside(window: Option<Window>, start: f64, end: f64) -> bool {
+    window.is_some_and(|(low, high)| end < low - 1.0 || start > high + 1.0)
 }
 
 fn limit(details: String) -> LumenError {
     MediaError::AudioLimit { details }.into()
-}
-
-struct Planner<'a> {
-    composition: &'a Composition,
-    media: Option<&'a dyn MediaStore>,
-    root_fps: f64,
-    /// Templates with audio, or that play a template with audio.
-    audible: HashSet<&'a str>,
-    root_index: Option<Rc<TimelineIndex>>,
-    template_indexes: HashMap<&'a str, Rc<TimelineIndex>>,
-    voices: HashMap<(Vec<NodeId>, usize), usize>,
-    /// The last segment of each voice, which the next may extend.
-    last_segments: HashMap<usize, usize>,
-    /// Clips sounding in the interval being planned.
-    sounding: usize,
-    /// Clips of audio timelines looked at so far, to check an interval's work follows what sounds.
-    examined: usize,
-    plan: AudioPlan,
-}
-
-/// What an audio timeline's clips need looked up quickly, built once for the timeline.
-struct TimelineIndex {
-    /// The track each clip is on, as an index into the timeline's tracks.
-    tracks: Vec<Option<usize>>,
-    has_solo: bool,
-    /// Each clip's start and end sample.
-    spans: SpanIndex,
 }
 
 /// Spans of samples, found by where they overlap a query. Their indices are sorted by start, and
@@ -295,706 +312,614 @@ impl SpanIndex {
     }
 }
 
-impl TimelineIndex {
-    fn new(timeline: &AudioTimeline) -> Self {
-        let mut ids: HashMap<&str, usize> = HashMap::new();
-        for (index, track) in timeline.tracks.iter().enumerate() {
-            ids.entry(track.id.as_str()).or_insert(index);
-        }
-        Self {
-            tracks: timeline
-                .clips
-                .iter()
-                .map(|clip| ids.get(clip.track_id.as_str()).copied())
-                .collect(),
-            has_solo: timeline.tracks.iter().any(|track| track.solo),
-            spans: SpanIndex::new(timeline.clips.iter().map(|clip| {
-                let start = ms_to_sample(clip.start_ms) as f64;
-                (start, start + ms_to_sample(clip.duration_ms).max(1) as f64)
-            })),
-        }
-    }
+/// The root's audio timeline compiled, and the voices its clips of media files play.
+struct Compiled<'a> {
+    composition: &'a Composition,
+    media: Option<&'a dyn MediaStore>,
+    root: Option<Timeline<'a>>,
+    voices: Vec<AudioVoice>,
 }
 
-/// A timeline and how root time reaches it.
-struct Instance<'a> {
-    /// The `clip` and `time_remap` nodes on the way from the root, which tell instances apart.
-    key: Vec<NodeId>,
-    chain: Vec<Link<'a>>,
+/// An audio timeline as one instance of its composition plays it: the clips that can sound, with
+/// their times in samples of the timeline.
+struct Timeline<'a> {
     scope: Scope<'a>,
-    timeline: &'a AudioTimeline,
-    index: Rc<TimelineIndex>,
-    /// Whether a clip on the way sets a prop by expression, so the scope's props change with time.
+    /// Whether a placement on the way sets a prop by expression, so the scope's props change
+    /// with time.
     animated: bool,
+    items: Vec<Item<'a>>,
+    spans: SpanIndex,
 }
 
-/// What finding the instances of one control interval has found and entered so far.
-struct Found<'a> {
-    /// The first root sample of the interval.
-    start: u64,
-    stack: Vec<Walk<'a>>,
-    instances: Vec<Instance<'a>>,
-    entered: usize,
+struct Item<'a> {
+    track: &'a AudioTrack,
+    clip: &'a AudioClip,
+    /// The track's and the clip's gains multiplied, when both are fixed.
+    fixed_gain: Option<f64>,
+    /// The sample of the timeline the clip starts at, and how many it plays.
+    start: f64,
+    duration: f64,
+    kind: ItemKind<'a>,
 }
 
-impl Found<'_> {
-    /// Counts a clip or time remap entered, in the one place that bounds how many there are.
-    fn enter(&mut self) -> crate::Result<()> {
-        self.entered += 1;
-        if self.entered > MAX_ACTIVE_CLIPS {
-            return Err(limit(format!(
-                "more than {MAX_ACTIVE_CLIPS} clips and time remaps are playing sound at once around sample {}, counting each restart of a loop. Play fewer nested clips at a time",
-                self.start
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// A node reached from the root's output while finding instances.
-#[derive(Clone)]
-struct Walk<'a> {
-    scope: Scope<'a>,
-    node: NodeId,
-    /// The frame of `scope` the node is evaluated at, for the first sample it plays.
-    frame: f64,
-    /// Root samples from there to where it stops playing within the interval, at least 1.
-    samples: u64,
-    /// Frames of `scope` per root sample.
-    rate: f64,
-    chain: Vec<Link<'a>>,
-    /// The `clip` and `time_remap` nodes on the way and which restart of its loop each is in.
-    path: Vec<(NodeId, i64)>,
-    /// How many nodes that count towards the depth limit the walk is inside, before `node`.
-    depth: Depth,
-}
-
-/// The template a `clip` plays, and the clip that sets its props.
-#[derive(Clone, Copy)]
-struct Plays<'a> {
-    clip: &'a Clip,
-    template: TemplateRef<'a>,
-}
-
-/// How one step of the way maps the frames of the composition above to the frames below. A
-/// looping step is for one restart of its loop, and holds where another restart is.
-#[derive(Clone, Copy)]
-enum Link<'a> {
-    Window {
-        window: ClipWindow,
-        repeat: i64,
-        /// The template the clip plays, or `None` when it plays a `source` of its own scope.
-        plays: Option<Plays<'a>>,
+enum ItemKind<'a> {
+    /// A clip of a media file: its voice, and the position of the clip its range runs out at.
+    Voice {
+        voice: usize,
+        end: f64,
     },
-    /// A `time_remap`'s target, linear around where it was evaluated: `target + rate * (t - at)`.
-    Remap { at: f64, target: f64, rate: f64 },
+    Placement(Box<Placement<'a>>),
 }
 
-/// Parent frames a clip's content plays for before its range runs out, or infinity when its
-/// length is unknown.
-fn content_period(window: &ClipWindow) -> f64 {
-    window
-        .range
-        .length
-        .map_or(f64::INFINITY, |length| length / window.rate())
+/// A clip that places a composition's timeline.
+struct Placement<'a> {
+    /// Tells placements apart, for the envelopes of their fades.
+    id: usize,
+    placement: &'a CompositionAudio,
+    template: TemplateRef<'a>,
+    /// The template's sample at the placement's start, and how many samples of the template its
+    /// range plays, when that is known.
+    content_start: f64,
+    content_length: Option<f64>,
+    loops: bool,
+    fade_in: f64,
+    fade_out: f64,
+    timeline: Timeline<'a>,
 }
 
-fn loops(window: &ClipWindow) -> bool {
-    window.range.end == RangeEnd::Loop
-}
-
-/// Parent frames from a clip's start to where restart `repeat` of its loop begins.
-fn restart(repeat: f64, period: f64) -> f64 {
-    if repeat == 0.0 { 0.0 } else { repeat * period }
-}
-
-/// A link around one frame: `out = base_out + (in - base_in) * rate`, with the content it can
-/// show in `[from, to)`.
-struct Piece {
-    base_in: f64,
-    base_out: f64,
-    rate: f64,
-    from: f64,
-    to: f64,
-}
-
-impl Piece {
-    fn map(&self, frame: f64) -> f64 {
-        self.base_out + (frame - self.base_in) * self.rate
-    }
-}
-
-impl Link<'_> {
-    /// The piece that plays at `frame`, or `None` where nothing sounds.
-    fn piece(&self, frame: f64) -> Option<Piece> {
-        match *self {
-            Self::Window { window, repeat, .. } => {
-                let elapsed = frame - window.start;
-                if !(elapsed >= 0.0 && elapsed < window.duration) {
-                    return None;
-                }
-                let period = content_period(&window);
-                let current = if elapsed < period {
-                    0.0
-                } else if loops(&window) {
-                    (elapsed / period).floor()
-                } else {
-                    return None;
-                };
-                if current != repeat as f64 {
-                    return None;
-                }
-                let restart = restart(current, period);
-                let content = window.range.start;
-                Some(Piece {
-                    base_in: window.start + restart,
-                    base_out: content,
-                    rate: window.rate(),
-                    from: content,
-                    to: content + (period.min(window.duration - restart) * window.rate()),
-                })
-            }
-            Self::Remap { at, target, rate } => {
-                // The remap holds frame 0 below it.
-                if target + (frame - at) * rate < 0.0 {
-                    return None;
-                }
-                Some(Piece {
-                    base_in: at,
-                    base_out: target,
-                    rate,
-                    from: f64::NEG_INFINITY,
-                    to: f64::INFINITY,
-                })
-            }
-        }
-    }
-}
-
-/// Where root time lands in an instance at one sample: a position in the instance's samples, how
-/// far it moves per root sample, and the positions the windows on the way let through.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Trace {
-    position: f64,
-    step: f64,
-    from: f64,
-    to: f64,
-}
-
-impl Trace {
-    /// Whether `next`, `offset` samples on, is on the same line as this trace.
-    fn continues_to(&self, next: &Self, offset: u64) -> bool {
-        let expected = self.position + self.step * offset as f64;
-        self.step == next.step
-            && self.from == next.from
-            && self.to == next.to
-            && (expected - next.position).abs() <= 1e-3 + 1e-9 * next.position.abs()
-    }
-}
-
-/// Root samples `[start, start + frames)` on one line of an instance, traced at `start`.
-struct Run {
-    start: u64,
-    frames: u64,
-    trace: Trace,
-}
-
-impl<'a> Planner<'a> {
-    fn new(composition: &'a Composition, media: Option<&'a dyn MediaStore>) -> Self {
-        Self {
+impl<'a> Compiled<'a> {
+    /// The root's timeline, compiled only where it can sound in `window`.
+    fn new(
+        composition: &'a Composition,
+        media: Option<&'a dyn MediaStore>,
+        window: Option<Window>,
+    ) -> crate::Result<Self> {
+        let mut compiled = Self {
             composition,
             media,
-            root_fps: composition.timeline().fps(),
-            audible: audible_templates(composition),
-            root_index: composition
-                .audio()
-                .map(|timeline| Rc::new(TimelineIndex::new(timeline))),
-            template_indexes: composition
-                .compositions()
-                .iter()
-                .filter_map(|(name, template)| {
-                    let timeline = template.audio.as_ref()?;
-                    Some((name.as_str(), Rc::new(TimelineIndex::new(timeline))))
-                })
-                .collect(),
-            voices: HashMap::new(),
-            last_segments: HashMap::new(),
-            sounding: 0,
-            examined: 0,
-            plan: AudioPlan::default(),
+            root: None,
+            voices: Vec::new(),
+        };
+        let mut placements = 0;
+        if let Some(audio) = composition.audio() {
+            let root = Scope::root(composition);
+            compiled.root =
+                Some(compiled.timeline(audio, root, false, 0, window, &mut placements)?);
         }
+        Ok(compiled)
     }
 
-    /// Plans root samples `[start, start + CONTROL_FRAMES)`.
-    fn interval(&mut self, start: u64) -> crate::Result<()> {
-        self.sounding = 0;
-        for instance in self.instances(start)? {
-            let runs = self.runs(&instance, start, start.saturating_add(CONTROL_FRAMES));
-            if !runs.is_empty() {
-                self.play(&instance, &runs)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The root's timeline, and every template instance with audio that the root's output reaches
-    /// in the interval from `start`. A looping clip or time remap that restarts in the interval
-    /// is one instance for each restart, which only sounds in its own part of the interval.
-    fn instances(&self, start: u64) -> crate::Result<Vec<Instance<'a>>> {
-        let root = Scope::root(self.composition);
-        let mut found = Found {
-            start,
-            stack: Vec::new(),
-            instances: Vec::new(),
-            entered: 0,
-        };
-        if let (Some(timeline), Some(index)) = (self.composition.audio(), &self.root_index) {
-            found.instances.push(Instance::new(
-                Vec::new(),
-                Vec::new(),
-                root.clone(),
-                timeline,
-                Rc::clone(index),
-            ));
-        }
-        if self.audible.is_empty() {
-            return Ok(found.instances);
-        }
-        let Some(source) = output_source(&root) else {
-            return Ok(found.instances);
-        };
-        let rate = self.root_fps / SAMPLE_RATE;
-        let depth = Depth::default().record(&root, root.output)?;
-        found.stack.push(Walk {
-            scope: root,
-            node: source,
-            frame: start as f64 * rate,
-            samples: CONTROL_FRAMES,
-            rate,
-            chain: Vec::new(),
-            path: Vec::new(),
-            depth,
-        });
-        let mut seen = HashSet::new();
-        while let Some(walk) = found.stack.pop() {
-            if !seen.insert((walk.path.clone(), walk.node)) {
-                continue;
-            }
-            let Some(node) = walk.scope.node(walk.node) else {
-                continue;
-            };
-            let depth = walk.depth.enter(&walk.scope, node)?;
-            match node {
-                NodeKind::Clip(clip) => self.enter_clip(clip, &walk, depth, &mut found)?,
-                NodeKind::TimeRemap(remap) => {
-                    self.enter_time_remap(remap, &walk, depth, &mut found)?
-                }
-                node => {
-                    let inputs = route(&walk.scope, node, walk.frame.into(), self.media, true)?;
-                    found
-                        .stack
-                        .extend(inputs.into_iter().rev().map(|input| Walk {
-                            node: input.input.node,
-                            depth,
-                            ..walk.clone()
-                        }));
-                }
-            }
-        }
-        Ok(found.instances)
-    }
-
-    /// Follows a clip into what it plays, for each restart of its loop that the interval is in.
-    fn enter_clip(
-        &self,
-        clip: &'a Clip,
-        walk: &Walk<'a>,
-        depth: Depth,
-        found: &mut Found<'a>,
-    ) -> crate::Result<()> {
-        let ctx = walk.scope.expr_context(walk.frame.into(), self.media);
-        let window = clip.window(&walk.scope, &ctx)?;
-        if window.range.reverse || window.range.end == RangeEnd::PingPong {
-            return Ok(());
-        }
-        let samples = walk.samples as f64;
-        let elapsed = walk.frame - window.start;
-        let period = content_period(&window);
-        let reaches = window.duration > 0.0
-            && period > 0.0
-            && elapsed + walk.rate * samples >= 0.0
-            && elapsed < window.duration
-            && (loops(&window) || elapsed < period);
-        if !reaches {
-            return Ok(());
-        }
-        let template = clip.template(&walk.scope)?;
-        match template {
-            Some(_)
-                if !clip
-                    .template_name()
-                    .is_some_and(|name| self.audible.contains(name)) =>
-            {
-                return Ok(());
-            }
-            None if clip.source.is_none() => return Ok(()),
-            _ => {}
-        }
-        let (first, last) = if loops(&window) {
-            let first = (elapsed / period).floor().max(0.0);
-            let at_last = elapsed + walk.rate * (samples - 1.0);
-            (first, (at_last / period).floor().max(first))
-        } else {
-            (0.0, 0.0)
-        };
-        if last - first >= MAX_LOOP_RESTARTS as f64 {
+    /// `audio` compiled in `scope`, `depth` placements below the root, leaving out clips that
+    /// play only outside `window` of its samples.
+    fn timeline(
+        &mut self,
+        audio: &'a AudioTimeline,
+        scope: Scope<'a>,
+        animated: bool,
+        depth: u32,
+        window: Option<Window>,
+        placements: &mut usize,
+    ) -> crate::Result<Timeline<'a>> {
+        if depth > MAX_GRAPH_DEPTH {
             return Err(limit(format!(
-                "clip {} restarts its loop more than {MAX_LOOP_RESTARTS} times within {CONTROL_FRAMES} samples of audio around sample {}. Loop a longer window",
-                clip.id, found.start
+                "audio clips place compositions more than {MAX_GRAPH_DEPTH} deep"
             )));
         }
-        // A restart reads the clip's props where it begins.
-        let props_at = |frame: f64| {
-            template
-                .map(|template| {
-                    let ctx = walk.scope.expr_context(frame.into(), self.media);
-                    clip.instance_props(template.template, &ctx)
-                })
-                .transpose()
-        };
-        // The sample of the walk where a restart begins, or after its last if it begins later.
-        let begins = |repeat: i64| {
-            let ahead = restart(repeat as f64, period) - elapsed;
-            if ahead > 0.0 && walk.rate > 0.0 {
-                (ahead / walk.rate).floor().min(samples)
-            } else {
-                0.0
-            }
-        };
-        for repeat in first as i64..=last as i64 {
-            let begin = begins(repeat);
-            if begin >= samples {
-                continue;
-            }
-            let end = if repeat < last as i64 {
-                (begins(repeat + 1) + 1.0).min(samples)
-            } else {
-                samples
-            };
-            found.enter()?;
-            let restart = window.start + restart(repeat as f64, period);
-            let into = (walk.frame - restart).max(0.0);
-            let mut next = Walk {
-                scope: walk.scope.clone(),
-                node: walk.node,
-                frame: window.range.start + into * window.rate(),
-                samples: (end - begin).max(1.0) as u64,
-                rate: walk.rate * window.rate(),
-                chain: [
-                    walk.chain.as_slice(),
-                    &[Link::Window {
-                        window,
-                        repeat,
-                        plays: template.map(|template| Plays { clip, template }),
-                    }],
-                ]
-                .concat(),
-                path: [walk.path.as_slice(), &[(clip.id, repeat)]].concat(),
-                depth,
-            };
-            let props = props_at(if begin > 0.0 { restart } else { walk.frame })?;
-            let (Some(template), Some(props)) = (template, props) else {
-                if let Some(source) = clip.source {
-                    found.stack.push(Walk {
-                        node: source.node,
-                        ..next
-                    });
-                }
-                continue;
-            };
-            next.scope = Scope::template(self.composition, template, props);
-            if let (Some(timeline), Some(index)) = (
-                &template.template.audio,
-                clip.template_name()
-                    .and_then(|name| self.template_indexes.get(name)),
-            ) {
-                found.instances.push(Instance::new(
-                    next.path.iter().map(|(id, _)| *id).collect(),
-                    next.chain.clone(),
-                    next.scope.clone(),
-                    timeline,
-                    Rc::clone(index),
-                ));
-            }
-            if let Some(source) = output_source(&next.scope) {
-                found.stack.push(Walk {
-                    node: source,
-                    ..next
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Follows a time remap into its source where the remapped time moves forward.
-    fn enter_time_remap(
-        &self,
-        remap: &'a TimeRemap,
-        walk: &Walk<'a>,
-        depth: Depth,
-        found: &mut Found<'a>,
-    ) -> crate::Result<()> {
-        let frame_at = |frame: f64| {
-            let params = remap.params.eval(&DelegateEvalContext::new(
-                remap.id,
-                &walk.scope.expr_context(frame.into(), self.media),
-            ))?;
-            remap_frame(remap.id, &params)?;
-            crate::Result::Ok(params.frame)
-        };
-        let samples = walk.samples as f64;
-        let span = walk.rate * samples;
-        let first = frame_at(walk.frame)?;
-        let rate = (frame_at(walk.frame + span)? - first) / span;
-        let at_last = first + rate * walk.rate * (samples - 1.0);
-        if !(rate > 0.0 && at_last >= 0.0) {
-            return Ok(());
-        }
-        let source = required_input(remap.id, "source", remap.source)?;
-        // The sample of the walk where the target reaches frame 0, where it is evaluated.
-        let content_start = first.max(0.0);
-        let begin = ((content_start - first) / (rate * walk.rate))
-            .floor()
-            .min(samples);
-        if begin >= samples {
-            return Ok(());
-        }
-        found.enter()?;
-        found.stack.push(Walk {
-            scope: walk.scope.clone(),
-            node: source.node,
-            frame: content_start,
-            samples: (samples - begin).max(1.0) as u64,
-            rate: walk.rate * rate,
-            chain: [
-                walk.chain.as_slice(),
-                &[Link::Remap {
-                    at: walk.frame,
-                    target: first,
-                    rate,
-                }],
-            ]
-            .concat(),
-            path: [walk.path.as_slice(), &[(remap.id, 0)]].concat(),
-            depth,
-        });
-        Ok(())
-    }
-
-    /// Where root sample `sample` lands in `instance`, or `None` where nothing of it sounds.
-    fn trace(&self, instance: &Instance<'_>, sample: u64) -> Option<Trace> {
-        if instance.chain.is_empty() {
-            return Some(Trace {
-                position: sample as f64,
-                step: 1.0,
-                from: f64::NEG_INFINITY,
-                to: f64::INFINITY,
-            });
-        }
-        let mut frame = sample as f64 * self.root_fps / SAMPLE_RATE;
-        let (mut from, mut to, mut rate) = (f64::NEG_INFINITY, f64::INFINITY, 1.0);
-        for link in &instance.chain {
-            let piece = link.piece(frame)?;
-            frame = piece.map(frame);
-            from = piece.map(from).max(piece.from);
-            to = piece.map(to).min(piece.to);
-            rate *= piece.rate;
-        }
-        let content_fps = instance.scope.scene.timeline.fps();
-        let samples = SAMPLE_RATE / content_fps;
-        Some(Trace {
-            position: frame * samples,
-            step: rate * self.root_fps / content_fps,
-            from: from * samples,
-            to: to * samples,
-        })
-    }
-
-    /// The lines root samples `[start, end)` follow in `instance`. A window starting, ending or
-    /// looping within them starts a new one.
-    fn runs(&self, instance: &Instance<'_>, start: u64, end: u64) -> Vec<Run> {
-        let last = end - 1;
-        if let (Some(first), Some(last_trace)) =
-            (self.trace(instance, start), self.trace(instance, last))
-            && first.continues_to(&last_trace, last - start)
-        {
-            return vec![Run {
-                start,
-                frames: end - start,
-                trace: first,
-            }];
-        }
-        let mut runs: Vec<Run> = Vec::new();
-        let mut open = false;
-        for sample in start..end {
-            let Some(trace) = self.trace(instance, sample) else {
-                open = false;
-                continue;
-            };
-            match runs.last_mut() {
-                Some(run) if open && run.trace.continues_to(&trace, sample - run.start) => {
-                    run.frames += 1;
-                }
-                _ => {
-                    runs.push(Run {
-                        start: sample,
-                        frames: 1,
-                        trace,
-                    });
-                    open = true;
-                }
-            }
-        }
-        runs
-    }
-
-    /// Adds the segments each audible clip of `instance` plays along `runs`.
-    fn play(&mut self, instance: &Instance<'a>, runs: &[Run]) -> crate::Result<()> {
-        let timeline = instance.timeline;
-        let lookup = &instance.index;
-        // The positions of the instance that the runs sound at, which only clips there can play.
-        let (low, high) = runs
-            .iter()
-            .filter_map(|run| {
-                let end = run.trace.position + run.trace.step * run.frames as f64;
-                let low = run.trace.position.min(end).max(run.trace.from);
-                let high = run.trace.position.max(end).min(run.trace.to);
-                (low <= high).then_some((low, high))
-            })
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), run| {
-                (low.min(run.0), high.max(run.1))
-            });
-        for index in lookup.spans.overlapping(low, high, &mut self.examined) {
-            let clip = &timeline.clips[index];
-            let track = lookup.tracks[index]
-                .map(|track| &timeline.tracks[track])
+        let has_solo = audio.tracks.iter().any(|track| track.solo);
+        let mut items = Vec::new();
+        for (index, clip) in audio.clips.iter().enumerate() {
+            let track = (audio.tracks.iter())
+                .find(|track| track.id == clip.track_id)
                 .ok_or_else(|| MediaError::UnknownAudioTrack {
                     clip: clip.id.clone(),
                     track: clip.track_id.clone(),
                 })?;
             if track.muted
-                || (lookup.has_solo && !track.solo)
+                || (has_solo && !track.solo)
                 || track.gain.is_silent()
                 || clip.gain.is_silent()
             {
                 continue;
             }
-            let clip_start = ms_to_sample(clip.start_ms) as f64;
-            let duration = ms_to_sample(clip.duration_ms).max(1) as f64;
-            for run in runs {
-                let Trace {
-                    position,
-                    step,
-                    from,
-                    to,
-                } = run.trace;
-                let traced = position;
-                let position = position - clip_start;
-                let from = (from - clip_start).max(0.0);
-                let to = (to - clip_start).min(duration);
-                // Positions are off by a few units in the last place of their size, and a sample
-                // that close to an edge is on it.
-                let steps_to = |edge: f64| {
-                    let steps = (edge - position) / step;
-                    let size = traced.abs().max((edge + clip_start).abs()) / step;
-                    let whole = steps.round();
-                    if (steps - whole).abs() <= size * (4.0 * f64::EPSILON) {
-                        whole
-                    } else {
-                        steps.ceil()
-                    }
-                };
-                // The samples of the run whose positions are in `[from, to)`.
-                let first = steps_to(from).max(0.0);
-                let end = steps_to(to).min(run.frames as f64);
-                if !(from < to && first < end) {
-                    continue;
+            let fixed_gain = match (&track.gain, &clip.gain) {
+                (AudioGain::Value(track), AudioGain::Value(clip)) => {
+                    Some(f64::from(*track) * f64::from(*clip))
                 }
-                let frames = (end - first) as u64;
-                let position = (position + step * first).max(from);
-                let start = run.start + first as u64;
-                let scope_at_start = self.scope_at(instance, start, 0)?;
-                let scope_at_end = self.scope_at(instance, start, frames)?;
-                let gain = [
-                    self.gain(&scope_at_start, track, clip, clip_start + position)?,
-                    self.gain(
-                        &scope_at_end,
-                        track,
-                        clip,
-                        clip_start + position + step * frames as f64,
-                    )?,
-                ];
-                let voice = self.voice(instance, index, clip);
-                self.push(AudioSegment {
-                    voice,
-                    start,
-                    frames,
-                    position,
-                    step,
-                    from,
-                    to,
-                    gain,
-                })?;
+                _ => None,
+            };
+            let item = |start, duration, kind| Item {
+                track,
+                clip,
+                fixed_gain,
+                start,
+                duration,
+                kind,
+            };
+            match &clip.content {
+                AudioContent::Media(media) => {
+                    let start = seconds_to_sample(media.start_seconds);
+                    let duration = seconds_to_sample(media.duration_seconds).max(1.0);
+                    if outside(window, start, start + duration) {
+                        continue;
+                    }
+                    let range_start = seconds_to_sample(media.range_start_seconds);
+                    let range_length = media
+                        .range_end_seconds
+                        .map(|end| (seconds_to_sample(end) - range_start).max(1.0));
+                    let loops = media.on_end == RangeEnd::Loop && range_length.is_some();
+                    let end = match range_length {
+                        Some(length) if !loops => (length / media.speed).min(duration),
+                        _ => duration,
+                    };
+                    self.voices.push(AudioVoice {
+                        source: clip_source(&scope, &media.source),
+                        source_start: range_start,
+                        duration,
+                        fade_in: seconds_to_sample(clip.fade_in_seconds).min(duration),
+                        fade_out: seconds_to_sample(clip.fade_out_seconds).min(duration),
+                        fade_in_curve: clip.fade_in_curve,
+                        fade_out_curve: clip.fade_out_curve,
+                        speed: media.speed,
+                        reverse: media.reverse,
+                        range_length,
+                        loops,
+                        pan: media.pan,
+                        at: MediaLocation::AudioClip {
+                            template: scope.template_name().map(str::to_string),
+                            track: clip.track_id.clone(),
+                            clip: clip.id.clone(),
+                            index,
+                            prop: None,
+                        },
+                    });
+                    let voice = self.voices.len() - 1;
+                    items.push(item(start, duration, ItemKind::Voice { voice, end }));
+                }
+                AudioContent::Composition(placement) => {
+                    let Some(placed) = self.placement(clip, placement, &scope)? else {
+                        continue;
+                    };
+                    let end = placed.start + placed.duration;
+                    if outside(window, placed.start, end) {
+                        continue;
+                    }
+                    let loops =
+                        placement.on_end == RangeEnd::Loop && placed.content_length.is_some();
+                    // The template's samples that play where the placement meets the window.
+                    let window = match window {
+                        Some((low, high)) if !loops => Some((
+                            placed.content_start + low.max(placed.start) - placed.start,
+                            placed.content_start + high.min(end) - placed.start,
+                        )),
+                        _ => None,
+                    };
+                    let Some(audio) = &placed.template.template.audio else {
+                        continue;
+                    };
+                    let animated = animated
+                        || (placement.props.0.values())
+                            .any(|value| matches!(value, ClipPropValue::Expr(_)));
+                    let child = Scope::template(self.composition, placed.template, placed.props);
+                    let timeline =
+                        self.timeline(audio, child, animated, depth + 1, window, placements)?;
+                    if timeline.items.is_empty() {
+                        continue;
+                    }
+                    *placements += 1;
+                    let duration = placed.duration;
+                    items.push(item(
+                        placed.start,
+                        duration,
+                        ItemKind::Placement(Box::new(Placement {
+                            id: *placements,
+                            placement,
+                            template: placed.template,
+                            content_start: placed.content_start,
+                            content_length: placed.content_length,
+                            loops,
+                            fade_in: seconds_to_sample(clip.fade_in_seconds).min(duration),
+                            fade_out: seconds_to_sample(clip.fade_out_seconds).min(duration),
+                            timeline,
+                        })),
+                    ));
+                }
+            }
+        }
+        let spans = SpanIndex::new(
+            items
+                .iter()
+                .map(|item| (item.start, item.start + item.duration)),
+        );
+        Ok(Timeline {
+            scope,
+            animated,
+            items,
+            spans,
+        })
+    }
+
+    /// Where `placement`, clip `clip` of the timeline of `scope`, plays, and the props of the
+    /// instance. `None` when it plays nothing.
+    fn placement(
+        &self,
+        clip: &'a AudioClip,
+        placement: &'a CompositionAudio,
+        scope: &Scope<'a>,
+    ) -> crate::Result<Option<Placed<'a>>> {
+        let fail = |details: String| {
+            let error = LumenError::evaluate(format!("audio clip `{}` {details}", clip.id));
+            match scope.template_name() {
+                Some(template) => {
+                    LumenError::evaluate(format!("composition `{template}`: {error}"))
+                }
+                None => error,
+            }
+        };
+        let template = self
+            .composition
+            .template(&placement.composition)
+            .ok_or_else(|| {
+                fail(format!(
+                    "places composition `{}`, which is not defined in `compositions`",
+                    placement.composition
+                ))
+            })?;
+        let ctx = scope.expr_context(FrameTime::from(0.0), self.media);
+        let frames = |value: &Deferred<f64>, key: &str| -> crate::Result<f64> {
+            let number = match value {
+                Deferred::Value(number) => *number,
+                Deferred::Expr(expression) => expression
+                    .evaluate(&ctx)
+                    .map_err(|error| fail(format!("{key}: {error}")))?
+                    .as_f64()
+                    .ok_or_else(|| fail(format!("{key} must be a number")))?,
+            };
+            if number.is_finite() {
+                Ok(number)
+            } else {
+                Err(fail(format!("{key} must be finite, got {number}")))
+            }
+        };
+        let fps = scope.scene.timeline.fps();
+        let start_frame = frames(&placement.start_frame, "start_frame")?;
+        let duration_frames = match placement.duration_frames {
+            Deferred::Value(PLAY_TO_END) => {
+                f64::from(scope.scene.timeline.duration_frames) - start_frame
+            }
+            ref duration => frames(duration, "duration_frames")?.max(0.0),
+        };
+        let range_start = frames(&placement.range_start_frame, "range_start_frame")?;
+        let range_end = match &placement.range_end_frame {
+            Some(end) => Some(frames(end, "range_end_frame")?),
+            None => None,
+        };
+        let content = template.template;
+        let content_fps = content.scene.timeline.fps();
+        let length = match range_end {
+            Some(end) => Some(end - range_start),
+            None if content.has_duration => {
+                Some(f64::from(content.scene.timeline.duration_frames) - range_start)
+            }
+            None => None,
+        };
+        let start = frames_to_samples(start_frame, fps);
+        let duration = frames_to_samples(duration_frames, fps);
+        let content_length = length.map(|length| frames_to_samples(length, content_fps));
+        if duration <= 0.0 || content_length.is_some_and(|length| length <= 0.0) {
+            return Ok(None);
+        }
+        let props_ctx = scope.expr_context(FrameTime::from(start_frame), self.media);
+        let props =
+            bind_props(
+                &placement.props,
+                content,
+                &props_ctx,
+                &|field, failure| match failure {
+                    PropFailure::Evaluate(error) => fail(format!("{field}: {error}")),
+                    PropFailure::Invalid(details) => fail(format!("{field}: {details}")),
+                },
+            )?;
+        Ok(Some(Placed {
+            template,
+            props,
+            start,
+            duration,
+            content_start: frames_to_samples(range_start, content_fps),
+            content_length,
+        }))
+    }
+}
+
+/// Where a placement plays: its start and duration in samples of the timeline it is in, and the
+/// template's samples its range starts at and plays, with the props of the instance.
+struct Placed<'a> {
+    template: TemplateRef<'a>,
+    props: crate::scope::PropValues,
+    start: f64,
+    duration: f64,
+    content_start: f64,
+    content_length: Option<f64>,
+}
+
+/// One timeline on the way from the root to what is being planned, for one restart of each loop
+/// on the way.
+struct Level<'t, 'a> {
+    timeline: &'t Timeline<'a>,
+    /// The root sample where the timeline's sample 0 is.
+    base: f64,
+    /// The placement that plays this timeline, the root sample it starts at, and which restart
+    /// of its loop this is. `None` at the root.
+    placed: Option<(&'t Item<'a>, &'t Placement<'a>, f64, i64)>,
+}
+
+/// The state of planning one range.
+struct Planner<'c, 'a> {
+    compiled: &'c Compiled<'a>,
+    /// The voice of the plan each compiled voice is, once it has sounded.
+    voices: Vec<Option<usize>>,
+    /// The envelope of each chain of placements and restarts that has fades.
+    envelopes: HashMap<Vec<(usize, i64)>, usize>,
+    /// The last segment of each voice, which the next may extend.
+    last_segments: HashMap<usize, usize>,
+    /// Clips sounding, and placements entered, in the interval being planned.
+    sounding: usize,
+    entered: usize,
+    /// Clips of audio timelines looked at so far, to check an interval's work follows what sounds.
+    examined: usize,
+    plan: AudioPlan,
+}
+
+/// `x` rounded up to a whole sample, or to the one it is within rounding error of.
+fn ceil_sample(x: f64) -> f64 {
+    let whole = x.round();
+    if (x - whole).abs() <= 1e-6 {
+        whole
+    } else {
+        x.ceil()
+    }
+}
+
+impl<'c, 'a> Planner<'c, 'a> {
+    fn new(compiled: &'c Compiled<'a>) -> Self {
+        Self {
+            compiled,
+            voices: vec![None; compiled.voices.len()],
+            envelopes: HashMap::new(),
+            last_segments: HashMap::new(),
+            sounding: 0,
+            entered: 0,
+            examined: 0,
+            plan: AudioPlan::default(),
+        }
+    }
+
+    /// The plan, its segments in the document order of their clips, so the mixer sums a sample
+    /// alike whatever range was planned.
+    fn finish(self) -> AudioPlan {
+        let mut order = vec![0; self.plan.voices.len()];
+        for (compiled, planned) in self.voices.iter().enumerate() {
+            if let Some(planned) = planned {
+                order[*planned] = compiled;
+            }
+        }
+        let mut plan = self.plan;
+        plan.segments
+            .sort_by_key(|segment| (order[segment.voice], segment.start));
+        plan
+    }
+
+    /// Plans root samples `[start, start + CONTROL_FRAMES)`.
+    fn interval(&mut self, start: u64) -> crate::Result<()> {
+        self.sounding = 0;
+        self.entered = 0;
+        let Some(root) = &self.compiled.root else {
+            return Ok(());
+        };
+        let mut levels = vec![Level {
+            timeline: root,
+            base: 0.0,
+            placed: None,
+        }];
+        let range = (start as f64, start.saturating_add(CONTROL_FRAMES) as f64);
+        self.walk(&mut levels, (f64::NEG_INFINITY, f64::INFINITY), range)
+    }
+
+    /// Plans what the last of `levels` plays in the root samples `window` lets through and
+    /// `range` asks for.
+    fn walk(
+        &mut self,
+        levels: &mut Vec<Level<'c, 'a>>,
+        window: (f64, f64),
+        range: (f64, f64),
+    ) -> crate::Result<()> {
+        let level = levels.last().expect("the root is the first level");
+        let (timeline, base) = (level.timeline, level.base);
+        let (low, high) = (window.0.max(range.0), window.1.min(range.1));
+        if low >= high {
+            return Ok(());
+        }
+        for index in timeline
+            .spans
+            .overlapping(low - base, high - base, &mut self.examined)
+        {
+            let item = &timeline.items[index];
+            let start = base + item.start;
+            let shown = (window.0.max(start), window.1.min(start + item.duration));
+            match &item.kind {
+                ItemKind::Voice { voice, end } => {
+                    let cut = (shown.0, shown.1.min(start + end));
+                    self.play(levels, item, *voice, start, cut, range)?;
+                }
+                ItemKind::Placement(placement) => {
+                    self.enter(levels, item, placement, start, shown, range)?;
+                }
             }
         }
         Ok(())
     }
 
-    /// The scope of `instance` as it stands `ahead` root samples after root sample `sample`: its
-    /// props are what each clip on the way sets at the time that clip is at then.
-    fn scope_at<'i>(
-        &self,
-        instance: &'i Instance<'a>,
-        sample: u64,
-        ahead: u64,
-    ) -> crate::Result<Cow<'i, Scope<'a>>> {
-        if !instance.animated {
-            return Ok(Cow::Borrowed(&instance.scope));
+    /// Plans what `placement`, starting at root sample `start` and shown over `shown`, plays in
+    /// `range`, once for each restart of its loop there.
+    fn enter(
+        &mut self,
+        levels: &mut Vec<Level<'c, 'a>>,
+        item: &'c Item<'a>,
+        placement: &'c Placement<'a>,
+        start: f64,
+        shown: (f64, f64),
+        range: (f64, f64),
+    ) -> crate::Result<()> {
+        let reach = (shown.0.max(range.0), shown.1.min(range.1));
+        if reach.0 >= reach.1 {
+            return Ok(());
         }
-        let mut rate = self.root_fps / SAMPLE_RATE;
-        let mut frame = sample as f64 * rate;
-        let mut scope = Scope::root(self.composition);
-        for link in &instance.chain {
-            let Some(piece) = link.piece(frame) else {
-                return Ok(Cow::Borrowed(&instance.scope));
-            };
-            if let Link::Window {
-                plays: Some(plays), ..
-            } = link
-            {
-                let at = FrameTime::from(frame + rate * ahead as f64);
-                let props = plays
-                    .clip
-                    .instance_props(plays.template.template, &scope.expr_context(at, self.media))?;
-                scope = Scope::template(self.composition, plays.template, props);
+        let passes = match placement.content_length {
+            Some(length) if placement.loops => {
+                let first = ((reach.0 - start) / length).floor().max(0.0);
+                let last = (((reach.1 - start) / length).ceil() - 1.0).max(first);
+                if last - first >= MAX_LOOP_RESTARTS as f64 {
+                    return Err(limit(format!(
+                        "audio clip `{}` restarts its loop more than {MAX_LOOP_RESTARTS} times within {CONTROL_FRAMES} samples around sample {}. Loop a longer range",
+                        item.clip.id, range.0
+                    )));
+                }
+                (first as i64..=last as i64)
+                    .map(|repeat| {
+                        let at = start + repeat as f64 * length;
+                        (repeat, at, (shown.0.max(at), shown.1.min(at + length)))
+                    })
+                    .collect()
             }
-            frame = piece.map(frame);
-            rate *= piece.rate;
+            length => {
+                let end = length.map_or(shown.1, |length| shown.1.min(start + length));
+                vec![(0, start, (shown.0, end))]
+            }
+        };
+        for (repeat, at, window) in passes {
+            if window.0 >= window.1 {
+                continue;
+            }
+            self.entered += 1;
+            if self.entered > MAX_ACTIVE_CLIPS {
+                return Err(limit(format!(
+                    "more than {MAX_ACTIVE_CLIPS} placements of compositions are playing sound at once around sample {}, counting each restart of a loop. Place fewer at a time",
+                    range.0
+                )));
+            }
+            levels.push(Level {
+                timeline: &placement.timeline,
+                base: at - placement.content_start,
+                placed: Some((item, placement, start, repeat)),
+            });
+            let walked = self.walk(levels, window, range);
+            levels.pop();
+            walked?;
+        }
+        Ok(())
+    }
+
+    /// Adds the segment voice `voice` plays in `range`: clip `item` of the last of `levels`,
+    /// whose position 0 is root sample `start`, sounding over the root samples `window`.
+    fn play(
+        &mut self,
+        levels: &[Level<'c, 'a>],
+        item: &'c Item<'a>,
+        voice: usize,
+        start: f64,
+        window: (f64, f64),
+        range: (f64, f64),
+    ) -> crate::Result<()> {
+        let (from, to) = ((window.0 - start).max(0.0), window.1 - start);
+        let first = ceil_sample(start + from).max(range.0);
+        let end = ceil_sample(start + to).min(range.1);
+        if !(from < to && first < end) {
+            return Ok(());
+        }
+        let frames = (end - first) as u64;
+        let first = first as u64;
+        let gain = [
+            self.gain(levels, item, first as f64)?,
+            self.gain(levels, item, (first + frames) as f64)?,
+        ];
+        let envelope = self.envelope(levels);
+        let voice = *self.voices[voice].get_or_insert_with(|| {
+            self.plan.voices.push(self.compiled.voices[voice].clone());
+            self.plan.voices.len() - 1
+        });
+        self.push(AudioSegment {
+            voice,
+            start: first,
+            frames,
+            position: (first as f64 - start).max(from),
+            from,
+            to,
+            gain,
+            envelope,
+        })
+    }
+
+    /// The gains of `item` and of the placements on the way to it multiplied, at root sample
+    /// `sample`.
+    fn gain(&self, levels: &[Level<'c, 'a>], item: &Item<'a>, sample: f64) -> crate::Result<f64> {
+        let items = (levels.iter().skip(1))
+            .map(|level| level.placed.expect("only the root has no placement").0)
+            .chain([item]);
+        let mut gain = 1.0;
+        for (depth, item) in items.enumerate() {
+            gain *= match item.fixed_gain {
+                Some(fixed) => fixed,
+                None => {
+                    let scope = self.scope_at(levels, depth, sample)?;
+                    let local = sample - levels[depth].base;
+                    self.item_gain(&scope, item, local)?
+                }
+            };
+        }
+        Ok(gain)
+    }
+
+    /// The scope of `levels[depth]` at root sample `sample`: its props are what each placement
+    /// on the way sets at the time it is at then.
+    fn scope_at(
+        &self,
+        levels: &[Level<'c, 'a>],
+        depth: usize,
+        sample: f64,
+    ) -> crate::Result<Cow<'c, Scope<'a>>> {
+        let timeline = levels[depth].timeline;
+        if !timeline.animated {
+            return Ok(Cow::Borrowed(&timeline.scope));
+        }
+        let composition = self.compiled.composition;
+        let mut scope = Scope::root(composition);
+        for (above, level) in levels[..=depth].iter().enumerate().skip(1) {
+            let (_, placement, _, _) = level.placed.expect("only the root has no placement");
+            let parent = &levels[above - 1];
+            let frame = (sample - parent.base) * scope.scene.timeline.fps() / SAMPLE_RATE;
+            let ctx = scope.expr_context(FrameTime::from(frame), self.compiled.media);
+            let props = bind_props(
+                &placement.placement.props,
+                placement.template.template,
+                &ctx,
+                &|field, failure| match failure {
+                    PropFailure::Evaluate(error) => {
+                        LumenError::evaluate(format!("audio placement {field}: {error}"))
+                    }
+                    PropFailure::Invalid(details) => {
+                        LumenError::evaluate(format!("audio placement {field}: {details}"))
+                    }
+                },
+            )?;
+            scope = Scope::template(composition, placement.template, props);
         }
         Ok(Cow::Owned(scope))
     }
 
-    /// The track's and the clip's gain multiplied, at sample `sample` of the composition `scope`
-    /// is the instance of.
-    fn gain(
-        &self,
-        scope: &Scope<'_>,
-        track: &AudioTrack,
-        clip: &AudioClip,
-        sample: f64,
-    ) -> crate::Result<f64> {
+    /// The track's and the clip's gain of `item` multiplied, at sample `sample` of the timeline
+    /// `scope` is the instance of.
+    fn item_gain(&self, scope: &Scope<'_>, item: &Item<'_>, sample: f64) -> crate::Result<f64> {
         let frame = sample * scope.scene.timeline.fps() / SAMPLE_RATE;
-        let ctx = scope.expr_context(FrameTime::from(frame), self.media);
+        let ctx = scope.expr_context(FrameTime::from(frame), self.compiled.media);
         let located = |what: String| {
             move |error: LumenError| {
                 let error = LumenError::evaluate(format!("audio {what} gain: {error}"));
@@ -1006,47 +931,42 @@ impl<'a> Planner<'a> {
                 }
             }
         };
-        let track_gain = track
-            .gain
-            .eval(&ctx)
-            .map_err(located(format!("track `{}`", track.id)))?;
-        let clip_gain = clip
-            .gain
-            .eval(&ctx)
-            .map_err(located(format!("clip `{}`", clip.id)))?;
+        let track_gain =
+            (item.track.gain.eval(&ctx)).map_err(located(format!("track `{}`", item.track.id)))?;
+        let clip_gain =
+            (item.clip.gain.eval(&ctx)).map_err(located(format!("clip `{}`", item.clip.id)))?;
         Ok(track_gain * clip_gain)
     }
 
-    fn voice(&mut self, instance: &Instance<'_>, index: usize, clip: &AudioClip) -> usize {
-        let voices = &mut self.plan.voices;
-        *self
-            .voices
-            .entry((instance.key.clone(), index))
-            .or_insert_with(|| {
-                let duration = ms_to_sample(clip.duration_ms).max(1) as f64;
-                voices.push(AudioVoice {
-                    source_id: clip_source(&instance.scope, &clip.source_id),
-                    source_start: ms_to_sample(clip.source_start_ms) as f64,
-                    duration,
-                    fade_in: (ms_to_sample(clip.fade_in_ms) as f64).min(duration),
-                    fade_out: (ms_to_sample(clip.fade_out_ms) as f64).min(duration),
-                    fade_in_curve: clip.fade_in_curve,
-                    fade_out_curve: clip.fade_out_curve,
-                    speed: clip.speed,
-                    reverse: clip.reverse,
-                    loop_length: clip
-                        .loop_ms
-                        .map(|loop_ms| ms_to_sample(loop_ms).max(1) as f64),
-                    pan: clip.pan,
-                    at: MediaLocation::AudioClip {
-                        template: instance.scope.template_name().map(str::to_string),
-                        track: clip.track_id.clone(),
-                        clip: clip.id.clone(),
-                        index,
-                    },
-                });
-                voices.len() - 1
-            })
+    /// The envelope of the placements on the way, when any of them fades.
+    fn envelope(&mut self, levels: &[Level<'c, 'a>]) -> Option<usize> {
+        let placed = levels.iter().filter_map(|level| level.placed);
+        if !placed
+            .clone()
+            .any(|(_, placement, _, _)| placement.fade_in > 0.0 || placement.fade_out > 0.0)
+        {
+            return None;
+        }
+        let key = placed
+            .clone()
+            .map(|(_, placement, _, repeat)| (placement.id, repeat))
+            .collect();
+        let envelopes = &mut self.plan.envelopes;
+        Some(*self.envelopes.entry(key).or_insert_with(|| {
+            let fades = placed
+                .filter(|(_, placement, _, _)| placement.fade_in > 0.0 || placement.fade_out > 0.0)
+                .map(|(item, placement, start, _)| PlacementFade {
+                    start,
+                    duration: item.duration,
+                    fade_in: placement.fade_in,
+                    fade_out: placement.fade_out,
+                    fade_in_curve: item.clip.fade_in_curve,
+                    fade_out_curve: item.clip.fade_out_curve,
+                })
+                .collect();
+            envelopes.push(Envelope(fades));
+            envelopes.len() - 1
+        }))
     }
 
     /// Adds `segment`, extending the voice's last segment instead when it continues it at the
@@ -1062,15 +982,12 @@ impl<'a> Planner<'a> {
         if let Some(&last) = self.last_segments.get(&segment.voice) {
             let previous = &mut self.plan.segments[last];
             let continues = previous.start + previous.frames == segment.start
-                && previous.step == segment.step
                 && previous.from == segment.from
                 && previous.to == segment.to
+                && previous.envelope == segment.envelope
                 && previous.gain[0] == previous.gain[1]
                 && previous.gain == segment.gain
-                && segment.gain[0] == segment.gain[1]
-                && (previous.position + previous.step * previous.frames as f64 - segment.position)
-                    .abs()
-                    <= 1e-6;
+                && (previous.position + previous.frames as f64 - segment.position).abs() <= 1e-6;
             if continues {
                 previous.frames += segment.frames;
                 return Ok(());
@@ -1092,77 +1009,5 @@ fn clip_source(scope: &Scope<'_>, source: &Deferred<String>) -> String {
             .and_then(|name| scope.props.as_deref()?.get(name))
             .map(ExpressionValue::as_string)
             .unwrap_or_default(),
-    }
-}
-
-impl<'a> Instance<'a> {
-    fn new(
-        key: Vec<NodeId>,
-        chain: Vec<Link<'a>>,
-        scope: Scope<'a>,
-        timeline: &'a AudioTimeline,
-        index: Rc<TimelineIndex>,
-    ) -> Self {
-        let animated = chain.iter().any(|link| match link {
-            Link::Window {
-                plays: Some(plays), ..
-            } => plays
-                .clip
-                .props()
-                .0
-                .values()
-                .any(|value| matches!(value, ClipPropValue::Expr(_))),
-            _ => false,
-        });
-        Self {
-            key,
-            chain,
-            scope,
-            timeline,
-            index,
-            animated,
-        }
-    }
-}
-
-/// The node a scope's `media_output` shows.
-fn output_source(scope: &Scope<'_>) -> Option<NodeId> {
-    match scope.node(scope.output) {
-        Some(NodeKind::MediaOutput(output)) => output.source.map(|source| source.node),
-        _ => None,
-    }
-}
-
-/// Templates with audio clips, and templates with a `clip` that plays one of them.
-fn audible_templates(composition: &Composition) -> HashSet<&str> {
-    let templates = composition.compositions();
-    let mut audible: HashSet<&str> = templates
-        .iter()
-        .filter(|(_, template)| {
-            template
-                .audio
-                .as_ref()
-                .is_some_and(|audio| !audio.clips.is_empty())
-        })
-        .map(|(name, _)| name.as_str())
-        .collect();
-    loop {
-        let found = templates
-            .iter()
-            .filter(|(name, template)| {
-                !audible.contains(name.as_str())
-                    && template.scene.graph.nodes.values().any(|node| match node {
-                        NodeKind::Clip(clip) => clip
-                            .template_name()
-                            .is_some_and(|name| audible.contains(name)),
-                        _ => false,
-                    })
-            })
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>();
-        if found.is_empty() {
-            return audible;
-        }
-        audible.extend(found);
     }
 }

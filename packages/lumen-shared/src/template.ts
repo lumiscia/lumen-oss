@@ -20,21 +20,25 @@ import {
 } from "./composition.js";
 import { isAssetRef } from "./assets.js";
 import { assetAlias } from "./asset-params.js";
-import { grouped } from "./expression-core.js";
-import { literal } from "./expression.js";
+import { playTiming } from "./audio-clip.js";
+import { grouped, type Num } from "./expression-core.js";
+import { Expr, literal } from "./expression.js";
 import { quote } from "./quote.js";
-import type { Expr, Value } from "./expression.js";
+import type { Value } from "./expression.js";
 import type {
   AnyCompositionDefinition,
   AssetPropDeclaration,
   AssetPropKind,
   ClipOptions,
   ClipValue,
+  CompositionAudioOptions,
   CompositionDefinition,
   CompositionDefinitionOptions,
   DefinitionAssets,
   NodeInput,
   NodeSource,
+  PlaceOptions,
+  Placement,
   PropDeclaration,
   PropDeclarations,
   PropReads,
@@ -168,7 +172,18 @@ export function defineComposition<
     nodes,
     connections,
   };
-  const clip = ({ id, props: values, ...timing }: ClipOptions<PropDeclarations> = {}) => {
+  const place = ({
+    id,
+    props: values,
+    track_id,
+    gain,
+    fade_in_seconds,
+    fade_out_seconds,
+    fade_in_curve,
+    fade_out_curve,
+    crossfade_seconds,
+    ...timing
+  }: PlaceOptions<PropDeclarations> = {}): Placement<TemplateOutput> => {
     const bound = (values ?? {}) as Readonly<Record<string, unknown>>;
     const unbound = assetProps.find((prop) => bound[prop] === undefined || bound[prop] === "");
     if (unbound !== undefined) {
@@ -176,19 +191,58 @@ export function defineComposition<
         `Asset prop \`${unbound}\` of \`${name}\` is not set; bind it to a media name or forward an asset prop.`,
       );
     }
+    const lowered = values === undefined ? {} : { props: literalProps(values, props) };
     const node: NodeInput<"clip"> = {
       ...(id === undefined ? {} : { id }),
       type: "clip",
-      params: {
-        composition: name,
-        ...timing,
-        ...(values === undefined ? {} : { props: literalProps(values, props) }),
-      },
+      params: { composition: name, ...timing, ...lowered },
     };
     // Non-enumerable, so it never reaches the JSON.
     Object.defineProperty(node, clipDefinition, { value: definition });
-    return node as ClipValue;
+    const { reverse, on_end, ...range } = timing;
+    const mix = Object.fromEntries(
+      Object.entries({
+        track_id,
+        gain,
+        fade_in_seconds,
+        fade_out_seconds,
+        fade_in_curve,
+        fade_out_curve,
+        crossfade_seconds,
+      }).filter(([, value]) => value !== undefined),
+    );
+    const audio = (): CompositionAudioOptions => {
+      if (reverse === true || on_end === "ping_pong") {
+        throw new Error("precomposition audio cannot play reversed or ping-pong yet");
+      }
+      const value = {
+        composition: name,
+        ...range,
+        ...(on_end === undefined ? {} : { on_end }),
+        ...lowered,
+        ...mix,
+      };
+      Object.defineProperty(value, clipDefinition, { value: definition });
+      return value;
+    };
+    const { start_frame = 0, duration_frames } = timing;
+    const play = playTiming(
+      timingValue(start_frame),
+      duration_frames === undefined || duration_frames === -1
+        ? undefined
+        : timingValue(duration_frames),
+    );
+    return Object.freeze(
+      Object.defineProperties(
+        { visual: node as ClipValue },
+        {
+          ...Object.getOwnPropertyDescriptors(play),
+          audio: { enumerable: true, get: audio },
+        },
+      ),
+    ) as Placement<TemplateOutput>;
   };
+  const clip = (options?: ClipOptions<PropDeclarations>) => place(options).visual;
   const definition = Object.freeze({
     name,
     props,
@@ -198,6 +252,7 @@ export function defineComposition<
       Object.fromEntries(compositions.map((listed) => [listed.name, listed])),
     ),
     clip,
+    place,
   }) as unknown as CompositionDefinition<
     TProps,
     SourceOutput<TSource>,
@@ -205,6 +260,17 @@ export function defineComposition<
   >;
   recordDefinition(definition, composition);
   return definition;
+}
+
+/** A clip timing param as an expression: a number, an `Expr`, or an `=...` string. */
+function timingValue(value: unknown): Num {
+  if (typeof value === "string" && value.startsWith("=")) {
+    return grouped<number>(value.slice(1));
+  }
+  if (typeof value === "number" || value instanceof Expr) {
+    return value as Num;
+  }
+  throw new TypeError(`A clip's timing takes a number or an expression, not ${String(value)}.`);
 }
 
 /** Text starting with `=` is escaped as `==`. `addNode` lowers the expressions. */

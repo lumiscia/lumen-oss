@@ -16,14 +16,14 @@ test("two placements share a template but have independent props and timing", ()
     timeline: { duration_frames: 30 },
     props,
     root: n.text({ content: props.title }),
-    audio: [{ source: "hit", startSeconds: 0, durationSeconds: 1, gain: props.level }],
+    audio: [{ source: "hit", start_seconds: 0, duration_seconds: 1, gain: props.level }],
   });
   const layers = [
     card.clip({ props: { title: "=Hello" } }),
     card.clip({ start_frame: 30, props: { title: "World", level: 0.5 } }),
   ];
   const root = n.multimerge({ layers });
-  const music = { source: "theme", startSeconds: 0, durationSeconds: 2 };
+  const music = { source: "theme", start_seconds: 0, duration_seconds: 2 };
   const timeline = { duration_frames: 60 };
   const compositions = [card];
   const film = composition({ compositions, root, timeline, audio: [music] }).toJSON();
@@ -48,7 +48,7 @@ test("two placements share a template but have independent props and timing", ()
 test("a template can configure a track before applying its audio placements", () => {
   const card = defineComposition({
     name: "card",
-    audio: [{ source: "hit", trackId: "music", startSeconds: 0, durationSeconds: 1 }],
+    audio: [{ source: "hit", track_id: "music", start_seconds: 0, duration_seconds: 1 }],
     build(c) {
       c.addAudioTrack({ id: "music", gain: 0.5 });
       return n.background();
