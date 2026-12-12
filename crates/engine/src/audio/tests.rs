@@ -463,6 +463,40 @@ fn speed_reverse_and_loop_map_clip_time_onto_the_source() {
     assert!((read(9_599) - (start + 4_799.0 / 2.0)).abs() < 0.05);
 }
 
+/// A reversed clip longer than the spool keeps in memory reads each block of its range once and
+/// plays it backwards, from memory and the spool file alike.
+#[test]
+fn a_long_reversed_clip_reads_each_block_once() {
+    const SECONDS: usize = 30;
+    let provider = TestProvider::with(&[("ramp", ramp(SECONDS as f64))]);
+    let document = document(
+        30.0,
+        30 * SECONDS as u32,
+        Some(audio(vec![audio_clip(
+            "c",
+            "ramp",
+            0,
+            SECONDS as u64 * 1_000,
+            json!({ "reverse": true, "gain": 1.0 / 32.0 }),
+        )])),
+        json!({}),
+        vec![],
+    );
+    let composition = composition(&document);
+    let length = SECONDS * RATE;
+    let played = mix(&composition, &provider, 0, length, RATE);
+    let blocks = length.div_ceil(4_096);
+    assert!(provider.reads.load(Ordering::Relaxed) <= blocks + 1);
+    for offset in [1_000, 100_000, 700_000, 1_400_000] {
+        let read = f64::from(played[offset]) * 32.0 * RATE as f64;
+        let expected = (length - 1 - offset) as f64;
+        assert!(
+            (read - expected).abs() < 0.5,
+            "at {offset}: read {read} instead of {expected}"
+        );
+    }
+}
+
 #[test]
 fn pan_is_equal_power_and_leaves_a_centred_clip_alone() {
     let provider = TestProvider::with(&[(

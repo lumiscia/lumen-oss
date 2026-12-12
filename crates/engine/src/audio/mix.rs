@@ -6,12 +6,15 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     f64::consts::FRAC_PI_2,
+    fs::File,
+    io::{self, Read, Seek, SeekFrom, Write},
     sync::Arc,
 };
 
 use super::{AUDIO_CHANNELS, AudioBuffer, AudioResolver, AudioSegment, AudioVoice, plan};
 use crate::{
     composition::Composition,
+    error::MediaError,
     media::{AssetKind, MediaIdentity, MediaStore, resolve_as},
 };
 
@@ -23,15 +26,22 @@ const CLIP_EDGE_FADE_SAMPLES: f64 = 384.0;
 const BLOCK_FRAMES: u64 = 4_096;
 /// Blocks kept between reads, a few seconds of audio.
 const MAX_BLOCKS: usize = 64;
+/// Spooled blocks kept in memory across all spools, about 20 seconds of audio. The rest go to a
+/// temporary file.
+const SPOOL_MEMORY_BLOCKS: usize = 256;
+
+/// A cached block: its source, the id of the spool it was read from if any, and its index.
+type BlockKey = (String, Option<u64>, u64);
 
 pub struct AudioMixer<'a, P: MediaStore> {
     composition: &'a Composition,
     provider: &'a P,
     /// Each source's resolver and the identity it was resolved with.
     resolvers: HashMap<String, (MediaIdentity, Box<dyn AudioResolver>)>,
-    blocks: HashMap<(String, u64), Arc<AudioBuffer>>,
+    blocks: HashMap<BlockKey, Arc<AudioBuffer>>,
     /// The cached blocks, oldest first.
-    order: VecDeque<(String, u64)>,
+    order: VecDeque<BlockKey>,
+    spools: Spools,
 }
 
 impl<'a, P: MediaStore> AudioMixer<'a, P> {
@@ -42,6 +52,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
             resolvers: HashMap::new(),
             blocks: HashMap::new(),
             order: VecDeque::new(),
+            spools: Spools::default(),
         }
     }
 
@@ -58,6 +69,14 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 })?;
             }
         }
+        let playing: HashSet<_> = plan
+            .segments
+            .iter()
+            .map(|segment| &plan.voices[segment.voice])
+            .filter_map(|voice| Some((voice.source_id.as_str(), SpoolRange::of(voice)?.first)))
+            .collect();
+        self.spools
+            .retain(|source, first| playing.contains(&(source, first)));
         let mut output = vec![vec![0.0_f32; frames]; AUDIO_CHANNELS];
         let end = start_sample.saturating_add(frames as u64);
         for segment in &plan.segments {
@@ -67,6 +86,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 .saturating_sub(segment.start);
             let voice = &plan.voices[segment.voice];
             let pan = Pan::new(voice.pan);
+            let spool = SpoolRange::of(voice);
             let mut cursor = None;
             for i in first..last {
                 let Some((position, gain)) = voice_sample(voice, segment, i) else {
@@ -74,7 +94,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 };
                 let (whole, next, fraction) = source_taps(voice, position);
                 let mut frame = |at| {
-                    self.frame(&voice.source_id, &mut cursor, at)
+                    self.frame(&voice.source_id, spool, &mut cursor, at)
                         .map_err(|error| {
                             error.media_used_as(&[AssetKind::Audio], || voice.at.clone())
                         })
@@ -102,11 +122,13 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
         Ok(AudioBuffer::from_channels(output))
     }
 
-    /// Source sample `at` of `source` on each channel, silent before its start and past its end.
-    /// `cursor` keeps the block last read, so reading on through it looks nothing up.
+    /// Source sample `at` of `source` on each channel, silent before its start and past its end,
+    /// read from `spool` where it covers `at`. `cursor` keeps the block last read, so reading on
+    /// through it looks nothing up.
     fn frame(
         &mut self,
         source: &str,
+        spool: Option<SpoolRange>,
         cursor: &mut Option<(u64, Arc<AudioBuffer>)>,
         at: i64,
     ) -> crate::Result<[f64; AUDIO_CHANNELS]> {
@@ -115,7 +137,11 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
         };
         let block = at / BLOCK_FRAMES;
         if cursor.as_ref().is_none_or(|(read, _)| *read != block) {
-            *cursor = Some((block, self.block(source, block)?));
+            let buffer = match spool {
+                Some(range) if block >= range.first => self.spooled_block(source, range, block)?,
+                _ => self.block(source, block)?,
+            };
+            *cursor = Some((block, buffer));
         }
         let (_, buffer) = cursor.as_ref().expect("the block was read above");
         let offset = (at - block * BLOCK_FRAMES) as usize;
@@ -138,15 +164,16 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
         {
             return Ok(());
         }
-        self.blocks.retain(|(read, _), _| read != source);
-        self.order.retain(|(read, _)| read != source);
+        self.blocks.retain(|(read, _, _), _| read != source);
+        self.order.retain(|(read, _, _)| read != source);
+        self.spools.retain(|read, _| read != source);
         self.resolvers
             .insert(source.to_string(), (identity, resolver));
         Ok(())
     }
 
     fn block(&mut self, source: &str, block: u64) -> crate::Result<Arc<AudioBuffer>> {
-        let key = (source.to_string(), block);
+        let key = (source.to_string(), None, block);
         if let Some(buffer) = self.blocks.get(&key) {
             return Ok(Arc::clone(buffer));
         }
@@ -155,15 +182,220 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
             .get(source)
             .expect("mix_range resolves each source it reads");
         let buffer = resolver.resolve_range(block * BLOCK_FRAMES, BLOCK_FRAMES as usize)?;
+        self.keep(key, &buffer);
+        Ok(buffer)
+    }
+
+    /// Block `block` of `source` as `range`'s spool decoded it.
+    fn spooled_block(
+        &mut self,
+        source: &str,
+        range: SpoolRange,
+        block: u64,
+    ) -> crate::Result<Arc<AudioBuffer>> {
+        let (_, resolver) = self
+            .resolvers
+            .get(source)
+            .expect("mix_range resolves each source it reads");
+        let (id, spooled) = self.spools.block(source, resolver.as_ref(), range, block)?;
+        let (offset, frames) = match spooled {
+            Spooled::Memory(buffer) => return Ok(buffer),
+            Spooled::File { offset, frames } => (offset, frames),
+        };
+        let key = (source.to_string(), Some(id), block);
+        if let Some(buffer) = self.blocks.get(&key) {
+            return Ok(Arc::clone(buffer));
+        }
+        let buffer = self
+            .spools
+            .read(offset, frames)
+            .map_err(|error| spool_failure(source, &error))?;
+        self.keep(key, &buffer);
+        Ok(buffer)
+    }
+
+    fn keep(&mut self, key: BlockKey, buffer: &Arc<AudioBuffer>) {
         if self.order.len() >= MAX_BLOCKS
             && let Some(oldest) = self.order.pop_front()
         {
             self.blocks.remove(&oldest);
         }
         self.order.push_back(key.clone());
-        self.blocks.insert(key, Arc::clone(&buffer));
-        Ok(buffer)
+        self.blocks.insert(key, Arc::clone(buffer));
     }
+}
+
+/// The blocks of a source a reversed voice reads, from `first` on, decoded through at least
+/// `through` the first time any is read.
+#[derive(Clone, Copy)]
+struct SpoolRange {
+    first: u64,
+    through: u64,
+}
+
+impl SpoolRange {
+    /// The range `voice` reads backwards, if it plays reversed. A loop is spooled whole at once,
+    /// as it reads its end again after its start.
+    fn of(voice: &AudioVoice) -> Option<Self> {
+        if !voice.reverse {
+            return None;
+        }
+        // Interpolation reads up to a sample before the range.
+        let first = (voice.source_start - 1.0).floor().max(0.0) as u64 / BLOCK_FRAMES;
+        let through = voice.loop_length.map_or(first, |length| {
+            ((voice.source_start + length).ceil() as u64).saturating_sub(1) / BLOCK_FRAMES
+        });
+        Some(Self { first, through })
+    }
+}
+
+/// Source ranges that reversed voices play, each decoded forwards in one pass from its first
+/// block. Read a block at a time backwards, nearly every block would seek, and in containers with
+/// coarse timestamps a seek lands only near its target, so blocks wouldn't join up and a render
+/// that starts elsewhere wouldn't match.
+#[derive(Default)]
+struct Spools {
+    /// Each by its source and first block.
+    ranges: HashMap<(String, u64), Spool>,
+    next_id: u64,
+    memory_blocks: usize,
+    /// Where blocks past [`SPOOL_MEMORY_BLOCKS`] go, and its length.
+    file: Option<(File, u64)>,
+}
+
+struct Spool {
+    /// Tells this spool's blocks apart in the mixer's cache from those of one it replaces.
+    id: u64,
+    blocks: Vec<Spooled>,
+    /// Whether the source ended within the last block.
+    ended: bool,
+}
+
+#[derive(Clone)]
+enum Spooled {
+    Memory(Arc<AudioBuffer>),
+    /// Interleaved stereo f32 at `offset` in the spool file.
+    File {
+        offset: u64,
+        frames: usize,
+    },
+}
+
+impl Spools {
+    /// Keeps the spools `keep` is true for, by source and first block.
+    fn retain(&mut self, keep: impl Fn(&str, u64) -> bool) {
+        self.ranges
+            .retain(|(source, first), _| keep(source.as_str(), *first));
+        let blocks = || self.ranges.values().flat_map(|spool| &spool.blocks);
+        self.memory_blocks = blocks()
+            .filter(|block| matches!(block, Spooled::Memory(_)))
+            .count();
+        if !blocks().any(|block| matches!(block, Spooled::File { .. })) {
+            self.file = None;
+        }
+    }
+
+    /// The id of `range`'s spool of `source`, and its block `block`, decoding forwards through it
+    /// first if need be.
+    fn block(
+        &mut self,
+        source: &str,
+        resolver: &dyn AudioResolver,
+        range: SpoolRange,
+        block: u64,
+    ) -> crate::Result<(u64, Spooled)> {
+        let spool = self
+            .ranges
+            .entry((source.to_string(), range.first))
+            .or_insert_with(|| {
+                self.next_id += 1;
+                Spool {
+                    id: self.next_id,
+                    blocks: Vec::new(),
+                    ended: false,
+                }
+            });
+        let through = block.max(range.through) - range.first;
+        while !spool.ended && spool.blocks.len() as u64 <= through {
+            let start = (range.first + spool.blocks.len() as u64) * BLOCK_FRAMES;
+            let buffer = resolver.resolve_range(start, BLOCK_FRAMES as usize)?;
+            spool.ended = buffer.frames() < BLOCK_FRAMES as usize;
+            let spooled = if self.memory_blocks < SPOOL_MEMORY_BLOCKS {
+                self.memory_blocks += 1;
+                Spooled::Memory(buffer)
+            } else {
+                append(&mut self.file, &buffer).map_err(|error| spool_failure(source, &error))?
+            };
+            spool.blocks.push(spooled);
+        }
+        let spooled = spool
+            .blocks
+            .get((block - range.first) as usize)
+            .cloned()
+            .unwrap_or_else(|| Spooled::Memory(Arc::new(AudioBuffer::from_channels(Vec::new()))));
+        Ok((spool.id, spooled))
+    }
+
+    fn read(&mut self, offset: u64, frames: usize) -> io::Result<Arc<AudioBuffer>> {
+        let (file, _) = self
+            .file
+            .as_mut()
+            .expect("a spool's file outlives its blocks");
+        let mut bytes = vec![0; frames * AUDIO_CHANNELS * 4];
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut bytes)?;
+        let mut channels: Vec<Vec<f32>> = (0..AUDIO_CHANNELS)
+            .map(|_| Vec::with_capacity(frames))
+            .collect();
+        for (index, sample) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            channels[index % AUDIO_CHANNELS].push(f32::from_le_bytes(*sample));
+        }
+        Ok(Arc::new(AudioBuffer::from_channels(channels)))
+    }
+}
+
+/// Writes `buffer` to the end of the spool file, made on first use.
+fn append(file: &mut Option<(File, u64)>, buffer: &AudioBuffer) -> io::Result<Spooled> {
+    let (file, end) = match file {
+        Some(file) => file,
+        None => file.insert((spool_file()?, 0)),
+    };
+    // A mono block plays on both channels, as `AudioMixer::frame` reads it.
+    let channels = buffer.channels();
+    let (Some(left), Some(right)) = (channels.first(), channels.last()) else {
+        return Ok(Spooled::File {
+            offset: *end,
+            frames: 0,
+        });
+    };
+    let mut bytes = Vec::with_capacity(left.len() * AUDIO_CHANNELS * 4);
+    for (left, right) in left.iter().zip(right) {
+        bytes.extend_from_slice(&left.to_le_bytes());
+        bytes.extend_from_slice(&right.to_le_bytes());
+    }
+    let frames = bytes.len() / (AUDIO_CHANNELS * 4);
+    file.seek(SeekFrom::Start(*end))?;
+    file.write_all(&bytes)?;
+    let offset = *end;
+    *end += bytes.len() as u64;
+    Ok(Spooled::File { offset, frames })
+}
+
+#[cfg(any(feature = "render", test))]
+fn spool_file() -> io::Result<File> {
+    tempfile::tempfile()
+}
+
+#[cfg(not(any(feature = "render", test)))]
+fn spool_file() -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no temporary files without the render feature",
+    ))
+}
+
+fn spool_failure(source: &str, error: &io::Error) -> MediaError {
+    MediaError::decode(source, format!("spooling reversed audio failed: {error}"))
 }
 
 /// The clip position sample `i` of `segment` plays and its gain, or `None` where it is silent.
