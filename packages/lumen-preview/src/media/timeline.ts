@@ -116,7 +116,8 @@ export async function presentationStart(track: InputVideoTrack): Promise<number 
 
 /**
  * The average rate of the first packets, or the standard rate that it is within the rounding of the
- * container's timestamps.
+ * container's timestamps. Packets that start on a regular grid but skip some of its slots are
+ * variable-rate video on that grid's rate, as native reads it.
  */
 async function streamFrameRate(track: InputVideoTrack): Promise<number | null> {
   const stats = await track.computePacketStats(FRAME_RATE_PACKET_SAMPLE);
@@ -127,7 +128,11 @@ async function streamFrameRate(track: InputVideoTrack): Promise<number | null> {
   const metrics = await track.computeFrameRateMetrics({
     targetPacketCount: FRAME_RATE_PACKET_SAMPLE,
   });
-  const constant = metrics.frameRateIsConstant ? normalizeFps(metrics.underlyingFrameRate) : null;
+  const grid = normalizeFps(metrics.underlyingFrameRate);
+  if (grid !== null && !metrics.frameRateIsConstant && grid > average) {
+    return grid;
+  }
+  const constant = metrics.frameRateIsConstant ? grid : null;
   const drift = constant && Math.abs(stats.packetCount / average - stats.packetCount / constant);
   return drift !== null && drift <= 1 / (await track.getTimeResolution()) ? constant : average;
 }

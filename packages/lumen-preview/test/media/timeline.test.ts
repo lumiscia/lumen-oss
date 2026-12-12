@@ -49,6 +49,17 @@ function fakeTrack(
   return { computePacketStats, track };
 }
 
+function withFrameRate<T extends { track: InputVideoTrack }>(
+  fake: T,
+  frameRateIsConstant: boolean,
+  underlyingFrameRate: number | null,
+): T {
+  Object.assign(fake.track, {
+    computeFrameRateMetrics: async () => ({ frameRateIsConstant, underlyingFrameRate }),
+  });
+  return fake;
+}
+
 const options = { mimeType: "video/mp4", streamId: "clip" };
 
 describe("createVideoTimeline", () => {
@@ -101,6 +112,38 @@ describe("createVideoTimeline", () => {
     const timeline = await createVideoTimeline({ ...options, fps: null, track });
 
     expect(timeline.metadata.fps).toBe(29.9);
+  });
+
+  it("reads a clip with dropped frames on its 30 fps grid, as native does", async () => {
+    // #771's clip: 30 fps with every 20th frame dropped, 300 samples over 10.5 s.
+    const kept = Array.from({ length: 315 }, (_, slot) => slot).filter((slot) => slot % 20 !== 19);
+    const times = kept.map((slot) => slot / 30);
+    const { track } = withFrameRate(fakeTrack(200 / 7, times, 10.5), false, 30);
+    const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+    expect(timeline.metadata).toMatchObject({ fps: 30, frameCount: 315 });
+    const frames = Array.from({ length: 315 }, (_, frame) => frame);
+    const started = frames.map(
+      (frame) => times.filter((time) => time <= timeline.timestampForFrame(frame)).length,
+    );
+    expect(started).toEqual(frames.map((frame) => kept.filter((slot) => slot <= frame).length));
+  });
+
+  it("keeps the average rate of a variable-rate clip with no regular grid", async () => {
+    const { track } = withFrameRate(fakeTrack(27.4), false, null);
+    const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+    expect(timeline.metadata.fps).toBe(27.4);
+  });
+
+  it.each([
+    ["constant", true, 29.97],
+    ["dropped-frame", false, 28.5],
+  ])("keeps a %s 29.97 fps clip at exactly 30000/1001", async (_, constant, average) => {
+    const { track } = withFrameRate(fakeTrack(average), constant, 30000 / 1001);
+    const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+    expect(timeline.metadata.fps).toBe(30000 / 1001);
   });
 
   it("starts at the first picture an edit list shows", async () => {
