@@ -1,6 +1,7 @@
 import type {
   Render as WireRender,
   RenderFailure,
+  AssetBinding,
   RenderOutput,
   VideoBitDepth,
   VideoCodec,
@@ -25,6 +26,8 @@ export interface RenderOptions {
   readonly idempotencyKey?: string;
   /** Remote media by the alias the composition uses, as an `http` or `https` URL. */
   readonly media?: RenderMediaManifest;
+  /** Names bound to uploaded media independently of the composition. */
+  readonly assets?: RenderAssetBindings;
   readonly webhookUrl?: string;
   /** Unset, the host's default applies. */
   readonly quality?: QualityPreset;
@@ -91,6 +94,9 @@ export type RenderStatus = Render["status"];
 
 /** Remote media by alias: the alias is what a node's source says, the value an `http` or `https` URL. */
 export type RenderMediaManifest = Record<string, string>;
+
+/** Either the media returned by an upload or a stored media ID under its wire key. */
+export type RenderAssetBindings = Readonly<Record<string, AssetBinding | { readonly id: string }>>;
 
 /** What a node's source says to use an uploaded file: `asset:<id>`. */
 export type AssetSource = `asset:${string}`;
