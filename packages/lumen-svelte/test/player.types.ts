@@ -36,4 +36,9 @@ const boundFont: PlayerProps<Titled> = {
   composition: titled,
   assets: { logo: "logo.png", serif: "serif.ttf" },
 };
-void [bound, loose, unbound, missing, unboundFont, boundFont];
+const removed: PlayerProps = {
+  preview,
+  // @ts-expect-error `assets` binds every file
+  media: { logo: "logo.png" },
+};
+void [bound, loose, unbound, missing, unboundFont, boundFont, removed];

@@ -7,14 +7,14 @@ export function isMediaInputFormat(id: unknown): id is MediaInputFormat {
 }
 
 /** Throws for a format the preview doesn't read, so the page reports it before the worker. */
-export function checkMediaFormats(source: string, formats: readonly unknown[] | undefined): void {
+export function checkMediaFormats(name: string, formats: readonly unknown[] | undefined): void {
   const index = formats?.findIndex((format) => !isMediaInputFormat(format)) ?? -1;
   if (index >= 0) {
     const id = formats?.[index];
     const named = typeof id === "string" ? `the format "${id}"` : `a ${typeof id} as a format`;
     const known = Object.keys(MEDIA_INPUT_FORMATS).map((format) => `"${format}"`);
     throw new Error(
-      `media "${source}" lists ${named}, which the preview doesn't read: use ${known.join(", ")}`,
+      `asset "${name}" lists ${named}, which the preview doesn't read: use ${known.join(", ")}`,
     );
   }
 }

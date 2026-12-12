@@ -1,6 +1,7 @@
-import type { MediaInventory, MediaSourceKind } from "@lumiscia/lumen-types";
+import type { AssetKind } from "@lumiscia/lumen-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { PreviewInventory } from "../src/media/dependencies.js";
 import type { FileMediaKind } from "../src/media/types.js";
 import type { LumenPreviewBindings } from "../src/runtime.js";
 import {
@@ -200,16 +201,20 @@ const missingNode = {
 };
 
 /** What the engine lists each test composition needing, by its JSON. */
-const inventories = new Map<string, MediaInventory>();
+const inventories = new Map<string, PreviewInventory>();
 
-function needs(json: string, media: [source: string, kind: MediaSourceKind][]) {
+/** Declares each source as its kind, and reads it as that kind at node 1's `source`. */
+function needs(json: string, assets: [source: string, kind: AssetKind][]) {
   inventories.set(json, {
+    assets: Object.fromEntries(assets),
     fonts: [],
-    media: media.map(([source, kind]) => ({
-      kinds: [kind],
-      source,
-      uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: [kind] }],
-    })),
+    media: assets
+      .filter(([, kind]) => kind !== "font")
+      .map(([source, kind]) => ({
+        kinds: [kind],
+        source,
+        uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: [kind] }],
+      })),
   });
 }
 
@@ -218,10 +223,10 @@ let receive: (data: LumenPreviewWorkerCommand) => void = () => {};
 
 function load(loadId: number, compositionJson: string, media: string[] = []) {
   receive({
-    changed: media.map((name) => ({ name, role: "media", source: `https://a.test/${name}` })),
+    changed: media.map((name) => ({ name, source: `https://a.test/${name}` })),
     clock: { atEpochMs: 0, originMs: 0, rate: 0 },
     compositionJson,
-    keys: media.map((name) => `media:${name}`),
+    names: media,
     loadId,
     type: "load",
   });
@@ -447,7 +452,7 @@ describe("createLumenPreviewWorkerHost", () => {
     });
   }
 
-  it("fails the load with the media failure of a source the composition names and `media` lacks", async () => {
+  it("fails the load with the media failure of a declared source `assets` lacks", async () => {
     await startWorker();
     needs("A", [["sky.hdr", "environment"]]);
 
@@ -554,10 +559,10 @@ describe("createLumenPreviewWorkerHost", () => {
     needs("B", [["clip", "video"]]);
     framesOf.set("B", ["clip"]);
     receive({
-      changed: [{ name: "clip", role: "media", source: "https://a.test/clip" }],
+      changed: [{ name: "clip", source: "https://a.test/clip" }],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: 0, rate: 1 },
       compositionJson: "B",
-      keys: ["media:clip"],
+      names: ["clip"],
       loadId: 2,
       type: "load",
     });
@@ -619,10 +624,11 @@ describe("createLumenPreviewWorkerHost", () => {
       ["warm.cube", "lut"],
       ["shared", "image"],
     ]);
-    const media = ["logo", "fox", "clip", "sky", "warm.cube", "shared"];
+    const media = { A: ["logo", "fox", "shared"], B: ["clip", "sky", "warm.cube", "shared"] };
 
     for (let loadId = 1; loadId <= 6; loadId += 1) {
-      load(loadId, loadId % 2 ? "A" : "B", media);
+      const composition = loadId % 2 ? "A" : "B";
+      load(loadId, composition, media[composition]);
       await settle();
       const expected =
         loadId % 2
@@ -644,18 +650,21 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn.at(-1)).toBe("B");
   });
 
-  it("forgets the media and fonts it was sent when the composition unloads", async () => {
+  it("forgets the assets it was sent when the composition unloads", async () => {
     gpuReady.resolve();
     await startWorker();
-    needs("A", [["logo", "image"]]);
+    needs("A", [
+      ["logo", "image"],
+      ["Inter", "font"],
+    ]);
     receive({
       changed: [
-        { name: "logo", role: "media", source: "https://a.test/logo" },
-        { name: "Inter", role: "font", source: "https://a.test/inter.ttf" },
+        { name: "logo", source: "https://a.test/logo" },
+        { name: "Inter", source: "https://a.test/inter.ttf" },
       ],
       clock: { atEpochMs: 0, originMs: 0, rate: 0 },
       compositionJson: "A",
-      keys: ["media:logo", "font:Inter"],
+      names: ["logo", "Inter"],
       loadId: 1,
       type: "load",
     });
@@ -672,7 +681,7 @@ describe("createLumenPreviewWorkerHost", () => {
         changed: [],
         clock: { atEpochMs: 0, originMs: 0, rate: 0 },
         compositionJson,
-        keys: ["media:logo", "font:Inter"],
+        names: ["logo", "Inter"],
         loadId,
         type: "load",
       });
@@ -688,37 +697,36 @@ describe("createLumenPreviewWorkerHost", () => {
     });
   });
 
-  it("reads each asset as a font or as media by how the composition uses its name", async () => {
+  it("loads each asset as its declared kind, a font included", async () => {
     gpuReady.resolve();
     await startWorker();
-    inventories.set("A", {
-      fonts: [{ family: "Brand", uses: [] }],
-      media: [
-        {
-          kinds: ["image"],
-          source: "logo",
-          uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: ["image"] }],
-        },
-      ],
-    });
-    receive({
-      changed: [
-        { name: "Brand", role: "asset", source: "https://a.test/brand.ttf" },
-        { name: "logo", role: "asset", source: "https://a.test/logo" },
-        { name: "unused", role: "asset", source: "https://a.test/unused" },
-      ],
-      clock: { atEpochMs: 0, originMs: 0, rate: 0 },
-      compositionJson: "A",
-      keys: ["asset:Brand", "asset:logo", "asset:unused"],
-      loadId: 1,
-      type: "load",
-    });
+    needs("A", [
+      ["logo", "image"],
+      ["Brand", "font"],
+    ]);
+    load(1, "A", ["Brand", "logo"]);
     await settle();
 
     expect(
       lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
     ).toEqual(["image logo ready", "font Brand ready"]);
     expect(drawn).toEqual(["A"]);
+  });
+
+  it("fails the load for a binding of a name the composition doesn't declare", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [["logo", "image"]]);
+    load(1, "A", ["logo", "unused"]);
+    await settle();
+
+    expect(sent.find((event) => event.type === "load-failed")).toMatchObject({
+      loadId: 1,
+      media: null,
+      message:
+        "`assets` binds `unused`, which the composition doesn't declare: declare it in the composition's `assets`, or leave it out",
+    });
+    expect(calls).toEqual(["inventory A"]);
   });
 
   it("waits only for sound used to calculate duration and reuses a settled source", async () => {
@@ -793,7 +801,7 @@ describe("createLumenPreviewWorkerHost", () => {
       changed: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: startMs, rate: 1 },
       compositionJson: "A",
-      keys: [],
+      names: [],
       loadId: 1,
       type: "load",
     });

@@ -1,9 +1,4 @@
-import type {
-  AssetNameRecord,
-  DeclaredAssetName,
-  LumenComposition,
-  MediaSourceKind,
-} from "@lumiscia/lumen-types";
+import type { AssetNameRecord, DeclaredAssetName, LumenComposition } from "@lumiscia/lumen-types";
 
 import type { LumenAudioEngineOptions } from "../audio-engine.js";
 import type { LumenLogLevel } from "../runtime.js";
@@ -14,45 +9,25 @@ import type { LumenPreviewStatsCallback, LumenPreviewTimeUpdateCallback } from "
 
 export type LumenPreviewComposition = LumenComposition | { toJSON(): LumenComposition };
 
-/**
- * `model` is a binary glTF (`.glb`) file, which a `model_3d` reads, and `environment` a Radiance
- * `.hdr` or OpenEXR `.exr` file, which a `render_3d` lights with. `lut` is an Adobe/Resolve `.cube`
- * 3D table, which a `color_grade` reads through `lut_source`.
- */
-export type LumenPreviewMediaKind = MediaSourceKind;
-
-export interface LumenPreviewMediaEntry {
+/** A source with the options that read it: `fps`, `formats` and `track` apply to a video. */
+export interface LumenPreviewAssetEntry {
   /** The rate source frames are numbered at, for a video. Defaults to the stream's own rate. */
   fps?: number | null;
   /** Limit the video to these container formats. */
   formats?: readonly MediaInputFormat[];
-  /**
-   * The kind the source holds. One its declaration in the composition doesn't give fails as
-   * `media.wrong_kind`.
-   */
-  kind?: LumenPreviewMediaKind;
   source: MediaSourceInput;
   /** Which track of a video to read. */
   track?: number | "primary";
 }
 
 /**
- * The media of each source the composition names, under the source as written: a name or path such
- * as `media_in.source`, `model_3d.source`, `render_3d.environment_map` or an audio clip's
- * `source_id` holds. Entries the composition doesn't name aren't loaded.
- */
-export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | LumenPreviewMediaEntry>>;
-
-/**
- * The file each name the composition uses binds to, kept outside the composition: a source such as
- * `media_in.source` holds, or a font family. The composition says which: a name it uses as a font
- * family is read as a font, and any other as media. Each value is what `media` takes. A name may not
- * also be in `media` or `fonts`, nor be empty, an `asset:` or `lumen:` reference or start with `=`.
- * `Name` limits it to those names, each required.
+ * The file each asset the composition declares binds to, under its declared name, read as its
+ * declared kind. A name the composition doesn't declare fails the load, and so does a declared
+ * asset left out. `Name` limits it to those names, each required.
  */
 export type LumenPreviewAssets<Name extends string = string> = AssetNameRecord<
   Name,
-  MediaSourceInput | LumenPreviewMediaEntry
+  MediaSourceInput | LumenPreviewAssetEntry
 >;
 
 /**
@@ -72,13 +47,9 @@ type DeclaredAssetsInput<Name extends string> = string extends Name
     ? { assets?: LumenPreviewAssets<never> | undefined }
     : { assets: LumenPreviewAssets<Name> };
 
-/** Bytes or a URL for each font family the composition names. */
-export type LumenPreviewFonts = Readonly<Record<string, MediaSourceInput>>;
-
 export interface LumenPreviewSessionInputs {
   assets?: LumenPreviewAssets | undefined;
   composition?: LumenPreviewComposition | null | undefined;
-  fonts?: LumenPreviewFonts | undefined;
   /**
    * Plays on from the start of the range after reaching its end, without a gap, audio included.
    * Without it, playback stops at the end and `onEnded` is called. Defaults to false.
@@ -95,7 +66,6 @@ export interface LumenPreviewSessionInputs {
    * without loading the composition again. Defaults to 1.
    */
   renderScale?: number | undefined;
-  media?: LumenPreviewMedia | undefined;
   /** Silences the audio without changing `volume`, so un-muting restores it. Defaults to false. */
   muted?: boolean | undefined;
   /**

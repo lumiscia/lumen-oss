@@ -3,11 +3,12 @@ import { useState } from "react";
 
 import { createHello } from "./compositions/hello.js";
 import { createScene } from "./compositions/scene.js";
-import { fonts, media } from "./media.js";
+import { helloAssets, sceneAssets } from "./media.js";
 
 // Open with `?scene=3d` for the 3D scene.
-const composition =
-  new URLSearchParams(location.search).get("scene") === "3d" ? createScene() : createHello();
+const scene = new URLSearchParams(location.search).get("scene") === "3d";
+const composition = scene ? createScene() : createHello();
+const assets = scene ? sceneAssets : helloAssets;
 const preview = createLumenPreview();
 
 export function App() {
@@ -19,8 +20,7 @@ export function App() {
       <Player
         preview={preview}
         composition={composition}
-        media={media}
-        fonts={fonts}
+        assets={assets}
         loop={loop}
         className="stage"
       />

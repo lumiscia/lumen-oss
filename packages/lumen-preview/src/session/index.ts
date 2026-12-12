@@ -6,12 +6,9 @@ export type {
   LumenPreviewTimeUpdateCallback,
 } from "./stats.js";
 export type {
+  LumenPreviewAssetEntry,
   LumenPreviewAssets,
   LumenPreviewComposition,
-  LumenPreviewFonts,
-  LumenPreviewMedia,
-  LumenPreviewMediaEntry,
-  LumenPreviewMediaKind,
   LumenPreviewSessionInputs,
   LumenPreviewSessionOptions,
   WithDeclaredAssets,

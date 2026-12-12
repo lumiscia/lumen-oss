@@ -8,12 +8,10 @@ export {
 } from "./preview.js";
 export type {
   LumenLogLevel,
+  LumenPreviewAssetEntry,
   LumenPreviewAssets,
   LumenPreviewComposition,
   LumenPreviewError,
-  LumenPreviewFonts,
-  LumenPreviewMedia,
-  LumenPreviewMediaEntry,
   LumenPreviewRange,
   LumenPreviewStats,
   LumenPreviewStatsCallback,
