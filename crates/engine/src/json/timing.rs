@@ -286,16 +286,19 @@ fn problem(expression: &Expression) -> Option<String> {
             ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => {
                 Some(format!("reads node {id}; {READS}"))
             }
-            ExprNode::Builtin(builtin, _) if builtin.reads_media() => {
-                media_read(node).map_or_else(|| Some({
-                    format!(
-                        "calls `{}` with a name that isn't a string literal; it takes the \
+            ExprNode::Builtin(builtin, _) if builtin.reads_media() => media_read(node).map_or_else(
+                || {
+                    Some({
+                        format!(
+                            "calls `{}` with a name that isn't a string literal; it takes the \
                          media's name as written, such as `{}('intro.mp4')`",
-                        builtin.name(),
-                        builtin.name()
-                    )
-                }), |(_, name)| crate::media::binding_name_problem(name))
-            }
+                            builtin.name(),
+                            builtin.name()
+                        )
+                    })
+                },
+                |(_, name)| crate::media::binding_name_problem(name),
+            ),
             ExprNode::Builtin(
                 builtin @ (BuiltinFn::Prop
                 | BuiltinFn::InstanceData

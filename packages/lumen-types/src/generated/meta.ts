@@ -803,6 +803,71 @@ export const expressionBuiltins = [
   {
     "args": [
       {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "Length in seconds of the media `name`: a video's presented frames divided by its frame rate, or an audio file's duration, e.g. `ceil(media_duration('intro.mp4') * fps)`; in a timing expression `ceil` and `floor` take a number within 1e-9 of a whole one as that number, so a video's frames at its own rate come out whole. `name` is a string literal naming media as a `source` does. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "media_duration",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "Width in pixels of the video or image `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "media_width",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "Height in pixels of the video or image `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "media_height",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "Frame rate of the video `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "media_fps",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
+        "kind": "string",
+        "name": "name"
+      }
+    ],
+    "doc": "Number of presented frames of the video `name`, e.g. `media_frames('intro.mp4')` when the video's rate is the timeline's. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.",
+    "maxArgs": 1,
+    "minArgs": 1,
+    "name": "media_frames",
+    "returns": "number"
+  },
+  {
+    "args": [
+      {
         "kind": "number",
         "name": "t"
       }
@@ -1357,6 +1422,11 @@ export const expressionReservedNames = [
   "spring",
   "path_point",
   "path_angle",
+  "media_duration",
+  "media_width",
+  "media_height",
+  "media_fps",
+  "media_frames",
   "in_quad",
   "out_quad",
   "in_out_quad",
@@ -1406,7 +1476,8 @@ export const expressionReservedNames = [
 
 export type AlphaMode = "straight" | "premultiplied";
 export type AudioClip = {
-  readonly duration_ms: number;
+  /** Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number. */
+  readonly duration_ms: ExpressionValue<number>;
   readonly fade_in_curve?: AudioFadeCurve;
   /** Milliseconds the clip rises from silence over at its start, on `fade_in_curve`. */
   readonly fade_in_ms?: number;
@@ -1801,7 +1872,8 @@ export type TextStrokeAlign = "outside" | "center";
 export type TextTransform = "none" | "uppercase" | "lowercase" | "capitalize";
 /** Length and frame rate. `fps` defaults to 30 at the root, and a template's timeline takes the root's `fps`. */
 export type Timeline = {
-  readonly duration_frames: number;
+  /** Length in frames. At the root it can be a timing expression, such as `=ceil(media_duration('intro.mp4') * fps)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number. */
+  readonly duration_frames: ExpressionValue<number>;
   readonly fps?: number;
 };
 export type ToneMapping = "none" | "aces" | "agx";
