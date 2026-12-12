@@ -52,8 +52,8 @@ export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
 export interface LumenPreviewBindings {
   MediaIndexer?: import("./media/indexed-media.js").IndexerConstructor;
   /**
-   * Checks a composition without loading it. With `fonts`, also warns of families none of them
-   * provides.
+   * Checks a composition without loading it, warning of text families that name no declared
+   * `font` asset.
    */
   check(compositionJson: string): Diagnostic[];
   /**
