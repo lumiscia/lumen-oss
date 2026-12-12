@@ -491,6 +491,10 @@ impl<S: PlanSource> PlanMixer<S> {
         self.sources.insert(id, samples);
     }
 
+    pub fn source(&self, id: &str) -> Option<&S> {
+        self.sources.get(id)
+    }
+
     /// Drops source `id`, whose voices then play silent.
     pub fn remove_source(&mut self, id: &str) {
         self.sources.remove(id);

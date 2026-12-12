@@ -77,7 +77,21 @@ export function previewDependencies(
     }
   };
 
-  for (const { source, uses } of inventory.media) {
+  for (const { source, uses, kinds: requested } of inventory.media) {
+    // A metadata-only source has no node or clip use to select a kind.
+    if (!uses.length) {
+      const entry = media.get(source);
+      const path = entry && sourceName(entry.source).split(/[?#]/, 1)[0];
+      const inferred =
+        path && /\.(wav|mp3|aac|flac|oga|ogg|m4a|opus)$/i.test(path)
+          ? "audio"
+          : path && /\.(png|webp|jpg|jpeg|avif|gif)$/i.test(path)
+            ? "image"
+            : "video";
+      const kind =
+        entryKind(entry, requested) ?? (requested.includes(inferred) ? inferred : requested[0]);
+      if (kind) add(source, kind, undefined, requested);
+    }
     for (const { at, kinds } of uses) {
       if (kinds.includes("audio")) {
         add(source, "audio", at, ["audio"]);

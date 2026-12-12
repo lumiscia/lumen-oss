@@ -79,7 +79,6 @@ type AudioSourceEntry = {
   failure: Promise<LumenMediaError | null>;
   /** The mixer holds samples under this id, possibly from the source this entry replaced. */
   mixed: boolean;
-  durationSeconds?: number;
   source: MediaSourceInput;
 };
 
@@ -148,14 +147,13 @@ export class LumenAudioEngine {
    * then play silent. Resolves without effect once `removeSource` or another `loadSource` of `id`
    * replaces it, which aborts its fetch.
    */
-  async loadSource(id: string, source: MediaSourceInput): Promise<number | undefined> {
+  async loadSource(id: string, source: MediaSourceInput): Promise<void> {
     if (this.#disposed) {
       return;
     }
     const entry = this.#startSourceLoad(id, source, this.#sources.get(id));
     const failure = await entry.failure;
     if (failure) throw failure;
-    return entry.durationSeconds;
   }
 
   /** Drops the samples of `id`, whose clips then play silent. */
@@ -194,7 +192,6 @@ export class LumenAudioEngine {
       if (this.#sources.get(id) !== entry) {
         return null;
       }
-      entry.durationSeconds = samples.length / (LUMEN_AUDIO_CHANNELS * LUMEN_AUDIO_SAMPLE_RATE);
       this.#options.mixer.postMessage({ type: "set-audio-source", id, samples }, [
         samples.buffer as ArrayBuffer,
       ]);

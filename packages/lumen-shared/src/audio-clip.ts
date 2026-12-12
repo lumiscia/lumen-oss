@@ -1,5 +1,4 @@
-import { mediaDuration } from "./assets.js";
-import { Expr, fps, frame, max, mod, ms, round, time } from "./expression.js";
+import { Expr, fps, frame, max, mediaDuration, mod, ms, round, time } from "./expression.js";
 import type { AudioClipOptions } from "./types.js";
 
 export type AudioPlacement = Omit<AudioClipOptions, "startSeconds" | "durationSeconds"> & {

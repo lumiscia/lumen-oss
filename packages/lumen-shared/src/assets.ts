@@ -1,8 +1,14 @@
 import type { AssetDeclarations, AssetKind, AssetRef, AssetRefs } from "@lumiscia/lumen-types";
 
-import { grouped, type Expr } from "./expression-core.js";
-import { fps } from "./generated/expressions.js";
-import { quote } from "./quote.js";
+import type { Expr } from "./expression-core.js";
+import {
+  fps,
+  mediaDuration,
+  mediaFrames,
+  mediaFps,
+  mediaWidth,
+  mediaHeight,
+} from "./generated/expressions.js";
 
 export type DefinedAssets<D extends AssetDeclarations> = {
   readonly [K in keyof D & string]: AssetRefs<D>[K] &
@@ -15,18 +21,13 @@ export type DefinedAssets<D extends AssetDeclarations> = {
     (D[K] extends "video" ? { readonly fps: Expr<number>; readonly frames: Expr<number> } : {});
 };
 
-export function mediaDuration(name: string): Expr<number> {
-  return grouped(`media_duration(${quote(name)})`);
-}
-
 function reference(name: string, kind: AssetKind): AssetRef {
   const ref = { type: "asset", name, kind } as const;
-  const source = quote(name);
   // Only the identity travels through bindings and uploads.
   if (kind === "video" || kind === "image") {
     Object.defineProperties(ref, {
-      width: { get: () => grouped(`media_width(${source})`) },
-      height: { get: () => grouped(`media_height(${source})`) },
+      width: { get: () => mediaWidth(name) },
+      height: { get: () => mediaHeight(name) },
     });
   }
   if (kind === "video" || kind === "audio") {
@@ -37,8 +38,8 @@ function reference(name: string, kind: AssetKind): AssetRef {
   }
   if (kind === "video") {
     Object.defineProperties(ref, {
-      fps: { get: () => grouped(`media_fps(${source})`) },
-      frames: { get: () => grouped(`media_frames(${source})`) },
+      fps: { get: () => mediaFps(name) },
+      frames: { get: () => mediaFrames(name) },
     });
   }
   return Object.freeze(ref);

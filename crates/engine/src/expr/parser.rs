@@ -370,6 +370,31 @@ fn tokenize(source: &str) -> Result<Vec<Token>, ExpressionError> {
     }
 }
 
+/// Literal metadata calls in a parameter expression. Use lexer spans so quoted source
+/// names and strings containing expression-like text are never rewritten.
+pub(crate) fn media_calls(
+    source: &str,
+) -> Result<Vec<(Range<usize>, BuiltinFn, String)>, ExpressionError> {
+    let tokens = tokenize(source)?;
+    let mut calls = Vec::new();
+    for group in tokens.windows(4) {
+        if let TokenKind::Identifier(id) = &group[0].kind
+            && let Some(spec) = builtin_for_name(id)
+            && spec.builtin.reads_media()
+            && group[1].kind == TokenKind::LParen
+            && let TokenKind::String(name) = &group[2].kind
+            && group[3].kind == TokenKind::RParen
+        {
+            calls.push((
+                group[0].span.start..group[3].span.end,
+                spec.builtin,
+                name.clone(),
+            ));
+        }
+    }
+    Ok(calls)
+}
+
 fn token_kinds(source: &str) -> Result<Vec<TokenKind>, ExpressionError> {
     let tokens = tokenize(source)?;
     Ok(tokens.into_iter().map(|token| token.kind).collect())

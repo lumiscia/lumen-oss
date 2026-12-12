@@ -96,7 +96,6 @@ export type LumenPreviewWorkerCommand =
       /** Null once the page has the audio, or why it couldn't decode it. */
       failure: MediaFailure | null;
       requestId: number;
-      durationSeconds?: number;
       type: "audio-source-settled";
     }
   | {
@@ -250,11 +249,7 @@ export function createLumenPreviewWorkerHost({
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
   const probes = new Map<number, AbortController>();
-  const audioDurations = new Map<string, number>();
-  const audioRequests = new Map<
-    number,
-    (failure: MediaFailure | null, durationSeconds?: number) => void
-  >();
+  const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
   const assets = new Map<string, PreviewMediaEntry>();
   const fonts = new Map<string, MediaSourceInput>();
   const media = new Map<string, PreviewMediaEntry>();
@@ -423,7 +418,7 @@ export function createLumenPreviewWorkerHost({
         });
         break;
       case "audio-source-settled":
-        audioRequests.get(message.requestId)?.(message.failure, message.durationSeconds);
+        audioRequests.get(message.requestId)?.(message.failure);
         audioRequests.delete(message.requestId);
         break;
       case "set-audio-source":
@@ -544,7 +539,6 @@ export function createLumenPreviewWorkerHost({
           case "font":
             return target.removeFontFamily(source);
           case "audio":
-            audioDurations.delete(source);
             return scope.postMessage({ source, type: "audio-source-released" });
         }
       },
@@ -555,12 +549,11 @@ export function createLumenPreviewWorkerHost({
   function requestAudio(source: string, input: MediaSourceInput, signal: AbortSignal) {
     const requestId = ++host.audioRequestId;
     return new Promise<void>((resolve, reject) => {
-      const settle = (failure: MediaFailure | null, durationSeconds?: number) => {
+      const settle = (failure: MediaFailure | null) => {
         audioRequests.delete(requestId);
         if (failure) {
           reject(failedMedia(failure));
         } else {
-          if (durationSeconds !== undefined) audioDurations.set(source, durationSeconds);
           resolve();
         }
       };
@@ -680,10 +673,13 @@ export function createLumenPreviewWorkerHost({
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
       const bound = bindAssets(inventory, assets, media, fonts);
-      activeLifecycle.sync(previewDependencies(inventory, bound.media, bound.fonts));
-      const timingAudio = inventory.timingAudio;
+      const required = previewDependencies(inventory, bound.media, bound.fonts);
+      activeLifecycle.sync(required);
+      const timing = new Set(Object.keys(inventory.timing ?? {}));
+      // Picture metadata supplies the duration of a movie even when its sound is still loading.
+      for (const dep of required) if (dep.kind === "video") timing.delete(dep.source);
       const failure = await activeLifecycle.settled(
-        ({ kind, source }) => kind !== "audio" || timingAudio?.includes(source) === true,
+        ({ kind, source }) => kind !== "audio" || timing.has(source),
       );
       if (!isCurrent()) {
         return;
@@ -692,10 +688,7 @@ export function createLumenPreviewWorkerHost({
         activeLifecycle.cancelPending();
         throw failedMedia(failure);
       }
-      activeController.loadComposition(
-        message.compositionJson,
-        timingAudio?.length ? audioDurations : undefined,
-      );
+      activeController.loadComposition(message.compositionJson);
       composition.canvasSize = outputSize(activeController);
       composition.bindMs = performance.now() - bindStart;
       scope.postMessage({

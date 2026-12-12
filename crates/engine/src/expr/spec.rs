@@ -220,15 +220,15 @@ builtins! {
     PathAngle "path_angle" (2, Some(2)) [path_data: String, t: Number] -> Number,
         "The direction in degrees that path data heads at `path_point(path_data, t)`, clockwise from +x like `rotation`. It counts whole turns along the path instead of wrapping, so a clockwise circle ends at 360.";
     MediaDuration "media_duration" (1, Some(1)) [name: String] -> Number,
-        "Length in seconds of the media `name`: a video's presented frames divided by its frame rate, or an audio file's duration, e.g. `ceil(media_duration('intro.mp4') * fps)`; in a timing expression `ceil` and `floor` take a number within 1e-9 of a whole one as that number, so a video's frames at its own rate come out whole. `name` is a string literal naming media as a `source` does. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.";
+        "Length in seconds of the media `name`: a video's presented frames divided by its frame rate, or an audio file's duration, e.g. `ceil(media_duration('intro.mp4') * fps)`; in a timing expression `ceil` and `floor` take a number within 1e-9 of a whole one as that number, so a video's frames at its own rate come out whole. `name` is a string literal naming media as a `source` does. Read at bind time in root timeline and audio durations or directly in a root node parameter.";
     MediaWidth "media_width" (1, Some(1)) [name: String] -> Number,
-        "Width in pixels of the video or image `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.";
+        "Width in pixels of the video or image `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.";
     MediaHeight "media_height" (1, Some(1)) [name: String] -> Number,
-        "Height in pixels of the video or image `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.";
+        "Height in pixels of the video or image `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.";
     MediaFps "media_fps" (1, Some(1)) [name: String] -> Number,
-        "Frame rate of the video `name`. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.";
+        "Frame rate of the video `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.";
     MediaFrames "media_frames" (1, Some(1)) [name: String] -> Number,
-        "Number of presented frames of the video `name`, e.g. `media_frames('intro.mp4')` when the video's rate is the timeline's. `name` is a string literal. Only in timing expressions: the root `timeline.duration_frames` and the `duration_ms` of the root's audio clips.";
+        "Number of presented frames of the video `name`, e.g. `media_frames('intro.mp4')` when the video's rate is the timeline's. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.";
     }
     easings {
     InQuad "in_quad", "Quadratic ease-in.";

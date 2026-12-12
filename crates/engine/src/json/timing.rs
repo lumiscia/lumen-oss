@@ -17,7 +17,7 @@ use crate::{
         BuiltinFn, ExprNode, Expression, ExpressionContext, ExpressionValue, FunctionScope,
         GlobalVar, UnaryOp, functions::visit, quoted_source,
     },
-    media::{ImageResolver, MediaStore, VideoFrameResolver, resolve_as},
+    media::{AssetKind, ImageResolver, MediaStore, VideoFrameResolver, resolve_as},
 };
 
 /// What timing expressions read of one media file. A value the media doesn't have is `None`, and
@@ -38,18 +38,59 @@ pub struct MediaTiming {
 /// The names of the media that `root`'s timing expressions read, sorted and each once, or why
 /// an expression can't be resolved whatever the media holds.
 pub fn timing_media(root: &Value) -> Result<Vec<String>, ParseError> {
+    Ok(timing_inputs(root)?.into_keys().collect())
+}
+
+/// Candidate kinds for each metadata read. Width accepts image or video, duration audio or
+/// video. A source read both ways must supply both values.
+pub fn timing_inputs(root: &Value) -> Result<BTreeMap<String, Vec<AssetKind>>, ParseError> {
     let timings = timings(root).map_err(|errors| ParseError::new(root, errors))?;
-    let mut names = Vec::new();
+    let mut inputs = BTreeMap::new();
     for timing in &timings {
         visit(timing.expression.ast(), &mut |node| {
-            if let Some((_, name)) = media_read(node) {
-                names.push(name.to_string());
+            if let Some((function, name)) = media_read(node) {
+                let kinds = inputs
+                    .entry(name.to_string())
+                    .or_insert_with(|| vec![AssetKind::Video, AssetKind::Image, AssetKind::Audio]);
+                kinds.retain(|kind| match function {
+                    BuiltinFn::MediaWidth | BuiltinFn::MediaHeight => *kind != AssetKind::Audio,
+                    BuiltinFn::MediaDuration => *kind != AssetKind::Image,
+                    _ => *kind == AssetKind::Video,
+                });
             }
         });
     }
-    names.sort_unstable();
-    names.dedup();
-    Ok(names)
+    Ok(inputs)
+}
+
+/// A structural check before a host fetches metadata. The document is for dependency
+/// discovery only. Rendering always loads the document produced by `resolve_timing`.
+pub struct TimingPreflight<'a> {
+    pub document: Cow<'a, Value>,
+    pub inputs: BTreeMap<String, Vec<AssetKind>>,
+}
+
+pub fn timing_preflight(root: &Value) -> Result<TimingPreflight<'_>, ParseError> {
+    let inputs = timing_inputs(root)?;
+    let provisional = if inputs.is_empty() {
+        resolve_timing(root, &BTreeMap::new())?
+    } else {
+        let mut copy = root.clone();
+        for timing in timings(root).map_err(|errors| ParseError::new(root, errors))? {
+            let slot = copy
+                .pointer_mut(&timing.pointer)
+                .expect("known timing field");
+            *slot = match timing.unit {
+                Unit::Parameter => Value::String("=1".into()),
+                Unit::Frames | Unit::Milliseconds => Value::from(1),
+            };
+        }
+        Cow::Owned(copy)
+    };
+    Ok(TimingPreflight {
+        document: provisional,
+        inputs,
+    })
 }
 
 /// `root` with each timing expression replaced by its value, from the metadata of the media it
@@ -128,6 +169,7 @@ pub fn probe_media_timing(store: &dyn MediaStore, source: &str) -> Result<MediaT
 enum Unit {
     Frames,
     Milliseconds,
+    Parameter,
 }
 
 /// A timing expression, and the JSON pointer of the value that holds it.
@@ -214,6 +256,23 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
             Unit::Milliseconds,
         );
     }
+    // Audio placement expressions such as sourceFrame can combine a static metadata read
+    // with per-frame arithmetic. Bind the read and keep the rest of the expression live.
+    if let Some(nodes) = root.get("nodes").and_then(Value::as_array) {
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(params) = node.get("params").and_then(Value::as_object) {
+                for (key, value) in params {
+                    if let Some(text) = value.as_str()
+                        && text.starts_with('=')
+                        && text.contains("media_")
+                        && !key.contains(['/', '~'])
+                    {
+                        add(format!("/nodes/{index}/params/{key}"), Unit::Parameter);
+                    }
+                }
+            }
+        }
+    }
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -233,7 +292,7 @@ fn timings(root: &Value) -> Result<Vec<Timing>, Vec<LumenError>> {
                     unit,
                     expression,
                 };
-                match problem(&timing.expression) {
+                match problem(&timing.expression, matches!(unit, Unit::Parameter)) {
                     Some(problem) => errors.push(timing.error(problem)),
                     None => timings.push(timing),
                 }
@@ -272,12 +331,15 @@ fn media_read(node: &ExprNode) -> Option<(BuiltinFn, &str)> {
 
 /// What `expression` reads that a timing expression, evaluated once before the composition
 /// loads, has no value for.
-fn problem(expression: &Expression) -> Option<String> {
+fn problem(expression: &Expression, parameter: bool) -> Option<String> {
     const READS: &str = "a timing expression is evaluated once, before the composition loads, \
                          and reads only `fps`, `width`, `height` and the `media_*` functions";
     let mut problem = None;
     visit(expression.ast(), &mut |node| {
         if problem.is_some() {
+            return;
+        }
+        if parameter && !matches!(node, ExprNode::Builtin(b, _) if b.reads_media()) {
             return;
         }
         problem = match node {
@@ -339,6 +401,16 @@ fn value(
     ctx: &ExpressionContext<'_>,
     media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
 ) -> Result<Value, LumenError> {
+    if matches!(timing.unit, Unit::Parameter) {
+        let mut source = timing.expression.source.clone();
+        let calls = crate::expr::media_calls(&source).map_err(|error| timing.error(error))?;
+        for (span, function, name) in calls.into_iter().rev() {
+            let number =
+                media_value(function, &name, media).map_err(|error| timing.error(error))?;
+            source.replace_range(span, &number.to_string());
+        }
+        return Ok(Value::String(format!("={source}")));
+    }
     let expression = timing.expression.rewrite(&mut |node| match node {
         // Whole frames computed from seconds can land a rounding error past the whole number.
         ExprNode::Builtin(builtin @ (BuiltinFn::Ceil | BuiltinFn::Floor), args) => {
@@ -364,6 +436,7 @@ fn value(
         ))
     })?;
     let (unit, max) = match timing.unit {
+        Unit::Parameter => unreachable!(),
         Unit::Frames => ("frames", f64::from(u32::MAX)),
         // The most a JSON number holds exactly.
         Unit::Milliseconds => ("milliseconds", 9_007_199_254_740_991.0),
@@ -545,6 +618,11 @@ mod tests {
             "{}",
             message(&param)
         );
+
+        param["nodes"][1]["params"]["opacity"] = json!("=frame / media_width('intro.mp4')");
+        let resolved = resolve_timing(&param, &media()).unwrap();
+        assert_eq!(resolved["nodes"][1]["params"]["opacity"], "=frame / 1920");
+        super::super::parse_value(&resolved).unwrap();
 
         let mut gain = document(json!(30), json!(1000));
         gain["audio"]["tracks"][0]["gain"] = json!("=media_frames('intro.mp4') / 300");

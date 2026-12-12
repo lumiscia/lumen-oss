@@ -175,10 +175,6 @@ class FakeController {
   width() {
     return this.#composition === "B" ? 2 : 1;
   }
-  loadCompositionWithAudio(json: string, durations: string) {
-    calls.push(`durations ${durations}`);
-    this.loadComposition(json);
-  }
   loadComposition(json: string) {
     if (loadTraps) {
       throw new WebAssembly.RuntimeError("unreachable");
@@ -751,7 +747,7 @@ describe("createLumenPreviewWorkerHost", () => {
       ["song", "audio"],
       ["other", "audio"],
     ]);
-    Object.assign(inventories.get("A")!, { timingAudio: ["song"] });
+    Object.assign(inventories.get("A")!, { timing: { song: ["video", "audio"] } });
     load(1, "A", ["song", "other"]);
     await settle();
     expect(drawn).toEqual([]);
@@ -759,7 +755,6 @@ describe("createLumenPreviewWorkerHost", () => {
     if (request?.type !== "audio-source") throw new Error("missing song");
     receive({
       failure: null,
-      durationSeconds: 2.5,
       requestId: request.requestId,
       type: "audio-source-settled",
     });
@@ -767,7 +762,7 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn).toEqual(["A"]);
     load(2, "A", ["song", "other"]);
     await settle();
-    expect(calls.filter((call) => call === 'durations {"song":2.5}')).toHaveLength(2);
+    expect(calls.filter((call) => call === "load A")).toHaveLength(2);
     expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(2);
   });
 

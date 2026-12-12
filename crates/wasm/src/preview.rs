@@ -19,10 +19,7 @@ use crate::{
     install_panic_hook,
     media::{WasmMediaStore, file_kind},
     renderer::{SubmittedWorkDone, SurfaceCompositionRenderer},
-    utils::{
-        composition_json_to_composition, js_error, js_parse_error, raw_frame_from_rgba,
-        validate_rgba_len,
-    },
+    utils::{js_error, js_parse_error, raw_frame_from_rgba, validate_rgba_len},
 };
 
 fn parse_file_kind(name: &str) -> Result<AssetKind, JsValue> {
@@ -288,8 +285,25 @@ impl LumenPreviewController {
 
     #[wasm_bindgen(js_name = "loadComposition")]
     pub fn load_composition(&self, composition_json: &str) -> Result<(), JsValue> {
-        let composition = composition_json_to_composition(composition_json)
-            .map_err(|error| js_parse_error(&error))?;
+        use lumen_engine::json::{self, MediaTiming};
+        let root = json::read_document(composition_json).map_err(|e| js_parse_error(&e))?;
+        let inputs = json::timing_media(&root).map_err(|e| js_parse_error(&e))?;
+        let mut metadata = std::collections::BTreeMap::new();
+        for name in inputs {
+            if let Some(info) = self.media.timing(&name) {
+                metadata.insert(name, info);
+            } else if let Some(samples) = self.audio_mut()?.mixer.source(&name) {
+                metadata.insert(
+                    name,
+                    MediaTiming {
+                        duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
+                        ..MediaTiming::default()
+                    },
+                );
+            }
+        }
+        let resolved = json::resolve_timing(&root, &metadata).map_err(|e| js_parse_error(&e))?;
+        let composition = json::parse_value(&resolved).map_err(|e| js_parse_error(&e))?;
 
         self.update_state(|state| state.install_composition(composition))?;
         let state = self.state()?;
@@ -712,7 +726,7 @@ impl LumenPreviewController {
         width: u32,
         height: u32,
         frame_count: u32,
-        fps: f32,
+        fps: f64,
     ) -> Result<(), JsValue> {
         if width == 0 || height == 0 {
             return Err(JsValue::from_str("video dimensions must be > 0"));
@@ -724,9 +738,9 @@ impl LumenPreviewController {
             width,
             height,
             frame_count,
-            fps,
+            fps: fps as f32,
         };
-        self.change_media(|media| media.set_video_metadata(stream_id.to_string(), metadata))?;
+        self.change_media(|media| media.set_video_metadata(stream_id.to_string(), metadata, fps))?;
         self.reset_renderer()
     }
 }
@@ -1214,7 +1228,7 @@ mod tests {
 
     fn register(controller: &LumenPreviewController, stream_id: &str, fps: f32) {
         controller
-            .set_video_metadata(stream_id, 1, 1, 200, fps)
+            .set_video_metadata(stream_id, 1, 1, 200, f64::from(fps))
             .expect("set metadata");
     }
 

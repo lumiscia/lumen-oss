@@ -50,7 +50,8 @@ pub(crate) use property::{
 };
 pub use property::{parse_color, try_parse_color};
 pub use timing::{
-    MediaTiming, probe_media_timing, resolve_timing, resolve_timing_from_store, timing_media,
+    MediaTiming, TimingPreflight, probe_media_timing, resolve_timing, resolve_timing_from_store,
+    timing_inputs, timing_media, timing_preflight,
 };
 
 const DEFAULT_FPS: f64 = 30.0;
