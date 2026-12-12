@@ -4,6 +4,7 @@ import { Composition } from "./composition.js";
 import type {
   AnyCompositionDefinition,
   AudioClipOptions,
+  CompositionAudioOptions,
   CompositionOptions,
   DefinitionAssets,
   NodeSource,
@@ -14,7 +15,8 @@ export interface RootOptions<
   TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
 > extends Omit<CompositionOptions<Assets>, "audio" | "compositions"> {
   readonly root: NodeSource<"raster"> & object;
-  readonly audio?: readonly AudioClipOptions[];
+  /** Media clips and the audio of placed definitions, as `addAudio` takes them. */
+  readonly audio?: readonly (AudioClipOptions | CompositionAudioOptions)[];
   /**
    * The definitions the composition places. They register with the definitions they list in
    * turn, and their assets join `assets`.

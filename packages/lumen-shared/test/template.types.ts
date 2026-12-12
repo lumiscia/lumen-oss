@@ -64,9 +64,9 @@ const card = defineComposition({
   name: "card",
   props: { photo: prop.asset("image"), reel: prop.asset("video"), title: prop.string() },
   build(c, p) {
-    c.addAudio({ source: p.reel, startSeconds: 0, durationSeconds: 1 });
+    c.addAudio({ source: p.reel, start_seconds: 0, duration_seconds: 1 });
     // @ts-expect-error an image prop is no audio source
-    c.addAudio({ source: p.photo, startSeconds: 0, durationSeconds: 1 });
+    c.addAudio({ source: p.photo, start_seconds: 0, duration_seconds: 1 });
     // @ts-expect-error template sources can only read an asset prop
     c.addNode({ type: "media_in", params: { source: uppercase("logo") } });
     // @ts-expect-error a model cannot read an image prop
@@ -86,6 +86,12 @@ card.clip({ props: { photo: "a.png" } });
 card.clip({ props: { photo: 1, reel: "b.mp4" } });
 // @ts-expect-error an asset prop takes a name or an asset prop's read
 card.clip({ props: { photo: uppercase("a.png"), reel: "b.mp4" } });
+const placed = card.place({ props: { photo: "a.png", reel: "b.mp4" }, track_id: "sfx", gain: 0.5 });
+new Composition({ compositions: [card] }).addAudio(placed.audio).addNode(placed.visual);
+// @ts-expect-error asset props are bound by every placement
+card.place({ track_id: "sfx" });
+// @ts-expect-error a placement's gain is a number or an expression
+card.place({ props: { photo: "a.png", reel: "b.mp4" }, gain: "loud" });
 defineComposition({
   name: "deck",
   compositions: [card],
@@ -106,7 +112,7 @@ defineComposition({
   props: { photo: { type: "asset", kind: "image", default: "a.png" } },
   build: (c: Composition) => c.addNode({ type: "background" }),
 });
-new Composition().addAudio({ source: "music.mp3", startSeconds: 0, durationSeconds: 1 });
+new Composition().addAudio({ source: "music.mp3", start_seconds: 0, duration_seconds: 1 });
 // @ts-expect-error a template's rate is in `timeline`
 defineComposition({ name: "rated", fps: 30, build: () => 0 });
 // @ts-expect-error a template's size is `render_settings`

@@ -559,39 +559,58 @@ export interface AudioTrackOptions {
   readonly gain?: number | Expr<number>;
 }
 
-/** A clip of an audio source, with every time in seconds. */
-export interface AudioClipOptions {
-  /** The audio source's id, as registered with the host, or an audio or video asset. */
-  readonly source: string | AssetRef<string, "audio" | "video"> | AssetRead<"audio" | "video">;
-  /** Where the clip starts on the timeline, in seconds. */
-  readonly startSeconds: number;
-  readonly durationSeconds: number | Expr<number>;
-  /** Where in the source the clip starts playing, in seconds. */
-  readonly offsetSeconds?: number;
+/** When something plays in the composition it is in, in that composition's frames. */
+export interface PlayTiming {
+  readonly start_frame: Expr<number>;
+  readonly end_frame: Expr<number>;
+  readonly duration_frames: Expr<number>;
+  /** Frames since the start, negative before it. */
+  readonly elapsed_frames: Expr<number>;
+  /** From 0 at the start to 1 at the end, held before and after. */
+  readonly progress: Expr<number>;
+  /** Whether the frame is from the start up to, not including, the end. */
+  readonly active: Expr<boolean>;
+}
+
+/** How an audio clip of either kind mixes in: its track, gain and fades. */
+export interface AudioMixOptions {
   /** The track to play on, declared as a plain track if it isn't one yet. Defaults to `main`. */
-  readonly trackId?: string;
+  readonly track_id?: string;
   /** A gain, or an expression evaluated in the time of the composition the clip is in. */
   readonly gain?: number | Expr<number>;
-  /** Seconds the clip rises from silence over at its start, on `fadeInCurve`. */
-  readonly fadeInSeconds?: number;
-  /** Seconds the clip falls to silence over at its end, on `fadeOutCurve`. */
-  readonly fadeOutSeconds?: number;
+  /** Seconds the clip rises from silence over at its start, on `fade_in_curve`. */
+  readonly fade_in_seconds?: number;
+  /** Seconds the clip falls to silence over at its end, on `fade_out_curve`. */
+  readonly fade_out_seconds?: number;
   /** The fade-in's shape, `equal_power` by default. */
-  readonly fadeInCurve?: AudioFadeCurve;
+  readonly fade_in_curve?: AudioFadeCurve;
   /** The fade-out's shape, `equal_power` by default. */
-  readonly fadeOutCurve?: AudioFadeCurve;
+  readonly fade_out_curve?: AudioFadeCurve;
   /**
    * Crossfades into this clip from the clip added before it on its track: this clip fades in over
-   * these seconds, and that clip fades out over them, both on `fadeInCurve`. Start this clip that
-   * long before the other ends. Takes the place of `fadeInSeconds`.
+   * these seconds, and that clip fades out over them, both on `fade_in_curve`. Start this clip
+   * that long before the other ends. Takes the place of `fade_in_seconds`.
    */
-  readonly crossfadeSeconds?: number;
+  readonly crossfade_seconds?: number;
+}
+
+/** A clip of a media file, with every time in seconds, which may be fractional. */
+export interface AudioClipOptions extends AudioMixOptions {
+  /** The media's name, or an audio or video asset. */
+  readonly source: string | AssetRef<string, "audio" | "video"> | AssetRead<"audio" | "video">;
+  /** Where the clip starts in the composition it is in, in seconds. */
+  readonly start_seconds: number;
+  readonly duration_seconds: number | Expr<number>;
+  /** Seconds into the source where play starts, 0 by default. */
+  readonly range_start_seconds?: number;
+  /** Seconds into the source where the range ends. Without it the clip plays on through the source. */
+  readonly range_end_seconds?: number;
+  /** `hide`, silence once the range runs out, by default, or `loop`, which needs `range_end_seconds`. */
+  readonly on_end?: "hide" | "loop";
   /** Source seconds played per second of the clip, 1 by default. Pitch follows speed. */
   readonly speed?: number;
-  /** Plays the source backwards: the range the clip covers, or the loop. */
+  /** Plays the range backwards, or without one the source the clip covers. */
   readonly reverse?: boolean;
-  /** Seconds of source, from `offsetSeconds`, that repeat until the clip ends. */
-  readonly loopSeconds?: number;
   /**
    * Equal-power stereo pan from -1, left, to 1, right, 0 by default. Panning one way folds the
    * other channel in, as the Web Audio stereo panner does.
@@ -600,6 +619,22 @@ export interface AudioClipOptions {
   readonly id?: string;
   readonly name?: string;
 }
+
+/**
+ * The audio of a template, played where its frames are placed, with the timing a `clip` node of it
+ * takes. `definition.place(options).audio` makes one for the definition.
+ */
+export type CompositionAudioOptions = Omit<
+  NonNullable<NodeInput<"clip">["params"]>,
+  "on_end" | "reverse"
+> &
+  AudioMixOptions & {
+    readonly composition: string;
+    /** Silence once the range runs out, `hide` or `hold`, or the range again, `loop`. */
+    readonly on_end?: "hide" | "hold" | "loop";
+    readonly id?: string;
+    readonly name?: string;
+  };
 
 /**
  * The element types of a uniform array. WGSL's uniform layout gives array elements a 16-byte
@@ -811,7 +846,8 @@ interface TemplateSettings<
    * `duration_seconds` needs `fps`.
    */
   readonly timeline?: TemplateTimelineInput;
-  readonly audio?: readonly AudioClipOptions[];
+  /** Media clips and the audio of placed definitions, as `addAudio` takes them. */
+  readonly audio?: readonly (AudioClipOptions | CompositionAudioOptions)[];
 }
 
 export interface CompositionDefinitionOptions<
@@ -845,6 +881,23 @@ export type ClipOptions<TProps extends PropDeclarations> = Omit<
     ? { readonly props?: ClipPropInputs<TProps> }
     : { readonly props: ClipPropInputs<TProps> });
 
+/** Where `place` plays a template's picture and sound: a clip's options and how its audio mixes. */
+export type PlaceOptions<TProps extends PropDeclarations> = ClipOptions<TProps> & AudioMixOptions;
+
+/**
+ * A template placed once, with the timing of where it plays. `visual` and `audio` play the same
+ * frames; add either or both.
+ */
+export interface Placement<TOutput extends ClipOutput = "raster"> extends PlayTiming {
+  /** The `clip` node that shows the template's picture. It is silent. */
+  readonly visual: ClipValue<TOutput>;
+  /**
+   * The audio clip that plays the template's sound, for `addAudio` or a definition's `audio`.
+   * Throws for a placement that plays reversed or ping-pong.
+   */
+  readonly audio: CompositionAudioOptions;
+}
+
 /** A definition as `compositions` lists it, whatever its props and output. */
 export interface AnyCompositionDefinition<TAssets extends AssetRefRecord = AssetRefRecord> {
   /** The template's key in `compositions`. */
@@ -873,6 +926,15 @@ export interface CompositionDefinition<
       ? [options?: ClipOptions<TProps>]
       : [options: ClipOptions<TProps>]
   ) => ClipValue<TOutput>;
+  /**
+   * The template placed once: its silent `clip` node in `visual`, its sound in `audio`, and the
+   * frames they play. `clip(options)` is `place(options).visual`.
+   */
+  readonly place: (
+    ...options: [AssetPropName<TProps>] extends [never]
+      ? [options?: PlaceOptions<TProps>]
+      : [options: PlaceOptions<TProps>]
+  ) => Placement<TOutput>;
 }
 
 type Intersection<T> = (T extends unknown ? (value: T) => void : never) extends (

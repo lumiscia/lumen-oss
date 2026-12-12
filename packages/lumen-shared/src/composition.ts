@@ -1,6 +1,7 @@
 import {
   lumenSchemaVersion,
   type AssetRefRecord,
+  type AudioClip,
   type CompositionNode,
   type Connection,
   type ExpressionString,
@@ -12,20 +13,14 @@ import {
 import { assetAlias, lowerAssetParams } from "./asset-params.js";
 import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
-import {
-  Expr,
-  ceil,
-  fps as timelineFps,
-  literal,
-  round,
-  type FunctionDefinition,
-} from "./expression.js";
+import { Expr, ceil, fps as timelineFps, literal, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
 import { isNodeOutput, withAccessors } from "./output.js";
 import type {
   AnyCompositionDefinition,
   AudioClipOptions,
   AudioTrackOptions,
+  CompositionAudioOptions,
   ClipValue,
   ClipReferenceTo,
   CompositionOptions,
@@ -646,55 +641,50 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   }
 
   /**
-   * Adds an audio clip, with times in seconds. A `trackId` that isn't declared becomes a plain
+   * Adds an audio clip: a media clip, timed in seconds, or the sound of a placed definition, as
+   * `definition.place(options).audio` makes it. A `track_id` that isn't declared becomes a plain
    * track, so declare a track with `addAudioTrack` first to mute it or set its gain.
    */
-  addAudio(options: AudioClipOptions): this {
+  addAudio(options: AudioClipOptions | CompositionAudioOptions): this {
     const {
-      source,
-      startSeconds,
-      durationSeconds,
-      offsetSeconds,
+      track_id = defaultAudioTrackId,
       gain,
-      fadeOutSeconds,
-      fadeInCurve,
-      fadeOutCurve,
-      crossfadeSeconds,
-      speed,
-      reverse,
-      loopSeconds,
-      pan,
+      fade_out_seconds,
+      fade_in_curve,
+      fade_out_curve,
+      crossfade_seconds,
       id,
       name,
     } = options;
-    const trackId = options.trackId ?? defaultAudioTrackId;
+    const content =
+      "composition" in options ? this.#placedAudio(options) : this.#mediaAudio(options);
     const audio = this.#audio ?? { clips: [], tracks: [] };
     let clips = audio.clips;
-    let fadeInSeconds = options.fadeInSeconds;
-    if (crossfadeSeconds !== undefined) {
-      if (fadeInSeconds !== undefined) {
-        throw new Error("An audio clip takes `crossfadeSeconds` or `fadeInSeconds`, not both.");
+    let fade_in_seconds = options.fade_in_seconds;
+    if (crossfade_seconds !== undefined) {
+      if (fade_in_seconds !== undefined) {
+        throw new Error("An audio clip takes `crossfade_seconds` or `fade_in_seconds`, not both.");
       }
-      const previous = clips.map((clip) => clip.track_id).lastIndexOf(trackId);
+      const previous = clips.map((clip) => clip.track_id).lastIndexOf(track_id);
       if (previous === -1) {
         throw new Error(
-          `An audio clip crossfades from the clip added before it on track \`${trackId}\`, which has none.`,
+          `An audio clip crossfades from the clip added before it on track \`${track_id}\`, which has none.`,
         );
       }
-      fadeInSeconds = crossfadeSeconds;
+      fade_in_seconds = crossfade_seconds;
       clips = clips.map((clip, index) =>
         index === previous
           ? {
               ...clip,
-              fade_out_ms: milliseconds(crossfadeSeconds),
-              ...(fadeInCurve === undefined ? {} : { fade_out_curve: fadeInCurve }),
+              fade_out_seconds: crossfade_seconds,
+              ...(fade_in_curve === undefined ? {} : { fade_out_curve: fade_in_curve }),
             }
           : clip,
       );
     }
     const taken = new Set(audio.clips.map((clip) => clip.id));
-    let number = audio.clips.filter((clip) => clip.track_id === trackId).length + 1;
-    while (taken.has(`${trackId}-clip-${number}`)) {
+    let number = audio.clips.filter((clip) => clip.track_id === track_id).length + 1;
+    while (taken.has(`${track_id}-clip-${number}`)) {
       number += 1;
     }
     this.#audio = {
@@ -702,36 +692,68 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       clips: [
         ...clips,
         {
-          duration_ms:
-            durationSeconds instanceof Expr
-              ? round(durationSeconds.mul(1000)).toString()
-              : milliseconds(durationSeconds),
-          ...(fadeInSeconds === undefined ? {} : { fade_in_ms: milliseconds(fadeInSeconds) }),
-          ...(fadeInCurve === undefined ? {} : { fade_in_curve: fadeInCurve }),
-          ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
-          ...(fadeOutCurve === undefined ? {} : { fade_out_curve: fadeOutCurve }),
-          id: id ?? `${trackId}-clip-${number}`,
-          ...(loopSeconds === undefined ? {} : { loop_ms: milliseconds(loopSeconds) }),
-          ...(pan === undefined ? {} : { pan }),
-          ...(reverse === undefined ? {} : { reverse }),
+          ...content,
+          ...(fade_in_seconds === undefined ? {} : { fade_in_seconds }),
+          ...(fade_in_curve === undefined ? {} : { fade_in_curve }),
+          ...(fade_out_seconds === undefined ? {} : { fade_out_seconds }),
+          ...(fade_out_curve === undefined ? {} : { fade_out_curve }),
+          id: id ?? `${track_id}-clip-${number}`,
           ...(name === undefined ? {} : { name }),
-          source_id: isAssetRef(source)
-            ? assetAlias(source, ["audio", "video"], "An audio clip")
-            : typeof source === "string"
-              ? literal(source)
-              : source.toString(),
-          ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
-          ...(speed === undefined ? {} : { speed }),
-          start_ms: milliseconds(startSeconds),
-          track_id: trackId,
+          track_id,
           ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),
-        },
+        } as AudioClip,
       ],
-      tracks: audio.tracks.some((track) => track.id === trackId)
+      tracks: audio.tracks.some((track) => track.id === track_id)
         ? audio.tracks
-        : [...audio.tracks, { id: trackId }],
+        : [...audio.tracks, { id: track_id }],
     };
     return this;
+  }
+
+  #mediaAudio(options: AudioClipOptions): Record<string, unknown> {
+    const { source, start_seconds, duration_seconds } = options;
+    const { range_start_seconds, range_end_seconds, on_end, speed, reverse, pan } = options;
+    return {
+      source: isAssetRef(source)
+        ? assetAlias(source, ["audio", "video"], "An audio clip")
+        : typeof source === "string"
+          ? literal(source)
+          : source.toString(),
+      start_seconds,
+      duration_seconds: this.#lower(duration_seconds),
+      ...(range_start_seconds === undefined ? {} : { range_start_seconds }),
+      ...(range_end_seconds === undefined ? {} : { range_end_seconds }),
+      ...(on_end === undefined ? {} : { on_end }),
+      ...(speed === undefined ? {} : { speed }),
+      ...(reverse === undefined ? {} : { reverse }),
+      ...(pan === undefined ? {} : { pan }),
+    };
+  }
+
+  /** The audio of a placed definition, which this composition must list as a clip of it would. */
+  #placedAudio(options: CompositionAudioOptions): Record<string, unknown> {
+    const { composition, props, on_end } = options;
+    if (typeof composition !== "string" || composition === "") {
+      throw new TypeError("An audio clip that places a composition needs its name.");
+    }
+    this.#checkPlacement(
+      composition,
+      (options as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
+    );
+    const timing = {
+      start_frame: options.start_frame,
+      duration_frames: options.duration_frames,
+      range_start_frame: options.range_start_frame,
+      range_end_frame: options.range_end_frame,
+    };
+    return {
+      composition,
+      ...(this.#lower(
+        Object.fromEntries(Object.entries(timing).filter(([, value]) => value !== undefined)),
+      ) as object),
+      ...(on_end === undefined ? {} : { on_end }),
+      ...(props === undefined ? {} : { props: this.#lower(props) }),
+    };
   }
 
   /** Declares an audio track with its name, mute, solo and gain. */
@@ -931,11 +953,6 @@ export function isFrameCount(frames: unknown): boolean {
 /** Whether the engine takes `fps` as a timeline's rate: a number that is a positive `f32`. */
 export function isFrameRate(fps: unknown): boolean {
   return typeof fps === "number" && Math.fround(fps) > 0 && fps <= 3.4028234663852886e38;
-}
-
-/** Audio times are whole milliseconds on the wire, whatever the composition's fps. */
-function milliseconds(seconds: number): number {
-  return Math.round(seconds * 1_000);
 }
 
 function functionName(definition: FunctionDefinition): string {

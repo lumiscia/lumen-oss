@@ -325,15 +325,16 @@ describe("Composition inputs", () => {
 });
 
 describe("Composition audio", () => {
-  test("converts seconds to whole milliseconds whatever the fps, and keeps track settings", () => {
+  test("passes fractional seconds as written, and keeps track settings", () => {
     const composition = new Composition({ timeline: { fps: 24, duration_seconds: 5 } });
 
     composition.addAudioTrack({ id: "music", name: "Music", gain: 0.5, solo: true }).addAudio({
-      source: "audio:intro",
-      startSeconds: 0.5,
-      durationSeconds: 2.5,
-      offsetSeconds: 1.25,
-      trackId: "music",
+      source: "intro.wav",
+      start_seconds: 0.5004,
+      duration_seconds: 2.5,
+      range_start_seconds: 1.25,
+      range_end_seconds: 3.75,
+      track_id: "music",
       gain: 0.8,
       id: "intro",
       name: "Intro",
@@ -342,12 +343,13 @@ describe("Composition audio", () => {
     expect(composition.toJSON().audio).toEqual({
       clips: [
         {
-          duration_ms: 2_500,
+          duration_seconds: 2.5,
           id: "intro",
           name: "Intro",
-          source_id: "audio:intro",
-          source_start_ms: 1_250,
-          start_ms: 500,
+          range_end_seconds: 3.75,
+          range_start_seconds: 1.25,
+          source: "intro.wav",
+          start_seconds: 0.5004,
           track_id: "music",
           gain: 0.8,
         },
@@ -363,35 +365,35 @@ describe("Composition audio", () => {
       .addAudioTrack({ id: "music", gain: when(time.gte(2).and(time.lt(6)), 0.25, 1) })
       .addAudio({
         source: "music.mp3",
-        startSeconds: 0,
-        durationSeconds: 10,
-        trackId: "music",
-        fadeInSeconds: 1,
+        start_seconds: 0,
+        duration_seconds: 10,
+        track_id: "music",
+        fade_in_seconds: 1,
       })
       .addAudio({
         source: "voice.wav",
-        startSeconds: 2,
-        durationSeconds: 4,
+        start_seconds: 2,
+        duration_seconds: 4,
         gain: tween(0, 1, 60, 15),
-        fadeOutSeconds: 0.5,
+        fade_out_seconds: 0.5,
       });
 
     expect(composition.toJSON().audio).toEqual({
       clips: [
         {
-          duration_ms: 10_000,
-          fade_in_ms: 1_000,
+          duration_seconds: 10,
+          fade_in_seconds: 1,
           id: "music-clip-1",
-          source_id: "music.mp3",
-          start_ms: 0,
+          source: "music.mp3",
+          start_seconds: 0,
           track_id: "music",
         },
         {
-          duration_ms: 4_000,
-          fade_out_ms: 500,
+          duration_seconds: 4,
+          fade_out_seconds: 0.5,
           id: "main-clip-1",
-          source_id: "voice.wav",
-          start_ms: 2_000,
+          source: "voice.wav",
+          start_seconds: 2,
           track_id: "main",
           gain: "=tween(0, 1, 60, 15)",
         },
@@ -400,30 +402,32 @@ describe("Composition audio", () => {
     });
   });
 
-  test("passes speed, reverse, a source loop in seconds and pan", () => {
+  test("passes speed, reverse, a looped range and pan", () => {
     const composition = new Composition();
 
     composition.addAudio({
-      source: "audio:a",
-      startSeconds: 0,
-      durationSeconds: 4,
-      offsetSeconds: 0.5,
+      source: "a.wav",
+      start_seconds: 0,
+      duration_seconds: 4,
+      range_start_seconds: 0.5,
+      range_end_seconds: 0.75,
+      on_end: "loop",
       speed: 1.5,
       reverse: true,
-      loopSeconds: 0.25,
       pan: -0.5,
     });
 
     expect(composition.toJSON().audio?.clips[0]).toEqual({
-      duration_ms: 4_000,
+      duration_seconds: 4,
       id: "main-clip-1",
-      loop_ms: 250,
+      on_end: "loop",
       pan: -0.5,
+      range_end_seconds: 0.75,
+      range_start_seconds: 0.5,
       reverse: true,
-      source_id: "audio:a",
-      source_start_ms: 500,
+      source: "a.wav",
       speed: 1.5,
-      start_ms: 0,
+      start_seconds: 0,
       track_id: "main",
     });
   });
@@ -432,91 +436,74 @@ describe("Composition audio", () => {
     const composition = new Composition();
 
     composition
-      .addAudio({ source: "audio:a", startSeconds: 0, durationSeconds: 2, fadeOutSeconds: 0.25 })
-      .addAudio({ source: "audio:v", startSeconds: 0, durationSeconds: 4, trackId: "voice" })
+      .addAudio({ source: "a.wav", start_seconds: 0, duration_seconds: 2, fade_out_seconds: 0.25 })
+      .addAudio({ source: "v.wav", start_seconds: 0, duration_seconds: 4, track_id: "voice" })
       .addAudio({
-        source: "audio:b",
-        startSeconds: 1.5,
-        durationSeconds: 2,
-        crossfadeSeconds: 0.5,
-        fadeInCurve: "linear",
-        fadeOutCurve: "s_curve",
-        fadeOutSeconds: 1,
+        source: "b.wav",
+        start_seconds: 1.5,
+        duration_seconds: 2,
+        crossfade_seconds: 0.5,
+        fade_in_curve: "linear",
+        fade_out_curve: "s_curve",
+        fade_out_seconds: 1,
       });
 
     expect(composition.toJSON().audio?.clips).toEqual([
       {
-        duration_ms: 2_000,
+        duration_seconds: 2,
         fade_out_curve: "linear",
-        fade_out_ms: 500,
+        fade_out_seconds: 0.5,
         id: "main-clip-1",
-        source_id: "audio:a",
-        start_ms: 0,
+        source: "a.wav",
+        start_seconds: 0,
         track_id: "main",
       },
       {
-        duration_ms: 4_000,
+        duration_seconds: 4,
         id: "voice-clip-1",
-        source_id: "audio:v",
-        start_ms: 0,
+        source: "v.wav",
+        start_seconds: 0,
         track_id: "voice",
       },
       {
-        duration_ms: 2_000,
+        duration_seconds: 2,
         fade_in_curve: "linear",
-        fade_in_ms: 500,
+        fade_in_seconds: 0.5,
         fade_out_curve: "s_curve",
-        fade_out_ms: 1_000,
+        fade_out_seconds: 1,
         id: "main-clip-2",
-        source_id: "audio:b",
-        start_ms: 1_500,
+        source: "b.wav",
+        start_seconds: 1.5,
         track_id: "main",
       },
     ]);
     expect(() =>
       composition.addAudio({
-        source: "audio:c",
-        startSeconds: 0,
-        durationSeconds: 1,
-        trackId: "empty",
-        crossfadeSeconds: 0.5,
+        source: "c.wav",
+        start_seconds: 0,
+        duration_seconds: 1,
+        track_id: "empty",
+        crossfade_seconds: 0.5,
       }),
     ).toThrow("which has none");
     expect(() =>
       composition.addAudio({
-        source: "audio:c",
-        startSeconds: 0,
-        durationSeconds: 1,
-        crossfadeSeconds: 0.5,
-        fadeInSeconds: 0.5,
+        source: "c.wav",
+        start_seconds: 0,
+        duration_seconds: 1,
+        crossfade_seconds: 0.5,
+        fade_in_seconds: 0.5,
       }),
     ).toThrow("not both");
-  });
-
-  test("rounds seconds to the nearest millisecond", () => {
-    const composition = new Composition();
-
-    composition.addAudio({
-      source: "audio:a",
-      startSeconds: 0.7006,
-      durationSeconds: 1.2344,
-      offsetSeconds: 0.0004,
-    });
-
-    expect(composition.toJSON().audio?.clips[0]).toMatchObject({
-      start_ms: 701,
-      duration_ms: 1_234,
-      source_start_ms: 0,
-    });
   });
 
   test("declares the track a clip plays on, numbers default ids, and allows overlap", () => {
     const composition = new Composition();
 
     composition
-      .addAudio({ source: "audio:a", startSeconds: 0, durationSeconds: 2 })
-      .addAudio({ source: "audio:b", startSeconds: 1, durationSeconds: 2 })
-      .addAudio({ source: "audio:c", startSeconds: 0, durationSeconds: 1, trackId: "voice" });
+      .addAudio({ source: "a.wav", start_seconds: 0, duration_seconds: 2 })
+      .addAudio({ source: "b.wav", start_seconds: 1, duration_seconds: 2 })
+      .addAudio({ source: "c.wav", start_seconds: 0, duration_seconds: 1, track_id: "voice" });
 
     const audio = composition.toJSON().audio;
     expect(audio?.tracks).toEqual([{ id: "main" }, { id: "voice" }]);
@@ -537,16 +524,16 @@ describe("Composition audio", () => {
         clips: [
           {
             id: "main-clip-2",
-            source_id: "a.wav",
+            source: "a.wav",
             track_id: "main",
-            start_ms: 0,
-            duration_ms: 500,
+            start_seconds: 0,
+            duration_seconds: 0.5,
           },
         ],
       },
     });
 
-    composition.addAudio({ source: "b.wav", startSeconds: 1, durationSeconds: 1 });
+    composition.addAudio({ source: "b.wav", start_seconds: 1, duration_seconds: 1 });
 
     expect(composition.toJSON().audio?.clips.map((clip) => clip.id)).toEqual([
       "main-clip-2",
@@ -559,22 +546,22 @@ describe("Composition audio", () => {
       tracks: [{ id: "main" }],
       clips: [] as {
         id: string;
-        source_id: string;
+        source: string;
         track_id: string;
-        start_ms: number;
-        duration_ms: number;
+        start_seconds: number;
+        duration_seconds: number;
       }[],
     };
     const composition = new Composition({ audio });
 
     audio.clips.push({
       id: "late",
-      source_id: "a.wav",
+      source: "a.wav",
       track_id: "main",
-      start_ms: 0,
-      duration_ms: 1,
+      start_seconds: 0,
+      duration_seconds: 1,
     });
-    composition.addAudio({ source: "b.wav", startSeconds: 0, durationSeconds: 1 });
+    composition.addAudio({ source: "b.wav", start_seconds: 0, duration_seconds: 1 });
 
     expect(composition.toJSON().audio?.clips.map((clip) => clip.id)).toEqual(["main-clip-1"]);
   });

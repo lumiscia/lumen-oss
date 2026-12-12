@@ -61,7 +61,7 @@ describe("asset references as clip props", () => {
       name: "card",
       props: { music: prop.asset("audio"), photo: prop.asset("image") },
       build: (c, { music, photo }) => {
-        c.addAudio({ source: music, startSeconds: 0, durationSeconds: 1 });
+        c.addAudio({ source: music, start_seconds: 0, duration_seconds: 1 });
         return c.addNode({ type: "media_in", params: { source: photo } });
       },
     });
@@ -81,18 +81,16 @@ describe("asset references as clip props", () => {
 describe("asset references as audio clip sources", () => {
   test("take an audio or video asset, or a source string", () => {
     const composition = new Composition()
-      .addAudio({ source: assets.music, startSeconds: 0, durationSeconds: 1 })
-      .addAudio({ source: assets.clip, startSeconds: 1, durationSeconds: 1 })
-      .addAudio({ source: "voice.wav", startSeconds: 2, durationSeconds: 1 });
+      .addAudio({ source: assets.music, start_seconds: 0, duration_seconds: 1 })
+      .addAudio({ source: assets.clip, start_seconds: 1, duration_seconds: 1 })
+      .addAudio({ source: "voice.wav", start_seconds: 2, duration_seconds: 1 });
 
-    expect(composition.toJSON().audio?.clips.map((clip) => clip.source_id)).toEqual([
-      "music",
-      "clip",
-      "voice.wav",
-    ]);
+    expect(
+      composition.toJSON().audio?.clips.map((clip) => ("source" in clip ? clip.source : "")),
+    ).toEqual(["music", "clip", "voice.wav"]);
     expect(() =>
       // @ts-expect-error an audio clip plays audio or a video's sound
-      composition.addAudio({ source: assets.logo, startSeconds: 0, durationSeconds: 1 }),
+      composition.addAudio({ source: assets.logo, start_seconds: 0, duration_seconds: 1 }),
     ).toThrow('An audio clip takes audio or video assets, but asset "logo" is image.');
   });
 });
