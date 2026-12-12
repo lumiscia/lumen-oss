@@ -1,6 +1,6 @@
 //! Container indexes for browser decoding. JS keeps the compressed file and passes in only the
 //! byte ranges an index asks for; packets come back as file offsets and microsecond times, so no
-//! sample or pixel data crosses the boundary.
+//! decoded pixels or PCM cross the boundary. WebM input can include compressed payloads.
 
 use lumen_media::demux::{BATCH_STRIDE, Error, Movie, Seek, Track, mp4, webm};
 use wasm_bindgen::prelude::*;
@@ -30,7 +30,7 @@ enum Stage {
         end: u64,
     },
     Webm(Box<webm::Reader>),
-    Done(Movie),
+    Done(Box<Movie>),
     Failed,
 }
 
@@ -100,7 +100,7 @@ impl MediaIndexer {
     /// The finished index. Throws before `feed` returns true.
     pub fn finish(self) -> Result<MediaIndex, JsError> {
         match self.stage {
-            Stage::Done(movie) => Ok(MediaIndex(movie)),
+            Stage::Done(movie) => Ok(MediaIndex(*movie)),
             _ => Err(JsError::new("the media index is not complete")),
         }
     }
@@ -164,7 +164,10 @@ impl MediaIndexer {
     fn moov(&self, pos: u64, end: u64, base: u64, data: &[u8]) -> Result<(Stage, u64), Error> {
         let size = end - pos;
         match slice_from(data, pos - base).get(..size as usize) {
-            Some(moov) => Ok((Stage::Done(mp4::open_movie(moov, self.file_len)?), 0)),
+            Some(moov) => Ok((
+                Stage::Done(Box::new(mp4::open_movie(moov, self.file_len)?)),
+                0,
+            )),
             None => Ok((Stage::Moov { pos, end }, size)),
         }
     }
@@ -176,7 +179,7 @@ impl MediaIndexer {
         data: &[u8],
     ) -> Result<(Stage, u64), Error> {
         match reader.feed(slice_from(data, reader.position() - base))? {
-            webm::Progress::Done => Ok((Stage::Done(reader.finish()?), 0)),
+            webm::Progress::Done => Ok((Stage::Done(Box::new(reader.finish()?)), 0)),
             webm::Progress::Need(need) => {
                 let need = need.min(self.file_len.saturating_sub(reader.position()));
                 Ok((Stage::Webm(reader), need))
@@ -248,7 +251,8 @@ impl MediaIndex {
         Ok(self.track(audio)?.config.clone())
     }
 
-    /// The end of presentation. Packets at or after it, or before zero, are decoded but not shown.
+    /// End of presentation in microseconds. Trim decoded PCM to [0, duration), including
+    /// packets that overlap either boundary.
     pub fn duration(&self, audio: bool) -> Result<f64, JsError> {
         let track = self.track(audio)?;
         Ok(track.micros(track.duration) as f64)
@@ -284,7 +288,7 @@ impl MediaIndex {
     #[wasm_bindgen(js_name = seekAudio)]
     pub fn seek_audio(&self, time: f64) -> Result<Option<Vec<u32>>, JsError> {
         let track = self.track(true)?;
-        if !time.is_finite() {
+        if !time.is_finite() || time < 0.0 {
             return Ok(None);
         }
         let ticks = (time * f64::from(track.timescale) / 1e6).round() as i64;
