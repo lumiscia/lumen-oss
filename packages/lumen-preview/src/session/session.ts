@@ -110,6 +110,8 @@ export class LumenPreviewSession {
   // leaves the new attempt to settle.
   #readyAttempt = 0;
   #readyWaiters: ((error: LumenPreviewError | null) => void)[] = [];
+  // The audio sources each load has reported failed to `onError`.
+  #reportedAudio = new WeakMap<Load, Set<string>>();
 
   constructor({ audio, preview, runtime, runtimeUrl, ...inputs }: LumenPreviewSessionOptions) {
     this.#audioOptions = audio;
@@ -609,7 +611,34 @@ export class LumenPreviewSession {
       media: { failed: count("failed"), pending: count("pending"), ready: count("ready") },
     });
     live.transport.updateHold();
+    // A load that failed has said why, and the worker may still name it for media it holds from
+    // the load before.
+    if (load.stage !== "failed") {
+      for (const { failure, kind, source } of media) {
+        if (kind === "audio" && failure && !this.#reportAudioFailure(load, source, failure)) {
+          return;
+        }
+      }
+    }
     this.#checkReady(load);
+  }
+
+  /**
+   * Reports an audio source's failure to `onError` once per load. Returns whether the load is still
+   * the current one, as a subscriber or the callback may have loaded or attached again.
+   */
+  #reportAudioFailure(load: Load, source: string, failure: MediaFailure): boolean {
+    if (this.#live?.load !== load) {
+      return false;
+    }
+    const reported = this.#reportedAudio.get(load) ?? new Set<string>();
+    if (!reported.has(source)) {
+      reported.add(source);
+      this.#reportedAudio.set(load, reported);
+      const message = `${failure.source}: ${failure.details}`;
+      this.#reportError("audio_failed", "audio", message, [], failure);
+    }
+    return this.#live?.load === load;
   }
 
   /** Settles `whenReady` once a frame of the composition is shown and nothing it needs is pending. */
@@ -676,8 +705,8 @@ export class LumenPreviewSession {
           source,
           wanted: ["audio"],
         };
+        // The worker answers with the media of the load that still wants the source, which reports it.
         live.post({ failure, requestId, type: "audio-source-settled" });
-        this.#reportError("audio_failed", "audio", error, [], failure);
       },
     );
   }
