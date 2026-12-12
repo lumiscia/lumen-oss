@@ -1,4 +1,5 @@
 //! Compares the demuxers with ffprobe on encoded files. Run `tests/fixtures/generate.sh` first.
+#![cfg(feature = "demux")]
 use lumen_media::demux::{Movie, Track, mp4, webm};
 use std::{fs, path::PathBuf, process::Command};
 

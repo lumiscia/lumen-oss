@@ -9,3 +9,6 @@ description = "Media timing rules shared by Lumen's native and browser readers."
 [lib]
 name = "lumen_media"
 path = "src/lib.rs"
+
+[features]
+demux = []
