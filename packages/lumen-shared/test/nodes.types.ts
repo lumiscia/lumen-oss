@@ -52,8 +52,8 @@ n.lens_blur({ source: glow });
 n.multimerge();
 // `addNode` takes a node before its inputs, which `connect` fills afterwards.
 const pending = composition.addNode({ type: "merge", params: { opacity: 0.5 } });
-composition.connect(title, pending, { toPort: "base" });
-composition.connect(composition.addNode({ type: "background" }), pending, { toPort: "overlay" });
+composition.connect(title, pending, { to_port: "base" });
+composition.connect(composition.addNode({ type: "background" }), pending, { to_port: "overlay" });
 
 // @ts-expect-error merge has no `source` input
 n.merge({ base: glow, overlay: title, source: glow });
@@ -178,7 +178,7 @@ n.render_3d({ scene: remappedScene });
 // @ts-expect-error an added time remap of a scene is a scene
 n.opacity({ source: remappedScene });
 remaps.connect(remaps.addNode(n.shape_3d()), remaps.addNode({ type: "time_remap" }), {
-  toPort: "source",
+  to_port: "source",
 });
 // An added time remap written out is of the kind its source outputs.
 const remappedLiteral = remaps.addNode({ type: "time_remap", inputs: { source: n.shape_3d() } });
@@ -211,17 +211,17 @@ const faded = mixed.addNode({ type: "opacity" });
 // @ts-expect-error an added clip that may output a scene isn't a raster
 n.opacity({ source: eitherClip });
 // @ts-expect-error nor does it connect to a raster input
-mixed.connect(eitherClip, faded, { toPort: "source" });
+mixed.connect(eitherClip, faded, { to_port: "source" });
 // @ts-expect-error and it may output a raster, so it isn't a scene either
 n.merge_3d({ objects: [eitherClip] });
-mixed.connect(mixed.addNode(plainCard.clip()), faded, { toPort: "source" });
+mixed.connect(mixed.addNode(plainCard.clip()), faded, { to_port: "source" });
 
 // No kind gives a param and an input port the same name.
 // @ts-expect-error `NodeParamPortNameClash` is `never`
 const clash: NodeParamPortNameClash = "source";
 
-// @ts-expect-error a timeline takes `durationFrames` or `durationSeconds`, not both
-new Composition({ timeline: { durationFrames: 90, durationSeconds: 3 } });
+// @ts-expect-error a timeline takes `duration_frames` or `duration_seconds`, not both
+new Composition({ timeline: { duration_frames: 90, duration_seconds: 3 } });
 
 void [sceneValue, raster, rasterScene, clash];
 

@@ -29,8 +29,8 @@ export function createAnimatedModel(): Composition {
   });
   return new Composition({
     assets: defineAssets({ [FOX]: "model" }),
-    renderSettings: { width: W, height: H },
-    timeline: { fps: FPS, durationSeconds: SECONDS },
+    render_settings: { width: W, height: H },
+    timeline: { fps: FPS, duration_seconds: SECONDS },
   }).addOutput(
     n.merge({
       base: gradient("#202c40", "#5c7080"),

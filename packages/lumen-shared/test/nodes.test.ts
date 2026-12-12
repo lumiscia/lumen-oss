@@ -222,7 +222,7 @@ describe("defineComposition with node values", () => {
   });
 
   test("builds the template from the returned value and nests its clip", () => {
-    const composition = new Composition().addOutput(
+    const composition = new Composition({ compositions: [card] }).addOutput(
       n.glow({ radius: 12, source: card.clip({ start_frame: 5, props: { title: "One" } }) }),
     );
     const json = composition.toJSON();

@@ -1125,6 +1125,16 @@ pub fn check_composition(
                 Diagnostic::from_warning(&warning, path)
             }),
     );
+    diagnostics.extend(composition.unused_templates().into_iter().map(|name| {
+        let warning = Warning {
+            at: At::default(),
+            kind: WarningKind::CompositionUnused {
+                name: name.to_string(),
+            },
+        };
+        let path = format!("/compositions/{}", crate::diagnostic::escape(name));
+        Diagnostic::from_warning(&warning, path)
+    }));
     diagnostics.truncate(MAX_DIAGNOSTICS);
     diagnostics
 }

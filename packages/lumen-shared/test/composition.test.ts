@@ -3,10 +3,13 @@ import { describe, expect, test } from "vitest";
 
 import { Composition } from "../src/composition.js";
 import {
+  ceil,
+  fps,
   frame,
   hex,
   key,
   keyframes,
+  mediaDuration,
   progress,
   time,
   tween,
@@ -114,8 +117,8 @@ describe("Composition connections", () => {
     const title = composition.addNode({ type: "text" });
     const merge = composition.addNode({ type: "merge" });
 
-    composition.connect(background, merge, { toPort: "base" });
-    composition.connect(title.id, merge.id, { toPort: "overlay" });
+    composition.connect(background, merge, { to_port: "base" });
+    composition.connect(title.id, merge.id, { to_port: "overlay" });
 
     expect(composition.toJSON().connections).toEqual([
       { from_node: 0, to_node: 2, to_port: "base" },
@@ -142,12 +145,12 @@ describe("Composition connections", () => {
     const output = composition.addNode({ type: "media_output" });
     const foreign = new Composition().addNode({ type: "background" });
 
-    expect(() => composition.connect(foreign, output, { toPort: "source" })).toThrow(
+    expect(() => composition.connect(foreign, output, { to_port: "source" })).toThrow(
       "not a node of this composition",
     );
     expect(composition.toJSON().connections).toEqual([]);
 
-    composition.connect(4, 5, { toPort: "source" });
+    composition.connect(4, 5, { to_port: "source" });
     expect(composition.toJSON().connections).toEqual([
       { from_node: 4, to_node: 5, to_port: "source" },
     ]);
@@ -209,7 +212,7 @@ describe("Composition inputs", () => {
       type: "merge",
       inputs: { base: shaded, mask: shaded.out.normal },
     });
-    composition.connect(render, lit, { toPort: "overlay" });
+    composition.connect(render, lit, { to_port: "overlay" });
 
     expect(composition.toJSON().connections).toEqual([
       { from_node: group.id, to_node: render.id, to_port: "scene" },
@@ -241,7 +244,7 @@ describe("Composition inputs", () => {
     const composition = new Composition();
     const render = nodes.render_3d({ scene: nodes.merge_3d({}) });
     const fogged = composition.addNode({ type: "merge", inputs: { base: render } });
-    composition.connect(render.out.depth, fogged, { toPort: "mask" });
+    composition.connect(render.out.depth, fogged, { to_port: "mask" });
 
     expect(composition.toJSON().connections.at(-1)).toEqual({
       from_node: 1,
@@ -250,7 +253,7 @@ describe("Composition inputs", () => {
       to_port: "mask",
     });
     expect(() =>
-      composition.connect(nodes.render_3d({ scene: 0 }).out.depth, fogged, { toPort: "overlay" }),
+      composition.connect(nodes.render_3d({ scene: 0 }).out.depth, fogged, { to_port: "overlay" }),
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
   });
 
@@ -266,7 +269,7 @@ describe("Composition inputs", () => {
       inputs: { scene: 0 },
     });
     const blur = composition.addNode({ type: "lens_blur", inputs: { source: hero } });
-    composition.connect(hero.mattes.hero, blur, { toPort: "mask" });
+    composition.connect(hero.mattes.hero, blur, { to_port: "mask" });
 
     expect(composition.toJSON().connections.filter((c) => c.to_port === "mask")).toEqual([
       { from_node: 1, from_port: "matte", matte: "floor", to_node: 2, to_port: "mask" },
@@ -292,12 +295,12 @@ describe("Composition inputs", () => {
   });
 
   test("a failed addNode leaves the composition and the next automatic ID as they were", () => {
-    const composition = new Composition();
-    const foreign = new Composition().addNode({ type: "background" });
     const card = defineComposition({
       name: "atomic",
       build: (c) => c.addNode({ type: "background" }),
     });
+    const composition = new Composition({ compositions: [card] });
+    const foreign = new Composition().addNode({ type: "background" });
     const throwing = Object.defineProperty({}, "title", {
       enumerable: true,
       get: () => {
@@ -323,7 +326,7 @@ describe("Composition inputs", () => {
 
 describe("Composition audio", () => {
   test("converts seconds to whole milliseconds whatever the fps, and keeps track settings", () => {
-    const composition = new Composition({ timeline: { fps: 24, durationSeconds: 5 } });
+    const composition = new Composition({ timeline: { fps: 24, duration_seconds: 5 } });
 
     composition.addAudioTrack({ id: "music", name: "Music", gain: 0.5, solo: true }).addAudio({
       source: "audio:intro",
@@ -354,7 +357,7 @@ describe("Composition audio", () => {
   });
 
   test("takes expression gains and fades in seconds", () => {
-    const composition = new Composition({ timeline: { durationSeconds: 10 } });
+    const composition = new Composition({ timeline: { duration_seconds: 10 } });
 
     composition
       .addAudioTrack({ id: "music", gain: when(time.gte(2).and(time.lt(6)), 0.25, 1) })
@@ -579,26 +582,36 @@ describe("Composition audio", () => {
 
 describe("Composition timeline defaults", () => {
   test.each([
-    ["defaults to 30 fps", { durationSeconds: 2 }, { duration_frames: 60, fps: 30 }],
+    ["defaults to 30 fps", { duration_seconds: 2 }, { duration_frames: 60, fps: 30 }],
     [
-      "converts durationSeconds rather than emitting a key the engine rejects",
-      { durationSeconds: 2.5, fps: 24 },
+      "converts duration_seconds into the frames that cover it",
+      { duration_seconds: 2.5, fps: 24 },
       { duration_frames: 60, fps: 24 },
     ],
     [
       "counts a duration a hair past a whole frame in floating point as that frame",
-      { durationSeconds: 0.14, fps: 50 },
+      { duration_seconds: 0.14, fps: 50 },
       { duration_frames: 7, fps: 50 },
     ],
     [
       "converts seconds at the exact rate an NTSC fps plays at, keeping the fps as written",
-      { durationSeconds: 1001.001, fps: 29.97 },
+      { duration_seconds: 1001.001, fps: 29.97 },
       { duration_frames: 30_001, fps: 29.97 },
     ],
     [
-      "writes durationFrames as the timeline's duration_frames",
-      { durationFrames: 45, fps: 24 },
+      "writes duration_frames as it is",
       { duration_frames: 45, fps: 24 },
+      { duration_frames: 45, fps: 24 },
+    ],
+    [
+      "writes a frame expression as it is",
+      { duration_frames: ceil(mediaDuration("intro").mul(fps)) },
+      { duration_frames: "=ceil((media_duration('intro') * fps))", fps: 30 },
+    ],
+    [
+      "turns a seconds expression into the frames that cover it",
+      { duration_seconds: mediaDuration("intro").add(1) },
+      { duration_frames: "=ceil(((media_duration('intro') + 1) * fps))", fps: 30 },
     ],
   ] as const)("%s", (_, timeline, expected) => {
     const composition = new Composition({ timeline });
@@ -608,19 +621,14 @@ describe("Composition timeline defaults", () => {
 
   test.each([
     [
-      "the snake_case `duration_frames` rather than defaulting to one frame",
-      { duration_frames: 90 },
-      "Pass `durationFrames` in `timeline`, not `duration_frames`.",
-    ],
-    [
-      "both durationFrames and durationSeconds",
-      { durationFrames: 60, durationSeconds: 2 },
-      "Pass either `durationFrames` or `durationSeconds` in `timeline`, not both.",
+      "both duration_frames and duration_seconds",
+      { duration_frames: 60, duration_seconds: 2 },
+      "Pass either `duration_frames` or `duration_seconds` in `timeline`, not both.",
     ],
     [
       "a key the engine does not take",
-      { fpss: 60 },
-      "`timeline` takes `durationFrames`, `durationSeconds` and `fps`, not `fpss`.",
+      { durationFrames: 60 },
+      "The `timeline` takes `duration_frames`, `duration_seconds` and `fps`, not `durationFrames`.",
     ],
     [
       "an fps that is no positive f32",
@@ -628,14 +636,14 @@ describe("Composition timeline defaults", () => {
       "`fps` in `timeline` must be a positive number from 1.4e-45 to 3.4e38, got 1e-50.",
     ],
     [
-      "a fractional durationFrames",
-      { durationFrames: 1.5 },
-      "`durationFrames` in `timeline` must be a whole number of frames from 1 to 4294967295, got 1.5.",
+      "a fractional duration_frames",
+      { duration_frames: 1.5 },
+      "`duration_frames` in `timeline` must be a whole number of frames from 1 to 4294967295, got 1.5.",
     ],
     [
-      "a durationSeconds that comes to no frames",
-      { durationSeconds: 0 },
-      "`durationSeconds` in `timeline` must come to a whole number of frames from 1 to 4294967295 at 30 fps, got 0 seconds, which is 0 frames.",
+      "a duration_seconds that comes to no frames",
+      { duration_seconds: 0 },
+      "`duration_seconds` in `timeline` must come to a whole number of frames from 1 to 4294967295 at 30 fps, got 0 seconds, which is 0 frames.",
     ],
   ])("throws on %s", (_, timeline, message) => {
     expect(() => new Composition({ timeline: timeline as never })).toThrow(new TypeError(message));
@@ -696,7 +704,7 @@ describe("Composition vector literals", () => {
 
 describe("Composition render settings", () => {
   test("fills the canvas a partial render setting leaves out", () => {
-    const composition = new Composition({ renderSettings: { width: 1280 } });
+    const composition = new Composition({ render_settings: { width: 1280 } });
 
     expect(composition.toJSON().render_settings).toEqual({ height: 1080, width: 1280 });
   });
@@ -721,6 +729,6 @@ describe("Composition render settings", () => {
 
   test("writes a blend space only when one is chosen", () => {
     expect(new Composition().toJSON()).not.toHaveProperty("blend_space");
-    expect(new Composition({ blendSpace: "srgb" }).toJSON().blend_space).toBe("srgb");
+    expect(new Composition({ blend_space: "srgb" }).toJSON().blend_space).toBe("srgb");
   });
 });

@@ -67,6 +67,8 @@ export type DiagnosticCode =
   | "asset.wrong_kind"
   /** `assets` declares an asset nothing reads. */
   | "asset.unused"
+  /** `compositions` holds a template nothing places. */
+  | "composition.unused"
   /** A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback. */
   | "font.fallback"
   /** A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out. */
@@ -165,6 +167,7 @@ export const diagnosticCodes = [
   { code: "asset.undeclared", severity: "error", foundBy: "check", meaning: "A media param, an audio clip, a clip's asset prop or a media metadata expression names something `assets` doesn't declare." },
   { code: "asset.wrong_kind", severity: "error", foundBy: "check", meaning: "A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound." },
   { code: "asset.unused", severity: "warning", foundBy: "check", meaning: "`assets` declares an asset nothing reads." },
+  { code: "composition.unused", severity: "warning", foundBy: "check", meaning: "`compositions` holds a template nothing places." },
   { code: "font.fallback", severity: "warning", foundBy: "check, render", meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback." },
   { code: "font.no_outlines", severity: "warning", foundBy: "render", meaning: "A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out." },
   { code: "scene.shadow_limit", severity: "warning", foundBy: "render", meaning: "A `render_3d` scene has more than 8 lights casting shadows, so those past the first 8 cast none." },

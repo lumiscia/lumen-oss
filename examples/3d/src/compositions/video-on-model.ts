@@ -8,8 +8,8 @@ import { FPS, H, SECONDS, W } from "../theme.js";
 export function createVideoOnModel(): Composition {
   return new Composition({
     assets: defineAssets({ [CLIP]: "video", [SHEET]: "model" }),
-    renderSettings: { width: W, height: H },
-    timeline: { fps: FPS, durationSeconds: SECONDS },
+    render_settings: { width: W, height: H },
+    timeline: { fps: FPS, duration_seconds: SECONDS },
   }).addOutput(
     n.merge({
       base: n.background({ paint: "#121620" }),

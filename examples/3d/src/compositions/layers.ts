@@ -44,8 +44,8 @@ export function createLayers(): Composition {
     target: [0, 0.2, -2],
   });
   return new Composition({
-    renderSettings: { width: W, height: H },
-    timeline: { fps: FPS, durationSeconds: SECONDS },
+    render_settings: { width: W, height: H },
+    timeline: { fps: FPS, duration_seconds: SECONDS },
   }).addOutput(
     n.render_3d({
       scene: n.merge_3d({

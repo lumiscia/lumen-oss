@@ -1,28 +1,44 @@
 import type { AssetRefRecord } from "@lumiscia/lumen-types";
 
 import { Composition } from "./composition.js";
-import type { AudioClipOptions, CompositionOptions, NodeSource } from "./types.js";
+import type {
+  AnyCompositionDefinition,
+  AudioClipOptions,
+  CompositionOptions,
+  DefinitionAssets,
+  NodeSource,
+} from "./types.js";
 
-export interface RootOptions<Assets extends AssetRefRecord = AssetRefRecord> extends Omit<
-  CompositionOptions<Assets>,
-  "audio"
-> {
+export interface RootOptions<
+  Assets extends AssetRefRecord = AssetRefRecord,
+  TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
+> extends Omit<CompositionOptions<Assets>, "audio" | "compositions"> {
   readonly root: NodeSource<"raster"> & object;
   readonly audio?: readonly AudioClipOptions[];
+  /**
+   * The definitions the composition places. They register with the definitions they list in
+   * turn, and their assets join `assets`.
+   */
+  readonly compositions?: TDefinitions;
 }
 
 /**
  * Build a composition from its final raster and any audio placements. With `assets`, the result
  * keeps their names, so `render`, `check` and the preview ask for a binding for each.
  */
-export function composition<Assets extends AssetRefRecord = AssetRefRecord>({
+export function composition<
+  Assets extends AssetRefRecord = AssetRefRecord,
+  const TDefinitions extends readonly AnyCompositionDefinition[] = readonly [],
+>({
   root,
   audio,
   ...options
-}: RootOptions<Assets>): Composition<Assets> {
+}: RootOptions<Assets, TDefinitions>): Composition<Assets & DefinitionAssets<TDefinitions>> {
   if (typeof root === "number")
     throw new TypeError("A new composition needs a root node, not an id.");
-  const result = new Composition<Assets>(options);
+  const result = new Composition(options as CompositionOptions) as Composition<
+    Assets & DefinitionAssets<TDefinitions>
+  >;
   for (const clip of audio ?? []) result.addAudio(clip);
   return result.addOutput(root);
 }

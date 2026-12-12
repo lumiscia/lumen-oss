@@ -311,9 +311,16 @@ const cases: Readonly<Record<string, Case>> = {
 };
 
 function fixture() {
+  const card = defineComposition({
+    name: "card",
+    props: { title: prop.string("Lumen"), offset: prop.vec2([0, 40]) },
+    build: (c, p) =>
+      c.addNode({ type: "text", params: { content: uppercase(p.title), position: p.offset } }),
+  });
   const composition = new Composition({
-    renderSettings: { height: 1080, width: 1920 },
-    timeline: { durationFrames: 120, fps: 30 },
+    compositions: [card],
+    render_settings: { height: 1080, width: 1920 },
+    timeline: { duration_frames: 120, fps: 30 },
   })
     .addFunction(rise)
     .addFunction(bob);
@@ -330,17 +337,11 @@ function fixture() {
     type: "opacity",
     params: { opacity: tween(0, 1, sec(1.5), ms(300), ease.outExpo) },
   });
-  const card = defineComposition({
-    name: "card",
-    props: { title: prop.string("Lumen"), offset: prop.vec2([0, 40]) },
-    build: (c, p) =>
-      c.addNode({ type: "text", params: { content: uppercase(p.title), position: p.offset } }),
-  });
   composition.addNode(card.clip({ start_frame: sec(1), props: { offset: vec2(frame, 0) } }));
   const output = composition.addNode({ type: "media_output" });
   composition
-    .connect(title, fade, { toPort: "source" })
-    .connect(fade, output, { toPort: "source" });
+    .connect(title, fade, { to_port: "source" })
+    .connect(fade, output, { to_port: "source" });
 
   return {
     composition: composition.toJSON(),

@@ -38,8 +38,9 @@ import type { Expr, Vec3Value } from "./expression.js";
 
 export interface CompositionOptions<Assets extends AssetRefRecord = AssetRefRecord> {
   /**
-   * The assets the composition reads, as `defineAssets` returns them, which its JSON declares in
-   * `assets`. `render`, `check` and the preview then take a binding for each of their names.
+   * The assets the composition reads, as `defineAssets` returns them. Its JSON declares these and
+   * those of every registered definition in `assets`. `render`, `check` and the preview then take
+   * a binding for each of their names.
    */
   readonly assets?: Assets;
   readonly audio?: LumenComposition["audio"];
@@ -47,9 +48,14 @@ export interface CompositionOptions<Assets extends AssetRefRecord = AssetRefReco
    * The space every blend, fade, blur and shadow works in: `linear` light, the default, or `srgb`
    * to match browsers and After Effects' default projects.
    */
-  readonly blendSpace?: BlendSpace;
+  readonly blend_space?: BlendSpace;
+  /**
+   * The definitions the composition places. They register with the definitions they list in
+   * turn, and their JSON is the composition's `compositions`.
+   */
+  readonly compositions?: readonly AnyCompositionDefinition[];
   readonly metadata?: LumenComposition["metadata"];
-  readonly renderSettings?: RenderSettingsInput;
+  readonly render_settings?: RenderSettingsInput;
   readonly timeline?: TimelineInput;
 }
 
@@ -508,39 +514,38 @@ export type ConnectSource<TOutput extends NodePortKind = NodePortKind> =
   | NodeOutput<TOutput>;
 
 /**
- * `toPort` is checked against the target's input ports, and the source against what that port
+ * `to_port` is checked against the target's input ports, and the source against what that port
  * takes, when `connect` is given the node itself.
  */
 export interface ConnectOptions<
   TKind extends NodeKind = NodeKind,
   TPort extends NodeInputPortName<TKind> = NodeInputPortName<TKind>,
 > {
-  readonly toPort: TPort;
+  readonly to_port: TPort;
 }
 
 export type Size = RenderSettings;
 
 export type RenderSettingsInput = Partial<LumenComposition["render_settings"]>;
 
-/** `duration` is an expression in composition frames, resolved when media is bound. */
-export type TimelineInput = Partial<Omit<LumenComposition["timeline"], "duration_frames">> &
-  (
-    | {
-        readonly durationFrames?: number;
-        readonly durationSeconds?: never;
-        readonly duration?: never;
-      }
-    | {
-        readonly durationSeconds?: number;
-        readonly durationFrames?: never;
-        readonly duration?: never;
-      }
-    | {
-        readonly duration: Expr<number>;
-        readonly durationFrames?: never;
-        readonly durationSeconds?: never;
-      }
-  );
+/**
+ * A timeline: `fps` and its length as `duration_frames` or `duration_seconds`. Seconds become the
+ * frames that cover them at `fps`. At the root either may be an expression, resolved when media
+ * is bound; a template's `TemplateTimelineInput` takes numbers.
+ */
+export type TimelineInput<TDuration = number | Expr<number>> = { readonly fps?: number } & (
+  | {
+      readonly duration_frames?: TDuration;
+      readonly duration_seconds?: never;
+    }
+  | {
+      readonly duration_seconds?: TDuration;
+      readonly duration_frames?: never;
+    }
+);
+
+/** A template's timeline, whose duration is a number. */
+export type TemplateTimelineInput = TimelineInput<number>;
 
 /**
  * A track declared with `addAudioTrack`. Gain scales every clip on the track; an expression is
@@ -789,22 +794,32 @@ export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource]
       ? "scene"
       : TemplateOutput;
 
-interface TemplateSettings {
+interface TemplateSettings<
+  TAssets extends AssetRefRecord,
+  TDefinitions extends readonly AnyCompositionDefinition[],
+> {
   /** The template's key in `compositions`. */
   readonly name: string;
-  /** Defaults to the size of the composition the template is used in. */
-  readonly size?: Size;
-  /** Defaults to the fps of the composition the template is used in. Needs a `duration`. */
-  readonly fps?: number;
-  /** In frames. Defaults to the timeline of the composition the template is used in. */
-  readonly duration?: number;
+  /** The assets the template reads directly, which the root that registers it declares. */
+  readonly assets?: TAssets;
+  /** The definitions the template places, which register with it. */
+  readonly compositions?: TDefinitions;
+  /** Defaults to the size of the composition the template is placed in. */
+  readonly render_settings?: Size;
+  /**
+   * Defaults to the timeline of the composition the template is placed in, and `fps` to its fps.
+   * `duration_seconds` needs `fps`.
+   */
+  readonly timeline?: TemplateTimelineInput;
   readonly audio?: readonly AudioClipOptions[];
 }
 
 export interface CompositionDefinitionOptions<
   TProps extends PropDeclarations,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> extends TemplateSettings {
+  TAssets extends AssetRefRecord = AssetRefRecord,
+  TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
+> extends TemplateSettings<TAssets, TDefinitions> {
   readonly props?: TProps;
   readonly root?: never;
   /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
@@ -814,7 +829,9 @@ export interface CompositionDefinitionOptions<
 export interface RootDefinitionOptions<
   TProps extends PropDeclarations,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> extends TemplateSettings {
+  TAssets extends AssetRefRecord = AssetRefRecord,
+  TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
+> extends TemplateSettings<TAssets, TDefinitions> {
   readonly props?: DefinedProps<TProps>;
   readonly root: TSource & object;
   readonly build?: never;
@@ -828,15 +845,28 @@ export type ClipOptions<TProps extends PropDeclarations> = Omit<
     ? { readonly props?: ClipPropInputs<TProps> }
     : { readonly props: ClipPropInputs<TProps> });
 
+/** A definition as `compositions` lists it, whatever its props and output. */
+export interface AnyCompositionDefinition<TAssets extends AssetRefRecord = AssetRefRecord> {
+  /** The template's key in `compositions`. */
+  readonly name: string;
+  readonly props: PropDeclarations;
+  readonly template: CompositionTemplate;
+  /** The assets the template and the definitions it lists read, by name. */
+  readonly assets: TAssets;
+  /** The definitions the template lists, by name. */
+  readonly compositions: Readonly<Record<string, AnyCompositionDefinition>>;
+}
+
 export interface CompositionDefinition<
   TProps extends PropDeclarations = PropDeclarations,
   TOutput extends ClipOutput = "raster",
-> {
-  readonly name: string;
-  readonly template: CompositionTemplate;
+  TAssets extends AssetRefRecord = AssetRefRecord,
+> extends AnyCompositionDefinition<TAssets> {
+  readonly props: TProps;
   /**
-   * A `clip` node playing the template, which outputs what the template does; adding it
-   * registers the template. A template with asset props needs the options that bind them.
+   * A `clip` node playing the template, which outputs what the template does. The composition or
+   * definition it is added to must list this definition in `compositions`. A template with asset
+   * props needs the options that bind them.
    */
   readonly clip: (
     ...options: [AssetPropName<TProps>] extends [never]
@@ -844,3 +874,15 @@ export interface CompositionDefinition<
       : [options: ClipOptions<TProps>]
   ) => ClipValue<TOutput>;
 }
+
+type Intersection<T> = (T extends unknown ? (value: T) => void : never) extends (
+  value: infer TAll,
+) => void
+  ? TAll
+  : never;
+
+/** The assets of every definition in `TDefinitions`, by name. */
+export type DefinitionAssets<TDefinitions extends readonly AnyCompositionDefinition[]> =
+  Intersection<TDefinitions[number]["assets"]> extends infer TAssets extends AssetRefRecord
+    ? TAssets
+    : Record<never, never>;

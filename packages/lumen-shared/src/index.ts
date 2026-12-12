@@ -9,6 +9,7 @@ export { wgslShader } from "./shader.js";
 export { defineComposition, defineProps, prop, type DefinedProps } from "./template.js";
 export type * from "@lumiscia/lumen-types";
 export type {
+  AnyCompositionDefinition,
   AssetPropDeclaration,
   AssetPropKind,
   AssetRead,
@@ -22,6 +23,7 @@ export type {
   CompositionDefinitionOptions,
   CompositionOptions,
   ConnectOptions,
+  DefinitionAssets,
   ConnectSource,
   ExpressionInput,
   NodeFunctions,
@@ -43,6 +45,7 @@ export type {
   RootDefinitionOptions,
   Size,
   TemplateOutput,
+  TemplateTimelineInput,
   TimelineInput,
   TimeRemapReference,
   TimeRemapValue,
