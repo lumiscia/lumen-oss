@@ -19,6 +19,8 @@ mod prediction;
 mod resolver;
 mod sniff;
 mod store;
+#[cfg(all(test, feature = "ffmpeg"))]
+pub(crate) mod test_ffmpeg;
 mod yuv;
 
 #[cfg(feature = "ffmpeg")]

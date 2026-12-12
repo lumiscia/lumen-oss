@@ -1,9 +1,12 @@
 //! `AudioRangeReader` must return the samples at the positions it is asked for, whatever order the
 //! ranges come in, and keep audio that starts late or resumes after a gap in place.
 
-use std::{fs, process::Command};
+mod support;
+
+use std::fs;
 
 use lumen_ffmpeg::AudioRangeReader;
+use support::ffmpeg as generate;
 
 const SAMPLE_RATE: usize = 48_000;
 const SAMPLES: usize = 3 * SAMPLE_RATE;
@@ -77,21 +80,23 @@ fn reads_each_range_from_where_it_was_asked() {
 fn audio_that_starts_late_reads_as_silence_until_it_begins() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("late.mkv");
-    let generated = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-f", "lavfi", "-i", "color=c=black:s=16x16:r=10:d=2"])
-        .args(["-itsoffset", "0.5"])
-        .args([
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:sample_rate=48000:duration=1",
-        ])
-        .args(["-c:v", "mpeg4", "-c:a", "pcm_s16le"])
-        .arg(&path)
-        .status();
-    if !matches!(generated, Ok(status) if status.success()) {
-        eprintln!("ffmpeg CLI unavailable; skipping late audio test");
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=16x16:r=10:d=2",
+        "-itsoffset",
+        "0.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=1",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "pcm_s16le",
+    ];
+    if !generate(&args, &path) {
         return;
     }
     let mut reader = AudioRangeReader::open(path.to_string_lossy().to_string()).expect("open");
@@ -105,19 +110,6 @@ fn audio_that_starts_late_reads_as_silence_until_it_begins() {
     };
     assert_eq!(peak(0, 23_000), 0.0, "before the audio begins");
     assert!(peak(25_000, SAMPLE_RATE) > 0.05, "after the audio begins");
-}
-
-fn generate(args: &[&str], path: &std::path::Path) -> bool {
-    let status = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(args)
-        .arg(path)
-        .status();
-    let generated = matches!(status, Ok(status) if status.success());
-    if !generated {
-        eprintln!("ffmpeg CLI unavailable; skipping");
-    }
-    generated
 }
 
 fn peak(range: &lumen_ffmpeg::AudioFrame, from: usize, to: usize) -> f32 {

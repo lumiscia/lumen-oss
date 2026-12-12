@@ -1,19 +1,15 @@
 //! What each loader reports for a source that is missing, of another kind, unsupported or
 //! corrupt: one failure shape for every kind, read through its public code.
 
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 use super::{AssetKind, FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver};
-use crate::error::MediaError;
+use crate::{error::MediaError, media::test_ffmpeg::ffmpeg};
 
+/// `None` when the ffmpeg CLI or the encoder is missing.
 fn generate(dir: &Path, name: &str, args: &[&str]) -> Option<String> {
     let path = dir.join(name);
-    let status = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-        .args(args)
-        .arg(&path)
-        .status();
-    matches!(status, Ok(status) if status.success()).then(|| path.to_string_lossy().to_string())
+    ffmpeg(&[&["-f", "lavfi"], args].concat(), &path).then(|| path.to_string_lossy().to_string())
 }
 
 /// What a source of one kind fails with when opened as `wanted`.
@@ -65,31 +61,6 @@ fn a_source_that_cant_be_used_fails_with_the_same_shape_for_every_kind() {
 
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let tone = ["-i", "sine=frequency=440:duration=0.5"];
-    let (Some(wav), Some(mp4), Some(m4a)) = (
-        generate(dir, "tone.wav", &[tone[0], tone[1], "-c:a", "pcm_s16le"]),
-        generate(
-            dir,
-            "clip.mp4",
-            &[
-                "-i",
-                "color=c=red:s=16x16:d=0.5",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-            ],
-        ),
-        generate(dir, "voice.mp4", &[tone[0], tone[1], "-c:a", "aac"]),
-    ) else {
-        eprintln!("ffmpeg CLI unavailable; skipping the media failure table");
-        return;
-    };
-    let webm = generate(
-        dir,
-        "voice.webm",
-        &[tone[0], tone[1], "-c:a", "opus", "-strict", "-2"],
-    );
     let path = |name: &str, bytes: &[u8]| {
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
@@ -122,22 +93,40 @@ fn a_source_that_cant_be_used_fails_with_the_same_shape_for_every_kind() {
     let (audio, video) = (Some(Audio), Some(Video));
 
     check("image: missing", Image, &missing, not_found());
-    check("image: a video", Image, &mp4, wrong(None));
-    check("image: an audio-only mp4", Image, &m4a, wrong(None));
-    check("image: audio", Image, &wav, wrong(audio));
     check("image: HEIC", Image, &heic, unsupported());
     check("image: not an image", Image, &garbage, decode());
     check("image: truncated", Image, &truncated, decode());
     check("video: missing", Video, &missing, not_found());
-    check("video: audio", Video, &wav, wrong(audio));
-    check("video: an audio-only mp4", Video, &m4a, wrong(audio));
     check("video: playlist", Video, &playlist, unsupported());
     check("video: not media", Video, &garbage, decode());
     check("audio: missing", Audio, &missing, not_found());
-    check("audio: a silent video", Audio, &mp4, wrong(video));
     check("audio: playlist", Audio, &playlist, unsupported());
     check("audio: not media", Audio, &garbage, decode());
-    if let Some(webm) = webm {
+
+    // Each encoded source is checked only where the ffmpeg CLI can write it.
+    let tone = ["-i", "sine=frequency=440:duration=0.5"];
+    if let Some(wav) = generate(dir, "tone.wav", &[tone[0], tone[1], "-c:a", "pcm_s16le"]) {
+        check("image: audio", Image, &wav, wrong(audio));
+        check("video: audio", Video, &wav, wrong(audio));
+    }
+    let silent = [
+        "-i",
+        "color=c=red:s=16x16:d=0.5",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+    ];
+    if let Some(mp4) = generate(dir, "clip.mp4", &silent) {
+        check("image: a video", Image, &mp4, wrong(None));
+        check("audio: a silent video", Audio, &mp4, wrong(video));
+    }
+    if let Some(m4a) = generate(dir, "voice.mp4", &[tone[0], tone[1], "-c:a", "aac"]) {
+        check("image: an audio-only mp4", Image, &m4a, wrong(None));
+        check("video: an audio-only mp4", Video, &m4a, wrong(audio));
+    }
+    let opus = [tone[0], tone[1], "-c:a", "opus", "-strict", "-2"];
+    if let Some(webm) = generate(dir, "voice.webm", &opus) {
         check("image: an audio-only webm", Image, &webm, wrong(None));
         check("video: an audio-only webm", Video, &webm, wrong(audio));
     }

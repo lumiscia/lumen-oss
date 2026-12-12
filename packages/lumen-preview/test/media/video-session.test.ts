@@ -432,6 +432,16 @@ describe("VideoSession failures", () => {
     openWith(reorderedPackets(4));
     expect(await failure({ track: 2 })).toMatchObject({ code: "media.not_found" });
   });
+
+  it("opens the source again after a failed open", async () => {
+    const session = createSession();
+    vi.mocked(openIndexedMedia).mockRejectedValueOnce(new Error("offline"));
+    await expect(session.loadMetadata()).rejects.toThrow("could not be opened");
+    openWith(reorderedPackets(4));
+    await expect(session.loadMetadata()).resolves.toMatchObject({ frameCount: 4 });
+    expect(openIndexedMedia).toHaveBeenCalledTimes(2);
+    session.dispose();
+  });
 });
 
 describe("VideoSession disposal", () => {

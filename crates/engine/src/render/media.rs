@@ -646,7 +646,10 @@ mod tests {
         audio::AudioResolver,
         error::MediaReason,
         expr::{Expression, ExpressionContext},
-        media::{EnvironmentFile, FontResolver, MediaBinding, ModelFile, ResolverKind, resolve_as},
+        media::{
+            EnvironmentFile, FontResolver, MediaBinding, ModelFile, ResolverKind, resolve_as,
+            test_ffmpeg::ffmpeg,
+        },
     };
 
     use super::*;
@@ -924,12 +927,7 @@ mod tests {
                     return true;
                 }
             };
-            let status = std::process::Command::new("ffmpeg")
-                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", &lavfi])
-                .args(output)
-                .arg(&path)
-                .status();
-            matches!(status, Ok(status) if status.success())
+            ffmpeg(&[&["-f", "lavfi", "-i", &lavfi], output].concat(), &path)
         };
         let next_job = || LocalMediaStore::new(root.clone(), &RenderConfig::default());
         for (name, kind) in [
@@ -940,7 +938,6 @@ mod tests {
             ("sky.hdr", AssetKind::Environment),
         ] {
             if !write(name, 1) {
-                eprintln!("ffmpeg CLI unavailable; skipping {name}");
                 continue;
             }
             let before = identity(&next_job(), name, kind);
@@ -1106,12 +1103,15 @@ mod tests {
         let assets = tempfile::tempdir().unwrap();
         let assets = assets.path().canonicalize().unwrap();
         let tone = |path: &Path| {
-            let status = std::process::Command::new("ffmpeg")
-                .args(["-y", "-loglevel", "error", "-f", "lavfi"])
-                .args(["-i", "sine=frequency=440:duration=1", "-c:a", "pcm_s16le"])
-                .arg(path.with_extension("wav"))
-                .status();
-            let made = matches!(status, Ok(status) if status.success());
+            let args = [
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "pcm_s16le",
+            ];
+            let made = ffmpeg(&args, &path.with_extension("wav"));
             if made {
                 std::fs::rename(path.with_extension("wav"), path).unwrap();
             }
@@ -1119,7 +1119,6 @@ mod tests {
         };
         let (plain, stored) = (root.join("tone.wav"), assets.join("voice"));
         if !tone(&plain) || !tone(&stored) {
-            eprintln!("ffmpeg CLI unavailable; skipping");
             return;
         }
         let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
@@ -1333,13 +1332,8 @@ mod tests {
             ),
             ("tone.wav", "sine=frequency=440:duration=0.5", "pcm_s16le"),
         ] {
-            let generated = std::process::Command::new("ffmpeg")
-                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-                .args(["-i", input, "-c", codec])
-                .arg(root.path().join(file))
-                .status();
-            if !matches!(generated, Ok(status) if status.success()) {
-                eprintln!("ffmpeg CLI unavailable; skipping timing metadata test");
+            let args = ["-f", "lavfi", "-i", input, "-c", codec];
+            if !ffmpeg(&args, &root.path().join(file)) {
                 return;
             }
         }
