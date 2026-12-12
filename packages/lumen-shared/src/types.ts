@@ -431,6 +431,17 @@ export interface AudioClipOptions {
   readonly fadeInSeconds?: number;
   /** Seconds the clip falls to silence over at its end, on an equal-power curve. */
   readonly fadeOutSeconds?: number;
+  /** Source seconds played per second of the clip, 1 by default. Pitch follows speed. */
+  readonly speed?: number;
+  /** Plays the source backwards: the range the clip covers, or the loop. */
+  readonly reverse?: boolean;
+  /** Seconds of source, from `offsetSeconds`, that repeat until the clip ends. */
+  readonly loopSeconds?: number;
+  /**
+   * Equal-power stereo pan from -1, left, to 1, right, 0 by default. Panning one way folds the
+   * other channel in, as the Web Audio stereo panner does.
+   */
+  readonly pan?: number;
   readonly id?: string;
   readonly name?: string;
 }

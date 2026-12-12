@@ -568,6 +568,18 @@ struct AudioClipJson {
     fade_in_ms: u64,
     #[serde(default, deserialize_with = "whole_u64")]
     fade_out_ms: u64,
+    #[serde(default = "unit_speed")]
+    speed: f64,
+    #[serde(default)]
+    reverse: bool,
+    #[serde(default, deserialize_with = "some_whole_u64")]
+    loop_ms: Option<u64>,
+    #[serde(default)]
+    pan: f64,
+}
+
+fn unit_speed() -> f64 {
+    1.0
 }
 
 #[cfg(feature = "metadata")]
@@ -598,6 +610,26 @@ impl AudioClipJson {
                     "description": "Milliseconds the clip falls to silence over at its end, on an equal-power curve.",
                     "type": "integer",
                     "minimum": 0
+                },
+                "speed": {
+                    "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                },
+                "reverse": {
+                    "description": "Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set.",
+                    "type": "boolean"
+                },
+                "loop_ms": {
+                    "description": "Milliseconds of source from `source_start_ms` that repeat until the clip ends.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "pan": {
+                    "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
                 }
             },
             "additionalProperties": false
@@ -727,6 +759,10 @@ fn audio_timeline(audio: &AudioJson, errors: &mut Vec<LumenError>) -> AudioTimel
             gain: gain(&clip.gain, format!("/audio/clips/{index}/gain")),
             fade_in_ms: clip.fade_in_ms,
             fade_out_ms: clip.fade_out_ms,
+            speed: clip.speed,
+            reverse: clip.reverse,
+            loop_ms: clip.loop_ms,
+            pan: clip.pan,
         })
         .collect();
     AudioTimeline { tracks, clips }
@@ -775,6 +811,11 @@ fn whole_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error
 /// Reads a `u64`, accepting whole floats such as `1.0` like JSON Schema does.
 pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     whole(deserializer, u64::MAX)
+}
+
+/// Reads an optional `u64` that must hold a whole number when it is there.
+fn some_whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    whole_u64(deserializer).map(Some)
 }
 
 /// Reads a whole number from 0 to `max`.

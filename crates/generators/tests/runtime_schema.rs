@@ -170,6 +170,10 @@ fn audio_plan_matches_the_schema() {
                 duration: 48_000.0,
                 fade_in: 0.0,
                 fade_out: 100.0,
+                speed: 1.5,
+                reverse: true,
+                loop_length: Some(4_800.0),
+                pan: -0.5,
                 at: MediaLocation::Node(param(None)),
             }],
             segments: vec![AudioSegment {

@@ -116,6 +116,20 @@ composition
   .addAudio({ source: "voice.wav", startSeconds: 2, durationSeconds: 4, trackId: "voice" });
 ```
 
+`speed` resamples the source, so pitch follows it. `loopSeconds` repeats that much of the source from `offsetSeconds` until the clip ends, `reverse` plays the loop, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:
+
+```ts
+composition.addAudio({
+  source: "riser.wav",
+  startSeconds: 6,
+  durationSeconds: 2,
+  speed: 0.5,
+  reverse: true,
+  loopSeconds: 0.5,
+  pan: -0.5,
+});
+```
+
 A template can have its own sound. It plays wherever a `clip` plays the template, following the clip's start, trim, speed and end like its frames; speed changes pitch:
 
 ```ts
