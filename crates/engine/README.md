@@ -283,6 +283,13 @@ on an equal-power curve, `sin(π/2 · t)`, so a fade-out overlapping a fade-in k
 the two clips steady; on a clip shorter than both, the two multiply. Every clip also ramps over its
 first and last 384 samples, and where a window cuts it, so it never clicks.
 
+A clip's `speed` (1 by default) is the source time it plays per second, resampling so pitch
+follows. `loop_ms` repeats that many milliseconds of source from `source_start_ms` until the clip
+ends, reading from the loop's end on into its start. `reverse` plays the source range backwards:
+the loop, or else the `duration_ms × speed` the clip covers. Fades stay in the clip's own time.
+`pan`, from -1 to 1, pans as the Web Audio stereo panner pans a stereo source: towards one side,
+that side's channel takes in the other on an equal-power curve, so a centred clip is unchanged.
+
 `audio::plan` evaluates gains and clip timing every 512 samples, with gains moving linearly in
 between, into segments that `audio::AudioMixer` plays. The browser preview plays the same plan, so
 both mix alike. A prop a clip sets by expression is evaluated at each of those points, in the time

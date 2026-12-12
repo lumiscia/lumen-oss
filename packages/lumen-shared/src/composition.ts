@@ -518,6 +518,10 @@ export class Composition {
       gain,
       fadeInSeconds,
       fadeOutSeconds,
+      speed,
+      reverse,
+      loopSeconds,
+      pan,
       id,
       name,
     } = options;
@@ -537,11 +541,15 @@ export class Composition {
           ...(fadeInSeconds === undefined ? {} : { fade_in_ms: milliseconds(fadeInSeconds) }),
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
           id: id ?? `${trackId}-clip-${number}`,
+          ...(loopSeconds === undefined ? {} : { loop_ms: milliseconds(loopSeconds) }),
+          ...(pan === undefined ? {} : { pan }),
+          ...(reverse === undefined ? {} : { reverse }),
           ...(name === undefined ? {} : { name }),
           source_id: isAssetRef(source)
             ? assetAlias(source, ["audio", "video"], "An audio clip")
             : source,
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
+          ...(speed === undefined ? {} : { speed }),
           start_ms: milliseconds(startSeconds),
           track_id: trackId,
           ...(gain === undefined ? {} : { gain: this.#audioGain(gain) }),

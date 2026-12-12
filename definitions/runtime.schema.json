@@ -127,6 +127,20 @@
           "format": "double",
           "type": "number"
         },
+        "loopLength": {
+          "description": "Source samples from `source_start` that repeat, when the clip loops its source.",
+          "format": "double",
+          "type": "number"
+        },
+        "pan": {
+          "description": "Equal-power stereo pan, from -1, left, to 1, right.",
+          "format": "double",
+          "type": "number"
+        },
+        "reverse": {
+          "description": "Whether the clip plays its source range, or its loop, backwards.",
+          "type": "boolean"
+        },
         "sourceId": {
           "type": "string"
         },
@@ -134,9 +148,23 @@
           "description": "The source sample at the clip's start.",
           "format": "double",
           "type": "number"
+        },
+        "speed": {
+          "description": "Source samples the clip moves through per sample of its own.",
+          "format": "double",
+          "type": "number"
         }
       },
-      "required": ["sourceId", "sourceStart", "duration", "fadeIn", "fadeOut"],
+      "required": [
+        "sourceId",
+        "sourceStart",
+        "duration",
+        "fadeIn",
+        "fadeOut",
+        "speed",
+        "reverse",
+        "pan"
+      ],
       "type": "object"
     },
     "CameraInfo": {

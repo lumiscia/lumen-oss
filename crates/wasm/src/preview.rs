@@ -891,6 +891,9 @@ mod tests {
                     "duration": 72_000.0,
                     "fadeIn": 0.0,
                     "fadeOut": 0.0,
+                    "speed": 1.0,
+                    "reverse": false,
+                    "pan": 0.0,
                 }],
                 "segments": [{
                     "voice": 0,

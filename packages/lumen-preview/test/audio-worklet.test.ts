@@ -293,7 +293,18 @@ describe("LumenAudioWorkletProcessor", () => {
           voice: 0,
         },
       ],
-      voices: [{ duration: 24_000, fadeIn: 0, fadeOut: 0, sourceId: "tone", sourceStart: 0 }],
+      voices: [
+        {
+          duration: 24_000,
+          fadeIn: 0,
+          fadeOut: 0,
+          pan: 0,
+          reverse: false,
+          speed: 1,
+          sourceId: "tone",
+          sourceStart: 0,
+        },
+      ],
     };
     const sources = new Map([["tone", new Float32Array(96_000).fill(0.5)]]);
     const start = 30_000;

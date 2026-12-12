@@ -133,8 +133,9 @@ export function mixTimelineChunk(
 /**
  * Adds plan samples `[startSample, endSample)` to `output` from `outputStartFrame`. Segment sample
  * `i` plays its voice's clip at `position + step * i`, between `from` and `to`, at a gain moving
- * linearly across the segment, with the clip's edge ramps and equal-power fades, reading the
- * source between whole samples linearly.
+ * linearly across the segment, with the clip's edge ramps and equal-power fades. The voice's speed,
+ * reverse and loop map that position onto the source, which is read between whole samples
+ * linearly, and its pan places the result.
  */
 function mixPlanRange(
   plan: AudioEngineTimeline,
@@ -153,6 +154,8 @@ function mixPlanRange(
     const first = Math.max(0, startSample - segment.start);
     const last = Math.min(segment.frames, endSample - segment.start);
     const sourceFrames = source.length / CHANNELS;
+    const pan = panner(voice.pan);
+    const value: [number, number] = [0, 0];
     for (let i = first; i < last; i += 1) {
       const position = segment.position + segment.step * i;
       if (!(position >= segment.from && position < segment.to)) {
@@ -164,22 +167,69 @@ function mixPlanRange(
         edgeFade(position - segment.from, segment.to - segment.from) *
         fade(position, voice.fadeIn) *
         fade(voice.duration - position, voice.fadeOut);
-      const sourcePosition = voice.sourceStart + position;
-      const whole = Math.floor(sourcePosition);
-      const fraction = sourcePosition - whole;
-      const outputFrame = outputStartFrame + segment.start + i - startSample;
+      const [whole, next, fraction] = sourceTaps(voice, position);
       for (let channel = 0; channel < CHANNELS; channel += 1) {
         const at = sourceSample(source, sourceFrames, whole, channel);
-        const value =
+        value[channel] =
           fraction === 0
             ? at
-            : at * (1 - fraction) +
-              sourceSample(source, sourceFrames, whole + 1, channel) * fraction;
+            : at * (1 - fraction) + sourceSample(source, sourceFrames, next, channel) * fraction;
+      }
+      pan(value);
+      const outputFrame = outputStartFrame + segment.start + i - startSample;
+      for (let channel = 0; channel < CHANNELS; channel += 1) {
         const index = outputFrame * CHANNELS + channel;
-        output[index] = (output[index] ?? 0) + value * gain;
+        output[index] = (output[index] ?? 0) + (value[channel] ?? 0) * gain;
       }
     }
   }
+}
+
+type AudioVoice = AudioEngineTimeline["voices"][number];
+
+/**
+ * The two source samples clip position `position` reads between, and how far it is from the first
+ * to the second. A loop wraps both into its range, so its end reads on into its start. Played
+ * backwards, source sample `n` of the range plays where `length - 1 - n` would.
+ */
+function sourceTaps(voice: AudioVoice, position: number): [number, number, number] {
+  const along = position * voice.speed;
+  const length = voice.loopLength;
+  if (length === undefined) {
+    const offset = voice.reverse ? voice.duration * voice.speed - 1 - along : along;
+    const sourcePosition = voice.sourceStart + offset;
+    const whole = Math.floor(sourcePosition);
+    return [whole, whole + 1, sourcePosition - whole];
+  }
+  const wrapped = along % length;
+  const offset = voice.reverse ? length - 1 - wrapped : wrapped;
+  const whole = Math.floor(offset);
+  const tap = (at: number) => voice.sourceStart + (((at % length) + length) % length);
+  return [tap(whole), tap(whole + 1), offset - whole];
+}
+
+/**
+ * Equal-power stereo panning as the Web Audio stereo panner pans a stereo source: panned by `p`
+ * towards one side, the far channel keeps `cos(p · π/2)` of itself and the near channel takes in
+ * the rest, `sin(p · π/2)` of it.
+ */
+function panner(pan: number): (value: [number, number]) => void {
+  const angle = Math.abs(pan) * (Math.PI / 2);
+  const keep = Math.cos(angle);
+  const give = Math.sin(angle);
+  if (pan < 0) {
+    return (value) => {
+      value[0] += value[1] * give;
+      value[1] *= keep;
+    };
+  }
+  if (pan > 0) {
+    return (value) => {
+      value[1] += value[0] * give;
+      value[0] *= keep;
+    };
+  }
+  return () => {};
 }
 
 function sourceSample(
