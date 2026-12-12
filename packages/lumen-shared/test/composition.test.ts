@@ -374,6 +374,34 @@ describe("Composition audio", () => {
     });
   });
 
+  test("passes speed, reverse, a source loop in seconds and pan", () => {
+    const composition = new Composition();
+
+    composition.addAudio({
+      source: "audio:a",
+      startSeconds: 0,
+      durationSeconds: 4,
+      offsetSeconds: 0.5,
+      speed: 1.5,
+      reverse: true,
+      loopSeconds: 0.25,
+      pan: -0.5,
+    });
+
+    expect(composition.toJSON().audio?.clips[0]).toEqual({
+      duration_ms: 4_000,
+      id: "main-clip-1",
+      loop_ms: 250,
+      pan: -0.5,
+      reverse: true,
+      source_id: "audio:a",
+      source_start_ms: 500,
+      speed: 1.5,
+      start_ms: 0,
+      track_id: "main",
+    });
+  });
+
   test("rounds seconds to the nearest millisecond", () => {
     const composition = new Composition();
 
