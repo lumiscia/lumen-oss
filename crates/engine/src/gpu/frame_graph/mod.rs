@@ -771,9 +771,13 @@ impl FrameGraph {
         node: NodeId,
     ) -> Option<TextureDomain> {
         let graph = SceneId::Root;
-        let recorded = self.state.memo.iter().find_map(|(((key, _), _), raster)| {
-            (key.0 == graph && key.2 == node).then_some(raster.domain)
-        });
+        let recorded = self
+            .state
+            .memo
+            .iter()
+            .find_map(|(((key, _), _), (raster, _))| {
+                (key.0 == graph && key.2 == node).then_some(raster.domain)
+            });
         recorded.or_else(|| {
             let mut kept = self.state.retained.slots.iter();
             kept.find_map(|((scene, read), slot)| {

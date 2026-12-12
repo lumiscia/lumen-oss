@@ -96,6 +96,13 @@ pub trait MediaStore: Send + Sync + Debug {
     /// `media.too_large` or `media.decode`.
     fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError>;
 
+    /// The identity [`Self::resolve`] gives `source` as `kind`, failing as it would. The engine
+    /// asks this each frame for every source an output it keeps across frames read. The default
+    /// resolves the source; a store that can answer without finding the source again should.
+    fn identity(&self, source: &str, kind: AssetKind) -> Result<MediaIdentity, MediaError> {
+        self.resolve(source, kind).map(|resolved| resolved.identity)
+    }
+
     /// Where this store's fonts load. A store whose fonts can differ from another's under one
     /// family name returns its own; the default is a session shared across the process.
     fn text_session(&self) -> Option<&TextSession> {

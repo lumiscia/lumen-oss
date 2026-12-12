@@ -38,6 +38,8 @@ pub struct LocalMediaStore {
     audios: RwLock<HashMap<String, Opened<FfmpegAudioResolver>>>,
     images: RwLock<HashMap<String, Opened<ImageFileResolver>>>,
     videos: RwLock<HashMap<String, Opened<FfmpegVideoResolver>>>,
+    /// The identity each image, video and audio source resolved to, by kind.
+    identities: RwLock<HashMap<AssetKind, HashMap<String, MediaIdentity>>>,
     fonts: FontCatalog,
     text: TextSession,
 }
@@ -61,6 +63,7 @@ impl LocalMediaStore {
             audios: RwLock::new(HashMap::new()),
             images: RwLock::new(HashMap::new()),
             videos: RwLock::new(HashMap::new()),
+            identities: RwLock::new(HashMap::new()),
             fonts,
             text: TextSession::default(),
         }
@@ -374,6 +377,32 @@ impl MediaStore for LocalMediaStore {
             AssetKind::Font => unreachable!("fonts resolve above"),
         };
         Ok(ResolvedMedia::new(identity, resolver))
+    }
+
+    /// The file an image, video or audio source resolves to is opened once per store and keeps
+    /// the identity it had then, so once such a source has resolved, it answers with that without
+    /// finding its file again, even if its path has since come to lead elsewhere or nowhere.
+    fn identity(&self, source: &str, kind: AssetKind) -> Result<MediaIdentity, MediaError> {
+        if !matches!(kind, AssetKind::Image | AssetKind::Video | AssetKind::Audio) {
+            return self.resolve(source, kind).map(|resolved| resolved.identity);
+        }
+        if let Some(identity) = self
+            .identities
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&kind)
+            .and_then(|sources| sources.get(source))
+        {
+            return Ok(identity.clone());
+        }
+        let identity = self.resolve(source, kind)?.identity;
+        self.identities
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(kind)
+            .or_default()
+            .insert(source.to_string(), identity.clone());
+        Ok(identity)
     }
 
     fn text_session(&self) -> Option<&TextSession> {

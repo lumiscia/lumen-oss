@@ -207,8 +207,8 @@ pub(super) fn source_changed(
     let Some(media) = media else {
         return seen.is_some();
     };
-    match media.resolve(source, kind) {
-        Ok(resolved) => Some(&resolved.identity) != seen,
+    match media.identity(source, kind) {
+        Ok(identity) => Some(&identity) != seen,
         Err(error) => {
             let missing = error.failure().is_some_and(|failure| {
                 matches!(failure.reason, crate::error::MediaReason::NotFound { .. })
@@ -407,15 +407,21 @@ impl FrameCx<'_> {
             slot.last_used = self.st.tick;
             self.st.retained.skipped_passes += slot.passes;
             let raster = slot.raster;
+            if self.retention.keeping() {
+                self.st.retained.read_slot(slot_key);
+            }
             self.retention.hold_slot(&self.st.retained, slot_key);
             return Ok(raster);
         }
         let key = ((graph, self.path, node_id), self.sample);
         let raster = match self.st.memo.get(&(key, port)) {
-            Some(raster) => {
-                let raster = *raster;
-                if let Some(read) = self.st.retained.held_memo.get(&(key, port)) {
-                    self.retention.absorb(read);
+            Some((raster, read)) => {
+                let (raster, read) = (*raster, read.clone());
+                if let Some(track) = self.st.retained.held_memo.get(&(key, port)) {
+                    self.retention.absorb(track);
+                }
+                if self.retention.keeping() {
+                    self.st.retained.reads.extend_from_within(read);
                 }
                 raster
             }
@@ -423,20 +429,27 @@ impl FrameCx<'_> {
                 let outer = self.depth;
                 self.depth = outer.record(&self.scope, node_id)?;
                 let passes = self.rec.pass_count();
+                let reads = self.st.retained.reads.len();
                 self.retention.enter(is_static, tracked);
                 let raster = super::record_node(node, port, self);
                 self.depth = outer;
                 let track = self.retention.leave(is_static, tracked);
                 let raster = raster?;
-                self.st.memo.insert((key, port), raster);
+                let read = reads..self.st.retained.reads.len();
+                self.st.memo.insert((key, port), (raster, read.clone()));
                 let passes = (self.rec.pass_count() - passes) as u64;
+                let mut kept = false;
                 if is_static && self.retention.at_root() {
                     let frames = (f64::NEG_INFINITY, f64::INFINITY);
                     let models = std::mem::take(&mut self.st.retained.static_models);
                     self.retain(slot_key, raster, passes, frames, models, Vec::new());
+                    kept = true;
                 }
                 if let Some(track) = track {
-                    self.finish_hold(key, slot_key, raster, passes, track, values);
+                    kept |= self.finish_hold(key, slot_key, raster, passes, track, values);
+                }
+                if kept {
+                    self.st.retained.keep_sources(slot_key, read);
                 }
                 raster
             }
@@ -473,6 +486,7 @@ impl FrameCx<'_> {
                 frames,
                 models,
                 values,
+                sources: Vec::new(),
             },
         );
         self.st.retained.pending.push(key);
@@ -480,7 +494,7 @@ impl FrameCx<'_> {
 
     /// Keeps `raster`, the output `slot_key` names just recorded with the params reading the frame
     /// at `values`, if it stays correct on this frame and on one either side of it too, and tells
-    /// the output being recorded around it what it found.
+    /// the output being recorded around it what it found. Returns whether it kept it.
     fn finish_hold(
         &mut self,
         key: MemoKey,
@@ -489,7 +503,7 @@ impl FrameCx<'_> {
         passes: u64,
         track: HoldTrack,
         values: FrameValues,
-    ) {
+    ) -> bool {
         let node = slot_key.1.node;
         self.retention.absorb(&track);
         let port = slot_key.1.port;
@@ -515,7 +529,9 @@ impl FrameCx<'_> {
         };
         if kept && let Some(values) = values {
             self.retain(slot_key, raster, passes, track.frames, track.models, values);
+            return true;
         }
+        false
     }
 
     /// The scene `walk` collects for `node_id`, walked once per path and sample of a frame for all
@@ -528,12 +544,15 @@ impl FrameCx<'_> {
         walk: impl FnOnce(&mut Self) -> crate::Result<crate::node::scene::collect::Collected>,
     ) -> crate::Result<std::sync::Arc<crate::node::scene::collect::Collected>> {
         let key = ((self.scope.id, self.path, node_id), self.sample);
-        if let Some((collected, track)) = self.st.scene.walks.get(&key) {
-            let collected = collected.clone();
+        if let Some((collected, track, read)) = self.st.scene.walks.get(&key) {
+            let (collected, read) = (collected.clone(), read.clone());
             self.retention.absorb(track);
             if !self.retention.at_root() {
                 let models = track.models.iter().cloned();
                 self.st.retained.static_models.extend(models);
+            }
+            if self.retention.keeping() {
+                self.st.retained.reads.extend_from_within(read);
             }
             return Ok(collected);
         }
@@ -542,6 +561,7 @@ impl FrameCx<'_> {
         if keeping {
             self.retention.holds.push(HoldTrack::new());
         }
+        let reads = self.st.retained.reads.len();
         let collected = walk(self);
         let track = match keeping {
             true => self.retention.holds.pop().unwrap_or_else(HoldTrack::new),
@@ -549,7 +569,11 @@ impl FrameCx<'_> {
         };
         self.retention.absorb(&track);
         let collected = std::sync::Arc::new(collected?);
-        self.st.scene.walks.insert(key, (collected.clone(), track));
+        let read = reads..self.st.retained.reads.len();
+        self.st
+            .scene
+            .walks
+            .insert(key, (collected.clone(), track, read));
         Ok(collected)
     }
 
@@ -850,29 +874,19 @@ impl FrameCx<'_> {
         source: &str,
         identity: Option<&MediaIdentity>,
     ) {
-        let kept = self.retention.keeping() || kind == AssetKind::Font;
-        if kept
-            && !self
-                .st
-                .retained
-                .sources
-                .contains_key(&(kind, source.to_string()))
-        {
-            self.st
-                .retained
-                .sources
-                .insert((kind, source.to_string()), identity.cloned());
+        let retained = &mut self.st.retained;
+        if kind == AssetKind::Font {
+            if !retained.fonts.contains_key(source) {
+                retained.fonts.insert(source.to_string(), identity.cloned());
+            }
+        } else if self.retention.keeping() {
+            (retained.reads).push(((kind, source.to_string()), identity.cloned()));
         }
     }
 
     /// Notes the font family text names, as [`Self::read_source`] does.
     pub(crate) fn note_font(&mut self, family: &str) {
-        if !self
-            .st
-            .retained
-            .sources
-            .contains_key(&(AssetKind::Font, family.to_string()))
-        {
+        if !self.st.retained.fonts.contains_key(family) {
             let identity = source_identity(self.media, AssetKind::Font, family);
             self.read_source(AssetKind::Font, family, identity.as_ref());
         }
