@@ -69,9 +69,9 @@ export type LumenPreviewWorkerCommand =
       type: "attach-canvas";
     }
   | {
-      /** Where playback is. The first render follows it, and so do clock changes during the load. */
       /** New or changed assets, which the worker reads as fonts or media by the composition's use. */
       assets: readonly (readonly [name: string, entry: PreviewMediaEntry])[];
+      /** Where playback is. The first render follows it, and so do clock changes during the load. */
       clock: PreviewClock;
       compositionJson: string;
       /** New or changed fonts. A source can be large, so one the worker has isn't sent again. */

@@ -319,6 +319,23 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn.at(-1)).toBe("B");
   });
 
+  it("leaves standalone audio to Web Audio without a video index", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    receive({
+      type: "engine-call",
+      requestId: 7,
+      call: { kind: "audio-index", blob: new Blob(["RIFF....WAVE"]) },
+    });
+    await settle();
+    expect(sent).toContainEqual({
+      type: "engine-call-settled",
+      requestId: 7,
+      error: null,
+      result: null,
+    });
+  });
+
   it("answers engine calls without loading or drawing anything", async () => {
     gpuReady.resolve();
     await startWorker();

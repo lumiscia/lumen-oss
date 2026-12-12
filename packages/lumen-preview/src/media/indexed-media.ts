@@ -1,4 +1,3 @@
-import type { MediaIndex, MediaIndexer } from "../../wasm/lumen_wasm.js";
 import type { AudioIndex } from "../audio-decode.js";
 import { openByteSource, type ByteSource } from "./byte-source.js";
 import {
@@ -8,7 +7,33 @@ import {
 } from "./source.js";
 import type { MediaSourceInput } from "./types.js";
 
-export type IndexerConstructor = typeof MediaIndexer;
+/** Media services supplied by the host, shared by the 2D and full runtimes. */
+export type IndexerConstructor = new (size: number) => {
+  position(): number;
+  needed(): number;
+  feed(bytes: Uint8Array): boolean;
+  finish(): MediaIndex;
+  free(): void;
+};
+
+export interface MediaIndex {
+  width(): number;
+  height(): number;
+  rotation(): number;
+  fps(): number;
+  frames(): number;
+  alpha(): boolean;
+  hasAudio(): boolean;
+  channels(): number;
+  sampleRate(): number;
+  codec(audio: boolean): string;
+  config(audio: boolean): Uint8Array;
+  duration(audio: boolean): number;
+  packetCount(audio: boolean): number;
+  writeBatch(audio: boolean, first: number, count: number): Float64Array;
+  seekFrame(frame: number): Uint32Array | undefined;
+  free(): void;
+}
 
 interface IndexedMedia {
   index: MediaIndex;

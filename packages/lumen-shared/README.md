@@ -95,6 +95,44 @@ const film = composition({
 
 Both clips share one template in the JSON. Omit `props` for a fixed graph. A template can also use `build` when you need to register nodes or functions imperatively. Choose one of `root` and `build` for each template. Both templates and root compositions take an optional `audio` array of placements with the same options as `addAudio`.
 
+## Binding picture and sound together
+
+An asset prop is a required input to a template. The parent chooses the source name for each clip. Pass the same video prop to `media_in` and to the audio placement to play its sound.
+
+```ts
+import {
+  composition,
+  defineAssets,
+  defineComposition,
+  defineProps,
+  nodes as n,
+  prop,
+} from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({ opening: "video", closing: "video" });
+const props = defineProps({ shot: prop.asset("video") });
+const card = defineComposition({
+  name: "card",
+  duration: 30,
+  fps: 30,
+  props,
+  root: n.media_in({ kind: "video", source: props.shot }),
+  audio: [{ source: props.shot, startSeconds: 0, durationSeconds: 1 }],
+});
+
+const film = composition({
+  timeline: { fps: 30, durationFrames: 60 },
+  root: n.multimerge({
+    layers: [
+      card.clip({ props: { shot: assets.opening } }),
+      card.clip({ start: 30, props: { shot: assets.closing } }),
+    ],
+  }),
+});
+```
+
+The document contains `opening` and `closing`. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
+
 ## Audio
 
 `addAudio` places a clip, and its `startSeconds`, `durationSeconds`, `offsetSeconds`, `fadeInSeconds` and `fadeOutSeconds` are in seconds. The fades take it from and to silence on an equal-power curve, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:
