@@ -46,7 +46,7 @@ generate-types: generate-definitions
 
 # Rewrites the JSON blocks of docs/3d.md from the TypeScript blocks after them.
 update-3d-guide:
-    UPDATE_GUIDE=1 pnpm exec vitest run packages/lumen-sdk/test/guide.test.ts
+    UPDATE_GUIDE=1 pnpm exec vitest run packages/lumen-shared/test/guide.test.ts
     pnpm exec oxfmt --write docs/3d.md
 
 # Sets the Lumen major.minor compositions declare as `lumenSchemaVersion`: the engine constant

@@ -4,6 +4,7 @@ import {
   compositionSchemaPath,
   generatedApiTypesPath,
   generatedArityPath,
+  generatedEngineExpressionsPath,
   openApiPath,
   generatedExpressionsPath,
   generatedMetaTypesPath,
@@ -17,7 +18,12 @@ import {
 import { renderApiTypes } from "./render-api.js";
 import type { JsonSchema } from "./render-defs.js";
 import { renderCodeTable, replaceCodeTable } from "./render-code-table.js";
-import { expressionTables, renderArity, renderExpressions } from "./render-expressions.js";
+import {
+  expressionTables,
+  renderArity,
+  renderEngineExpressions,
+  renderExpressions,
+} from "./render-expressions.js";
 import { renderNodeReference } from "./render-reference.js";
 import { renderNodeSpecs } from "./render-node-specs.js";
 import { codeEntries, renderRuntimeTypes } from "./render-runtime.js";
@@ -44,6 +50,7 @@ await Promise.all([
   writeGeneratedFile(generatedApiTypesPath, renderApiTypes(openApi, runtimeSchema)),
   writeGeneratedFile(generatedExpressionsPath, renderExpressions(tables)),
   writeGeneratedFile(generatedArityPath, renderArity(tables)),
+  writeGeneratedFile(generatedEngineExpressionsPath, renderEngineExpressions(tables)),
   writeGeneratedFile(nodeReferencePath, renderNodeReference(schema)),
   writeGeneratedFile(engineReadmePath, engineReadme),
 ]);

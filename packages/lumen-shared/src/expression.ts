@@ -11,16 +11,21 @@ import {
   binary,
   formatNumber,
   grouped,
+  join,
+  joinAll,
+  list,
   lower,
   maxExpressionNodes,
   numberNodes,
   operand,
+  readNode,
   type AnyArg,
   type Arg,
   type Condition,
   type EasingArg,
   type Key,
   type Num,
+  type Source,
   type Value,
   type Vec3Value,
 } from "./expression-core.js";
@@ -29,11 +34,13 @@ import {
   frame,
   key,
   keyframes,
+  textHeight as measureHeight,
+  textWidth as measureWidth,
   tween,
   vec3,
 } from "./generated/expressions.js";
 import { quote } from "./quote.js";
-import type { NodeReference } from "./types.js";
+import type { NodeInput, NodeReference, TypedNode } from "./types.js";
 
 export * from "./generated/expressions.js";
 export type {
@@ -83,21 +90,80 @@ export function when(
 export function when(condition: Condition, then: Arg<Color>, otherwise: Arg<Color>): Expr<Color>;
 export function when(condition: Condition, then: Arg<string>, otherwise: Arg<string>): Expr<string>;
 export function when(condition: Condition, then: AnyArg, otherwise: AnyArg): Expr {
-  return grouped(`if(${lower(condition)}, ${lower(then)}, ${lower(otherwise)})`);
+  return grouped(join("if(", list([condition, then, otherwise].map(lower)), ")"));
 }
 
 /**
  * The value of another node's param, as in `node(title, "font_size")`. The engine decides the
  * type when it reads the param, so it takes the type of the param it is in, or the one you give,
- * as in `node<number>(..)`, like `expr`.
+ * as in `node<number>(..)`, like `expr`. `target` is a bare id, a node `addNode` returned, or a
+ * node value, which the composition adds when it adds the node whose params read it. A node's
+ * `props` hold these reads typed, as `title.props.font_size`.
  */
-export function node<T extends Value = never>(id: NodeReference, property: string): Expr<T> {
-  const value = typeof id === "number" ? id : id.id;
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError(`\`node\` expects an unsigned integer id, got ${value}.`);
+export function node<T extends Value = never>(
+  target: NodeReference | NodeInput,
+  property: string,
+): Expr<T> {
+  const id = typeof target === "number" ? target : (target as { readonly id?: number }).id;
+  if (id !== undefined && (!Number.isSafeInteger(id) || id < 0)) {
+    throw new RangeError(`\`node\` expects an unsigned integer id, got ${id}.`);
   }
-  return grouped<T>(`node(${value}, ${quote(property)})`);
+  // Plain ID references may include a type hint. Builder values and handles retain identity.
+  if (
+    typeof target === "number" ||
+    (id !== undefined && !("props" in target) && !("params" in target) && !("inputs" in target))
+  ) {
+    return grouped<T>(`node(${id}, ${quote(property)})`);
+  }
+  return readNode<T>(target, property);
 }
+
+/** A node `textWidth` and `textHeight` measure with all its params. */
+export type MeasuredText = TypedNode<"text" | "text_2d">;
+
+const measuredKinds: ReadonlySet<string> = new Set(["text", "text_2d"]);
+
+function measured(
+  name: string,
+  measure: (...args: readonly never[]) => Expr<number>,
+): (...args: readonly unknown[]) => Expr<number> {
+  return (...args) => {
+    const [text] = args;
+    if (
+      typeof text === "object" &&
+      text !== null &&
+      !Array.isArray(text) &&
+      !(text instanceof Expr)
+    ) {
+      const { type } = text as { readonly type?: unknown };
+      if (type !== undefined && !measuredKinds.has(type as string)) {
+        throw new TypeError(
+          `\`${name}\` measures a \`text\` or \`text_2d\` node, not a \`${String(type)}\`.`,
+        );
+      }
+      if (args.length > 1) {
+        throw new TypeError(
+          `\`${name}\` of a node takes no other arguments; it uses the node's params.`,
+        );
+      }
+    }
+    return (measure as (...args: readonly unknown[]) => Expr<number>)(...args);
+  };
+}
+
+/**
+ * Laid-out width of a string as a `text` node with these params draws it, or of a `text` or
+ * `text_2d` node with all its params: `textWidth(title)` is `text_width(node(id))`.
+ */
+export const textWidth = measured("textWidth", measureWidth) as typeof measureWidth &
+  ((node: MeasuredText) => Expr<number>);
+
+/**
+ * Laid-out height of a string as a `text` node with these params draws it, or of a `text` or
+ * `text_2d` node with all its params: `textHeight(title)` is `text_height(node(id))`.
+ */
+export const textHeight = measured("textHeight", measureHeight) as typeof measureHeight &
+  ((node: MeasuredText) => Expr<number>);
 
 /** The frames `sampledKeys` samples: `start`, then every `step` frames, and always `end`. */
 export interface SampledKeysOptions {
@@ -194,8 +260,11 @@ export function literal(text: string): string {
   return text.startsWith("=") ? `=${text}` : text;
 }
 
-/** What `expr` interpolates: expressions, `true` and `false`, and the literals builtins take. */
-export type ExprPart = AnyArg | boolean;
+/**
+ * What `expr` interpolates: expressions, `true` and `false`, the literals builtins take, and
+ * nodes, which read as `node(id)`.
+ */
+export type ExprPart = AnyArg | boolean | TypedNode;
 
 /**
  * A raw expression, such as `expr("text_width(node(3))")`, for forms the helpers don't cover.
@@ -226,11 +295,15 @@ export function expr<T extends Value = never>(
     throw new TypeError("`expr` takes the expression without its leading `=`.");
   }
   return new Expr<T>(
-    chunks.reduce((text, chunk, index) => `${text}${interpolated(parts[index - 1])}${chunk}`),
+    joinAll(
+      chunks.flatMap((chunk, index) =>
+        index === 0 ? [chunk] : [interpolated(parts[index - 1]), chunk],
+      ),
+    ),
   );
 }
 
-function interpolated(part: unknown): string {
+function interpolated(part: unknown): string | Source {
   if (typeof part === "boolean") {
     return String(part);
   }
@@ -242,6 +315,9 @@ function interpolated(part: unknown): string {
     part.every((member) => member instanceof Expr || typeof member === "number")
   ) {
     return lower(part as unknown as AnyArg);
+  }
+  if (typeof part === "object" && part !== null && !Array.isArray(part) && "type" in part) {
+    return lower(part as TypedNode);
   }
   throw new TypeError(`\`expr\` cannot interpolate ${part === null ? "null" : typeof part}.`);
 }
@@ -289,15 +365,15 @@ export function fn<A extends readonly AnyArg[], R extends Value>(
       `Invalid function signature \`${signature}\`; expected \`name(a, b)\` with identifiers for the name and parameters.`,
     );
   }
-  const [, name = "", list = ""] = match;
-  const params = list.trim() === "" ? [] : list.split(",").map((param) => param.trim());
+  const [, name = "", declared = ""] = match;
+  const params = declared.trim() === "" ? [] : declared.split(",").map((param) => param.trim());
   if (impl.length !== params.length) {
     throw new TypeError(
       `\`${name}\` declares ${params.length} parameters, but its implementation takes ${impl.length}.`,
     );
   }
   const body = impl(...(params.map((param) => grouped(param)) as unknown as A));
-  const callable = (...args: A) => grouped<R>(`${name}(${args.map(lower).join(", ")})`);
+  const callable = (...args: A) => grouped<R>(join(`${name}(`, list(args.map(lower)), ")"));
   return Object.assign(callable, {
     signature: `${name}(${params.join(", ")})` as const,
     body: body.toString().slice(1),

@@ -1,4 +1,4 @@
-import { nodes as n, type Color, type NodeValue } from "@lumiscia/lumen-sdk";
+import { nodes as n, type Color, type NodeValue } from "@lumiscia/lumen-shared";
 
 /** A frame-filling gradient from `top` down to `bottom`. */
 export function gradient(top: Color, bottom: Color): NodeValue<"raster"> {

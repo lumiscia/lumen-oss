@@ -311,11 +311,27 @@ export function renderExpressions({ builtins, globals }: ExpressionTables): stri
 
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
+const propertyName = (name: string): string =>
+  identifier.test(name) ? name : JSON.stringify(name);
+
+/** The contents of `lumen-shared/src/generated/engine-expressions.ts`. */
+export function renderEngineExpressions({ builtins, globals }: ExpressionTables): string {
+  const entries = [...globals, ...builtins].map(
+    ({ name }) => `  ${propertyName(name)}: generated.${camelCase(name)},\n`,
+  );
+  return `${header}import * as generated from "./expressions.js";
+
+/** The expression globals and builtins by their engine names, such as \`text_width\`. */
+export const engineExpressions = {
+${entries.join("")}} as const;
+`;
+}
+
 /** The contents of `lumen-shared/src/generated/arity.ts`. */
 export function renderArity({ builtins }: ExpressionTables): string {
   const entries = builtins.map(
     ({ name, minArgs, maxArgs }) =>
-      `  ${identifier.test(name) ? name : JSON.stringify(name)}: [${minArgs}, ${maxArgs ?? "null"}],\n`,
+      `  ${propertyName(name)}: [${minArgs}, ${maxArgs ?? "null"}],\n`,
   );
   return `${header}import type { ExpressionBuiltinName } from "@lumiscia/lumen-types";
 

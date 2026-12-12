@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { renderExpressions } from "../src/render-expressions.js";
+import { renderEngineExpressions, renderExpressions } from "../src/render-expressions.js";
 
 const number = "number";
 
@@ -161,4 +161,15 @@ test("fails when a signature override names no builtin", () => {
   expect(() => renderExpressions({ builtins: [], globals: [] })).toThrow(
     "The signature override for `keyframes` names no builtin in the table",
   );
+});
+
+test("maps each engine name to its generated helper", () => {
+  const output = renderEngineExpressions({
+    globals: [{ name: "instance_count", doc: "" }],
+    builtins: [{ name: "out_expo", minArgs: 1, maxArgs: 1, args: [], returns: number, doc: "" }],
+  });
+  expect(output).toContain(`export const engineExpressions = {
+  instance_count: generated.instanceCount,
+  out_expo: generated.outExpo,
+} as const;`);
 });

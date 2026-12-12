@@ -1,4 +1,4 @@
-import { Composition, nodes as n, sin, time, vec3 } from "@lumiscia/lumen-sdk";
+import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
 import { gradient } from "../components/backdrop.js";
 import { hill, layer } from "../components/layers.js";
@@ -39,7 +39,7 @@ export function createLayers(): Composition {
   // The camera swings sideways and dollies in while looking at the title, so nearer layers cross
   // the frame faster than farther ones.
   const camera = n.camera_3d({
-    position: vec3(sin(time.mul(1.3)).mul(1.6), 0.4, time.mul(-0.35).add(5)),
+    position: e.vec3(e.sin(e.time.mul(1.3)).mul(1.6), 0.4, e.time.mul(-0.35).add(5)),
     look_at: true,
     target: [0, 0.2, -2],
   });

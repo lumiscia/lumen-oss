@@ -1,4 +1,4 @@
-import { nodes as n, type Color, type NodeSource, type NodeValue } from "@lumiscia/lumen-sdk";
+import { nodes as n, type Color, type NodeSource, type NodeValue } from "@lumiscia/lumen-shared";
 
 import { W } from "../theme.js";
 

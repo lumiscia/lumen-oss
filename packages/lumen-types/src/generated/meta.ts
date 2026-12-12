@@ -4798,6 +4798,74 @@ export interface NodeVariadicInputPortNameByKind {
   readonly "zoom_blur": never;
 }
 
+export interface NodeRequiredInputPortNameByKind {
+  readonly "background": never;
+  readonly "blur": "source";
+  readonly "boolean": "a" | "b";
+  readonly "camera_3d": never;
+  readonly "channels": "source";
+  readonly "chroma_key": "source";
+  readonly "clip": never;
+  readonly "color_correct": "source";
+  readonly "color_grade": "source";
+  readonly "corner_pin": "source";
+  readonly "crop": "source";
+  readonly "directional_blur": "source";
+  readonly "displacement_map": "map" | "source";
+  readonly "erode_dilate": "source";
+  readonly "exposure": "source";
+  readonly "extrude_3d": "geometry";
+  readonly "fill_2d": "geometry";
+  readonly "film_grain": "source";
+  readonly "fractal_noise": never;
+  readonly "glow": "source";
+  readonly "halftone": "source";
+  readonly "hue_saturation": "source";
+  readonly "image_plane_3d": "source";
+  readonly "instance_2d": "drawing";
+  readonly "instance_3d": "scene";
+  readonly "lathe_3d": "geometry";
+  readonly "lens_blur": "source";
+  readonly "lens_distortion": "source";
+  readonly "levels": "source";
+  readonly "light_3d": never;
+  readonly "material_3d": never;
+  readonly "media_in": never;
+  readonly "media_output": "source";
+  readonly "merge": "base" | "overlay";
+  readonly "merge_2d": never;
+  readonly "merge_3d": never;
+  readonly "model_3d": never;
+  readonly "motion_blur": "source";
+  readonly "multimerge": never;
+  readonly "offset_2d": "geometry";
+  readonly "opacity": "source";
+  readonly "ordered_dither": "source";
+  readonly "particles_3d": "object";
+  readonly "path_2d": never;
+  readonly "pixel_sort": "source";
+  readonly "posterize": "source";
+  readonly "radial_blur": "source";
+  readonly "render_2d": "drawing";
+  readonly "render_3d": "scene";
+  readonly "resize": "source";
+  readonly "shadow": "source";
+  readonly "shadow_2d": "drawing";
+  readonly "shape_2d": never;
+  readonly "shape_3d": never;
+  readonly "sharpen": "source";
+  readonly "stroke_2d": "geometry";
+  readonly "switch": never;
+  readonly "switch_2d": never;
+  readonly "text": never;
+  readonly "text_2d": never;
+  readonly "text_3d": never;
+  readonly "time_remap": "source";
+  readonly "transform": "source";
+  readonly "wgsl_shader": never;
+  readonly "zoom_blur": "source";
+}
+
 export interface NodeOutputKindByKind {
   readonly "background": "raster";
   readonly "blur": "raster";
@@ -5008,6 +5076,8 @@ export type CompositionNodeInput<TKind extends NodeKind = NodeKind> = Compositio
 export type NodeInputPortName<TKind extends NodeKind = NodeKind> = NodeInputPortNameByKind[TKind];
 /** The input ports of a node kind that take any number of connections. */
 export type NodeVariadicInputPortName<TKind extends NodeKind = NodeKind> = NodeVariadicInputPortNameByKind[TKind];
+/** The input ports of a node kind that a node must have connected to render. */
+export type NodeRequiredInputPortName<TKind extends NodeKind = NodeKind> = NodeRequiredInputPortNameByKind[TKind];
 /**
  * What a node kind's default `output` outputs, which the inputs it is connected to without a
  * `from_port` must take.
@@ -5054,14 +5124,15 @@ type NodeInputPortTable = {
   readonly [TKind in NodeKind]: {
     readonly [TPort in NodeInputPortName<TKind>]: {
       readonly kind: NodeInputPortKind<TKind, TPort>;
+      readonly optional: TPort extends NodeRequiredInputPortName<TKind> ? false : true;
       readonly variadic: TPort extends NodeVariadicInputPortName<TKind> ? true : false;
     };
   };
 };
 
 /**
- * The input ports of each node kind by name, in the schema's order: what each takes, and whether
- * it takes a list of nodes.
+ * The input ports of each node kind by name, in the schema's order: what each takes, whether a
+ * node renders without it connected, and whether it takes a list of nodes.
  */
 export const nodeInputPorts = {
   /** Generates a background raster texture. */
@@ -5077,13 +5148,13 @@ export const nodeInputPorts = {
    * over the canvas. `shadow`, `glow`, `lens_blur`, `directional_blur` and `erode_dilate` stop at
    * the source's size the same way.
    */
-  "blur": { "source": { kind: "raster", variadic: false } },
+  "blur": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Combines two raster alpha masks with boolean operations. The output covers the larger width and
    * the larger height of `a` and `b` for `union` and `xor`, the smaller of each for `intersect`, and
    * the area of `a` for `subtract`; a mask is transparent outside its own area.
    */
-  "boolean": { "a": { kind: "raster", variadic: false }, "b": { kind: "raster", variadic: false } },
+  "boolean": { "a": { kind: "raster", optional: false, variadic: false }, "b": { kind: "raster", optional: false, variadic: false } },
   /**
    * The viewpoint `render_3d` draws from, looking down its -Z. The first camera in a scene wins;
    * without one, `render_3d` views from 5 units along +Z with a 40° field of view.
@@ -5101,7 +5172,7 @@ export const nodeInputPorts = {
    * `alpha` to `other_green` and set `other_is_matte` to `true`, so the matte's channels are read as
    * stored.
    */
-  "channels": { "source": { kind: "raster", variadic: false }, "other": { kind: "raster", variadic: false } },
+  "channels": { "source": { kind: "raster", optional: false, variadic: false }, "other": { kind: "raster", optional: true, variadic: false } },
   /**
    * Removes a green or blue screen from a raster, in the composition's `blend_space`.
    * 
@@ -5117,9 +5188,9 @@ export const nodeInputPorts = {
    * For example, `{ "key_color": [0, 177, 64, 255], "tolerance": 0.1, "softness": 0.1 }` on
    * footage shot against a green screen leaves the subject over transparency.
    */
-  "chroma_key": { "source": { kind: "raster", variadic: false } },
+  "chroma_key": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Plays a composition template, or its source, over a window of time. */
-  "clip": { "source": { kind: "raster", variadic: false } },
+  "clip": { "source": { kind: "raster", optional: true, variadic: false } },
   /**
    * Corrects the colour of a raster. Each step works on the straight colour in linear light, in
    * either blend space, in this order, and the alpha is untouched, so the defaults leave the raster unchanged.
@@ -5142,13 +5213,13 @@ export const nodeInputPorts = {
    * to 16 `[x, y]` points of numbers or expressions, with `x` increasing, all in 0..1:
    * `"curves": { "master": [[0, 0], [0.5, 0.65], [1, 1]] }` brightens the midtones.
    */
-  "color_correct": { "source": { kind: "raster", variadic: false } },
+  "color_correct": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Applies a LUT-driven color transform to a raster, looking up its sRGB-encoded colour. It works
    * on SDR colour, so colour brighter than white or below black is clipped, and at neutral settings
    * (a `strength` of 0, or the `identity` LUT) the raster passes through unchanged.
    */
-  "color_grade": { "source": { kind: "raster", variadic: false } },
+  "color_grade": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Pins a raster's four corners to four points of the canvas, with the perspective that takes.
    * 
@@ -5170,17 +5241,17 @@ export const nodeInputPorts = {
    * For example, pinning a 1920 by 1080 video onto a tilted screen in a plate:
    * `{ "top_left": [412, 210], "top_right": [905, 262], "bottom_right": [893, 540], "bottom_left": [405, 498] }`.
    */
-  "corner_pin": { "source": { kind: "raster", variadic: false } },
+  "corner_pin": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Keeps a raster region in place and clears everything outside it. */
-  "crop": { "source": { kind: "raster", variadic: false } },
+  "crop": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Blurs a raster along a line, as a straight motion blur. */
-  "directional_blur": { "source": { kind: "raster", variadic: false } },
+  "directional_blur": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Moves each pixel of `source` by the `map` pixel over it, in canvas pixels. A channel byte is
    * the sRGB code of the map's colour, and its move is scaled by the map's alpha, so transparent
    * areas of the map, and everything outside it, leave the source in place.
    */
-  "displacement_map": { "source": { kind: "raster", variadic: false }, "map": { kind: "raster", variadic: false } },
+  "displacement_map": { "source": { kind: "raster", optional: false, variadic: false }, "map": { kind: "raster", optional: false, variadic: false } },
   /**
    * Grows or shrinks the opaque part of a raster by `radius` pixels, for pulling a key's edge in,
    * widening a matte so a blur covers the whole object, or outlining a letter that is already
@@ -5201,9 +5272,9 @@ export const nodeInputPorts = {
    * For example, `radius` 3 grows a key's matte by 3 pixels, and merging the original over a
    * `radius` 4 result outlines a rasterized letter.
    */
-  "erode_dilate": { "source": { kind: "raster", variadic: false } },
+  "erode_dilate": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Adjusts raster exposure, contrast, and offset. */
-  "exposure": { "source": { kind: "raster", variadic: false } },
+  "exposure": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * A 2D outline, a `path_2d`, `shape_2d` or `text_2d` wired into `geometry`, extruded into a solid:
    * a front cap facing +Z, a back cap facing -Z and side walls, lit, single-sided and white unless a
@@ -5227,23 +5298,23 @@ export const nodeInputPorts = {
    * `depth` of a bevelled one, so animating the placement, the material or a plain extrusion's
    * depth costs no more than for a `shape_3d`.
    */
-  "extrude_3d": { "geometry": { kind: "geometry", variadic: false }, "material": { kind: "material", variadic: false }, "side_material": { kind: "material", variadic: false } },
+  "extrude_3d": { "geometry": { kind: "geometry", optional: false, variadic: false }, "material": { kind: "material", optional: true, variadic: false }, "side_material": { kind: "material", optional: true, variadic: false } },
   /** Fills its geometry's outline with a paint, as a drawing of one drawable. */
-  "fill_2d": { "geometry": { kind: "geometry", variadic: false } },
+  "fill_2d": { "geometry": { kind: "geometry", optional: false, variadic: false } },
   /**
    * Adds film grain to a raster: noise that follows the picture's brightness, in a pattern fixed to
    * the canvas, so it stays put as the source moves and looks the same at any render scale. Alpha
    * is untouched. Set `seed` to `"=frame"` for grain that changes every frame, as in
    * `{ "amount": 0.1, "size": 2, "seed": "=frame" }`.
    */
-  "film_grain": { "source": { kind: "raster", variadic: false } },
+  "film_grain": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Generates opaque grey fractal noise, the same for a given seed and evolution. */
   "fractal_noise": {},
   /**
    * Adds a blurred copy of a raster's brightest pixels to it, as light: the glow's alpha is its
    * brightest channel, so dark pixels add nothing.
    */
-  "glow": { "source": { kind: "raster", variadic: false } },
+  "glow": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Redraws a raster as a grid of dots or lines in `ink` on `paper`, as in a print screen. Each
    * cell takes the darkness, 1 minus the luma of the sRGB-encoded colour, at its centre, and
@@ -5255,13 +5326,13 @@ export const nodeInputPorts = {
    * For example, `{ "pitch": 55, "angle": -19, "ink": [110, 28, 38, 255], "paper": [120, 134, 150, 255] }`
    * over a flat colour gives oxblood dots on a grey-blue ground, on a grid rotated -19 degrees.
    */
-  "halftone": { "source": { kind: "raster", variadic: false } },
+  "halftone": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour. It works on SDR
    * colour, so colour brighter than white or below black is clipped, and at neutral settings the
    * raster passes through unchanged.
    */
-  "hue_saturation": { "source": { kind: "raster", variadic: false } },
+  "hue_saturation": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Shows a raster, such as text or video, on a flat rectangle facing +Z. With no `material_3d`
    * wired into `material` it is unlit and double-sided, so it looks as it does in 2D while it faces
@@ -5275,7 +5346,7 @@ export const nodeInputPorts = {
    * smaller, it is filtered with mipmaps, trilinearly and anisotropically, before `render_3d`'s
    * `supersample` averages it, unless `sampling` is `nearest`.
    */
-  "image_plane_3d": { "source": { kind: "raster", variadic: false }, "material": { kind: "material", variadic: false } },
+  "image_plane_3d": { "source": { kind: "raster", optional: false, variadic: false }, "material": { kind: "material", optional: true, variadic: false } },
   /**
    * Draws its input drawing `count` times, each copy placed by `position`, `scale`, `rotation` and
    * `anchor` evaluated for that copy, where `instance` is the copy's index from 0 and
@@ -5330,7 +5401,7 @@ export const nodeInputPorts = {
    * drawables in all, counting each copy's, and a count that would exceed this fails the render.
    * The node is static when its params don't read the frame and its drawing is static.
    */
-  "instance_2d": { "drawing": { kind: "drawing", variadic: false } },
+  "instance_2d": { "drawing": { kind: "drawing", optional: false, variadic: false } },
   /**
    * Draws its input scene `count` times, each copy placed by `position`, `rotation` and `scale`
    * evaluated for that copy, where `instance` is the copy's index from 0 and `instance_count` is
@@ -5361,7 +5432,7 @@ export const nodeInputPorts = {
    * would exceed this fails the render. The node is static when its params don't read the frame
    * and its scene is static.
    */
-  "instance_3d": { "scene": { kind: "scene", variadic: false } },
+  "instance_3d": { "scene": { kind: "scene", optional: false, variadic: false } },
   /**
    * A 2D profile, a `path_2d`, `shape_2d` or `text_2d` wired into `geometry`, spun around the world Y axis
    * into a solid of revolution, lit, single-sided and white unless a `material_3d` is wired into
@@ -5383,7 +5454,7 @@ export const nodeInputPorts = {
    * again only when the profile, `units_per_pixel`, `segments` or `sweep` change, so animating the
    * placement or the material costs no more than for a `shape_3d`.
    */
-  "lathe_3d": { "geometry": { kind: "geometry", variadic: false }, "material": { kind: "material", variadic: false } },
+  "lathe_3d": { "geometry": { kind: "geometry", optional: false, variadic: false }, "material": { kind: "material", optional: true, variadic: false } },
   /**
    * Blurs a raster as an out-of-focus lens does: every point spreads into an evenly lit disc, or a
    * polygon with `aperture_blades`, so highlights turn into bokeh rather than the soft glow of
@@ -5463,7 +5534,7 @@ export const nodeInputPorts = {
    * n.lens_blur({ source: color, depth, mask: matte, radius: 16, focus: 0.2, mask_mode: "red" });
    * ```
    */
-  "lens_blur": { "source": { kind: "raster", variadic: false }, "depth": { kind: "raster", variadic: false }, "mask": { kind: "raster", variadic: false } },
+  "lens_blur": { "source": { kind: "raster", optional: false, variadic: false }, "depth": { kind: "raster", optional: true, variadic: false }, "mask": { kind: "raster", optional: true, variadic: false } },
   /**
    * Bends a raster the way a lens does. With `direction: "distort"`, a pixel at `p` from the optical
    * centre reads the source at `p * (1 + k1 r² + k2 r⁴)`, where `r` is its distance in
@@ -5476,13 +5547,13 @@ export const nodeInputPorts = {
    * the footage, or leave `direction` as `"distort"` on the graphics. For a finishing look, try
    * `k1: 0.15` with `chromatic_aberration: 0.004`.
    */
-  "lens_distortion": { "source": { kind: "raster", variadic: false } },
+  "lens_distortion": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Remaps raster black, white, gamma, and output range of the sRGB-encoded colour. It works on SDR
    * colour, so colour brighter than white or below black is clipped, and at neutral settings the
    * raster passes through unchanged.
    */
-  "levels": { "source": { kind: "raster", variadic: false } },
+  "levels": { "source": { kind: "raster", optional: false, variadic: false } },
   /** A light. A scene without any is lit by a default key light and ambient fill. */
   "light_3d": {},
   /**
@@ -5513,7 +5584,7 @@ export const nodeInputPorts = {
    * material is unlit and double-sided, with the opaque objects so it orders correctly where cards
    * cross. As a glTF `MASK` material does, it shows only the texels that reach `alpha_cutoff`.
    */
-  "material_3d": { "texture": { kind: "raster", variadic: false }, "projector": { kind: "scene", variadic: false } },
+  "material_3d": { "texture": { kind: "raster", optional: true, variadic: false }, "projector": { kind: "scene", optional: true, variadic: false } },
   /** Binds an external image or video frame as a GPU texture. */
   "media_in": {},
   /**
@@ -5521,12 +5592,12 @@ export const nodeInputPorts = {
    * output's format. In a template it may read a scene instead, which the clips playing the
    * template output.
    */
-  "media_output": { "source": { kind: "raster", variadic: false } },
+  "media_output": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Composites an overlay raster over a base raster. The output covers the area of `base`, so an
    * overlay that reaches past it is cut off.
    */
-  "merge": { "base": { kind: "raster", variadic: false }, "overlay": { kind: "raster", variadic: false }, "mask": { kind: "raster", variadic: false } },
+  "merge": { "base": { kind: "raster", optional: false, variadic: false }, "overlay": { kind: "raster", optional: false, variadic: false }, "mask": { kind: "raster", optional: true, variadic: false } },
   /**
    * Draws drawings one over another in input order, the first lowest, placing them together by
    * its transform. The transform applies to everything inside, strokes and shadows included.
@@ -5552,9 +5623,9 @@ export const nodeInputPorts = {
    * `shadow_2d` around a clipped merge casts the clipped drawing, its clip moved and softened
    * with each shadow. A `text_2d` clip of more than 8192 outline points is a render error.
    */
-  "merge_2d": { "drawings": { kind: "drawing", variadic: true }, "clip": { kind: "geometry", variadic: false } },
+  "merge_2d": { "drawings": { kind: "drawing", optional: true, variadic: true }, "clip": { kind: "geometry", optional: true, variadic: false } },
   /** Groups scenes into one, placed together by its transform. */
-  "merge_3d": { "objects": { kind: "scene", variadic: true } },
+  "merge_3d": { "objects": { kind: "scene", optional: true, variadic: true } },
   /**
    * A glTF model: the default scene of a `.glb`, with its metallic-roughness materials and their
    * `KHR_materials_sheen` layers, vertex colours, two sets of texture coordinates with
@@ -5573,7 +5644,7 @@ export const nodeInputPorts = {
    * The surfaces `texture_material` names still show the `texture` input, and the model's
    * `cast_shadows` and `receive_shadows` turn shadows off whatever the material says.
    */
-  "model_3d": { "texture": { kind: "raster", variadic: false }, "projector": { kind: "scene", variadic: false }, "material": { kind: "material", variadic: false } },
+  "model_3d": { "texture": { kind: "raster", optional: true, variadic: false }, "projector": { kind: "scene", optional: true, variadic: false }, "material": { kind: "material", optional: true, variadic: false } },
   /**
    * Blurs everything that moves in its source, including what analytic motion blur can't see:
    * animated sizes, path data, motion upstream of a transform and motion inside video. Analytic
@@ -5581,12 +5652,12 @@ export const nodeInputPorts = {
    * Content that already has its own motion blur, like a video recorded with it, is blurred
    * twice.
    */
-  "motion_blur": { "source": { kind: "raster", variadic: false } },
+  "motion_blur": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Composites a variadic stack of raster layers in order. The output covers the area of the first
    * layer, and the layers above it reach only as far as it does.
    */
-  "multimerge": { "layers": { kind: "raster", variadic: true } },
+  "multimerge": { "layers": { kind: "raster", optional: true, variadic: true } },
   /**
    * Grows its geometry's outline by `offset`, or shrinks it when negative, rounding the corners
    * it grows around; chained offsets add up. Fills and strokes of the result follow the offset
@@ -5597,9 +5668,9 @@ export const nodeInputPorts = {
    * outline and carried across to the offset one, so around a corner the offset rounds, the
    * stroke keeps the place the corner has.
    */
-  "offset_2d": { "geometry": { kind: "geometry", variadic: false } },
+  "offset_2d": { "geometry": { kind: "geometry", optional: false, variadic: false } },
   /** Uniformly adjusts raster opacity. */
-  "opacity": { "source": { kind: "raster", variadic: false } },
+  "opacity": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Reduces a raster to a few levels with a Bayer threshold matrix, which trades the banding of
    * plain quantizing for a fixed, regular pattern. Values quantize in sRGB-encoded space. The
@@ -5611,7 +5682,7 @@ export const nodeInputPorts = {
    * For example, `{ "matrix": "bayer8", "pitch": 2, "ink": [20, 24, 40, 255], "paper": [240, 232, 210, 255] }`
    * redraws a photo in two colours with cells of 2 pixels.
    */
-  "ordered_dither": { "source": { kind: "raster", variadic: false } },
+  "ordered_dither": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Draws `count` copies of its `object` scene as particles, scattered over its `surface` scene:
    * each is emitted from a point picked at random over the surface's triangles, as likely
@@ -5642,7 +5713,7 @@ export const nodeInputPorts = {
    * but more copies of particles, particles of particles, and particles emitted from particles
    * fail the render.
    */
-  "particles_3d": { "surface": { kind: "scene", variadic: false }, "object": { kind: "scene", variadic: false } },
+  "particles_3d": { "surface": { kind: "scene", optional: true, variadic: false }, "object": { kind: "scene", optional: false, variadic: false } },
   /**
    * The outline of SVG path data, without paint. The fill covers it under the even-odd rule, and
    * a stroke follows its contours, leaving the closing segment of an open contour unstroked.
@@ -5663,7 +5734,7 @@ export const nodeInputPorts = {
    * For example, `{ "key": "luma", "low": 0.2, "high": 0.9, "max_length": 120 }` drags the lit
    * parts of a photo into horizontal streaks up to 120 pixels long.
    */
-  "pixel_sort": { "source": { kind: "raster", variadic: false } },
+  "pixel_sort": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Reduces a raster to a few colours, either by quantizing each channel to `levels` steps or by
    * mapping the brightness of each pixel onto the colours of a palette. Both work on the
@@ -5678,15 +5749,15 @@ export const nodeInputPorts = {
    * For example, `{ "mode": "palette", "colors": [[8, 8, 8, 255], [191, 20, 20, 255], [201, 209, 214, 255]] }`
    * prints a photo in three inks.
    */
-  "posterize": { "source": { kind: "raster", variadic: false } },
+  "posterize": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Blurs a raster along circles about a centre, as a spin. */
-  "radial_blur": { "source": { kind: "raster", variadic: false } },
+  "radial_blur": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Rasterizes a drawing in one pass over the canvas: each 16 by 16 pixel tile composites the
    * drawables that reach it, in order, with normal blending. Outlines are measured per pixel, so
    * they stay sharp under any transform.
    */
-  "render_2d": { "drawing": { kind: "drawing", variadic: false } },
+  "render_2d": { "drawing": { kind: "drawing", optional: false, variadic: false } },
   /**
    * Draws a 3D scene into a raster, with a transparent background unless it shows its environment
    * map; or, by `output`, its depth or normals, for 2D effects such as fog, the mattes of its
@@ -5700,11 +5771,11 @@ export const nodeInputPorts = {
    * `mask_mode` `red` keeps the title sharp while the rest blurs. A matte's edges are antialiased
    * with the colour's, by `supersample`, so they line up.
    */
-  "render_3d": { "scene": { kind: "scene", variadic: false } },
+  "render_3d": { "scene": { kind: "scene", optional: false, variadic: false } },
   /** Resamples a raster into a rectangle placed on the composition canvas. */
-  "resize": { "source": { kind: "raster", variadic: false } },
+  "resize": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Composites a blurred alpha shadow behind a raster. */
-  "shadow": { "source": { kind: "raster", variadic: false } },
+  "shadow": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Casts shadows of every drawable in its drawing, all beneath the drawing's own drawables rather
    * than between them. Each shadow's copies of the drawables are drawn in the drawing's order,
@@ -5715,7 +5786,7 @@ export const nodeInputPorts = {
    * Lengths are in the drawing's pixels, so a `merge_2d` around this node scales them.
    * A shadow is as opaque as the paint it falls from, so a transparent fill casts none.
    */
-  "shadow_2d": { "drawing": { kind: "drawing", variadic: false } },
+  "shadow_2d": { "drawing": { kind: "drawing", optional: false, variadic: false } },
   /**
    * The outline of a rectangle or ellipse, without paint, measured analytically. A stroke of a
    * shape is always whole: `stroke_2d`'s trim and dash apply to paths only.
@@ -5742,7 +5813,7 @@ export const nodeInputPorts = {
    * materials costs a draw for each run of faces, and under `instance_3d` each draws all its
    * copies.
    */
-  "shape_3d": { "material": { kind: "material", variadic: false }, "top_material": { kind: "material", variadic: false }, "bottom_material": { kind: "material", variadic: false }, "left_material": { kind: "material", variadic: false }, "right_material": { kind: "material", variadic: false }, "front_material": { kind: "material", variadic: false }, "back_material": { kind: "material", variadic: false } },
+  "shape_3d": { "material": { kind: "material", optional: true, variadic: false }, "top_material": { kind: "material", optional: true, variadic: false }, "bottom_material": { kind: "material", optional: true, variadic: false }, "left_material": { kind: "material", optional: true, variadic: false }, "right_material": { kind: "material", optional: true, variadic: false }, "front_material": { kind: "material", optional: true, variadic: false }, "back_material": { kind: "material", optional: true, variadic: false } },
   /**
    * Sharpens a raster with an unsharp mask: detail is the difference between a pixel's luminance
    * and that of a blurred copy, and sharpening adds `amount` times it back.
@@ -5756,15 +5827,15 @@ export const nodeInputPorts = {
    * area. For example, `amount` 1.5 with `radius` 2 and `threshold` 0.02 firms up edges and fine
    * texture while leaving faint grain alone.
    */
-  "sharpen": { "source": { kind: "raster", variadic: false } },
+  "sharpen": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Strokes its geometry's outline with a paint, as a drawing of one drawable. Trim, dash, caps
    * and joins apply to paths. A shape's stroke is always whole, with round corners, and a stroke
    * of an `offset_2d` outline keeps round joins, with flat ends where trim and dash cut it.
    */
-  "stroke_2d": { "geometry": { kind: "geometry", variadic: false } },
+  "stroke_2d": { "geometry": { kind: "geometry", optional: false, variadic: false } },
   /** Selects one raster input according to a controlled layer index. */
-  "switch": { "layers": { kind: "raster", variadic: true } },
+  "switch": { "layers": { kind: "raster", optional: true, variadic: true } },
   /**
    * Draws only the input drawing at index `selected_layer`, and nothing when the index is out of
    * range. A `selected_layer` that reads `frame` cycles between variants of a drawing inside one
@@ -5792,7 +5863,7 @@ export const nodeInputPorts = {
    * { "from_node": 8, "to_node": 9, "to_port": "drawing" }
    * ```
    */
-  "switch_2d": { "drawings": { kind: "drawing", variadic: true } },
+  "switch_2d": { "drawings": { kind: "drawing", optional: true, variadic: true } },
   /** Produces a text source. */
   "text": {},
   /**
@@ -5846,18 +5917,18 @@ export const nodeInputPorts = {
    * costs no more than for a `shape_3d`. One style covers the whole text: rich text spans, decorations, strokes and the
    * `glyph_*` params of a `text` node have no counterpart.
    */
-  "text_3d": { "material": { kind: "material", variadic: false }, "side_material": { kind: "material", variadic: false } },
+  "text_3d": { "material": { kind: "material", optional: true, variadic: false }, "side_material": { kind: "material", optional: true, variadic: false } },
   /** Evaluates a raster input at another frame. */
-  "time_remap": { "source": { kind: "raster", variadic: false } },
+  "time_remap": { "source": { kind: "raster", optional: false, variadic: false } },
   /** Transforms a raster into the composition canvas bounds. */
-  "transform": { "source": { kind: "raster", variadic: false } },
+  "transform": { "source": { kind: "raster", optional: false, variadic: false } },
   /**
    * Runs a custom WGSL compute shader over zero or more rasters. With none, it runs over the
    * composition's canvas, and `input0` reads as transparent.
    */
-  "wgsl_shader": { "source": { kind: "raster", variadic: true }, "camera": { kind: "scene", variadic: false } },
+  "wgsl_shader": { "source": { kind: "raster", optional: true, variadic: true }, "camera": { kind: "scene", optional: true, variadic: false } },
   /** Blurs a raster along rays from a centre, as a zoom. */
-  "zoom_blur": { "source": { kind: "raster", variadic: false } },
+  "zoom_blur": { "source": { kind: "raster", optional: false, variadic: false } },
 } as const satisfies [NodeParamPortNameClash] extends [never]
   ? NodeInputPortTable
   : `a param and an input port share the name ${NodeParamPortNameClash}`;

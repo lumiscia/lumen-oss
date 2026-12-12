@@ -1,4 +1,4 @@
-import { Composition, nodes as n } from "@lumiscia/lumen-sdk";
+import { Composition, nodes as n } from "@lumiscia/lumen-shared";
 
 import { footage } from "./components/footage.js";
 import { title } from "./components/title.js";

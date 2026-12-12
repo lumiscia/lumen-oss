@@ -2,10 +2,11 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 
+import { Composition } from "@lumiscia/lumen-shared";
 import { apiVersion } from "@lumiscia/lumen-types";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 
-import { Composition, Lumen, LumenError, assetSource } from "../src/index.js";
+import { Lumen, LumenError, assetSource } from "../src/index.js";
 import type { RenderProgress } from "../src/types.js";
 import { Conformance, type ConformanceProfile } from "./conformance.js";
 

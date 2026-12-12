@@ -17,10 +17,10 @@ It installs a prebuilt binary for Linux on x64 and arm64 (glibc 2.28 or later) a
 
 ## From a script
 
-The same package renders from a script, so running the script that builds a composition is enough. It works under Node 18 or later, Bun and Deno, and pipes the composition to the installed `lumen` binary. `@lumiscia/lumen-sdk`, which builds the composition below, needs Node 22 or later.
+The same package renders from a script, so running the script that builds a composition is enough. It works under Node 18 or later, Bun and Deno, and pipes the composition to the installed `lumen` binary. `@lumiscia/lumen-shared` builds the composition below.
 
 ```ts
-import { Composition } from "@lumiscia/lumen-sdk";
+import { Composition } from "@lumiscia/lumen-shared";
 import { check, LumenCliError, preview, render } from "@lumiscia/lumen-cli";
 
 const composition = new Composition({/* ... */});

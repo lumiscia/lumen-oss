@@ -1,4 +1,4 @@
-import { nodes as n, sin, time, vec3, type NodeValue } from "@lumiscia/lumen-sdk";
+import { expressions as e, nodes as n, type NodeValue } from "@lumiscia/lumen-shared";
 
 import { SHEET } from "../media.js";
 import { footage } from "./footage.js";
@@ -12,7 +12,7 @@ export function screen(source: string): NodeValue<"scene"> {
     source: SHEET,
     texture_material: "grid",
     position: [0, -1, 0],
-    rotation: vec3(0, sin(time.mul(1.2)).mul(28), 0),
+    rotation: e.vec3(0, e.sin(e.time.mul(1.2)).mul(28), 0),
     scale: [1.78, 1, 1],
     texture: footage(source),
   });

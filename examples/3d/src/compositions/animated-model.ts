@@ -1,4 +1,4 @@
-import { Composition, cos, nodes as n, sin, time, vec3 } from "@lumiscia/lumen-sdk";
+import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
 import { gradient } from "../components/backdrop.js";
 import { runningFox } from "../components/fox.js";
@@ -22,7 +22,7 @@ export function createAnimatedModel(): Composition {
   const fill = n.light_3d({ light: "ambient", intensity: 0.5 });
   // The fox runs in place, so the camera circles it.
   const camera = n.camera_3d({
-    position: vec3(sin(time.mul(0.8)).mul(2.6), 0.9, cos(time.mul(0.8)).mul(2.6)),
+    position: e.vec3(e.sin(e.time.mul(0.8)).mul(2.6), 0.9, e.cos(e.time.mul(0.8)).mul(2.6)),
     look_at: true,
     target: [0, 0.45, 0],
   });
