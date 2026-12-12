@@ -369,6 +369,9 @@ export function createLumenPreviewWorkerHost({
         runner.unload();
         requireLifecycle().clear();
         requireController().clear();
+        // The page sends every source again for its next load.
+        fonts.clear();
+        media.clear();
         break;
       case "engine-call":
         scope.postMessage({

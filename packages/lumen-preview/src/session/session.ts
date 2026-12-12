@@ -470,6 +470,9 @@ export class LumenPreviewSession {
     if (compositionJson === null) {
       live.transport.unload();
       live.post({ loadId: load.id, type: "unload" });
+      // The worker drops every source on unload, so the next load sends them all again.
+      live.sentFonts = new Map();
+      live.sentMedia = new Map();
       this.#previewInternals.update({
         frame: 0,
         height: 0,
