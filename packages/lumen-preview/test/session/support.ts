@@ -18,12 +18,16 @@ export class FakeCanvas {
   }
 }
 
-/** The plan the engine serializes. */
-export function audioTimeline(clip: string | null = "music"): string {
-  return JSON.stringify({
-    segments: clip === null ? [] : [{ voice: 0 }],
-    voices: clip === null ? [] : [{ sourceId: clip }],
-  });
+const revisions = new Map<string, number>();
+
+/** The revision the worker gives the plan of a clip of `clip`, or null for silence. */
+export function audioTimeline(clip: string | null = "music"): number | null {
+  if (clip === null) {
+    return null;
+  }
+  const revision = revisions.get(clip) ?? revisions.size + 1;
+  revisions.set(clip, revision);
+  return revision;
 }
 
 export function composition(name: string): LumenComposition {
@@ -40,7 +44,6 @@ export function unreadable() {
 }
 
 export const RUNTIME = {
-  audioWorker: { file: "audio-worker.js", url: "https://a.test/audio-worker.js" },
   audioWorklet: { file: "audio-worklet.js", url: "https://a.test/audio-worklet.js" },
   wasm: { file: "lumen_wasm_2d_bg.wasm", url: "https://a.test/lumen.wasm" },
   worker: { file: "worker-2d.js", url: "https://a.test/worker.js" },
@@ -70,14 +73,11 @@ export async function started(inputs?: object) {
   return fake;
 }
 
-export async function playable(
-  inputs?: object,
-  audioTimelineJson: string | null = audioTimeline(),
-) {
+export async function playable(inputs?: object, audioRevision: number | null = audioTimeline()) {
   const fake = await started(inputs);
   const { loadId } = fake.worker.ofType("load").at(-1) as { loadId: number };
   fake.worker.emit({
-    audioTimelineJson,
+    audioRevision,
     fps: 10,
     height: 720,
     loadId,
