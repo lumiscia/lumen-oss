@@ -83,6 +83,10 @@ fn value_defs_json() -> Map<String, Value> {
             "type": "string",
             "pattern": "^=([^=]|$)"
         },
+        "textString": {
+            "description": "Text to show. An expression's value shows as text, so a numeric expression shows its number.",
+            "type": "string"
+        },
         "color": {
             "oneOf": [
                 {
@@ -638,6 +642,9 @@ fn value_schema_json(property: &PropertyDef) -> Value {
         // A single leading `=` parses as an expression; `==` escapes a literal `=`.
         PropertyKind::String if !property.accepts_expressions => {
             json!({ "type": "string", "not": { "pattern": "^=([^=]|$)" } })
+        }
+        PropertyKind::String if property.constraints.role == Some("text") => {
+            json!({ "$ref": "#/$defs/textString" })
         }
         PropertyKind::String => json!({ "type": "string" }),
         PropertyKind::Color => json!({ "$ref": "#/$defs/color" }),

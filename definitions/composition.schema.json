@@ -1523,6 +1523,10 @@
       "type": "object",
       "x-lumen-type": "TextSpan"
     },
+    "textString": {
+      "description": "Text to show. An expression's value shows as text, so a numeric expression shows its number.",
+      "type": "string"
+    },
     "textStroke": {
       "additionalProperties": false,
       "properties": {
@@ -11393,7 +11397,7 @@
                   "content": {
                     "anyOf": [
                       {
-                        "type": "string"
+                        "$ref": "#/$defs/textString"
                       },
                       {
                         "$ref": "#/$defs/expression"
@@ -11404,7 +11408,8 @@
                     "title": "Content",
                     "x-lumen-constraints": {
                       "multiline": true,
-                      "recommendedRows": 4
+                      "recommendedRows": 4,
+                      "role": "text"
                     },
                     "x-lumen-kind": "string"
                   },
@@ -11789,7 +11794,7 @@
                   "content": {
                     "anyOf": [
                       {
-                        "type": "string"
+                        "$ref": "#/$defs/textString"
                       },
                       {
                         "$ref": "#/$defs/expression"
@@ -11800,7 +11805,8 @@
                     "title": "Content",
                     "x-lumen-constraints": {
                       "multiline": true,
-                      "recommendedRows": 4
+                      "recommendedRows": 4,
+                      "role": "text"
                     },
                     "x-lumen-kind": "string"
                   },
