@@ -116,7 +116,9 @@ export async function presentationStart(track: InputVideoTrack): Promise<number 
 
 /**
  * The average rate of the first packets, or the standard rate that it is within the rounding of the
- * container's timestamps.
+ * container's timestamps. Packets that start on a regular grid but skip some of its slots, and are
+ * not evenly spaced, are variable-rate video on that grid's rate, as native reads it. Native never
+ * takes a rate equal to the time base's inverse.
  */
 async function streamFrameRate(track: InputVideoTrack): Promise<number | null> {
   const stats = await track.computePacketStats(FRAME_RATE_PACKET_SAMPLE);
@@ -127,9 +129,51 @@ async function streamFrameRate(track: InputVideoTrack): Promise<number | null> {
   const metrics = await track.computeFrameRateMetrics({
     targetPacketCount: FRAME_RATE_PACKET_SAMPLE,
   });
-  const constant = metrics.frameRateIsConstant ? normalizeFps(metrics.underlyingFrameRate) : null;
+  const resolution = await track.getTimeResolution();
+  const grid = normalizeFps(metrics.underlyingFrameRate);
+  if (
+    grid !== null &&
+    !metrics.frameRateIsConstant &&
+    grid > average &&
+    Math.abs(grid - resolution) > 1e-9 &&
+    !(await packetsEvenlySpaced(track, resolution))
+  ) {
+    return grid;
+  }
+  const constant = metrics.frameRateIsConstant ? grid : null;
   const drift = constant && Math.abs(stats.packetCount / average - stats.packetCount / constant);
-  return drift !== null && drift <= 1 / (await track.getTimeResolution()) ? constant : average;
+  return drift !== null && drift <= 1 / resolution ? constant : average;
+}
+
+/**
+ * Whether the first packets start evenly spaced, to within a tick or 2 ms, as native tests a whole
+ * stream. The last packet's hold to the track's end counts when the packets read reach it.
+ */
+async function packetsEvenlySpaced(track: InputVideoTrack, resolution: number): Promise<boolean> {
+  const sink = new EncodedPacketSink(track);
+  const read: number[] = [];
+  let latest = Number.NEGATIVE_INFINITY;
+  let reachedEnd = true;
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    // Packets past the sample still count while they fill in reordered presentation times.
+    if (read.length >= FRAME_RATE_PACKET_SAMPLE && packet.timestamp >= latest) {
+      reachedEnd = false;
+      break;
+    }
+    read.push(Math.round(packet.timestamp * resolution));
+    latest = Math.max(latest, packet.timestamp);
+  }
+  const ticks = [...new Set(read)].sort((a, b) => a - b);
+  const gaps = ticks.slice(1).map((tick, index) => tick - ticks[index]!);
+  if (gaps.length === 0) {
+    return true;
+  }
+  let longest = Math.max(...gaps);
+  if (reachedEnd) {
+    const end = Math.round((await track.computeDuration()) * resolution);
+    longest = Math.max(longest, end - ticks[ticks.length - 1]!);
+  }
+  return longest - Math.min(...gaps) <= 2 * Math.max(1, GRID_TOLERANCE_SECONDS * resolution);
 }
 
 function assertFrameInRange(frame: number, frameCount: number, streamId: string): void {
