@@ -129,7 +129,7 @@ pub struct CompositionBuilder {
     /// checked without it, which never renders.
     pub metadata: Option<AssetMetadata>,
     /// The root's values that an expression set when the composition loaded, by JSON pointer:
-    /// `timeline.duration_frames` and audio clips' `duration_ms`. Kept for the assets they read.
+    /// `timeline.duration_frames` and audio clips' `duration_seconds`. Kept for the assets they read.
     #[structural_hash(skip)] // The values they gave are in the scene and the audio.
     pub load_expressions: Vec<(String, Expression)>,
 }
@@ -143,7 +143,7 @@ pub struct CompositionTemplate {
     /// duration is a length a clip can reverse or loop.
     pub has_duration: bool,
     pub props: BTreeMap<String, PropDef>,
-    /// Plays wherever a `clip` plays the template, in the clip's time.
+    /// Plays wherever an audio clip places the template, in the template's time.
     #[structural_hash(skip)] // Audio is independent of what frames record and of GPU caches.
     pub audio: Option<AudioTimeline>,
 }
