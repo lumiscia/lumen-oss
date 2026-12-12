@@ -60,6 +60,16 @@ function withFrameRate<T extends { track: InputVideoTrack }>(
   return fake;
 }
 
+/** Video on a `rate` fps grid with every 20th slot dropped: 300 samples over 315 slots. */
+function droppedFrameClip(rate: number, timescale: number) {
+  const kept = Array.from({ length: 315 }, (_, slot) => slot).filter((slot) => slot % 20 !== 19);
+  const times = kept.map((slot) => Math.round((slot / rate) * timescale) / timescale);
+  const end = 315 / rate;
+  const fake = withFrameRate(fakeTrack(kept.length / end, times, end), false, rate);
+  Object.assign(fake.track, { getTimeResolution: async () => timescale });
+  return { ...fake, kept, times };
+}
+
 const options = { mimeType: "video/mp4", streamId: "clip" };
 
 describe("createVideoTimeline", () => {
@@ -114,14 +124,28 @@ describe("createVideoTimeline", () => {
     expect(timeline.metadata.fps).toBe(29.9);
   });
 
-  it("reads a clip with dropped frames on its 30 fps grid, as native does", async () => {
-    // #771's clip: 30 fps with every 20th frame dropped, 300 samples over 10.5 s.
-    const kept = Array.from({ length: 315 }, (_, slot) => slot).filter((slot) => slot % 20 !== 19);
-    const times = kept.map((slot) => slot / 30);
-    const { track } = withFrameRate(fakeTrack(200 / 7, times, 10.5), false, 30);
+  it.each([
+    [15360, 30, 315],
+    [90, 30, 315],
+    // Native rejects a rate that is the time base's inverse.
+    [30, 200 / 7, 300],
+    // Gaps of 2 and 4 ticks are within native's tolerance of each other, so native calls them even.
+    [60, 200 / 7, 300],
+  ])(
+    "reads #771's dropped-frame clip at a 1/%i time base as native does",
+    async (timescale, fps, frameCount) => {
+      const { track } = droppedFrameClip(30, timescale);
+      const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+      expect(timeline.metadata.fps).toBeCloseTo(fps, 9);
+      expect(timeline.metadata.frameCount).toBe(frameCount);
+    },
+  );
+
+  it("shows each dropped slot's frame as the sample before it", async () => {
+    const { kept, times, track } = droppedFrameClip(30, 15360);
     const timeline = await createVideoTimeline({ ...options, fps: null, track });
 
-    expect(timeline.metadata).toMatchObject({ fps: 30, frameCount: 315 });
     const frames = Array.from({ length: 315 }, (_, frame) => frame);
     const started = frames.map(
       (frame) => times.filter((time) => time <= timeline.timestampForFrame(frame)).length,
@@ -136,11 +160,15 @@ describe("createVideoTimeline", () => {
     expect(timeline.metadata.fps).toBe(27.4);
   });
 
-  it.each([
-    ["constant", true, 29.97],
-    ["dropped-frame", false, 28.5],
-  ])("keeps a %s 29.97 fps clip at exactly 30000/1001", async (_, constant, average) => {
-    const { track } = withFrameRate(fakeTrack(average), constant, 30000 / 1001);
+  it("keeps a constant 29.97 fps clip at exactly 30000/1001", async () => {
+    const { track } = withFrameRate(fakeTrack(29.97), true, 30000 / 1001);
+    const timeline = await createVideoTimeline({ ...options, fps: null, track });
+
+    expect(timeline.metadata.fps).toBe(30000 / 1001);
+  });
+
+  it("reads a dropped-frame 29.97 fps clip at exactly 30000/1001", async () => {
+    const { track } = droppedFrameClip(30000 / 1001, 30000);
     const timeline = await createVideoTimeline({ ...options, fps: null, track });
 
     expect(timeline.metadata.fps).toBe(30000 / 1001);
