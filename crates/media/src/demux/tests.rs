@@ -500,6 +500,16 @@ fn mp4_leading_pictures_start_at_an_earlier_sync_sample() {
 }
 
 #[test]
+fn a_faster_requested_grid_can_reach_a_picture_between_nominal_frames() {
+    let mut samples = vec![(4, 512, 0, true); 15];
+    samples[10].2 = 56; // 337 ms on a 30 fps track
+    let movie = mp4::open(&iso::file(&[iso::Spec::video(samples)])).unwrap();
+    assert_eq!(movie.seek_frame(10).unwrap().target, 9);
+    assert_eq!(movie.seek_frame_at_rate(21, 60.0).unwrap().target, 10);
+    assert_eq!(movie.seek_frame_at_rate(30, 60.0), None);
+}
+
+#[test]
 fn open_gop_cut_does_not_select_unavailable_leading_pictures() {
     let spec = iso::Spec::video(vec![
         (1, 10, 20, true),

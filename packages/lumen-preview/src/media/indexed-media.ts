@@ -1,4 +1,5 @@
 import type { AudioIndex } from "../audio-decode.js";
+import { LumenMediaError } from "./errors.js";
 import { openByteSource, type ByteSource } from "./byte-source.js";
 import {
   DEFAULT_BLOB_CACHE_BYTES,
@@ -33,6 +34,7 @@ export interface MediaIndex {
   packetCount(audio: boolean): number;
   writeBatch(audio: boolean, first: number, count: number): Float64Array;
   seekFrame(frame: number): Uint32Array | undefined;
+  seekFrameAtRate(frame: number, fps: number): Uint32Array | undefined;
   free(): void;
 }
 
@@ -65,6 +67,17 @@ export async function openIndexedMedia(
     consumed = true;
     const index = reader.finish();
     return { source, index, format: index.codec(false).startsWith("vp09") ? "webm" : "mp4" };
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("unsupported media:")) {
+      throw new LumenMediaError("unsupported_container", error.message, { cause: error });
+    }
+    if (
+      error instanceof Error &&
+      error.message === "invalid media container: missing video track"
+    ) {
+      throw new LumenMediaError("no_video_track", error.message, { cause: error });
+    }
+    throw error;
   } finally {
     if (!consumed) reader.free();
   }
@@ -91,7 +104,7 @@ export async function probeAudio(
     urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
   };
   const media = await openIndexedMedia(blob, defaults, signal).catch((error: unknown) => {
-    if (error instanceof Error && error.message.includes("missing video track")) return null;
+    if (error instanceof LumenMediaError && error.code === "no_video_track") return null;
     throw error;
   });
   if (!media) return null;

@@ -2,8 +2,6 @@ import type { MediaIndex } from "./indexed-media.js";
 import { LumenMediaError } from "./errors.js";
 import type { VideoFrameMetadata } from "./types.js";
 
-/** How far past a frame's time a picture may start and still be that frame's, as native allows. */
-const GRID_TOLERANCE_SECONDS = 0.002;
 const MICROS_PER_SECOND = 1_000_000;
 
 export function normalizeFps(value: number | null | undefined): number | null {
@@ -32,7 +30,15 @@ export interface VideoTimeline {
 /** The parts of a media index a timeline reads. Its width and height come before rotation. */
 export type VideoTimelineIndex = Pick<
   MediaIndex,
-  "codec" | "duration" | "fps" | "frames" | "height" | "rotation" | "seekFrame" | "width"
+  | "codec"
+  | "duration"
+  | "fps"
+  | "frames"
+  | "height"
+  | "rotation"
+  | "seekFrame"
+  | "seekFrameAtRate"
+  | "width"
 >;
 
 export interface CreateVideoTimelineOptions {
@@ -67,13 +73,6 @@ export function createVideoTimeline({
   const fps = requestedFps ?? nativeFps;
   const frameCount =
     requestedFps === null ? nativeFrames : estimateVideoFrameCount(duration, requestedFps);
-  const tolerance = Math.min(GRID_TOLERANCE_SECONDS, 0.5 / Math.max(fps, nativeFps));
-  const nativeFrame =
-    requestedFps === null
-      ? (frame: number) => frame
-      : (frame: number) =>
-          Math.min(nativeFrames - 1, Math.floor((frame / fps + tolerance) * nativeFps));
-
   const rotation = index.rotation();
   const sideways = rotation === 90 || rotation === 270;
   const width = Math.max(1, index.width());
@@ -95,7 +94,8 @@ export function createVideoTimeline({
     },
     seekFrame(frame: number) {
       assertFrameInRange(frame, frameCount, streamId);
-      const seek = index.seekFrame(nativeFrame(frame));
+      const seek =
+        requestedFps === null ? index.seekFrame(frame) : index.seekFrameAtRate(frame, fps);
       if (!seek || seek.length < 2) {
         throw new LumenMediaError(
           "frame_unavailable",

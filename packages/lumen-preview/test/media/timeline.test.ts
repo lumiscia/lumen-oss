@@ -14,6 +14,9 @@ function fakeIndex(fps: number, frames: number, overrides: Partial<VideoTimeline
     seekFrame: vi.fn((frame: number) =>
       frame < frames ? Uint32Array.from([frame, frame]) : undefined,
     ),
+    seekFrameAtRate(frame: number, rate: number) {
+      return this.seekFrame(Math.floor((frame * fps) / rate));
+    },
     width: () => 160,
     ...overrides,
   } satisfies VideoTimelineIndex;

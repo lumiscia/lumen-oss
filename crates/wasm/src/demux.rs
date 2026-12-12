@@ -290,6 +290,12 @@ impl MediaIndex {
         self.0.seek_frame(frame).map(seek_pair)
     }
 
+    /// Seek on the requested grid without rounding through the nominal frame rate.
+    #[wasm_bindgen(js_name = seekFrameAtRate)]
+    pub fn seek_frame_at_rate(&self, frame: u32, fps: f64) -> Option<Vec<u32>> {
+        self.0.seek_frame_at_rate(frame, fps).map(seek_pair)
+    }
+
     /// `[first, target]`: decode audio packets `first..=target`, decoder preroll included, to
     /// reach the packet playing at `time` microseconds. Undefined outside the presentation.
     #[wasm_bindgen(js_name = seekAudio)]

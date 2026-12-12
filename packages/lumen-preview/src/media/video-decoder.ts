@@ -55,7 +55,11 @@ export class PictureDecoder {
     while (this.alphaFrames[0] && this.alphaFrames[0].timestamp < color.timestamp) {
       this.alphaFrames.shift()!.close();
     }
-    return this.alphaFrames[0] ? color.timestamp : undefined;
+    const alpha = this.alphaFrames[0];
+    if (alpha && alpha.timestamp !== color.timestamp) {
+      throw new Error("The VP9 alpha decoder skipped a picture.");
+    }
+    return alpha ? color.timestamp : undefined;
   }
 
   /** Takes the picture `peek` found. */
@@ -186,16 +190,18 @@ async function mergeAlpha(color: VideoFrame, alpha: VideoFrame): Promise<VideoFr
   }
 
   const colorSize = color.allocationSize();
-  const data = new Uint8Array(colorSize + width * height);
-  const layout = await color.copyTo(data);
-  const alphaData = new Uint8Array(alpha.allocationSize());
-  const [alphaPlane] = await alpha.copyTo(alphaData);
-  for (let row = 0; row < height; row++) {
-    const from = alphaPlane!.offset + row * alphaPlane!.stride;
-    data.set(alphaData.subarray(from, from + width), colorSize + row * width);
-  }
-
-  return new VideoFrame(data, {
+  // Copy both decoders into one buffer. The alpha picture's chroma is outside
+  // the I420A layout, so only its luma plane contributes to the output.
+  const data = new Uint8Array(colorSize + alpha.allocationSize());
+  const [layout, [luma]] = await Promise.all([
+    color.copyTo(data.subarray(0, colorSize)),
+    alpha.copyTo(data.subarray(colorSize)),
+  ]);
+  if (!luma) throw new Error("VP9 alpha is missing its luma plane.");
+  const offset = colorSize + luma.offset;
+  const end = offset + (height - 1) * luma.stride + width;
+  const init: VideoFrameBufferInit & { transfer: ArrayBuffer[] } = {
+    transfer: [data.buffer],
     format: "I420A",
     codedWidth: width,
     codedHeight: height,
@@ -204,6 +210,7 @@ async function mergeAlpha(color: VideoFrame, alpha: VideoFrame): Promise<VideoFr
     displayWidth: color.displayWidth,
     displayHeight: color.displayHeight,
     colorSpace: color.colorSpace.toJSON(),
-    layout: [...layout, { offset: colorSize, stride: width }],
-  });
+    layout: [...layout, { offset, stride: luma.stride }],
+  };
+  return new VideoFrame(data.subarray(0, end), init);
 }

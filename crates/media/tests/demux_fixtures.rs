@@ -228,6 +228,13 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
     }
     let (_, bytes) = fixture("short.mp4");
     let movie = mp4::open(&bytes).unwrap();
+    let retained: Vec<_> = movie.video.presentation().collect();
+    for (frame, target) in [0, 1, 1, 1, 2].into_iter().enumerate() {
+        assert_eq!(
+            movie.seek_frame(frame as u32).unwrap().target,
+            retained[target]
+        );
+    }
     let audio = movie.audio.unwrap();
     let packet = &audio.packets[audio.seek(0).unwrap().target];
     assert!(packet.pts < 0 && packet.pts + i64::from(packet.duration) > 0);

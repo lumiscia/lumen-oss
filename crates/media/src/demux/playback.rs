@@ -6,6 +6,7 @@ use crate::{StreamLength, VideoGrid, evenly_spaced};
 pub(super) struct Playback {
     fps: f64,
     frames: u32,
+    origin: i64,
     // One frame number per presentation-order entry. A gap holds the preceding picture.
     starts: Vec<u32>,
 }
@@ -14,11 +15,17 @@ impl Playback {
     pub(super) fn new(track: &Track) -> Self {
         let tick = 1.0 / f64::from(track.timescale);
         let fps = cadence(track, tick);
-        let grid = VideoGrid {
-            origin: 0,
-            tick,
-            fps,
+        // A cut between pictures can leave a fractional frame of preroll after the
+        // edit point. The first retained picture sets the phase of the video grid.
+        let origin = if track.start == 0 && track.packets.iter().any(|p| p.pts < 0) {
+            track
+                .presentation()
+                .next()
+                .map_or(0, |i| track.packets[i].pts)
+        } else {
+            0
         };
+        let grid = VideoGrid { origin, tick, fps };
         let frames = StreamLength {
             duration_seconds: Some(track.duration as f64 * tick),
             ..StreamLength::default()
@@ -38,6 +45,7 @@ impl Playback {
         Self {
             fps,
             frames,
+            origin,
             starts,
         }
     }
@@ -62,6 +70,34 @@ impl Movie {
             .playback
             .starts
             .partition_point(|&start| start <= frame);
+        self.video.video_seek(at)
+    }
+
+    /// Sample the presentation timestamps directly when an application chooses a different
+    /// grid. A VFR picture may start between two frames of the nominal grid.
+    pub fn seek_frame_at_rate(&self, frame: u32, fps: f64) -> Option<Seek> {
+        if !fps.is_finite() || fps <= 0.0 {
+            return None;
+        }
+        if fps == self.fps() {
+            return self.seek_frame(frame);
+        }
+        let grid = VideoGrid {
+            origin: self.playback.origin,
+            tick: 1.0 / f64::from(self.video.timescale),
+            fps,
+        };
+        let length = StreamLength {
+            duration_seconds: Some(self.video.duration as f64 * grid.tick),
+            ..StreamLength::default()
+        };
+        if frame >= length.frames(fps)? {
+            return None;
+        }
+        let at = self.video.order.partition_point(|&i| {
+            let pts = self.video.packets[i as usize].pts;
+            grid.place(Some(pts), 0, None).0 <= frame
+        });
         self.video.video_seek(at)
     }
 }

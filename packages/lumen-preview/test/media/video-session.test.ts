@@ -52,6 +52,9 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
       }
       return Uint32Array.from([first, target]);
     },
+    seekFrameAtRate(frame: number, rate: number) {
+      return this.seekFrame(Math.floor((frame * 10) / rate));
+    },
     width: () => 160,
     writeBatch(_audio: boolean, first: number, count: number) {
       return Float64Array.from(
