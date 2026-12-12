@@ -81,30 +81,24 @@ class FakeController {
       ids.clear();
     }
   }
-  currentFrame() {
-    return this.#frame;
-  }
   durationFrames() {
     return 30;
   }
   fps() {
     return 30;
   }
-  frameRequirements(frame: number) {
+  planFrames() {
     const videos = (framesOf.get(this.#composition ?? "") ?? []).map((streamId) => ({
-      frames: [frame],
+      frames: [this.#frame],
       streamId,
     }));
-    return JSON.stringify({ images: [], videos });
+    return JSON.stringify({ ahead: [], now: { images: [], videos } });
   }
   hasFile(kind: FileMediaKind, id: string) {
     return stored[kind].has(id);
   }
   hasImage(id: string) {
     return stored.image.has(id);
-  }
-  hasVideoFrame() {
-    return false;
   }
   height() {
     return this.#composition === "B" ? 2 : 1;
@@ -138,6 +132,9 @@ class FakeController {
     stored.image.add(id);
   }
   setLogLevel() {}
+  setLookahead() {}
+  setPlaybackRange() {}
+  clearPlaybackRange() {}
   setRenderScale(scale: number) {
     this.#scale = scale;
   }

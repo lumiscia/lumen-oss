@@ -2,6 +2,7 @@ import type {
   CompositionSource,
   Diagnostic,
   EvaluateRequest,
+  FrameRequirements,
   ModelInfo,
   MediaInventory,
 } from "@lumiscia/lumen-types";
@@ -14,26 +15,34 @@ import type {
   VideoSourceRegistration,
 } from "./media/index.js";
 import type { PlaybackRange } from "./playback-range.js";
-import { FrameRequirementLoader } from "./requirements-loader.js";
 import { readWasmError } from "./wasm-error.js";
 
 export type LumenLogLevel = "off" | "error" | "warn" | "info" | "debug" | "trace";
 
+/** What `planFrames` returns: the playhead's missing media, then each decode-ahead step's. */
+interface FramePlan {
+  now: FrameRequirements;
+  ahead: FrameRequirements[];
+}
+
 /** The wasm controller, whose media comes from the bridge. */
 export interface LumenPreviewControllerBinding extends LumenMediaTarget {
   audioTimeline(): string | undefined;
-  currentFrame(): number;
+  clearPlaybackRange(): void;
   durationFrames(): number;
-  frameRequirements(frame: number): string;
   fps(): number;
   height(): number;
   loadComposition(compositionJson: string): void;
   loadCompositionWithAudio?(compositionJson: string, durationsJson: string): void;
   outputHeight(): number;
   outputWidth(): number;
+  /** The JSON of a `FramePlan` for the playhead. */
+  planFrames(): string;
   renderNow(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<void>;
   setFrame(frame: number): void;
   setLogLevel(level: LumenLogLevel): void;
+  setLookahead(frames: number): void;
+  setPlaybackRange(start: number, end: number, loop: boolean): void;
   setRenderScale(scale: number): void;
   width(): number;
 }
@@ -113,11 +122,8 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
   class RuntimeLumenPreviewController implements LumenPreviewController {
     private readonly controller = new bindings.LumenPreviewController();
     private readonly bridge = new LumenMediaBridge(this.controller, {}, bindings.MediaIndexer);
-    private readonly requirements = new FrameRequirementLoader({
-      durationFrames: () => this.controller.durationFrames(),
-      load: (requirementsJson) => this.bridge.loadFrameRequirements(requirementsJson),
-      requirements: (frame) => this.controller.frameRequirements(frame),
-    });
+    /** Bumped to stop the decode-ahead started by an earlier `prepareFrame`. */
+    private aheadGeneration = 0;
 
     audioTimeline(): string | undefined {
       return this.controller.audioTimeline();
@@ -126,7 +132,7 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     clear(): void {
       this.controller.clear();
       this.bridge.clear();
-      this.requirements.reset();
+      this.stopDecodeAhead();
     }
 
     durationFrames(): number {
@@ -150,7 +156,7 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       } else {
         this.controller.loadComposition(compositionJson);
       }
-      this.requirements.reset();
+      this.stopDecodeAhead();
     }
 
     outputHeight(): number {
@@ -162,9 +168,12 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     }
 
     async prepareFrame(): Promise<void> {
-      const frame = this.controller.currentFrame();
-      await this.requirements.loadFrame(frame);
-      this.requirements.prefetchWindow(frame + 1);
+      const generation = this.stopDecodeAhead();
+      const plan = this.plan();
+      await this.bridge.loadFrameRequirements(plan.now);
+      if (generation === this.aheadGeneration) {
+        void this.decodeAhead(plan.ahead, generation);
+      }
     }
 
     async registerFile(
@@ -176,12 +185,12 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     }
 
     registerFontFamily(fontFamily: string, bytes: BufferSource): void {
-      this.requirements.reset();
+      this.stopDecodeAhead();
       this.controller.setFont(fontFamily, toUint8Array(bytes));
     }
 
     async registerImageSource(imageId: string, source: MediaSourceInput): Promise<void> {
-      this.requirements.reset();
+      this.stopDecodeAhead();
       await this.bridge.registerImageSource(imageId, source);
     }
 
@@ -190,7 +199,7 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       source: MediaSourceInput,
       options: Omit<VideoSourceRegistration, "source">,
     ): Promise<void> {
-      this.requirements.reset();
+      this.stopDecodeAhead();
       await this.bridge.registerVideoSource(streamId, source, options);
     }
 
@@ -200,17 +209,17 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
 
     removeFontFamily(fontFamily: string): void {
       this.controller.removeFontFamily(fontFamily);
-      this.requirements.reset();
+      this.stopDecodeAhead();
     }
 
     removeImageSource(imageId: string): void {
       this.bridge.removeImageSource(imageId);
-      this.requirements.reset();
+      this.stopDecodeAhead();
     }
 
     removeVideoSource(streamId: string): void {
       this.bridge.removeVideoSource(streamId);
-      this.requirements.reset();
+      this.stopDecodeAhead();
     }
 
     async renderPrepared(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<void> {
@@ -220,7 +229,7 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
         if (!this.isRecoverableFrameMiss(error)) {
           throw error;
         }
-        await this.requirements.loadFrame(this.controller.currentFrame());
+        await this.bridge.loadFrameRequirements(this.plan().now);
         await this.controller.renderNow(canvas);
       }
     }
@@ -234,7 +243,8 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     }
 
     setLookaheadCount(lookaheadCount: number): void {
-      this.requirements.setLookaheadCount(lookaheadCount);
+      this.controller.setLookahead(lookaheadCount);
+      this.stopDecodeAhead();
     }
 
     setRenderScale(scale: number): void {
@@ -242,7 +252,12 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     }
 
     setPlaybackRange(range: PlaybackRange | null): void {
-      this.requirements.setRange(range);
+      if (range) {
+        this.controller.setPlaybackRange(range.startFrame, range.endFrame, range.loop);
+      } else {
+        this.controller.clearPlaybackRange();
+      }
+      this.stopDecodeAhead();
     }
 
     width(): number {
@@ -251,6 +266,29 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
 
     private isRecoverableFrameMiss(error: unknown): boolean {
       return readWasmError(error).frameNotLoaded;
+    }
+
+    private plan(): FramePlan {
+      return JSON.parse(this.controller.planFrames()) as FramePlan;
+    }
+
+    private stopDecodeAhead(): number {
+      this.aheadGeneration += 1;
+      return this.aheadGeneration;
+    }
+
+    /** Loads each step in turn until a later `prepareFrame` or media change stops it. */
+    private async decodeAhead(steps: FrameRequirements[], generation: number): Promise<void> {
+      try {
+        for (const step of steps) {
+          if (generation !== this.aheadGeneration) {
+            return;
+          }
+          await this.bridge.loadFrameRequirements(step);
+        }
+      } catch {
+        // The playhead's own load reports persistent media errors.
+      }
     }
   }
 

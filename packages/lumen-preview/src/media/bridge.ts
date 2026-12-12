@@ -46,6 +46,8 @@ type FileEntry = {
 };
 
 type VideoEntry = {
+  /** Frames being decoded and uploaded, which a load of the same frame joins. */
+  loading: Map<number, Promise<void>>;
   registration: VideoSourceRegistration;
   session: VideoSession;
   syncedMetadata: VideoFrameMetadata | null;
@@ -134,6 +136,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
 
     this.removeVideoSource(streamId);
     this.videos.set(streamId, {
+      loading: new Map(),
       registration,
       session: new VideoSession(streamId, registration, this.options, takesYuvPlanes(this.target)),
       syncedMetadata: null,
@@ -237,15 +240,40 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     return entry;
   }
 
+  /** Decodes and uploads `frames`, which the wasm frame plan names as missing. */
   private async syncDecodedFrames(streamId: string, frames: Iterable<number>): Promise<void> {
     const entry = this.requireVideoEntry(streamId);
-    const wantedFrames = dedupeFrameNumbers(frames).filter(
-      (frame) => !this.target.hasVideoFrame(streamId, frame),
-    );
-    if (wantedFrames.length === 0) {
-      return;
+    const joined: Promise<void>[] = [];
+    const wantedFrames: number[] = [];
+    for (const frame of dedupeFrameNumbers(frames)) {
+      const loading = entry.loading.get(frame);
+      if (loading) {
+        joined.push(loading);
+      } else {
+        wantedFrames.push(frame);
+      }
     }
+    if (wantedFrames.length > 0) {
+      const load = this.decodeAndUpload(streamId, entry, wantedFrames).finally(() => {
+        for (const frame of wantedFrames) {
+          if (entry.loading.get(frame) === load) {
+            entry.loading.delete(frame);
+          }
+        }
+      });
+      for (const frame of wantedFrames) {
+        entry.loading.set(frame, load);
+      }
+      joined.push(load);
+    }
+    await Promise.all(joined);
+  }
 
+  private async decodeAndUpload(
+    streamId: string,
+    entry: VideoEntry,
+    wantedFrames: number[],
+  ): Promise<void> {
     const isCurrent = () => this.videos.get(streamId) === entry;
     let decodedFrames: Map<number, VideoFramePayload>;
     try {

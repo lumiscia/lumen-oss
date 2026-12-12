@@ -113,7 +113,6 @@ export interface LumenMediaTarget {
   clear(): void;
   hasFile(kind: FileMediaKind, source: string): boolean;
   hasImage(imageId: string): boolean;
-  hasVideoFrame(streamId: string, frame: number): boolean;
   removeFile(kind: FileMediaKind, source: string): void;
   removeFontFamily(fontFamily: string): void;
   removeImageSource(imageId: string): void;

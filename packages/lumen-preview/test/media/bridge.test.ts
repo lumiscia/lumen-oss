@@ -204,18 +204,28 @@ describe("LumenMediaBridge", () => {
       expect(setVideoFrameYuv.mock.calls[0]?.slice(10, 13)).toEqual([90, 2, 4]);
     });
 
-    it("asks the target which frames it still holds", async () => {
-      const { frames, target } = fakeTarget();
+    it("joins a frame that is still loading instead of decoding it again", async () => {
+      const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
       await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      const gate = deferred();
+      mock.decode = async () => {
+        await gate.promise;
+        return { videoFrame: fakeFrame(), width: 1, height: 1 };
+      };
 
-      await bridge.loadVideoFrame("clip", 0);
-      await bridge.loadVideoFrame("clip", 0);
-      expect(target.setVideoFrame).toHaveBeenCalledTimes(1);
+      const ahead = bridge.loadFrameRequirements({
+        images: [],
+        videos: [{ streamId: "clip", frames: [1, 2] }],
+      });
+      await new Promise((resolve) => setTimeout(resolve));
+      const playhead = bridge.loadVideoFrame("clip", 1);
+      gate.resolve();
+      await Promise.all([ahead, playhead]);
+      expect(mock.frames).toHaveLength(2);
 
-      frames.clear();
-      await bridge.loadVideoFrame("clip", 0);
-      expect(target.setVideoFrame).toHaveBeenCalledTimes(2);
+      await bridge.loadVideoFrame("clip", 1);
+      expect(mock.frames).toHaveLength(3);
     });
   });
 
