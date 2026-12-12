@@ -91,7 +91,8 @@ test("reports what it leaves for review, and writes nothing without write", () =
     // A builder the module re-exports.
     "src/partial.ts:5:10 manual",
     "package.json:1:1 manual",
-    // `assetSource` and an `asset:` template string.
+    // The removed assetSource import, its call and an `asset:` template string.
+    "src/render.ts:3:17 manual",
     "src/render.ts:15:34 manual",
     "src/render.ts:16:21 manual",
     // `e` is a parameter where `lerp` is used.

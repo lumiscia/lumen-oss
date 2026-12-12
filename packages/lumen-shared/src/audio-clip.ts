@@ -49,10 +49,7 @@ export function audioClip(options: AudioPlacement): TimedAudioClip {
   if (durationMs === 0) throw new RangeError("An audio clip must last at least one millisecond.");
   const durationSeconds = typeof durationMs === "number" ? durationMs / 1000 : durationMs.div(1000);
   const start = ms(startMs);
-  const duration =
-    typeof durationSeconds === "number"
-      ? ms(Math.round(durationSeconds * 1000))
-      : durationSeconds.mul(fps);
+  const duration = typeof durationMs === "number" ? ms(durationMs) : durationMs.div(1000).mul(fps);
   const end = start.add(duration);
   const elapsed = frame.sub(start);
   const progress = elapsed.div(duration).clamp(0, 1);
