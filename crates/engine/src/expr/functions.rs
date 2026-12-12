@@ -225,7 +225,7 @@ fn substitute(
     node.map_children(|child| substitute(child, args, level + 1, budget))
 }
 
-pub(crate) fn visit(node: &ExprNode, f: &mut impl FnMut(&ExprNode)) {
+pub(crate) fn visit<'a>(node: &'a ExprNode, f: &mut impl FnMut(&'a ExprNode)) {
     f(node);
     for child in node.children() {
         visit(child, f);

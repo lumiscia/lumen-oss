@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { defineAssets } from "../src/assets.js";
 import { Composition } from "../src/composition.js";
+import { defineComposition, prop } from "../src/template.js";
 import { nodes } from "../src/nodes.js";
 
 const assets = defineAssets({
@@ -51,6 +52,29 @@ describe("asset references in node params", () => {
       `Asset "logo" is in a param that doesn't read assets.`,
     );
     expect(composition.toJSON().nodes).toEqual([]);
+  });
+});
+
+describe("asset references as clip props", () => {
+  test("bind an asset of the prop's kind, or a video to an audio prop", () => {
+    const card = defineComposition({
+      name: "card",
+      props: { music: prop.asset("audio"), photo: prop.asset("image") },
+      build: (c, { music, photo }) => {
+        c.addAudio({ source: music, startSeconds: 0, durationSeconds: 1 });
+        return c.addNode({ type: "media_in", params: { source: photo } });
+      },
+    });
+    const composition = new Composition();
+    composition.addNode(card.clip({ props: { music: assets.clip, photo: assets.logo } }));
+
+    expect(composition.toJSON().nodes[0]).toMatchObject({
+      params: { props: { music: "clip", photo: "logo" } },
+    });
+    expect(() =>
+      // @ts-expect-error an image prop binds images
+      card.clip({ props: { music: assets.music, photo: assets.clip } }),
+    ).toThrow('Prop photo takes image assets, but asset "clip" is video.');
   });
 });
 

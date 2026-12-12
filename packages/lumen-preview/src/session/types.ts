@@ -27,8 +27,8 @@ export interface LumenPreviewMediaEntry {
   /** Limit the video to these container formats. */
   formats?: readonly MediaInputFormat[];
   /**
-   * Disambiguates the source when a node can read several kinds. An incompatible kind
-   * fails as `media.wrong_kind`.
+   * The kind the source holds. One its declaration in the composition doesn't give fails as
+   * `media.wrong_kind`.
    */
   kind?: LumenPreviewMediaKind;
   source: MediaSourceInput;

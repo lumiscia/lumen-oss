@@ -21,6 +21,7 @@ use std::{
 
 use crate::{
     composition::Composition,
+    diagnostic::Diagnostic,
     media::{AssetResolver, BoundSources, MediaBindings},
 };
 use lumen_ffmpeg::{
@@ -210,27 +211,41 @@ pub fn check_composition(
     bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> CheckReport {
+    let checked = checked_composition(payload, staged, assets, bindings, config);
+    CheckReport::new(match checked {
+        Ok((_, diagnostics)) => diagnostics,
+        Err(error) => error.into_diagnostics(),
+    })
+}
+
+/// The composition `payload` describes, with what [`check_composition`] finds in it, or the
+/// diagnostics of a payload that isn't one.
+pub fn checked_composition(
+    payload: &serde_json::Value,
+    staged: &(dyn Fn(&str) -> bool + Sync),
+    assets: Arc<dyn AssetResolver>,
+    bindings: &MediaBindings,
+    config: &RenderConfig,
+) -> Result<(Composition, Vec<Diagnostic>), crate::json::ParseError> {
     let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
     let known_font = |family: &str| {
         staged(family)
             || bindings.asset(family).is_some()
             || fonts.resolve(family, || None).is_some()
     };
-    let checked = resolve_uploaded_timing(payload, staged, Arc::clone(&assets), bindings, config)
-        .and_then(|resolved| crate::json::parse_value(&resolved))
-        .map(|composition| {
-            crate::json::check_composition(
-                &composition,
-                payload,
-                Some(&known_font),
-                Some(&BoundSources {
-                    assets: assets.as_ref(),
-                    bindings,
-                    staged,
-                }),
-            )
-        });
-    CheckReport::new(checked.unwrap_or_else(|error| error.into_diagnostics()))
+    let resolved = resolve_uploaded_timing(payload, staged, Arc::clone(&assets), bindings, config)?;
+    let composition = crate::json::parse_value(&resolved)?;
+    let diagnostics = crate::json::check_composition(
+        &composition,
+        payload,
+        Some(&known_font),
+        Some(&BoundSources {
+            assets: assets.as_ref(),
+            bindings,
+            staged,
+        }),
+    );
+    Ok((composition, diagnostics))
 }
 
 /// `payload` with its timing expressions resolved from the metadata of the uploaded media they

@@ -67,20 +67,34 @@ impl Graph {
     /// only the nodes the `media_output` reaches, which are the ones frames record. The graph
     /// must have passed [`Graph::validate`].
     pub(crate) fn index_reads(&mut self) {
-        self.reads.clear();
+        let mut reads: HashMap<NodeId, OutputSet> = HashMap::new();
+        for id in self.reached() {
+            for read in self.nodes[&id].input_ports().into_iter().flatten() {
+                if !self.nodes[&read.node].output_port_defs().is_empty() {
+                    reads.entry(read.node).or_default().insert(read.port);
+                }
+            }
+        }
+        self.reads = reads;
+    }
+
+    /// The nodes the `media_output` reaches, itself included. The graph must have passed
+    /// [`Graph::validate`].
+    pub(crate) fn reached(&self) -> HashSet<NodeId> {
         let mut reached = HashSet::new();
         let mut pending = vec![self.output()];
         while let Some(id) = pending.pop() {
-            if !reached.insert(id) {
-                continue;
-            }
-            for read in self.nodes[&id].input_ports().into_iter().flatten() {
-                if !self.nodes[&read.node].output_port_defs().is_empty() {
-                    self.reads.entry(read.node).or_default().insert(read.port);
-                }
-                pending.push(read.node);
+            if reached.insert(id) {
+                pending.extend(
+                    self.nodes[&id]
+                        .input_ports()
+                        .into_iter()
+                        .flatten()
+                        .map(|read| read.node),
+                );
             }
         }
+        reached
     }
 
     /// Wires output `from_port` of `from_node` into the named input of `to_node`. A variadic

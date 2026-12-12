@@ -60,7 +60,7 @@ pub fn timing_preflight(root: &Value) -> Result<TimingPreflight<'_>, ParseError>
         .collect();
     let document = if inputs.is_empty() {
         resolve_parsed(root, &timings, &mut |_| {
-            Err("no metadata was given for it".into())
+            Err(Unavailable::Missing("no metadata was given for it".into()))
         })?
     } else {
         let mut copy = root.clone();
@@ -94,65 +94,76 @@ pub fn resolve_timing<'a>(
     mut media: impl FnMut(&str) -> Option<MediaTiming>,
 ) -> Result<Cow<'a, Value>, ParseError> {
     resolve_with(root, &mut |name| {
-        media(name).ok_or_else(|| "no metadata was given for it".to_string())
+        media(name).ok_or_else(|| Unavailable::Missing("no metadata was given for it".into()))
     })
 }
 
-/// [`resolve_timing`] with the metadata of media that `store` resolves, each read once.
+/// [`resolve_timing`] with the metadata of media that `store` resolves as its declared kind, each
+/// read once. Media that fails to resolve fails as it would in a render.
 pub fn resolve_timing_from_store<'a>(
     root: &'a Value,
     store: &dyn MediaStore,
 ) -> Result<Cow<'a, Value>, ParseError> {
+    let assets = declared_assets(root);
     let mut probed = BTreeMap::new();
     resolve_with(root, &mut |name| {
+        // Validation refuses a read of a name `assets` doesn't declare.
+        let Some(&kind) = assets.get(name) else {
+            return Err(Unavailable::Missing("it isn't a declared asset".into()));
+        };
         probed
             .entry(name.to_string())
-            .or_insert_with(|| probe_media_timing(store, name).map_err(|error| error.to_string()))
+            .or_insert_with(|| probe_media_timing(store, name, kind).map_err(Unavailable::Media))
             .clone()
     })
 }
 
-/// The metadata of `source` as `store` resolves it: a video of more than one frame, else audio,
-/// else a video's single frame, else an image. A still beside sound, such as cover art, is audio.
-pub fn probe_media_timing(store: &dyn MediaStore, source: &str) -> Result<MediaTiming, MediaError> {
-    let video = resolve_as::<dyn VideoFrameResolver>(store, source).map(|(_, video)| {
-        let metadata = video.metadata();
-        let fps = video.exact_fps();
-        MediaTiming {
-            duration_seconds: (fps > 0.0).then(|| f64::from(metadata.frame_count) / fps),
-            width: Some(metadata.width),
-            height: Some(metadata.height),
-            fps: Some(fps),
-            frames: Some(u64::from(metadata.frame_count)),
+/// The metadata of `source`, an asset declared as `kind`, as `store` resolves it as that kind.
+pub fn probe_media_timing(
+    store: &dyn MediaStore,
+    source: &str,
+    kind: AssetKind,
+) -> Result<MediaTiming, MediaError> {
+    match kind {
+        AssetKind::Video => {
+            resolve_as::<dyn VideoFrameResolver>(store, source).map(|(_, video)| {
+                let metadata = video.metadata();
+                let fps = video.exact_fps();
+                MediaTiming {
+                    duration_seconds: (fps > 0.0).then(|| f64::from(metadata.frame_count) / fps),
+                    width: Some(metadata.width),
+                    height: Some(metadata.height),
+                    fps: Some(fps),
+                    frames: Some(u64::from(metadata.frame_count)),
+                }
+            })
         }
-    });
-    if video
-        .as_ref()
-        .is_ok_and(|video| video.frames.is_some_and(|frames| frames > 1))
-    {
-        return video;
-    }
-    if let Ok((_, audio)) = resolve_as::<dyn AudioResolver>(store, source) {
-        return Ok(MediaTiming {
-            duration_seconds: audio.duration_seconds(),
-            ..MediaTiming::default()
-        });
-    }
-    let error = match video {
-        Ok(video) => return Ok(video),
-        Err(error) => error,
-    };
-    match resolve_as::<dyn ImageResolver>(store, source) {
-        Ok((_, image)) => {
-            let metadata = image.metadata();
-            Ok(MediaTiming {
-                width: Some(metadata.width),
-                height: Some(metadata.height),
+        AssetKind::Audio => {
+            resolve_as::<dyn AudioResolver>(store, source).map(|(_, audio)| MediaTiming {
+                duration_seconds: audio.duration_seconds(),
                 ..MediaTiming::default()
             })
         }
-        Err(_) => Err(error),
+        AssetKind::Image => resolve_as::<dyn ImageResolver>(store, source).map(|(_, image)| {
+            let metadata = image.metadata();
+            MediaTiming {
+                width: Some(metadata.width),
+                height: Some(metadata.height),
+                ..MediaTiming::default()
+            }
+        }),
+        // Validation refuses a timing read of any other kind.
+        _ => Ok(MediaTiming::default()),
     }
+}
+
+/// Why a timing expression has no metadata for a name it reads.
+#[derive(Clone)]
+enum Unavailable {
+    /// The host gave none, for the reason held.
+    Missing(String),
+    /// Resolving the media failed.
+    Media(MediaError),
 }
 
 /// What a timing expression gives.
@@ -171,6 +182,23 @@ struct Timing {
 }
 
 impl Timing {
+    /// The `media_*` reads of a literal name in the expression, and for a parameter also those
+    /// written in its text, which resolution replaces where they stand.
+    fn reads(&self) -> Vec<(BuiltinFn, String)> {
+        let mut reads = Vec::new();
+        visit(self.expression.ast(), &mut |node| {
+            if let Some((builtin, name)) = media_read(node) {
+                reads.push((builtin, name.to_string()));
+            }
+        });
+        if matches!(self.unit, Unit::Parameter) {
+            // Text that doesn't tokenize fails when it resolves.
+            let calls = crate::expr::media_calls(&self.expression.source).unwrap_or_default();
+            reads.extend(calls.into_iter().map(|(_, builtin, name)| (builtin, name)));
+        }
+        reads
+    }
+
     fn error(&self, details: impl std::fmt::Display) -> LumenError {
         invalid(
             self.pointer.clone(),
@@ -194,7 +222,7 @@ fn invalid(pointer: String, source: &str, highlight: &str, details: String) -> L
 
 fn resolve_with<'a>(
     root: &'a Value,
-    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, Unavailable>,
 ) -> Result<Cow<'a, Value>, ParseError> {
     let timings = timings(root).map_err(|errors| ParseError::new(root, errors))?;
     resolve_parsed(root, &timings, media)
@@ -203,7 +231,7 @@ fn resolve_with<'a>(
 fn resolve_parsed<'a>(
     root: &'a Value,
     timings: &[Timing],
-    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, Unavailable>,
 ) -> Result<Cow<'a, Value>, ParseError> {
     if timings.is_empty() {
         return Ok(Cow::Borrowed(root));
@@ -353,15 +381,9 @@ pub(super) fn timing_reads(root: &Value) -> BTreeSet<String> {
 
 /// The names `timings` read media of.
 fn read_names(timings: &[Timing]) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    for timing in timings {
-        visit(timing.expression.ast(), &mut |node| {
-            if let Some((_, name)) = media_read(node) {
-                names.insert(name.to_string());
-            }
-        });
-    }
-    names
+    (timings.iter())
+        .flat_map(|timing| timing.reads().into_iter().map(|(_, name)| name))
+        .collect()
 }
 
 /// The kinds `root`'s `assets` declares, leaving out what isn't a declaration, which loading the
@@ -380,15 +402,11 @@ fn declared_assets(root: &Value) -> BTreeMap<String, AssetKind> {
 /// asset whose kind has no such value: a width of audio, a duration of an image, or a frame rate
 /// or frame count of anything but a video.
 fn asset_problem(timing: &Timing, assets: &BTreeMap<String, AssetKind>) -> Option<LumenError> {
-    let mut error = None;
-    visit(timing.expression.ast(), &mut |node| {
-        let Some((builtin, name)) = media_read(node).filter(|_| error.is_none()) else {
-            return;
-        };
+    timing.reads().into_iter().find_map(|(builtin, name)| {
         let call = format!("`{}('{name}')`", builtin.name());
         let source = &timing.expression.source;
         let pointer = timing.pointer.as_str().into();
-        error = match assets.get(name) {
+        match assets.get(&name) {
             None => Some(
                 GraphValidationError::UndeclaredAsset {
                     at: At::default(),
@@ -422,9 +440,8 @@ fn asset_problem(timing: &Timing, assets: &BTreeMap<String, AssetKind>) -> Optio
                     .into()
                 })
             }
-        };
-    });
-    error
+        }
+    })
 }
 
 /// `node` as a `media_*` read of a literal name.
@@ -497,14 +514,28 @@ pub(crate) fn frame_dependent_read(part: &ExprNode) -> Option<String> {
     }
 }
 
-/// What the `media_*` call `builtin` reads of the media `name`.
-pub(crate) fn media_value(
+/// What the `media_*` call `builtin` in `timing` reads of the media `name`.
+fn media_value(
+    timing: &Timing,
     builtin: BuiltinFn,
     name: &str,
-    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
-) -> Result<f64, String> {
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, Unavailable>,
+) -> Result<f64, LumenError> {
     let call = format!("`{}('{name}')`", builtin.name());
-    let metadata = media(name).map_err(|why| format!("reads {call}, but {why}"))?;
+    let metadata = media(name).map_err(|why| match why {
+        Unavailable::Missing(why) => timing.error(format!("reads {call}, but {why}")),
+        Unavailable::Media(error) => error.into(),
+    })?;
+    metadata_value(builtin, name, &metadata)
+        .map_err(|why| timing.error(format!("reads {call}, but {why}")))
+}
+
+/// What the `media_*` call `builtin` reads of `metadata`, the media `name`'s, or why it has none.
+pub(crate) fn metadata_value(
+    builtin: BuiltinFn,
+    name: &str,
+    metadata: &MediaTiming,
+) -> Result<f64, String> {
     let (what, value) = match builtin {
         BuiltinFn::MediaDuration => ("duration", metadata.duration_seconds),
         BuiltinFn::MediaWidth => ("width", metadata.width.map(f64::from)),
@@ -513,21 +544,20 @@ pub(crate) fn media_value(
         BuiltinFn::MediaFrames => ("frame count", metadata.frames.map(|frames| frames as f64)),
         _ => unreachable!("only media reads have a name"),
     };
-    value.ok_or_else(|| format!("reads {call}, but `{name}` has no {what}"))
+    value.ok_or_else(|| format!("`{name}` has no {what}"))
 }
 
 /// The value `timing` resolves to, as the number its value holds.
 fn value(
     timing: &Timing,
     ctx: &ExpressionContext<'_>,
-    media: &mut dyn FnMut(&str) -> Result<MediaTiming, String>,
+    media: &mut dyn FnMut(&str) -> Result<MediaTiming, Unavailable>,
 ) -> Result<Value, LumenError> {
     if matches!(timing.unit, Unit::Parameter) {
         let mut source = timing.expression.source.clone();
         let calls = crate::expr::media_calls(&source).map_err(|error| timing.error(error))?;
         for (span, function, name) in calls.into_iter().rev() {
-            let number =
-                media_value(function, &name, media).map_err(|error| timing.error(error))?;
+            let number = media_value(timing, function, &name, media)?;
             source.replace_range(span, &number.to_string());
         }
         return Ok(Value::String(format!("={source}")));
@@ -541,12 +571,11 @@ fn value(
             Ok(ExprNode::Builtin(builtin, args))
         }
         node => match media_read(&node) {
-            Some((builtin, name)) => media_value(builtin, name, media)
+            Some((builtin, name)) => media_value(timing, builtin, name, media)
                 .map(|value| ExprNode::Literal(ExpressionValue::Number(value))),
             None => Ok(node),
         },
-    });
-    let expression = expression.map_err(|details| timing.error(details))?;
+    })?;
     let value = expression
         .evaluate(ctx)
         .map_err(|error| timing.error(format!("fails: {error}")))?;
@@ -715,6 +744,23 @@ mod tests {
             resolve_timing(&literal, |_| None).unwrap(),
             std::borrow::Cow::Borrowed(_)
         ));
+    }
+
+    #[test]
+    fn a_parameter_never_probes_media_it_does_not_declare() {
+        let mut root = document(json!(90), json!(1000));
+        root["functions"]["ignore(x)"] = json!("1");
+        root["nodes"][0]["params"]["paint"] =
+            json!("=rgb(ignore(media_width('sample.png')), 0, 0)");
+        let probed = std::cell::Cell::new(false);
+        let error = resolve_timing(&root, |_| {
+            probed.set(true);
+            None
+        })
+        .unwrap_err();
+        assert!(!probed.get(), "an undeclared name is never read");
+        let codes: Vec<_> = error.diagnostics().iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["asset.undeclared"]);
     }
 
     #[test]

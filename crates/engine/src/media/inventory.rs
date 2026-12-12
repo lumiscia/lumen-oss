@@ -10,7 +10,9 @@ use crate::{
     error::At,
     expr::Expression,
     gpu::frame_graph::RecordNode,
-    node::{ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind},
+    node::{
+        ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind, PropertyEval, PropertyRead,
+    },
 };
 
 use super::AssetKind;
@@ -289,6 +291,20 @@ fn walk_nodes<'a>(
                     family,
                     at: at(id, &param),
                 });
+            }
+        }
+        // Text measured in a family reads it as a font.
+        for param in node.param_ids() {
+            let Some(PropertyRead::Expr(expression)) = node.get_property(param) else {
+                continue;
+            };
+            for family in crate::expr::measured_families(expression) {
+                if !family.is_empty() {
+                    f(Found::Font {
+                        family,
+                        at: at(id, param),
+                    });
+                }
             }
         }
     }

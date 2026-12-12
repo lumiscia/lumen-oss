@@ -36,7 +36,8 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
 }
 
 /// What a composition needs before it renders: `{ media, fonts }`, as
-/// `Composition::media_dependencies` lists them. Throws as `loadComposition` would on a
+/// `Composition::media_dependencies` lists them, with the names its timing expressions read in
+/// `timing` and its declared kinds in `assets`. Throws as `loadComposition` would on a
 /// composition the engine rejects, with its `diagnostics`.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "mediaDependencies")]
 pub fn media_dependencies(
@@ -59,15 +60,19 @@ pub fn media_dependencies(
         }
     }
     #[derive(serde::Serialize)]
-    struct Inventory {
+    struct Inventory<'a> {
         #[serde(flatten)]
         inventory: lumen_engine::media::MediaInventory,
         #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         timing: std::collections::BTreeMap<String, Vec<lumen_engine::media::AssetKind>>,
+        /// The kind each name is declared as, which is how the page loads what it binds to it.
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        assets: &'a std::collections::BTreeMap<String, lumen_engine::media::AssetKind>,
     }
     serde_json::to_string(&Inventory {
         inventory,
         timing: preflight.inputs,
+        assets: composition.assets(),
     })
     .ok()
     .and_then(|json| js_sys::JSON::parse(&json).ok())

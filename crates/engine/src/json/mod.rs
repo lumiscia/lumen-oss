@@ -1610,24 +1610,29 @@ fn source_errors(
 ) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     crate::media::walk_media(composition, &mut |found| {
-        let (source, kinds, at) = match found {
+        let (source, checks, at) = match found {
             Found::Media {
                 source, kinds, at, ..
-            } => {
-                let kinds = match composition.assets().get(source) {
-                    Some(&declared) => crate::composition::asset_reads(declared, &kinds),
-                    None => kinds,
-                };
-                (source, kinds, at)
-            }
+            } => match composition.assets().get(source) {
+                // What is bound must be the declared kind however it is read, and a video read
+                // for its sound must also have sound.
+                Some(&declared) => {
+                    let reads = crate::composition::asset_reads(declared, &kinds);
+                    (source, vec![vec![declared], reads], at)
+                }
+                None => (source, vec![kinds], at),
+            },
             Found::Font { family, at } if sources.checks_font(family) => {
-                (family, vec![AssetKind::Font], MediaLocation::Node(at))
+                (family, vec![vec![AssetKind::Font]], MediaLocation::Node(at))
             }
             Found::Font { .. } => return,
         };
-        if let Err(error) = sources.check_source(source, &kinds) {
-            let error = LumenError::from(error).media_used_as(&kinds, || at);
-            errors.push(Diagnostic::from_error(&error, root));
+        for kinds in checks {
+            if let Err(error) = sources.check_source(source, &kinds) {
+                let error = LumenError::from(error).media_used_as(&kinds, || at.clone());
+                errors.push(Diagnostic::from_error(&error, root));
+                break;
+            }
         }
     });
     errors

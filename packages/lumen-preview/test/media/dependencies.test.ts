@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   bindInputs,
   previewDependencies,
+  type PreviewInventory,
   type PreviewMediaEntry,
 } from "../../src/media/dependencies.js";
-// lumen-server checks the same cases against its media root and asset store.
+// lumen-server checks these sources against its media root.
 import rulesSource from "../../../../crates/engine/tests/fixtures/source-rules.json?raw";
 
 type Rules = { cases: { source: string; provided: boolean; code: string | null }[] };
@@ -27,17 +28,27 @@ function inventory(media: { source: string; kinds: MediaSourceKind[] }[]): Media
 const entries = (media: Record<string, PreviewMediaEntry>) => new Map(Object.entries(media));
 
 describe("previewDependencies", () => {
-  it("accepts the sources lumen-server accepts, and fails the others with its code", () => {
-    for (const { code, provided, source } of rules.cases) {
-      const media = entries(provided ? { [source]: { source: "https://a.test/file" } } : {});
-      const [dependency] = previewDependencies(
-        inventory([{ kinds: ["model"], source }]),
-        media,
-        new Map(),
-      );
-      const failure = dependency && "failure" in dependency.load ? dependency.load.failure : null;
-      expect(failure?.code ?? null, source).toBe(code);
+  it("reads any source it has an entry for, and fails the others as not found", () => {
+    for (const { source } of rules.cases) {
+      for (const provided of [true, false]) {
+        const media = entries(provided ? { [source]: { source: "https://a.test/file" } } : {});
+        const [dependency] = previewDependencies(
+          inventory([{ kinds: ["model"], source }]),
+          media,
+          new Map(),
+        );
+        const failure = dependency && "failure" in dependency.load ? dependency.load.failure : null;
+        expect(failure?.code ?? null, source).toBe(provided ? null : "media.not_found");
+      }
     }
+    const [remote] = previewDependencies(
+      inventory([{ kinds: ["image"], source: "https://cdn.test/a.png" }]),
+      new Map(),
+      new Map(),
+    );
+    expect(remote?.load).toMatchObject({
+      failure: { details: expect.stringContaining("remote media sources aren't read") },
+    });
   });
 
   it("names where a missing source is used and what it is read as", () => {
@@ -60,22 +71,40 @@ describe("previewDependencies", () => {
     });
   });
 
-  it("reads an entry named `.cube` as a LUT where a use can read either kind", () => {
-    const either: MediaSourceKind[] = ["environment", "lut"];
-    const kinds = previewDependencies(
-      inventory([
-        { kinds: either, source: "warm" },
-        { kinds: either, source: "dusk" },
-      ]),
-      entries({
-        // `.cube` counts in a URL's path, not in its query.
-        dusk: { source: "https://a.test/dusk.hdr?grade=warm.cube" },
-        warm: { source: "https://a.test/warm.cube?v=2" },
-      }),
+  it("loads a declared asset as its kind whatever reads it", () => {
+    const film = {
+      fonts: [],
+      media: [
+        {
+          kinds: ["audio"],
+          source: "film",
+          uses: [
+            {
+              at: { type: "audioClip", clip: "a", track: "t", index: 0 },
+              kinds: ["audio"],
+            },
+          ],
+        },
+        { kinds: ["video"], source: "intro", uses: [] },
+      ],
+      assets: { film: "video", intro: "video" },
+    } as const satisfies PreviewInventory;
+    const keys = previewDependencies(
+      film,
+      entries({ film: { source: "https://a.test/film.mp4" }, intro: { source: "intro.mp4" } }),
       new Map(),
     ).map(({ key }) => key);
 
-    expect(kinds).toEqual(["lut:warm", "environment:dusk"]);
+    expect(keys).toEqual(["audio:film", "video:film", "video:intro"]);
+
+    const sound = previewDependencies(
+      film,
+      entries({ film: { kind: "audio", source: "film.wav" }, intro: { source: "intro.mp4" } }),
+      new Map(),
+    ).find(({ key }) => key === "video:film");
+    expect(sound?.load).toMatchObject({
+      failure: { code: "media.wrong_kind", found: "audio", wanted: ["video"] },
+    });
   });
 
   it("loads a source read as video and as audio once for each, and nothing unnamed", () => {
@@ -86,29 +115,10 @@ describe("previewDependencies", () => {
     );
 
     expect(dependencies.map(({ key }) => key)).toEqual([
-      "audio:clip.mp4",
       "video:clip.mp4",
+      "audio:clip.mp4",
       "font:Inter",
     ]);
-  });
-
-  it("reads a source of several kinds as its entry or blob says, else as its first", () => {
-    const either = inventory([
-      { kinds: ["image", "video"], source: "a" },
-      { kinds: ["image", "video"], source: "b" },
-      { kinds: ["image", "video"], source: "c" },
-    ]);
-    const kinds = previewDependencies(
-      either,
-      entries({
-        a: { kind: "video", source: "a.mp4" },
-        b: { source: new Blob([], { type: "video/mp4" }) },
-        c: { source: "c.bin" },
-      }),
-      new Map(),
-    ).map(({ kind }) => kind);
-
-    expect(kinds).toEqual(["video", "video", "image"]);
   });
 
   it("fails an entry whose kind the composition doesn't read it as", () => {
@@ -149,5 +159,20 @@ describe("bindInputs", () => {
       Inter: "https://a.test/inter.ttf",
     });
     expect([...media.keys()]).toEqual(["clip", "Inter", "Brand", "logo"]);
+  });
+
+  it("binds a declared asset as its declared kind, whether or not a literal family names it", () => {
+    const declared = {
+      ...inventory([]),
+      fonts: [{ family: "Brand", uses: [] }],
+      assets: { Brand: "image", Title: "font" },
+    } satisfies PreviewInventory;
+    const { fonts, media } = bindInputs(declared, [
+      { name: "Brand", role: "asset", source: "https://a.test/brand.png" },
+      { name: "Title", role: "asset", source: "https://a.test/title.ttf" },
+    ]);
+
+    expect([...fonts.keys()]).toEqual(["Title"]);
+    expect([...media.keys()]).toEqual(["Brand"]);
   });
 });

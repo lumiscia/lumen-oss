@@ -58,7 +58,12 @@ fn composition(nodes: Vec<Value>, connections: Vec<Value>) -> Value {
 /// inputs its `fill_2d` and for material inputs a `material_3d`, and its output wired to the
 /// media output: through a `render_3d` when it is a scene, a shape and a `render_3d` when it is a
 /// material, and a `render_2d` when it is a drawing, which a geometry reaches through a `fill_2d`.
-fn composition_with_node(node: &NodeSchemaDef, params: Value) -> Value {
+/// A `media_in` whose source `params` leaves unset shows a declared video.
+fn composition_with_node(node: &NodeSchemaDef, mut params: Value) -> Value {
+    let shows_clip = node.kind == "media_in" && params.get("source").is_none();
+    if shows_clip {
+        params["source"] = json!("clip");
+    }
     let mut nodes = vec![json!({ "id": 1, "type": node.kind, "params": params })];
     let mut connections = Vec::new();
     for input in node.inputs.iter().filter(|input| !input.optional) {
@@ -117,7 +122,11 @@ fn composition_with_node(node: &NodeSchemaDef, params: Value) -> Value {
         }
     };
     connections.push(json!({ "from_node": output, "to_node": OUTPUT_ID, "to_port": "source" }));
-    composition(nodes, connections)
+    let mut composition = composition(nodes, connections);
+    if shows_clip {
+        composition["assets"] = json!({ "clip": "video" });
+    }
+    composition
 }
 
 #[test]
@@ -129,8 +138,13 @@ fn expression_support_matches_engine_parsing() {
             let label = format!("{}.{}", node.kind, param.id);
             if let Some(default) = default_param(&schema, node.kind, param.id) {
                 let literal = composition_with_node(&node, json!({ param.id: default }));
-                lumen_engine::json::parse_value(&literal)
-                    .unwrap_or_else(|error| panic!("{label} literal should parse: {error:#}"));
+                // A `media_in` the output shows must name its media.
+                let empty_source = label == "media_in.source";
+                assert_eq!(
+                    lumen_engine::json::parse_value(&literal).is_ok(),
+                    !empty_source,
+                    "{label} literal"
+                );
                 assert!(
                     validator.is_valid(&literal),
                     "{label} literal should validate"

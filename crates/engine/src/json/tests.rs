@@ -628,6 +628,7 @@ fn parses_and_evaluates_vec2_expression() {
             height: 600,
             graph: Some(composition.graph()),
             media: None,
+            assets: None,
             glyph: None,
             instance: None,
             props: None,
@@ -2211,6 +2212,33 @@ fn check_warns_of_literal_families_the_host_cannot_resolve() {
     parse_value(&document).unwrap();
 }
 
+#[test]
+fn a_literal_family_text_is_measured_in_is_a_read_of_it() {
+    let mut document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "assets": { "Brand": "font" },
+        "nodes": [
+            { "id": 1, "type": "background", "params": {
+                "paint": "=rgb(text_width('a', 16, 0, 'Brand'), 0, 0)"
+            } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    });
+    let unknown = |_: &str| false;
+    let paint = "/nodes/0/params/paint";
+    assert_eq!(
+        codes_and_paths(&check_value(&document, Some(&unknown), None)),
+        [("media.not_found", paint, Some(1))]
+    );
+    document["assets"]["Brand"] = "image".into();
+    assert_eq!(
+        codes_and_paths(&check_value(&document, Some(&unknown), None)),
+        [("asset.wrong_kind", paint, Some(1))]
+    );
+}
+
 #[cfg(feature = "3d")]
 #[test]
 fn check_warns_of_a_text_3d_family_the_host_cannot_resolve() {
@@ -2523,6 +2551,40 @@ fn a_masked_shadow_catcher_is_reported_at_the_materials_alpha_mode() {
             "/nodes/3/params/alpha_mode",
             masked.replace("{}", "4").as_str()
         ),]
+    );
+}
+
+#[test]
+fn empty_sources_fail_where_media_must_play() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "source": "" } },
+            { "id": 2, "type": "media_in", "params": {} },
+            { "id": 3, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
+        "audio": {
+            "tracks": [{ "id": "t" }],
+            "clips": [
+                { "id": "a", "source_id": "", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+            ]
+        }
+    });
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [
+            ("node.invalid_param", "/nodes/0/params/source", Some(1)),
+            ("audio.invalid", "/audio/clips/0/source_id", None),
+        ]
+    );
+    assert!(
+        diagnostics[1]
+            .message
+            .contains("audio clip `a` on track `t`: the source is empty"),
+        "{diagnostics:?}"
     );
 }
 

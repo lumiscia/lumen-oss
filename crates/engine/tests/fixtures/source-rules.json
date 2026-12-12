@@ -1,5 +1,5 @@
 {
-  "about": "Which media sources lumen-server and the browser preview accept for the same composition. `provided` means the host has the source: a file at that path under the server's media root, and an entry under the source as written in the preview's `media`. `code` is the failure both report, or null when both read it.",
+  "about": "Which media sources lumen-server reads from its media root. `provided` means a file at that path under the root. `code` is the failure it reports, or null when it reads the file. The browser preview reads any source it has an entry for, and fails the others with `media.not_found`.",
   "cases": [
     { "source": "photo.png", "provided": true, "code": null },
     { "source": "photo.png", "provided": false, "code": "media.not_found" },

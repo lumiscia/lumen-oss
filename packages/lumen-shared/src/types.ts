@@ -753,9 +753,13 @@ type AssetPropName<TProps extends PropDeclarations> = {
   [TName in keyof TProps]: TProps[TName] extends AssetPropDeclaration ? TName : never;
 }[keyof TProps];
 
+/** The kinds of asset a prop of `TKind` binds: its own, and a video for its sound. */
+type PropAssetKind<TKind extends AssetKind> = TKind | (TKind extends "audio" ? "video" : never);
+
 /**
  * Prop values for a clip. Strings are literal text; pass an `Expr` for an expression. Each asset
- * prop is required: the name of its media, or a forwarded read of an asset prop of the same kind.
+ * prop is required: the name of its media, a declared asset it binds, or a forwarded read of an
+ * asset prop of the same kind.
  */
 export type ClipPropInputs<TProps extends PropDeclarations> = [keyof TProps] extends [never]
   ? Readonly<Record<string, never>>
@@ -769,7 +773,7 @@ export type ClipPropInputs<TProps extends PropDeclarations> = [keyof TProps] ext
       readonly [TName in AssetPropName<TProps>]: TProps[TName] extends AssetPropDeclaration<
         infer TKind
       >
-        ? string | AssetRead<TKind> | AssetRef<string, TKind>
+        ? string | AssetRead<TKind> | AssetRef<string, PropAssetKind<TKind>>
         : never;
     };
 

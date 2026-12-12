@@ -14,10 +14,12 @@ use crate::{
         AssetKind, Found, MediaLocation, binding_name_problem, source_name_problem, walk_media,
     },
     node::{
-        Deferred, Node, NodeKind,
+        Deferred, MediaValue, Node, NodeKind,
         source::media_in::{MediaIn, MediaInSourceKind},
     },
 };
+
+const EMPTY_SOURCE: &str = "the source is empty: name a declared asset";
 
 /// Sets what each `media_in` shows from the kind of asset its source is: the declared kind of the
 /// name it holds, or the kind of the asset prop it reads.
@@ -112,7 +114,7 @@ pub(super) fn asset_problems(composition: &Composition) -> Vec<LumenError> {
             }
         };
         let problem = match source_name_problem(name) {
-            Some(reserved) => Problem::Reserved(reserved),
+            Some(reserved) => Problem::Invalid(reserved),
             None => match problem {
                 Some(problem) => problem,
                 None => return,
@@ -130,9 +132,22 @@ pub(super) fn asset_problems(composition: &Composition) -> Vec<LumenError> {
         }),
     );
     for (template, graph, props) in scenes {
+        let reached = graph.reached();
         let mut nodes: Vec<&NodeKind> = graph.nodes.values().collect();
         NodeKind::sort_by_id(&mut nodes);
         for node in nodes {
+            if let NodeKind::MediaIn(media) = node
+                && matches!(&media.params.source, Deferred::Value(source) if source.is_empty())
+                && reached.contains(&node.id())
+            {
+                errors.push(
+                    DocumentError::InvalidParam {
+                        at: At::param(node.id(), "source").in_template(template),
+                        details: format!("`source`: {EMPTY_SOURCE}"),
+                    }
+                    .into(),
+                );
+            }
             if let NodeKind::MediaIn(media) = node
                 && source_kind(media, assets, props) == Some(AssetKind::Image)
                 && let Some(param) = media.playback_params_set().first()
@@ -148,6 +163,36 @@ pub(super) fn asset_problems(composition: &Composition) -> Vec<LumenError> {
                     .into(),
                 );
             }
+        }
+    }
+    errors.extend(empty_clip_sources(composition));
+    errors
+}
+
+/// An error for each audio clip with an empty source, which has nothing to play.
+fn empty_clip_sources(composition: &Composition) -> Vec<LumenError> {
+    let timelines = std::iter::once((None, composition.audio())).chain(
+        (composition.compositions().iter())
+            .map(|(name, template)| (Some(name.as_str()), template.audio.as_ref())),
+    );
+    let mut errors = Vec::new();
+    for (template, audio) in timelines {
+        for (index, clip) in audio
+            .map_or(&[][..], |audio| &audio.clips)
+            .iter()
+            .enumerate()
+        {
+            clip.for_each_media_source(&mut |source| {
+                if matches!(source.value, MediaValue::Literal("")) {
+                    let at = MediaLocation::AudioClip {
+                        template: template.map(str::to_string),
+                        track: clip.track_id.clone(),
+                        clip: clip.id.clone(),
+                        index,
+                    };
+                    errors.push(Problem::Invalid(EMPTY_SOURCE.into()).error(at));
+                }
+            });
         }
     }
     errors
@@ -168,7 +213,7 @@ pub(crate) fn unused_assets(composition: &Composition) -> Vec<&str> {
 }
 
 enum Problem {
-    Reserved(String),
+    Invalid(String),
     Undeclared(String),
     WrongKind(String),
 }
@@ -189,13 +234,18 @@ impl Problem {
             ),
         };
         match self {
-            Self::Reserved(details) => match &at.param {
+            Self::Invalid(details) => match &at.param {
                 Some(param) => DocumentError::InvalidParam {
                     details: format!("`{param}`: {details}"),
                     at,
                 }
                 .into(),
-                None => GraphValidationError::InvalidAudio { at, field, details }.into(),
+                None => GraphValidationError::InvalidAudio {
+                    at,
+                    field,
+                    details: format!("{clip}{details}"),
+                }
+                .into(),
             },
             Self::Undeclared(details) => GraphValidationError::UndeclaredAsset {
                 at,

@@ -78,6 +78,11 @@ impl MediaBindings {
         }
     }
 
+    /// Whether `name` is bound to anything.
+    pub fn binds(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     /// The path a host looks up for `source`: the file bound to it, or `source` itself.
     pub fn path<'a>(&'a self, source: &'a str) -> &'a str {
         self.file(source).unwrap_or(source)

@@ -428,7 +428,7 @@ impl SourceChecker for LocalMediaStore {
     }
 
     fn checks_font(&self, family: &str) -> bool {
-        self.bindings.asset(family).is_some()
+        self.bindings.binds(family)
     }
 }
 
@@ -482,7 +482,7 @@ impl MediaStore for LocalMediaStore {
     }
 
     fn requires_font(&self, family: &str) -> bool {
-        self.bindings.asset(family).is_some()
+        self.bindings.binds(family)
     }
 }
 
@@ -670,10 +670,9 @@ mod tests {
         }
     }
 
-    /// The cases `@lumiscia/lumen-preview` checks too, so the server and the browser preview accept
-    /// the same sources for the same composition.
+    /// Which sources resolve under the media root.
     #[test]
-    fn sources_resolve_as_the_browser_preview_resolves_them() {
+    fn sources_resolve_only_inside_the_media_root() {
         #[derive(serde::Deserialize)]
         struct Case {
             source: String,
@@ -1344,16 +1343,20 @@ mod tests {
             }
         }
         let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
-        let video = crate::json::probe_media_timing(&store, "clip.mp4").unwrap();
+        let probe = |source, kind| crate::json::probe_media_timing(&store, source, kind);
+        let video = probe("clip.mp4", AssetKind::Video).unwrap();
         assert_eq!(
             (video.width, video.height, video.frames, video.fps),
             (Some(32), Some(16), Some(60), Some(60000.0 / 1001.0))
         );
-        let audio = crate::json::probe_media_timing(&store, "tone.wav").unwrap();
+        let audio = probe("tone.wav", AssetKind::Audio).unwrap();
         assert!(
             audio.frames.is_none() && (audio.duration_seconds.unwrap() - 0.5).abs() < 1e-3,
             "{audio:?}"
         );
+        // Media is read only as its declared kind.
+        let error = probe("tone.wav", AssetKind::Video).unwrap_err();
+        assert_eq!(error.code(), "media.wrong_kind", "{error}");
 
         let document = |duration_frames: &str| {
             serde_json::json!({
@@ -1379,7 +1382,8 @@ mod tests {
 
         let missing = document("=media_frames('missing.mp4')");
         let error = crate::json::resolve_timing_from_store(&missing, &store).unwrap_err();
-        assert!(error.to_string().contains("not found"), "{error}");
+        let codes: Vec<_> = error.diagnostics().iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["media.not_found"], "{error}");
 
         // A server reads only uploaded media before the render starts.
         let staged = |name: &str| name == "tone.wav";

@@ -188,6 +188,41 @@ fn check_follows_bindings_and_rejects_a_bad_assets_file() {
 }
 
 #[test]
+fn a_font_binding_that_fails_is_an_error_for_every_family() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let composition = write(
+        &root.join("c.json"),
+        &json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 16, "height": 16 },
+            "nodes": [
+                { "id": 1, "type": "text", "params": { "content": [
+                    { "text": "a", "font_family": "Roboto" },
+                    { "text": "b", "font_family": "Brand" }
+                ] } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+        }),
+    );
+    let assets = write(
+        &root.join("assets.json"),
+        &json!({
+            "Roboto": { "file": "missing.ttf" },
+            "Brand": { "file": "missing.ttf" }
+        }),
+    );
+    let output = lumen(None, root, &["check", &composition, "--assets", &assets]);
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for span in 0..2 {
+        let at = format!("error media.not_found at /nodes/0/params/content/{span}/font_family");
+        assert!(stdout.contains(&at), "{stdout}");
+    }
+}
+
+#[test]
 fn render_reads_bound_images_videos_and_audio() {
     let Some(icd) = lavapipe_icd() else { return };
     let dir = tempfile::tempdir().unwrap();

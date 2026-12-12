@@ -4,9 +4,9 @@ import type {
   EvaluateRequest,
   FrameRequirements,
   ModelInfo,
-  MediaInventory,
 } from "@lumiscia/lumen-types";
 
+import type { PreviewInventory } from "./media/dependencies.js";
 import { LumenMediaBridge, toUint8Array } from "./media/index.js";
 import type {
   FileMediaKind,
@@ -65,12 +65,11 @@ export interface LumenPreviewBindings {
   evaluate(composition: string | CompositionSource, request: EvaluateRequest): unknown;
   /**
    * What a composition needs before it renders: the media its nodes and audio clips name, with
-   * the kinds each reads and where it is used, and the font families its text uses. Throws, with
-   * `diagnostics`, on a composition the engine rejects.
+   * the kinds each reads and where it is used, the font families its text uses, the media its
+   * timing expressions read and the kind each asset is declared as. Throws, with `diagnostics`,
+   * on a composition the engine rejects.
    */
-  mediaDependencies(
-    compositionJson: string,
-  ): MediaInventory & { timing?: Record<string, readonly string[]> };
+  mediaDependencies(compositionJson: string): PreviewInventory;
   /**
    * The animation clips and materials of a binary glTF (`.glb`), which a `model_3d` selects with
    * `animation` and `texture_material`. Reads the file as a render would and throws on one it

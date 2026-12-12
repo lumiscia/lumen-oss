@@ -113,6 +113,7 @@ assert.deepEqual(
   ],
 );
 assert.deepEqual(inventory.media[0].uses[0].at, { type: "node", node: 1, param: "source" });
+assert.deepEqual(inventory.assets, { "clip.mp4": "video", "song.mp3": "audio" });
 assert.deepEqual(inventory.fonts, [
   { family: "Display", uses: [{ node: 2, param: "font_family" }] },
 ]);

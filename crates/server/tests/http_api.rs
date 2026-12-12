@@ -1753,10 +1753,7 @@ fn timing_expressions_read_uploaded_media_before_the_render_with_gpu() {
     let checked = server.check(&body);
     assert_eq!(
         codes_and_paths(&checked["diagnostics"]),
-        [(
-            "document.invalid".to_string(),
-            "/timeline/duration_frames".to_string()
-        )]
+        [("media.not_found".to_string(), String::new())]
     );
     let message = checked["diagnostics"][0]["message"].as_str().unwrap();
     assert!(
@@ -1978,6 +1975,75 @@ fn renders_and_checks_read_names_bound_to_uploaded_media_with_gpu() {
             assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
             assert_eq!(error_code(refused), code, "{path}");
         }
+    }
+}
+
+#[test]
+fn renders_need_a_declared_font_the_check_needs() {
+    let fonts = tempfile::tempdir().expect("font directory");
+    let server = serving_from(fonts.path(), &["--system-fonts", "false"]);
+    let mut composition = text_composition("Brand");
+    composition["assets"] = json!({ "Brand": "font" });
+    let body = json!({ "composition": composition });
+    let checked = server.check(&body);
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        [(
+            "media.not_found".to_string(),
+            "/nodes/0/params/content/0/font_family".to_string()
+        )]
+    );
+    let refused = server.post(&body);
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refused: Value = refused.json().expect("error body");
+    assert_eq!(refused["diagnostics"], checked["diagnostics"]);
+}
+
+/// A tenth of a second of 16-bit mono PCM at 48 kHz.
+fn tone_wav() -> Vec<u8> {
+    let samples: Vec<u8> = (0..4800)
+        .flat_map(|i: i16| if i % 100 < 50 { 8000i16 } else { -8000 }.to_le_bytes())
+        .collect();
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    for field in [16u32, 1 | (1 << 16), 48_000, 96_000, 2 | (16 << 16)] {
+        wav.extend_from_slice(&field.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&samples);
+    wav
+}
+
+#[test]
+fn bound_media_must_be_its_declared_kind_however_it_is_read() {
+    let server = Server::start(&[]);
+    let tone = media_id(&upload(&server, "tone.wav", "audio/wav", &tone_wav()));
+    let mut heard = solid_composition();
+    heard["assets"] = json!({ "film": "video" });
+    heard["audio"] = json!({
+        "tracks": [{ "id": "main" }],
+        "clips": [{
+            "id": "voice", "source_id": "film", "track_id": "main",
+            "start_ms": 0, "duration_ms": 40
+        }]
+    });
+    let mut timed = solid_composition();
+    timed["assets"] = json!({ "film": "video" });
+    timed["timeline"]["duration_frames"] = json!("=ceil(media_duration('film') * fps)");
+
+    for (composition, path) in [(heard, "/audio/clips/0/source_id"), (timed, "")] {
+        let body = json!({ "composition": composition, "assets": bound(&[("film", &tone)]) });
+        let checked = server.check(&body);
+        assert_eq!(checked["ok"], false, "{checked}");
+        assert_eq!(
+            codes_and_paths(&checked["diagnostics"]),
+            [("media.wrong_kind".to_string(), path.to_string())]
+        );
+        let refused = server.post(&body);
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
 
