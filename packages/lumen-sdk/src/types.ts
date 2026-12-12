@@ -3,12 +3,13 @@ import type {
   Media,
   MediaKind,
   Render as WireRender,
+  RenderConfig,
   RenderFailure,
   AssetBinding,
   RenderOutput,
-  VideoBitDepth,
-  VideoCodec,
 } from "@lumiscia/lumen-types";
+
+export type { QualityPreset, RenderConfig } from "@lumiscia/lumen-types";
 
 export interface LumenOptions {
   readonly apiKey: string;
@@ -18,12 +19,12 @@ export interface LumenOptions {
 }
 
 /**
- * A quality preset name. Every host defines `draft`, `standard`, `high` and `lossless`; operators
- * can define others.
+ * A render's options: the settings every host takes alike ({@link RenderConfig}), and what only a
+ * render through an API takes. A host that can't write the `bitDepth`, or `alpha` in the format
+ * or encoder, rejects the render rather than rendering it otherwise. A video encoder needs an even
+ * width and height of at least 2, which an odd `scale` can miss.
  */
-export type QualityPreset = "draft" | "standard" | "high" | "lossless" | (string & {});
-
-export interface RenderOptions {
+export interface RenderOptions extends RenderConfig {
   readonly signal?: AbortSignal;
   /** Only the hosted API honours it; `lumen-server` ignores the header and runs every request. */
   readonly idempotencyKey?: string;
@@ -32,31 +33,11 @@ export interface RenderOptions {
   /** Names bound to uploaded media independently of the composition. */
   readonly assets?: RenderAssetBindings;
   readonly webhookUrl?: string;
-  /** Unset, the host's default applies. */
-  readonly quality?: QualityPreset;
-  /** Unset, a `mov` or `webm` gets its own codec and an `mp4` the host's default. */
-  readonly codec?: VideoCodec;
-  /**
-   * 10 encodes `hevc` or `av1` at 10 bits per sample. Unset, 8, or 10 for `prores`. A host that
-   * can't write the depth rejects the render.
-   */
-  readonly bitDepth?: VideoBitDepth;
-  /**
-   * Keeps the frame's transparency as an alpha channel, in a `mov` (ProRes 4444) or `webm` (VP9).
-   * Unset, the video is opaque. A host rejects alpha in a format or encoder that can't hold it
-   * rather than rendering opaque.
-   */
-  readonly alpha?: boolean;
   /**
    * The format and frames to render. Unset, an MP4 of the whole timeline. `quality`, `codec`,
    * `bitDepth` and `alpha` apply to videos only, and a host rejects them with another format.
    */
   readonly output?: RenderOutput;
-  /**
-   * Renders at this fraction of the composition's size, such as 0.5 for half. Above 0; unset, 1.
-   * A video encoder needs an even width and height of at least 2, which an odd scale can miss.
-   */
-  readonly scale?: number;
 }
 
 /** What every render has, whatever its status. */

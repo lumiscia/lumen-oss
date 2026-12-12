@@ -19,6 +19,8 @@ export type {
   FrameRange,
   OutputResult,
   PreviewOptions,
+  QualityPreset,
+  RenderConfig,
   RenderOptions,
 } from "./options.js";
 

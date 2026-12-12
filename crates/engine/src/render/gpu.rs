@@ -253,12 +253,34 @@ pub struct RenderReport {
     pub frames: u32,
     /// Warnings rendering raised, such as fonts that fell back.
     pub diagnostics: Vec<crate::diagnostic::Diagnostic>,
+    /// Resource reuse and peak transient texture demand over the render.
+    pub frame_graph: crate::gpu::FrameGraphStats,
     pub held_bytes: u64,
     pub submitted_passes: u64,
     pub skipped_passes: u64,
     pub timing: RenderTiming,
     /// Each node's own bind time, slowest first. Empty unless the render profiled nodes.
     pub node_timing: Vec<NodeTiming>,
+}
+
+impl RenderReport {
+    pub(super) fn finish(
+        renderer: &mut GpuCompositionRenderer,
+        frames: u32,
+        timing: RenderTiming,
+    ) -> Self {
+        let frame_graph = renderer.frame_graph_stats();
+        Self {
+            frames,
+            diagnostics: renderer.take_diagnostics(),
+            held_bytes: frame_graph.held_bytes,
+            submitted_passes: frame_graph.recorder.passes,
+            skipped_passes: renderer.skipped_pass_count(),
+            frame_graph,
+            timing,
+            node_timing: renderer.take_node_timing(),
+        }
+    }
 }
 
 /// Time spent per step, summed over the render.
@@ -445,15 +467,11 @@ impl<'a> VideoRender<'a> {
             &mut timing,
         )?;
         timing.total = started.elapsed();
-        Ok(RenderReport {
-            frames: total_frames,
-            diagnostics: self.renderer.take_diagnostics(),
-            held_bytes: self.renderer.held_bytes(),
-            submitted_passes: self.renderer.submitted_pass_count(),
-            skipped_passes: self.renderer.skipped_pass_count(),
+        Ok(RenderReport::finish(
+            &mut self.renderer,
+            total_frames,
             timing,
-            node_timing: self.renderer.take_node_timing(),
-        })
+        ))
     }
 }
 

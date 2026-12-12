@@ -208,7 +208,8 @@ impl RenderArgs {
         })
     }
 
-    /// What `output` renders of `composition`, with the video flags and the quality config.
+    /// What `output` renders of `composition`, with the video flags, the scale and the quality
+    /// config.
     pub(super) fn render_plan(
         &self,
         output: &RenderOutput,
@@ -218,6 +219,7 @@ impl RenderArgs {
             output: output.clone(),
             quality: self.video.quality_request(),
             default_encoder: QualityRequest::default().with_env_encoder().encoder,
+            scale: Some(self.scale),
         };
         // An image takes no quality config, so one that doesn't load doesn't stop it.
         let config = if output.format.is_video() {

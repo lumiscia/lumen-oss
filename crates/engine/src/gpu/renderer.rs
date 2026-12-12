@@ -144,7 +144,7 @@ pub(crate) struct OutputEncoding {
 }
 
 /// What recording has cost, across every frame so far.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FrameGraphStats {
     /// Bytes of textures the graph adopted, such as external targets and images.
     pub adopted_bytes: u64,

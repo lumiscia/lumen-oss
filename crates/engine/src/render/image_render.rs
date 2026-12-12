@@ -230,15 +230,11 @@ impl<'a> ImageRender<'a> {
             Ok(())
         })?;
         timing.total = started.elapsed();
-        Ok(RenderReport {
-            frames: total_frames,
-            diagnostics: self.renderer.take_diagnostics(),
-            held_bytes: self.renderer.held_bytes(),
-            submitted_passes: self.renderer.submitted_pass_count(),
-            skipped_passes: self.renderer.skipped_pass_count(),
+        Ok(RenderReport::finish(
+            &mut self.renderer,
+            total_frames,
             timing,
-            node_timing: self.renderer.take_node_timing(),
-        })
+        ))
     }
 }
 

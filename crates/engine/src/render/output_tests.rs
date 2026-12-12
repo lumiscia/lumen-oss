@@ -1071,7 +1071,7 @@ fn planning_checks_the_container_against_the_codec_that_will_be_used() {
                     preset: preset.map(str::to_string),
                     ..lumen_ffmpeg::QualityRequest::default()
                 },
-                default_encoder: None,
+                ..super::RenderRequest::default()
             },
             &quality,
             None,

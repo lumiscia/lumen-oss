@@ -19,20 +19,6 @@ pub(crate) fn render_output(output: api::RenderOutput) -> render::RenderOutput {
     }
 }
 
-/// The render scale a request asked for, 1 without one. Like `lumen render --scale`, it must be a
-/// finite number above 0.
-pub(crate) fn render_scale(scale: Option<f32>) -> Result<f32, crate::RenderJobError> {
-    match scale {
-        None => Ok(1.0),
-        Some(scale) if scale.is_finite() && scale > 0.0 => Ok(scale),
-        Some(scale) => Err(crate::RenderJobError::new(
-            api::ErrorCode::InvalidOutput,
-            &format!("scale must be a number above 0, such as 0.5, got {scale}"),
-            false,
-        )),
-    }
-}
-
 fn frame_range(range: api::FrameRange) -> render::FrameRange {
     let api::FrameRange { start, end } = range;
     render::FrameRange { start, end }
