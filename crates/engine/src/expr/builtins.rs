@@ -4,7 +4,7 @@ use crate::{
     error::LumenError,
     expr::{
         ExpressionContext,
-        ast::{BuiltinFn, Easing, ExprNode, Expression, ExpressionValue, Key},
+        ast::{BuiltinFn, Easing, ExpressionValue, Key},
         easing::{SPRING_DAMPING, SPRING_STIFFNESS, spring},
         format::{MAX_DECIMALS, MAX_WIDTH, fixed, pad},
         noise::{noise, random},
@@ -286,25 +286,14 @@ pub fn evaluate_builtin(
         | BuiltinFn::MediaHeight
         | BuiltinFn::MediaFps
         | BuiltinFn::MediaFrames => {
-            // A name written as a literal is resolved before loading; one a template prop gives
-            // is read here, from the media bound to it.
             let name = args[0].as_string();
-            let media = ctx.media.ok_or_else(|| {
-                named(format!(
-                    "reads the media `{name}`, whose metadata is known once media is bound"
-                ))
-            })?;
-            let kind = (ctx.assets)
-                .and_then(|assets| assets.get(&*name).copied())
-                .ok_or_else(|| {
-                    named(format!(
-                        "reads the media `{name}`, which isn't a declared asset"
-                    ))
-                })?;
-            let metadata = crate::json::probe_media_timing(media, &name, kind)?;
-            crate::json::timing::metadata_value(builtin, &name, &metadata)
+            let metadata = (ctx.metadata)
+                .and_then(|metadata| metadata.get(&*name))
+                .ok_or_else(|| named(format!("the metadata of `{name}` is not available")))?;
+            metadata
+                .value(builtin, &name)
                 .map(ExpressionValue::Number)
-                .map_err(|why| named(format!("reads the media `{name}`, but {why}")))
+                .map_err(named)
         }
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(
             checked(0, number(0)?)?,
@@ -343,16 +332,6 @@ pub fn evaluate_builtin(
             })
         }
     }
-}
-
-/// Why a `media_*` read can't be where it is.
-pub(crate) fn media_read_outside_timing(builtin: BuiltinFn) -> String {
-    format!(
-        "`{}` is only read in timing expressions, which `resolve_timing` resolves before the \
-         composition loads: the root `timeline.duration_frames`, the `duration_ms` of the root's \
-         audio clips and node params; a template param may also read the media a prop names",
-        builtin.name()
-    )
 }
 
 /// The argument `index` of a call to `spec` binds to. The second argument of `keyframes` is its
@@ -845,17 +824,4 @@ fn measure_text_value(
         )?;
     }
     Ok(text_system.measure(&request))
-}
-
-/// The families `text_width` and `text_height` calls in `expression` name as literals.
-pub(crate) fn measured_families(expression: &Expression) -> Vec<&str> {
-    let mut families = Vec::new();
-    crate::expr::functions::visit(expression.ast(), &mut |node| {
-        if let ExprNode::Builtin(BuiltinFn::TextWidth | BuiltinFn::TextHeight, args) = node
-            && let Some(ExprNode::Literal(ExpressionValue::String(family))) = args.get(3)
-        {
-            families.push(&**family);
-        }
-    });
-    families
 }

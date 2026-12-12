@@ -1,14 +1,23 @@
 //! What a composition needs from its host before it renders: the media its nodes and audio
-//! clips name, and the font families its text uses.
+//! clips name, the assets its expressions read the metadata of, and the font families its text
+//! uses.
 
-use std::{collections::HashMap, fmt};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    fmt,
+};
 
 use serde::Serialize;
 
 use crate::{
-    composition::{Composition, PropKind, Scene, asset_reads, bare_prop_read},
+    audio::AudioGain,
+    composition::{
+        Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind, Scene,
+        asset_reads, bare_prop_read,
+    },
     error::At,
-    expr::Expression,
+    expr::{BuiltinFn, ExprNode, Expression, ExpressionValue, functions::visit},
     gpu::frame_graph::RecordNode,
     node::{
         ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind, PropertyEval, PropertyRead,
@@ -25,7 +34,8 @@ pub struct NodeParamAt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
     pub node: NodeId,
-    /// The param's path in the node's `params`, such as `source` or `content[1].font_family`.
+    /// The param's path in the node's `params`, such as `source` or `content[1].font_family`,
+    /// or empty for an expression nested in a param.
     pub param: String,
 }
 
@@ -41,7 +51,7 @@ impl fmt::Display for NodeParamAt {
     }
 }
 
-/// Where a composition names a source.
+/// Where a composition names a source or reads its metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -56,6 +66,15 @@ pub enum MediaLocation {
         clip: String,
         /// The clip's position in the timeline's `clips`.
         index: usize,
+    },
+    /// A value outside the nodes, in the root or in a template, such as
+    /// `timeline.duration_frames` or an audio clip's `gain`.
+    #[serde(rename_all = "camelCase")]
+    Field {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
+        /// The value's JSON pointer in its scene, such as `/audio/clips/0/gain`.
+        pointer: String,
     },
 }
 
@@ -75,6 +94,10 @@ impl fmt::Display for MediaLocation {
                     "{}audio clip `{clip}` on track `{track}`",
                     scene.prefix()
                 )
+            }
+            Self::Field { template, pointer } => {
+                let scene = At::default().in_template(template.as_deref());
+                write!(f, "{}`{}`", scene.prefix(), crate::json::dotted(pointer))
             }
         }
     }
@@ -128,9 +151,18 @@ pub(crate) enum Found<'a> {
         prop: Option<AssetKind>,
     },
     Font {
-        family: &'a str,
+        family: Cow<'a, str>,
         at: NodeParamAt,
     },
+    /// A `media_*` call reading the metadata of `name`: written as a literal, or bound by a clip
+    /// to an asset prop the call reads, where the clip binds it.
+    Metadata {
+        name: Cow<'a, str>,
+        builtin: BuiltinFn,
+        at: MediaLocation,
+    },
+    /// A `media_*` call whose argument names no asset, with what is wrong with it.
+    BadMetadataRead { at: MediaLocation, details: String },
 }
 
 impl Composition {
@@ -144,12 +176,34 @@ impl Composition {
     /// once for each time the clip is played.
     ///
     /// A use's kinds are those of the place reading it that the source's declared kind can be
-    /// read as: its own, or the sound of a video.
+    /// read as: its own, or the sound of a video. An expression reading a declared asset's
+    /// metadata uses it as its declared kind.
     pub fn media_dependencies(&self) -> MediaInventory {
         let mut inventory = MediaInventory::default();
-        let mut media: HashMap<&str, usize> = HashMap::new();
-        let mut fonts: HashMap<&str, usize> = HashMap::new();
-        walk(self, &mut |found| match found {
+        let mut media: HashMap<String, usize> = HashMap::new();
+        let mut fonts: HashMap<String, usize> = HashMap::new();
+        let mut add = |source: &str, kinds: Vec<AssetKind>, at: MediaLocation| {
+            let index = *media.entry(source.to_string()).or_insert_with(|| {
+                inventory.media.push(MediaDependency {
+                    source: source.to_string(),
+                    kinds: Vec::new(),
+                    uses: Vec::new(),
+                });
+                inventory.media.len() - 1
+            });
+            let dependency = &mut inventory.media[index];
+            for kind in &kinds {
+                if !dependency.kinds.contains(kind) {
+                    dependency.kinds.push(*kind);
+                }
+            }
+            let used = MediaUse { at, kinds };
+            if !dependency.uses.contains(&used) {
+                dependency.uses.push(used);
+            }
+        };
+        let mut font_uses = Vec::new();
+        walk(self.parts(), &mut |found| match found {
             Found::Media {
                 source, kinds, at, ..
             } => {
@@ -157,63 +211,76 @@ impl Composition {
                     Some(&declared) => asset_reads(declared, &kinds),
                     None => kinds,
                 };
-                let index = *media.entry(source).or_insert_with(|| {
-                    inventory.media.push(MediaDependency {
-                        source: source.to_string(),
-                        kinds: Vec::new(),
-                        uses: Vec::new(),
-                    });
-                    inventory.media.len() - 1
-                });
-                let dependency = &mut inventory.media[index];
-                for kind in &kinds {
-                    if !dependency.kinds.contains(kind) {
-                        dependency.kinds.push(*kind);
-                    }
+                add(source, kinds, at);
+            }
+            Found::Metadata { name, at, .. } => {
+                if let Some(&declared) = self.assets().get(&*name) {
+                    add(&name, vec![declared], at);
                 }
-                dependency.uses.push(MediaUse { at, kinds });
             }
-            Found::Font { family, at } => {
-                let index = *fonts.entry(family).or_insert_with(|| {
-                    inventory.fonts.push(FontDependency {
-                        family: family.to_string(),
-                        uses: Vec::new(),
-                    });
-                    inventory.fonts.len() - 1
-                });
-                inventory.fonts[index].uses.push(at);
-            }
+            Found::Font { family, at } => font_uses.push((family.into_owned(), at)),
+            Found::BadMetadataRead { .. } => {}
         });
+        for (family, at) in font_uses {
+            let index = *fonts.entry(family.clone()).or_insert_with(|| {
+                inventory.fonts.push(FontDependency {
+                    family,
+                    uses: Vec::new(),
+                });
+                inventory.fonts.len() - 1
+            });
+            let uses = &mut inventory.fonts[index].uses;
+            if !uses.contains(&at) {
+                uses.push(at);
+            }
+        }
         inventory
     }
 }
 
-/// Calls `f` with each place `composition` names media or a font: the nodes of the root and then
-/// of each template, in id order, with the asset props each clip binds, and then the audio
-/// timelines.
-pub(crate) fn walk<'a>(composition: &'a Composition, f: &mut dyn FnMut(Found<'a>)) {
-    let mut reads = AssetPropReads::new(composition);
-    let scenes = std::iter::once((None, composition.scene())).chain(
-        composition
-            .compositions()
-            .iter()
-            .map(|(name, template)| (Some(name.as_str()), &template.scene)),
-    );
-    for (template, scene) in scenes {
-        walk_nodes(template, scene, &mut reads, f);
+/// Calls `f` with each place `parts` names media, reads an asset's metadata or names a font: the
+/// nodes of the root and then of each template, in id order, with the asset props each clip
+/// binds, then the root's load expressions, and then the audio timelines.
+pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a>)) {
+    let mut reads = AssetPropReads::new(&parts.compositions);
+    let templates = parts
+        .compositions
+        .iter()
+        .map(|(name, template)| (Some(name.as_str()), &template.scene, Some(&template.props)));
+    for (template, scene, props) in std::iter::once((None, &parts.scene, None)).chain(templates) {
+        walk_nodes(template, scene, props, &mut reads, f);
     }
-    let timelines = std::iter::once((None, composition.audio())).chain(
-        composition
-            .compositions()
-            .iter()
-            .map(|(name, template)| (Some(name.as_str()), template.audio.as_ref())),
+    for (pointer, expression) in &parts.load_expressions {
+        let at = MediaLocation::Field {
+            template: None,
+            pointer: pointer.clone(),
+        };
+        visit_reads(expression, None, &at, f);
+    }
+    let timelines = std::iter::once((None, parts.audio.as_ref(), None)).chain(
+        (parts.compositions.iter()).map(|(name, template)| {
+            (
+                Some(name.as_str()),
+                template.audio.as_ref(),
+                Some(&template.props),
+            )
+        }),
     );
-    for (template, audio) in timelines {
-        for (index, clip) in audio
-            .map_or(&[][..], |audio| &audio.clips)
-            .iter()
-            .enumerate()
-        {
+    for (template, audio, props) in timelines {
+        let Some(audio) = audio else {
+            continue;
+        };
+        let field = |pointer: String| MediaLocation::Field {
+            template: template.map(str::to_string),
+            pointer,
+        };
+        for (index, track) in audio.tracks.iter().enumerate() {
+            if let AudioGain::Expr(expression) = &track.gain {
+                let at = field(format!("/audio/tracks/{index}/gain"));
+                visit_reads(expression, props, &at, f);
+            }
+        }
+        for (index, clip) in audio.clips.iter().enumerate() {
             clip.for_each_media_source(&mut |source| {
                 if let MediaValue::Literal(value) = source.value
                     && !value.is_empty()
@@ -231,6 +298,10 @@ pub(crate) fn walk<'a>(composition: &'a Composition, f: &mut dyn FnMut(Found<'a>
                     });
                 }
             });
+            if let AudioGain::Expr(expression) = &clip.gain {
+                let at = field(format!("/audio/clips/{index}/gain"));
+                visit_reads(expression, props, &at, f);
+            }
         }
     }
 }
@@ -238,6 +309,7 @@ pub(crate) fn walk<'a>(composition: &'a Composition, f: &mut dyn FnMut(Found<'a>
 fn walk_nodes<'a>(
     template: Option<&str>,
     scene: &'a Scene,
+    props: Option<&BTreeMap<String, PropDef>>,
     reads: &mut AssetPropReads<'a>,
     f: &mut dyn FnMut(Found<'a>),
 ) {
@@ -274,74 +346,206 @@ fn walk_nodes<'a>(
                 let ClipPropValue::Literal(serde_json::Value::String(source)) = value else {
                     continue;
                 };
-                let Some((kind, kinds)) = reads.kinds(name, prop) else {
+                let Some(read) = reads.get(name, prop) else {
                     continue;
                 };
+                let bound = MediaLocation::Node(at(id, &format!("props.{prop}")));
+                for builtin in read.metadata {
+                    f(Found::Metadata {
+                        name: Cow::Borrowed(source),
+                        builtin,
+                        at: bound.clone(),
+                    });
+                }
                 f(Found::Media {
                     source,
-                    kinds,
-                    at: MediaLocation::Node(at(id, &format!("props.{prop}"))),
-                    prop: Some(kind),
+                    kinds: read.kinds,
+                    at: bound,
+                    prop: Some(read.kind),
                 });
             }
         }
         for (param, family) in node.literal_font_families() {
             if !family.is_empty() {
                 f(Found::Font {
-                    family,
+                    family: Cow::Borrowed(family),
                     at: at(id, &param),
                 });
             }
         }
-        // Text measured in a family reads it as a font.
+        // Each expression of a param, or of a clip prop, is located at it, and any other one
+        // nested in a param at the node.
+        let mut located = Vec::new();
         for param in node.param_ids() {
-            let Some(PropertyRead::Expr(expression)) = node.get_property(param) else {
-                continue;
-            };
-            for family in crate::expr::measured_families(expression) {
-                if !family.is_empty() {
-                    f(Found::Font {
-                        family,
-                        at: at(id, param),
-                    });
+            if let Some(PropertyRead::Expr(expression)) = node.get_property(param) {
+                located.push(expression as *const Expression);
+                visit_reads(expression, props, &MediaLocation::Node(at(id, param)), f);
+            }
+        }
+        if let NodeKind::Clip(clip) = node {
+            for (prop, value) in &clip.props().0 {
+                if let ClipPropValue::Expr(expression) = value {
+                    located.push(expression as *const Expression);
+                    let param = format!("props.{prop}");
+                    visit_reads(expression, props, &MediaLocation::Node(at(id, &param)), f);
                 }
             }
+        }
+        node.for_each_expression(&mut |expression| {
+            if !located.contains(&(expression as *const Expression)) {
+                visit_reads(expression, props, &MediaLocation::Node(at(id, "")), f);
+            }
+        });
+    }
+}
+
+/// Calls `f` with each asset `expression` reads the metadata of as a literal, each `media_*`
+/// call whose argument names no asset, and, when `at` is a node's param, each font family a
+/// `text_width` or `text_height` call measures in as a literal. A call reading an asset prop of
+/// `props`, the template's, is left to the clips that bind it.
+fn visit_reads<'a>(
+    expression: &Expression,
+    props: Option<&BTreeMap<String, PropDef>>,
+    at: &MediaLocation,
+    f: &mut dyn FnMut(Found<'a>),
+) {
+    visit(expression.ast(), &mut |part| {
+        let ExprNode::Builtin(builtin, args) = part else {
+            return;
+        };
+        if builtin.reads_media() {
+            match metadata_argument(args) {
+                Argument::Name(name) => f(Found::Metadata {
+                    name: Cow::Owned(name.to_string()),
+                    builtin: *builtin,
+                    at: at.clone(),
+                }),
+                Argument::Prop(prop) if is_asset_prop(props, prop) => {}
+                argument => f(Found::BadMetadataRead {
+                    at: at.clone(),
+                    details: argument.problem(*builtin, props.is_some()),
+                }),
+            }
+        } else if let (BuiltinFn::TextWidth | BuiltinFn::TextHeight, MediaLocation::Node(at)) =
+            (builtin, at)
+            && let Some(ExprNode::Literal(ExpressionValue::String(family))) = args.get(3)
+            && !family.is_empty()
+        {
+            f(Found::Font {
+                family: Cow::Owned(family.to_string()),
+                at: at.clone(),
+            });
+        }
+    });
+}
+
+/// What a `media_*` call is given to name an asset.
+enum Argument<'e> {
+    Name(&'e str),
+    Prop(&'e str),
+    Other,
+}
+
+impl Argument<'_> {
+    /// Why this argument of a call to `builtin` names no asset, in a template or at the root.
+    fn problem(&self, builtin: BuiltinFn, in_template: bool) -> String {
+        let name = builtin.name();
+        let takes = if in_template {
+            format!(
+                "it takes the name of a declared asset, such as `{name}('intro')`, or an asset \
+                 prop, such as `{name}(prop('film'))`"
+            )
+        } else {
+            format!("it takes the name of a declared asset, such as `{name}('intro')`")
+        };
+        match self {
+            Self::Prop(prop) if in_template => {
+                format!("`{name}` reads `prop('{prop}')`, which is not an asset prop; {takes}")
+            }
+            _ => format!("`{name}` is given something other than an asset's name; {takes}"),
         }
     }
 }
 
-/// The kinds of media each asset prop of a template is read as, found once per template and
-/// prop without following the clips that play the template.
+fn metadata_argument(args: &[ExprNode]) -> Argument<'_> {
+    match args {
+        [ExprNode::Literal(ExpressionValue::String(name))] => Argument::Name(name),
+        [ExprNode::Builtin(BuiltinFn::Prop, prop)] => match prop.as_slice() {
+            [ExprNode::Literal(ExpressionValue::String(prop))] => Argument::Prop(prop),
+            _ => Argument::Other,
+        },
+        _ => Argument::Other,
+    }
+}
+
+fn is_asset_prop(props: Option<&BTreeMap<String, PropDef>>, prop: &str) -> bool {
+    props
+        .and_then(|props| props.get(prop))
+        .is_some_and(|def| matches!(def.kind, PropKind::Asset(_)))
+}
+
+/// The `media_*` calls in `expression` that read the asset prop `prop`.
+fn metadata_reads_of_prop(expression: &Expression, prop: &str, reads: &mut Vec<BuiltinFn>) {
+    visit(expression.ast(), &mut |part| {
+        if let ExprNode::Builtin(builtin, args) = part
+            && builtin.reads_media()
+            && matches!(metadata_argument(args), Argument::Prop(read) if read == prop)
+        {
+            reads.push(*builtin);
+        }
+    });
+}
+
+/// What a template's uses of one of its asset props read.
+#[derive(Clone)]
+struct PropReads {
+    /// The kind the prop holds.
+    kind: AssetKind,
+    /// The kinds the template's media params and audio clips read it as, in the order its nodes
+    /// and then its audio first read them, or the prop's own kind when nothing does.
+    kinds: Vec<AssetKind>,
+    /// The `media_*` calls that read the metadata of what it holds, without repeats.
+    metadata: Vec<BuiltinFn>,
+}
+
+/// What each asset prop of a template is read as, found once per template and prop without
+/// following the clips that play the template.
 struct AssetPropReads<'a> {
-    composition: &'a Composition,
-    found: HashMap<(&'a str, &'a str), Vec<AssetKind>>,
+    compositions: &'a BTreeMap<String, CompositionTemplate>,
+    found: HashMap<(&'a str, &'a str), PropReads>,
 }
 
 impl<'a> AssetPropReads<'a> {
-    fn new(composition: &'a Composition) -> Self {
+    fn new(compositions: &'a BTreeMap<String, CompositionTemplate>) -> Self {
         Self {
-            composition,
+            compositions,
             found: HashMap::new(),
         }
     }
 
-    /// The kind asset prop `prop` of template `template` holds, and the kinds its uses read, in
-    /// the order the template's nodes and then its audio first read them, or the prop's own kind
-    /// when nothing reads it. `None` when `prop` is not an asset prop of the template.
-    fn kinds(&mut self, template: &str, prop: &str) -> Option<(AssetKind, Vec<AssetKind>)> {
-        let (template, def) = self.composition.compositions().get_key_value(template)?;
-        let (prop, def) = def.props.get_key_value(prop)?;
-        let PropKind::Asset(kind) = def.kind else {
+    /// What asset prop `prop` of template `template` is read as, through the templates it
+    /// forwards the prop to. `None` when `prop` is not an asset prop of the template.
+    fn get(&mut self, template: &str, prop: &str) -> Option<PropReads> {
+        let (template, def) = self.compositions.get_key_value(template)?;
+        let (prop, prop_def) = def.props.get_key_value(prop)?;
+        let PropKind::Asset(kind) = prop_def.kind else {
             return None;
         };
         let key = (template.as_str(), prop.as_str());
-        if let Some(kinds) = self.found.get(&key) {
-            return Some((kind, kinds.clone()));
+        if let Some(found) = self.found.get(&key) {
+            return Some(found.clone());
         }
-        let template_def = &self.composition.compositions()[template];
+        // A template that plays itself is refused by validation; this stops the walk going round.
+        let unread = PropReads {
+            kind,
+            kinds: vec![kind],
+            metadata: Vec::new(),
+        };
+        self.found.insert(key, unread);
         let reads_prop = |expression: &Expression| bare_prop_read(expression) == Some(prop);
         let mut kinds = Vec::new();
-        let mut nodes: Vec<&NodeKind> = template_def.scene.graph.nodes.values().collect();
+        let mut metadata = Vec::new();
+        let mut nodes: Vec<&NodeKind> = def.scene.graph.nodes.values().collect();
         NodeKind::sort_by_id(&mut nodes);
         for node in nodes {
             node.for_each_media_source(&mut |source| {
@@ -351,43 +555,64 @@ impl<'a> AssetPropReads<'a> {
                     kinds.extend(asset_reads(kind, &source.kinds));
                 }
             });
+            node.for_each_expression(&mut |expression| {
+                metadata_reads_of_prop(expression, prop, &mut metadata);
+            });
             if let NodeKind::Clip(clip) = node
                 && let Some(name) = clip.template_name()
             {
                 for (inner, value) in &clip.props().0 {
                     if let ClipPropValue::Expr(expression) = value
                         && reads_prop(expression)
+                        && let Some(forwarded) = self.get(name, inner)
                     {
-                        kinds.extend(
-                            self.kinds(name, inner)
-                                .map(|(_, kinds)| kinds)
-                                .unwrap_or_default(),
-                        );
+                        kinds.extend(forwarded.kinds);
+                        metadata.extend(forwarded.metadata);
                     }
                 }
             }
         }
-        for clip in template_def.audio.iter().flat_map(|audio| &audio.clips) {
-            clip.for_each_media_source(&mut |source| {
-                if let MediaValue::Expression(expression) = source.value
-                    && reads_prop(expression)
-                {
-                    kinds.extend(asset_reads(kind, &source.kinds));
+        if let Some(audio) = &def.audio {
+            for gain in (audio.tracks.iter().map(|track| &track.gain))
+                .chain(audio.clips.iter().map(|clip| &clip.gain))
+            {
+                if let AudioGain::Expr(expression) = gain {
+                    metadata_reads_of_prop(expression, prop, &mut metadata);
                 }
-            });
+            }
+            for clip in &audio.clips {
+                clip.for_each_media_source(&mut |source| {
+                    if let MediaValue::Expression(expression) = source.value
+                        && reads_prop(expression)
+                    {
+                        kinds.extend(asset_reads(kind, &source.kinds));
+                    }
+                });
+            }
         }
-        let mut seen = Vec::new();
-        kinds.retain(|kind| {
-            let first = !seen.contains(kind);
-            seen.push(*kind);
-            first
-        });
+        dedup(&mut kinds);
+        dedup(&mut metadata);
         if kinds.is_empty() {
             kinds.push(kind);
         }
-        self.found.insert(key, kinds.clone());
-        Some((kind, kinds))
+        let found = PropReads {
+            kind,
+            kinds,
+            metadata,
+        };
+        self.found.insert(key, found.clone());
+        Some(found)
     }
+}
+
+/// `items` without repeats, each where it first appears.
+fn dedup<T: PartialEq + Copy>(items: &mut Vec<T>) {
+    let mut seen = Vec::new();
+    items.retain(|item| {
+        let first = !seen.contains(item);
+        seen.push(*item);
+        first
+    });
 }
 
 #[cfg(test)]

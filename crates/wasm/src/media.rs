@@ -8,8 +8,8 @@ use lumen_engine::{
     error::{MediaError, MediaFailure},
     media::{
         AssetKind, CpuMediaFrame, FileResolver, FontResolver, ImageMetadata, ImageResolver,
-        MediaFrame, MediaIdentity, MediaResolver, MediaStore, ResolvedMedia, TextSession,
-        VideoFrameRequirement, VideoFrameResolver, VideoMetadata, YuvFrame,
+        MediaFrame, MediaIdentity, MediaMetadata, MediaResolver, MediaStore, ResolvedMedia,
+        TextSession, VideoFrameRequirement, VideoFrameResolver, VideoMetadata, YuvFrame,
     },
 };
 /// Total bytes of decoded video frames kept across all streams of one media store.
@@ -522,27 +522,28 @@ impl WasmMediaStore {
 }
 
 impl WasmMediaStore {
-    /// Layout can use placeholder resolvers before a source arrives. Timing needs real metadata.
-    pub fn timing(&self, name: &str) -> Option<lumen_engine::json::MediaTiming> {
-        use lumen_engine::json::MediaTiming;
-        if let Some(stream) = self.inner.videos.read().ok()?.streams.get(name)
-            && stream.exact_fps > 0.0
-        {
-            let meta = stream.metadata;
-            return Some(MediaTiming {
-                duration_seconds: Some(f64::from(meta.frame_count) / stream.exact_fps),
-                width: Some(meta.width),
-                height: Some(meta.height),
-                fps: Some(stream.exact_fps),
-                frames: Some(u64::from(meta.frame_count)),
-            });
-        }
-        let meta = self.inner.images.read().ok()?.get(name)?.metadata;
-        Some(MediaTiming {
-            width: Some(meta.width),
-            height: Some(meta.height),
-            ..MediaTiming::default()
-        })
+    /// The metadata of the video or image registered as `name`, read as `kind`, the kind the
+    /// composition declares it as. Media registered as another kind isn't read.
+    pub fn metadata(&self, name: &str, kind: AssetKind) -> Result<MediaMetadata, MediaError> {
+        let found = match kind {
+            AssetKind::Video => (self.inner.videos.read().ok()).and_then(|videos| {
+                let stream = videos.streams.get(name)?;
+                let meta = stream.metadata;
+                (stream.exact_fps > 0.0).then(|| {
+                    MediaMetadata::video(
+                        meta.width,
+                        meta.height,
+                        meta.frame_count,
+                        stream.exact_fps,
+                    )
+                })
+            }),
+            AssetKind::Image => (self.inner.images.read().ok())
+                .and_then(|images| images.get(name).map(|image| image.metadata))
+                .map(|meta| MediaMetadata::image(meta.width, meta.height)),
+            _ => None,
+        };
+        found.ok_or_else(|| metadata_unavailable(name, kind))
     }
 
     /// An image, which resolves before it is set so that a frame can be laid out while it loads.
@@ -644,6 +645,17 @@ pub(crate) fn file_kind(name: &str) -> Option<AssetKind> {
 }
 
 /// The identity of a source of `kind` that has nothing set yet.
+/// The failure of reading the metadata of `name`, declared as `kind`, that the page hasn't given.
+pub(crate) fn metadata_unavailable(name: &str, kind: AssetKind) -> MediaError {
+    MediaError::source_not_found(
+        name,
+        format!(
+            "its metadata is not available: no {} has been given by this name",
+            kind.name()
+        ),
+    )
+}
+
 fn unset(kind: &str, source: &str) -> MediaIdentity {
     MediaIdentity::of_key(&format!("wasm-unset-{kind}:{source}"))
 }

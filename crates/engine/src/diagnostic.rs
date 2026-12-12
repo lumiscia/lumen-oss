@@ -697,6 +697,9 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
                 &At::default().in_template(template.as_deref()),
                 &format!("/audio/clips/{index}/source_id"),
             ),
+            Some(MediaLocation::Field { template, pointer }) => {
+                at(&At::default().in_template(template.as_deref()), pointer)
+            }
             None => (String::new(), None),
         },
         LumenError::Render(error) => match error {

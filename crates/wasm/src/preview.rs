@@ -7,7 +7,7 @@ use lumen_engine::{
     audio::{AudioPlan, PlanMixer},
     composition::Composition,
     media::{
-        AssetKind, ChromaSubsampling, ColorPrimaries, FrameRequirements, Rotation,
+        AssetKind, ChromaSubsampling, ColorPrimaries, FrameRequirements, MediaMetadata, Rotation,
         TransferFunction, VideoFrameRequirement, VideoMetadata, YuvChroma, YuvColor, YuvFormat,
         YuvFrame, YuvLayout, YuvMatrix, YuvPlane, collect_frame_requirements,
     },
@@ -17,7 +17,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::{
     install_panic_hook,
-    media::{WasmMediaStore, file_kind},
+    media::{WasmMediaStore, file_kind, metadata_unavailable},
     renderer::{SubmittedWorkDone, SurfaceCompositionRenderer},
     utils::{js_error, js_parse_error, raw_frame_from_rgba, validate_rgba_len},
 };
@@ -271,6 +271,28 @@ pub struct LumenPreviewController {
     audio: RefCell<PreviewAudio>,
 }
 
+impl LumenPreviewController {
+    /// The composition `composition_json` describes, with the metadata of the media the page has
+    /// given, each read as the kind the composition declares it as: audio from `mixer`'s
+    /// sources, and videos and images from the media store.
+    fn parse_composition(
+        &self,
+        composition_json: &str,
+        mixer: &PlanMixer<PreviewSource>,
+    ) -> Result<Composition, lumen_engine::json::ParseError> {
+        let root = lumen_engine::json::read_document(composition_json)?;
+        lumen_engine::json::parse_value_with_metadata(&root, &mut |name, kind| match kind {
+            AssetKind::Audio => (mixer.source(name))
+                .map(|samples| MediaMetadata {
+                    duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
+                    ..MediaMetadata::default()
+                })
+                .ok_or_else(|| metadata_unavailable(name, kind)),
+            kind => self.media.metadata(name, kind),
+        })
+    }
+}
+
 #[wasm_bindgen]
 impl LumenPreviewController {
     #[wasm_bindgen(constructor)]
@@ -285,21 +307,11 @@ impl LumenPreviewController {
 
     #[wasm_bindgen(js_name = "loadComposition")]
     pub fn load_composition(&self, composition_json: &str) -> Result<(), JsValue> {
-        use lumen_engine::json::{self, MediaTiming};
-        let root = json::read_document(composition_json).map_err(|e| js_parse_error(&e))?;
         let audio = self.audio_mut()?;
-        let resolved = json::resolve_timing(&root, |name| {
-            self.media.timing(name).or_else(|| {
-                let samples = audio.mixer.source(name)?;
-                Some(MediaTiming {
-                    duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
-                    ..MediaTiming::default()
-                })
-            })
-        })
-        .map_err(|e| js_parse_error(&e))?;
+        let composition = self
+            .parse_composition(composition_json, &audio.mixer)
+            .map_err(|e| js_parse_error(&e))?;
         drop(audio);
-        let composition = json::parse_value(&resolved).map_err(|e| js_parse_error(&e))?;
 
         self.update_state(|state| state.install_composition(composition))?;
         let state = self.state()?;
@@ -1372,6 +1384,52 @@ mod tests {
             },
             12
         ));
+    }
+
+    #[test]
+    fn metadata_is_read_only_as_the_kind_the_composition_declares() {
+        let document = |kind: &str| {
+            format!(
+                r#"{{
+                "timeline": {{ "fps": 30, "duration_frames": "=ceil(media_duration('film') * fps)" }},
+                "render_settings": {{ "width": 8, "height": 4 }},
+                "assets": {{ "film": "{kind}" }},
+                "nodes": [{{ "id": 1, "type": "background" }}, {{ "id": 2, "type": "media_output" }}],
+                "connections": [{{ "from_node": 1, "to_node": 2, "to_port": "source" }}]
+            }}"#
+            )
+        };
+        let parse = |controller: &LumenPreviewController, kind: &str| {
+            controller
+                .parse_composition(&document(kind), &controller.audio.borrow().mixer)
+                .map(|composition| composition.timeline().duration_frames)
+                .map_err(|error| {
+                    let diagnostic = &error.diagnostics()[0];
+                    (diagnostic.code, diagnostic.path.clone(), error.to_string())
+                })
+        };
+        let missing = |kind: &str| {
+            Err((
+                "media.not_found",
+                "/timeline/duration_frames".to_string(),
+                format!(
+                    "{kind} `film` (`timeline.duration_frames`) not found: its metadata is not \
+                     available: no {kind} has been given by this name"
+                ),
+            ))
+        };
+
+        let sound = controller(0);
+        sound
+            .set_audio_source("film".to_string(), vec![0.0; 2 * 48_000 * 2])
+            .unwrap();
+        assert_eq!(parse(&sound, "audio"), Ok(60));
+        assert_eq!(parse(&sound, "video"), missing("video"));
+
+        let picture = controller(0);
+        picture.set_video_metadata("film", 8, 4, 45, 30.0).unwrap();
+        assert_eq!(parse(&picture, "video"), Ok(45));
+        assert_eq!(parse(&picture, "audio"), missing("audio"));
     }
 
     fn upload_one(controller: &LumenPreviewController, stream_id: &str, frame: u32) {

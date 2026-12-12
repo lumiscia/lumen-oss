@@ -1,7 +1,10 @@
 //! The root's `assets`: the names a composition reads media and required fonts by, each with the
 //! kind of asset it is.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use super::{
     Composition, CompositionBuilder, PropDef, PropKind, asset_kind_list, asset_reads,
@@ -9,9 +12,11 @@ use super::{
 };
 use crate::{
     error::{At, DocumentError, GraphValidationError, LumenError},
+    expr::BuiltinFn,
     graph::Graph,
     media::{
-        AssetKind, Found, MediaLocation, binding_name_problem, source_name_problem, walk_media,
+        AssetKind, Found, MediaLocation, binding_name_problem, has_value, source_name_problem,
+        walk_media,
     },
     node::{
         Deferred, MediaValue, Node, NodeKind,
@@ -95,16 +100,20 @@ pub(super) fn asset_problems(composition: &Composition) -> Vec<LumenError> {
             )
         })
         .collect();
-    walk_media(composition, &mut |found| {
+    walk_media(composition.parts(), &mut |found| {
         let (name, at, problem) = match found {
             Found::Media {
                 source,
                 kinds,
                 at,
                 prop,
-            } => (source, at, media_problem(assets, source, &kinds, prop)),
+            } => (
+                Cow::Borrowed(source),
+                at,
+                media_problem(assets, source, &kinds, prop),
+            ),
             Found::Font { family, at } => {
-                let problem = match assets.get(family) {
+                let problem = match assets.get(&*family) {
                     Some(&kind) if kind != AssetKind::Font => Some(Problem::WrongKind(format!(
                         "`{family}` is declared as {kind}, and a font family names a font"
                     ))),
@@ -112,8 +121,16 @@ pub(super) fn asset_problems(composition: &Composition) -> Vec<LumenError> {
                 };
                 (family, MediaLocation::Node(at), problem)
             }
+            Found::Metadata { name, builtin, at } => {
+                let problem = metadata_problem(assets, &name, builtin);
+                (name, at, problem)
+            }
+            Found::BadMetadataRead { at, details } => {
+                errors.push(Problem::Invalid(details).error(at));
+                return;
+            }
         };
-        let problem = match source_name_problem(name) {
+        let problem = match source_name_problem(&name) {
             Some(reserved) => Problem::Invalid(reserved),
             None => match problem {
                 Some(problem) => problem,
@@ -198,18 +215,71 @@ fn empty_clip_sources(composition: &Composition) -> Vec<LumenError> {
     errors
 }
 
-/// The declared assets no node, audio clip or font family reads, in name order. Timing
-/// expressions are resolved before a composition loads, so their reads aren't seen here.
+/// The declared assets no node, audio clip, font family or expression reads, in name order.
 pub(crate) fn unused_assets(composition: &Composition) -> Vec<&str> {
     let mut unread: BTreeSet<&str> = composition.assets().keys().map(String::as_str).collect();
-    walk_media(composition, &mut |found| {
-        let name = match found {
-            Found::Media { source, .. } => source,
-            Found::Font { family, .. } => family,
-        };
-        unread.remove(name);
+    walk_media(composition.parts(), &mut |found| match found {
+        Found::Media { source, .. } => {
+            unread.remove(source);
+        }
+        Found::Font { family: name, .. } | Found::Metadata { name, .. } => {
+            unread.remove(&*name);
+        }
+        Found::BadMetadataRead { .. } => {}
     });
     unread.into_iter().collect()
+}
+
+/// A declared asset the composition's expressions read the metadata of: its declared kind, and
+/// the first place that reads it.
+pub(crate) struct MetadataRead {
+    pub kind: AssetKind,
+    pub at: MediaLocation,
+}
+
+/// The declared assets whose metadata the `media_*` calls of `parts` read, by name, or an error
+/// for each call that names no asset, an undeclared one, or one whose declared kind has no such
+/// value. A call reading an asset prop reads what each clip binds the prop to.
+pub(crate) fn metadata_reads(
+    parts: &CompositionBuilder,
+) -> Result<BTreeMap<String, MetadataRead>, Vec<LumenError>> {
+    let mut reads = BTreeMap::new();
+    let mut errors = Vec::new();
+    walk_media(parts, &mut |found| match found {
+        Found::Metadata { name, builtin, at } => {
+            if let Some(problem) = metadata_problem(&parts.assets, &name, builtin) {
+                errors.push(problem.error(at));
+            } else if !reads.contains_key(&*name) {
+                let kind = parts.assets[&*name];
+                reads.insert(name.into_owned(), MetadataRead { kind, at });
+            }
+        }
+        Found::BadMetadataRead { at, details } => errors.push(Problem::Invalid(details).error(at)),
+        Found::Media { .. } | Found::Font { .. } => {}
+    });
+    if errors.is_empty() {
+        Ok(reads)
+    } else {
+        Err(errors)
+    }
+}
+
+/// What's wrong with `builtin` reading the metadata of `name`.
+fn metadata_problem(
+    assets: &BTreeMap<String, AssetKind>,
+    name: &str,
+    builtin: BuiltinFn,
+) -> Option<Problem> {
+    let call = format!("`{}('{name}')`", builtin.name());
+    match assets.get(name) {
+        None => Some(Problem::Undeclared(format!(
+            "{call} reads `{name}`, which is not a declared asset: declare it in `assets`"
+        ))),
+        Some(&kind) if !has_value(builtin, kind) => Some(Problem::WrongKind(format!(
+            "{call} reads `{name}`, which is declared as {kind} and has no such value"
+        ))),
+        Some(_) => None,
+    }
 }
 
 enum Problem {
@@ -220,8 +290,13 @@ enum Problem {
 
 impl Problem {
     fn error(self, at: MediaLocation) -> LumenError {
-        let (at, field, clip) = match at {
+        let (at, field, clip): (At, Box<str>, String) = match at {
             MediaLocation::Node(at) => (at.at(), "".into(), String::new()),
+            MediaLocation::Field { template, pointer } => (
+                At::default().in_template(template.as_deref()),
+                pointer.into(),
+                String::new(),
+            ),
             MediaLocation::AudioClip {
                 template,
                 track,
@@ -236,7 +311,17 @@ impl Problem {
         match self {
             Self::Invalid(details) => match &at.param {
                 Some(param) => DocumentError::InvalidParam {
-                    details: format!("`{param}`: {details}"),
+                    details: if param.is_empty() {
+                        details
+                    } else {
+                        format!("`{param}`: {details}")
+                    },
+                    at,
+                }
+                .into(),
+                None if !field.starts_with("/audio/") => DocumentError::Invalid {
+                    details: format!("`{}`: {details}", crate::json::dotted(&field)),
+                    pointer: field.into(),
                     at,
                 }
                 .into(),

@@ -629,6 +629,7 @@ fn parses_and_evaluates_vec2_expression() {
             graph: Some(composition.graph()),
             media: None,
             assets: None,
+            metadata: None,
             glyph: None,
             instance: None,
             props: None,

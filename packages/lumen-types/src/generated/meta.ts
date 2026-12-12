@@ -807,7 +807,7 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "Length in seconds of the media `name`: a video's presented frames divided by its frame rate, or an audio file's duration, e.g. `ceil(media_duration('intro.mp4') * fps)`; in a timing expression `ceil` and `floor` take a number within 1e-9 of a whole one as that number, so a video's frames at its own rate come out whole. `name` is a string literal naming media as a `source` does. Read at bind time in root timeline and audio durations or directly in a root node parameter.",
+    "doc": "Length in seconds of the asset `name`: a video's presented frames divided by its frame rate, or an audio file's duration, e.g. `ceil(media_duration('intro') * fps)`; in the root's `timeline.duration_frames` and audio clip durations `ceil` and `floor` take a number within 1e-9 of a whole one as that number, so a video's frames at its own rate come out whole. `name` is a declared asset, written as a literal or as an asset prop such as `prop('film')`; its metadata is read when the composition loads.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "media_duration",
@@ -820,7 +820,7 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "Width in pixels of the video or image `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.",
+    "doc": "Width in pixels of the video or image `name`. `name` is a declared asset, written as a literal or as an asset prop such as `prop('film')`; its metadata is read when the composition loads.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "media_width",
@@ -833,7 +833,7 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "Height in pixels of the video or image `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.",
+    "doc": "Height in pixels of the video or image `name`. `name` is a declared asset, written as a literal or as an asset prop such as `prop('film')`; its metadata is read when the composition loads.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "media_height",
@@ -846,7 +846,7 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "Frame rate of the video `name`. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.",
+    "doc": "Frame rate of the video `name`. `name` is a declared asset, written as a literal or as an asset prop such as `prop('film')`; its metadata is read when the composition loads.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "media_fps",
@@ -859,7 +859,7 @@ export const expressionBuiltins = [
         "name": "name"
       }
     ],
-    "doc": "Number of presented frames of the video `name`, e.g. `media_frames('intro.mp4')` when the video's rate is the timeline's. `name` is a string literal. Read at bind time in root timeline and audio durations or directly in a root node parameter.",
+    "doc": "Number of presented frames of the video `name`, e.g. `media_frames('intro')` when the video's rate is the timeline's. `name` is a declared asset, written as a literal or as an asset prop such as `prop('film')`; its metadata is read when the composition loads.",
     "maxArgs": 1,
     "minArgs": 1,
     "name": "media_frames",

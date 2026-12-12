@@ -349,7 +349,7 @@ export interface MediaInventory {
   readonly media: readonly MediaDependency[];
 }
 
-/** Where a composition names a source. */
+/** Where a composition names a source or reads its metadata. */
 export type MediaLocation = (NodeParamAt & {
   readonly type: "node";
 }) | {
@@ -359,6 +359,11 @@ export type MediaLocation = (NodeParamAt & {
   readonly template?: string;
   readonly track: string;
   readonly type: "audioClip";
+} | {
+  /** The value's JSON pointer in its scene, such as `/audio/clips/0/gain`. */
+  readonly pointer: string;
+  readonly template?: string;
+  readonly type: "field";
 };
 
 /** One place a source is used, and the kinds of media it reads there. */
@@ -380,7 +385,10 @@ export interface ModelInfo {
 /** A param of a node, in the root composition or in a template. */
 export interface NodeParamAt {
   readonly node: number;
-  /** The param's path in the node's `params`, such as `source` or `content[1].font_family`. */
+  /**
+   * The param's path in the node's `params`, such as `source` or `content[1].font_family`,
+   * or empty for an expression nested in a param.
+   */
   readonly param: string;
   /** The template the node is in, absent for the root. */
   readonly template?: string;

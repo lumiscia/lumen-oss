@@ -8,13 +8,15 @@
 //!
 //! - `evaluate` — one param of a node, evaluated at a frame
 //! - `property` — the JSON forms params share: a leading `=`, whole numbers and colors
-//! - `timing` — timing expressions of media metadata, resolved before a composition loads
+//! - `timing` — load expressions, which set root values once when a composition loads
 
 mod evaluate;
 mod property;
 pub(crate) mod timing;
 
-use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
+use timing::{LoadExpression, Target};
+
+use std::{borrow::Cow, collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
 use serde::{
     Deserialize, Deserializer,
@@ -28,18 +30,21 @@ use crate::node::count_read_problem;
 use crate::{
     audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack, FadeCurve},
     composition::{
-        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind,
-        RenderSettings, Scene, TimelineSettings,
+        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, MetadataRead, PropDef,
+        PropKind, RenderSettings, Scene, TimelineSettings, metadata_reads,
     },
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{
-        At, DocumentError, FromPort, GraphValidationError, InvalidFromPort, LumenError, Warning,
-        WarningKind,
+        At, DocumentError, FromPort, GraphValidationError, InvalidFromPort, LumenError, MediaError,
+        Warning, WarningKind,
     },
-    expr::FunctionScope,
+    expr::{ExpressionContext, FunctionScope},
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
-    media::{AssetKind, Found, MediaLocation, SourceChecker},
+    media::{
+        AssetKind, AssetMetadata, Found, MediaInventory, MediaLocation, MediaMetadata, MediaStore,
+        SourceChecker,
+    },
     node::{Deferred, Node, NodeId, NodeKind, OutputPort, compositing::merge::MaskModeDelegate},
 };
 
@@ -49,10 +54,6 @@ pub(crate) use property::{
     reject_expression,
 };
 pub use property::{parse_color, try_parse_color};
-pub use timing::{
-    MediaTiming, TimingPreflight, probe_media_timing, resolve_timing, resolve_timing_from_store,
-    timing_preflight,
-};
 
 const DEFAULT_FPS: f64 = 30.0;
 
@@ -214,16 +215,15 @@ struct TimelineJson {
 }
 
 impl TimelineJson {
-    /// The settings, adding an error to `errors` for a timing expression left in it.
+    /// The settings. A load expression in it is added to `loads` at the root, which sets its
+    /// value when the composition loads, and is an error in a template, which holds none.
     fn settings(
         &self,
         default_fps: f64,
-        scene: SceneKind,
+        loads: Option<&mut Vec<LoadExpression>>,
         errors: &mut Vec<LumenError>,
     ) -> TimelineSettings {
-        let duration_frames =
-            self.duration_frames
-                .whole("/timeline/duration_frames", scene, errors);
+        let duration_frames = self.duration_frames.whole(Target::Duration, loads, errors);
         TimelineSettings::new(
             self.fps.unwrap_or(default_fps),
             u32::try_from(duration_frames).expect("read as a u32"),
@@ -231,50 +231,48 @@ impl TimelineJson {
     }
 }
 
-/// Which scene a value is read in. Only the root's values can be timing expressions.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SceneKind {
-    Root,
-    Template,
-}
-
-/// A whole number, or a timing expression that [`resolve_timing`] replaces with one before the
-/// composition loads.
+/// A whole number, or a load expression that gives one when the composition loads.
 enum TimingJson {
     Whole(u64),
     Expr(String),
 }
 
 impl TimingJson {
-    /// The number, or 1 after adding an error to `errors` for a timing expression, which a
-    /// composition can't hold.
-    fn whole(&self, pointer: &str, scene: SceneKind, errors: &mut Vec<LumenError>) -> u64 {
+    /// The number, or for a load expression 0 after adding it to `loads`, or adding an error to
+    /// `errors` in a template, which has no `loads`.
+    fn whole(
+        &self,
+        target: Target,
+        loads: Option<&mut Vec<LoadExpression>>,
+        errors: &mut Vec<LumenError>,
+    ) -> u64 {
         let source = match self {
             Self::Whole(whole) => return *whole,
             Self::Expr(source) => source,
         };
-        let quoted = crate::expr::quoted_source(source, "");
-        let details = match scene {
-            SceneKind::Root => format!(
-                "`{}`: the timing expression `={quoted}` is read from media metadata before the \
-                 composition loads; resolve it with `resolve_timing` first",
-                dotted(pointer)
-            ),
-            SceneKind::Template => format!(
-                "`{}`: a timing expression such as `={quoted}` is only read at the root, not in a \
-                 template",
-                dotted(pointer)
-            ),
-        };
-        errors.push(
-            DocumentError::Invalid {
-                at: At::default(),
-                pointer: pointer.to_string(),
-                details,
+        match loads {
+            Some(loads) => match LoadExpression::parse(target, source) {
+                Ok(load) => loads.push(load),
+                Err(error) => errors.push(error),
+            },
+            None => {
+                let pointer = target.pointer();
+                let quoted = crate::expr::quoted_source(source, "");
+                errors.push(
+                    DocumentError::Invalid {
+                        at: At::default(),
+                        details: format!(
+                            "`{}`: a timing expression such as `={quoted}` is only read at the \
+                             root, not in a template",
+                            dotted(&pointer)
+                        ),
+                        pointer,
+                    }
+                    .into(),
+                );
             }
-            .into(),
-        );
-        1
+        }
+        0
     }
 }
 
@@ -814,7 +812,7 @@ impl GainJson {
 }
 
 /// `/audio/clips/0/gain` as `audio.clips[0].gain`, as document errors name values.
-fn dotted(pointer: &str) -> String {
+pub(crate) fn dotted(pointer: &str) -> String {
     let mut path = String::new();
     for segment in pointer.split('/').skip(1) {
         if segment.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -829,10 +827,11 @@ fn dotted(pointer: &str) -> String {
     path
 }
 
-/// The audio timeline of `scene`, adding the expressions that don't parse to `errors`.
+/// An audio timeline, adding the expressions that don't parse to `errors`. A load expression is
+/// added to `loads` at the root, and is an error in a template, which has no `loads`.
 fn audio_timeline(
     audio: &AudioJson,
-    scene: SceneKind,
+    mut loads: Option<&mut Vec<LoadExpression>>,
     errors: &mut Vec<LumenError>,
 ) -> AudioTimeline {
     let sources = (audio.clips.iter().enumerate())
@@ -840,8 +839,8 @@ fn audio_timeline(
         .collect::<Vec<_>>();
     let durations = (audio.clips.iter().enumerate())
         .map(|(index, clip)| {
-            let pointer = format!("/audio/clips/{index}/duration_ms");
-            clip.duration_ms.whole(&pointer, scene, errors)
+            let target = Target::ClipDuration(index);
+            clip.duration_ms.whole(target, loads.as_deref_mut(), errors)
         })
         .collect::<Vec<_>>();
     let mut gain = |gain: &GainJson, pointer: String| {
@@ -1058,17 +1057,71 @@ pub fn read_document(json: &str) -> Result<Value, ParseError> {
     read_json(json).map_err(|error| ParseError::new(&Value::Null, vec![error]))
 }
 
-/// Parse a [`serde_json::Value`] into a [`Composition`].
+/// Parse a [`serde_json::Value`] into a [`Composition`]. A `media_*` read fails: nothing gives
+/// metadata.
 pub fn parse_value(root: &Value) -> Result<Composition, ParseError> {
-    load(root).map_err(|errors| ParseError::new(root, errors))
+    parse_value_with_metadata(root, &mut |name, _| {
+        Err(MediaError::source_not_found(
+            name,
+            "its metadata is not available: nothing gives media",
+        ))
+    })
+}
+
+/// [`parse_value`], with `metadata` giving the metadata of each declared asset the composition's
+/// `media_*` calls read, as the asset's declared kind. It is asked once for each such asset and
+/// for no other.
+pub fn parse_value_with_metadata(
+    root: &Value,
+    metadata: &mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>,
+) -> Result<Composition, ParseError> {
+    load(root, Metadata::Read(metadata))
+        .map(|(composition, _)| composition)
+        .map_err(|errors| ParseError::new(root, errors))
+}
+
+/// [`parse_value_with_metadata`] with the metadata of each asset as `store` resolves it as its
+/// declared kind. Media that fails to resolve fails as it would in a render.
+pub fn parse_value_with_store(
+    root: &Value,
+    store: &dyn MediaStore,
+) -> Result<Composition, ParseError> {
+    parse_value_with_metadata(root, &mut |name, kind| {
+        MediaMetadata::read(store, name, kind)
+    })
+}
+
+/// What a composition needs from its host before it loads, found without reading any media.
+#[derive(Debug, Clone)]
+pub struct Dependencies {
+    pub inventory: MediaInventory,
+    /// The declared assets whose metadata its `media_*` calls read, each with its declared kind.
+    pub metadata: BTreeMap<String, AssetKind>,
+    /// The kind each asset is declared as.
+    pub assets: BTreeMap<String, AssetKind>,
+}
+
+/// What `root` needs from its host before it loads, or the errors [`parse_value_with_metadata`]
+/// would find in it with any metadata.
+pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
+    let (composition, metadata) =
+        load(root, Metadata::Unchecked).map_err(|errors| ParseError::new(root, errors))?;
+    Ok(Dependencies {
+        inventory: composition.media_dependencies(),
+        metadata: (metadata.into_iter())
+            .map(|(name, read)| (name, read.kind))
+            .collect(),
+        assets: composition.assets().clone(),
+    })
 }
 
 /// Everything wrong with a composition that can be told without rendering it: its errors, or the
 /// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
 /// `sources` checks the media sources and bound font families the composition holds as literals,
 /// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
-/// them, fonts and sources aren't checked. Values set by expressions, and anything that only
-/// rendering finds, aren't covered.
+/// them, fonts and sources aren't checked. Without media, the values of `media_*` calls aren't
+/// either: a host that has it checks with [`parse_value_with_store`] and [`check_composition`].
+/// Values set by expressions, and anything that only rendering finds, aren't covered.
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
@@ -1086,14 +1139,13 @@ pub fn check_value(
     known_font: Option<&dyn Fn(&str) -> bool>,
     sources: Option<&dyn SourceChecker>,
 ) -> Vec<Diagnostic> {
-    match load(root) {
-        Ok(composition) => check_composition(&composition, root, known_font, sources),
+    match load(root, Metadata::Unchecked) {
+        Ok((composition, _)) => check_composition(&composition, root, known_font, sources),
         Err(errors) => ParseError::new(root, errors).into_diagnostics(),
     }
 }
 
-/// [`check_value`] for a composition already parsed from `root`, or from `root` with its timing
-/// expressions resolved. A declared asset only those expressions read counts as read.
+/// [`check_value`] for a composition already parsed from `root`.
 pub fn check_composition(
     composition: &Composition,
     root: &Value,
@@ -1109,11 +1161,9 @@ pub fn check_composition(
             checked(family) || known_font(family)
         }));
     }
-    let timed = timing::timing_reads(root);
     diagnostics.extend(
         crate::composition::unused_assets(composition)
             .into_iter()
-            .filter(|name| !timed.contains(*name))
             .map(|name| {
                 let warning = Warning {
                     at: At::default(),
@@ -1149,10 +1199,24 @@ fn read_json(json: &str) -> Result<Value, LumenError> {
     })
 }
 
+/// Where a load gets the metadata of the assets the composition's `media_*` calls read.
+enum Metadata<'a> {
+    /// From the host, by the asset's name and declared kind.
+    Read(&'a mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>),
+    /// Nowhere, for a check, whose composition never renders. The load expressions that read
+    /// metadata keep the smallest value they could give, and nothing evaluates the calls.
+    Unchecked,
+}
+
 /// Reads `root` in phases, each reporting every error it finds: the document's shape, the
-/// functions, every graph's nodes, every graph's connections, then [`CompositionBuilder::build`].
-/// A phase with errors ends the load, since later phases would only repeat them.
-fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
+/// functions, every graph's nodes, every graph's connections, the assets the `media_*` calls
+/// read, their metadata and the load expressions, then [`CompositionBuilder::build`]. A phase
+/// with errors ends the load, since later phases would only repeat them. Gives the composition
+/// and the assets whose metadata it reads.
+fn load(
+    root: &Value,
+    metadata: Metadata<'_>,
+) -> Result<(Composition, BTreeMap<String, MetadataRead>), Vec<LumenError>> {
     check_schema_version(root).map_err(|error| vec![error])?;
     let Object(document): Object<DocumentJson> =
         serde_path_to_error::deserialize(root).map_err(|error| {
@@ -1178,13 +1242,13 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
             ]
         })?;
     let mut errors = Vec::new();
-    let timeline = document
-        .timeline
-        .settings(DEFAULT_FPS, SceneKind::Root, &mut errors);
-    let render_settings = document.render_settings.settings();
-
     let function_scope = FunctionScope::enter(&document.functions)
         .map_err(|error| vec![DocumentError::Function { error }.into()])?;
+    let mut loads = Vec::new();
+    let timeline = document
+        .timeline
+        .settings(DEFAULT_FPS, Some(&mut loads), &mut errors);
+    let render_settings = document.render_settings.settings();
     let mut graph = build_nodes(&document.nodes, &mut errors);
     let mut templates = BTreeMap::new();
     for (name, template) in &document.compositions {
@@ -1214,7 +1278,7 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
     let audio = document
         .audio
         .as_ref()
-        .map(|audio| audio_timeline(audio, SceneKind::Root, &mut errors));
+        .map(|audio| audio_timeline(audio, Some(&mut loads), &mut errors));
     drop(function_scope);
     end_phase(&mut errors)?;
 
@@ -1241,7 +1305,7 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
     }
     end_phase(&mut errors)?;
 
-    CompositionBuilder {
+    let mut builder = CompositionBuilder {
         scene: Scene {
             graph,
             timeline,
@@ -1252,8 +1316,86 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
         compositions: templates,
         shaders: document.shaders,
         blend_space: document.blend_space,
+        metadata: None,
+        load_expressions: (loads.iter())
+            .map(|load| (load.target.pointer(), load.written.clone()))
+            .collect(),
+    };
+    let reads = metadata_reads(&builder)?;
+    match metadata {
+        Metadata::Read(read) => {
+            let mut table = AssetMetadata::new();
+            for (name, MetadataRead { kind, at }) in &reads {
+                match read(name, *kind) {
+                    Ok(metadata) => {
+                        table.insert(name.clone(), metadata);
+                    }
+                    Err(error) => {
+                        errors.push(LumenError::from(error.used_as(&[*kind], || at.clone())))
+                    }
+                }
+            }
+            end_phase(&mut errors)?;
+            for load in &loads {
+                match load.value(&load_context(&builder.scene, Some(&table))) {
+                    Ok(value) => set_load_value(&mut builder, load.target, value),
+                    Err(error) => errors.push(error),
+                }
+            }
+            end_phase(&mut errors)?;
+            builder.metadata = Some(table);
+        }
+        Metadata::Unchecked => {
+            for load in &loads {
+                let value = if load.reads_metadata() {
+                    Ok(1)
+                } else {
+                    load.value(&load_context(&builder.scene, None))
+                };
+                match value {
+                    Ok(value) => set_load_value(&mut builder, load.target, value),
+                    Err(error) => errors.push(error),
+                }
+            }
+            end_phase(&mut errors)?;
+        }
     }
-    .build()
+    let duration_frames = builder.scene.timeline.duration_frames;
+    for template in builder.compositions.values_mut() {
+        if !template.has_duration {
+            template.scene.timeline.duration_frames = duration_frames;
+        }
+    }
+    builder.build().map(|composition| (composition, reads))
+}
+
+/// The context a load expression of the root `scene` is evaluated in.
+fn load_context<'a>(scene: &Scene, metadata: Option<&'a AssetMetadata>) -> ExpressionContext<'a> {
+    ExpressionContext {
+        fps: scene.timeline.fps(),
+        width: scene.render_settings.width,
+        height: scene.render_settings.height,
+        metadata,
+        ..ExpressionContext::default()
+    }
+}
+
+/// Sets the value `target` of `builder` to `value`, which a load expression gave.
+fn set_load_value(builder: &mut CompositionBuilder, target: Target, value: u64) {
+    match target {
+        Target::Duration => {
+            builder.scene.timeline.duration_frames =
+                u32::try_from(value).expect("a duration is at most u32::MAX");
+        }
+        Target::ClipDuration(index) => {
+            builder
+                .audio
+                .as_mut()
+                .expect("the clip is in the root's audio")
+                .clips[index]
+                .duration_ms = value;
+        }
+    }
 }
 
 fn end_phase(errors: &mut Vec<LumenError>) -> Result<(), Vec<LumenError>> {
@@ -1560,7 +1702,7 @@ fn build_template(
 ) -> CompositionTemplate {
     let timeline = template.timeline.as_ref().map_or_else(
         || root_timeline.clone(),
-        |timeline| timeline.settings(root_timeline.fps(), SceneKind::Template, errors),
+        |timeline| timeline.settings(root_timeline.fps(), None, errors),
     );
     let render_settings = template
         .render_settings
@@ -1607,7 +1749,7 @@ fn build_template(
         audio: template
             .audio
             .as_ref()
-            .map(|audio| audio_timeline(audio, SceneKind::Template, errors)),
+            .map(|audio| audio_timeline(audio, None, errors)),
     }
 }
 
@@ -1619,7 +1761,7 @@ fn source_errors(
     sources: &dyn SourceChecker,
 ) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
-    crate::media::walk_media(composition, &mut |found| {
+    crate::media::walk_media(composition.parts(), &mut |found| {
         let (source, checks, at) = match found {
             Found::Media {
                 source, kinds, at, ..
@@ -1634,17 +1776,17 @@ fn source_errors(
                             .filter(|read| *read != declared)
                             .map(|read| vec![read]),
                     );
-                    (source, checks, at)
+                    (Cow::Borrowed(source), checks, at)
                 }
-                None => (source, vec![kinds], at),
+                None => (Cow::Borrowed(source), vec![kinds], at),
             },
-            Found::Font { family, at } if sources.checks_font(family) => {
+            Found::Font { family, at } if sources.checks_font(&family) => {
                 (family, vec![vec![AssetKind::Font]], MediaLocation::Node(at))
             }
-            Found::Font { .. } => return,
+            Found::Font { .. } | Found::Metadata { .. } | Found::BadMetadataRead { .. } => return,
         };
         for kinds in checks {
-            if let Err(error) = sources.check_source(source, &kinds) {
+            if let Err(error) = sources.check_source(&source, &kinds) {
                 let error = LumenError::from(error).media_used_as(&kinds, || at.clone());
                 errors.push(Diagnostic::from_error(&error, root));
                 break;
@@ -1663,16 +1805,16 @@ fn font_fallbacks(
     known_font: &dyn Fn(&str) -> bool,
 ) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
-    crate::media::walk_media(composition, &mut |found| {
+    crate::media::walk_media(composition.parts(), &mut |found| {
         let Found::Font { family, at } = found else {
             return;
         };
-        if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(family) {
+        if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(&family) {
             return;
         }
-        if composition.requires_font(family) {
+        if composition.requires_font(&family) {
             let error = LumenError::from(crate::error::MediaError::from(
-                crate::error::MediaFailure::not_found(family, "no font has this family name"),
+                crate::error::MediaFailure::not_found(&family, "no font has this family name"),
             ))
             .media_used_as(&[AssetKind::Font], || MediaLocation::Node(at));
             warnings.push(Diagnostic::from_error(&error, root));
@@ -1690,5 +1832,7 @@ fn font_fallbacks(
     warnings
 }
 
+#[cfg(test)]
+mod metadata_tests;
 #[cfg(test)]
 mod tests;

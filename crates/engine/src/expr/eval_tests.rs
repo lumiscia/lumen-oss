@@ -14,6 +14,7 @@ fn test_context() -> ExpressionContext<'static> {
         graph: None,
         media: None,
         assets: None,
+        metadata: None,
         glyph: None,
         instance: None,
         props: None,

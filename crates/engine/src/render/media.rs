@@ -658,8 +658,8 @@ mod tests {
         error::MediaReason,
         expr::{Expression, ExpressionContext},
         media::{
-            EnvironmentFile, FontResolver, MediaBinding, ModelFile, ResolverKind, resolve_as,
-            test_ffmpeg::ffmpeg,
+            EnvironmentFile, FontResolver, MediaBinding, MediaMetadata, ModelFile, ResolverKind,
+            resolve_as, test_ffmpeg::ffmpeg,
         },
     };
 
@@ -1371,7 +1371,7 @@ mod tests {
     }
 
     #[test]
-    fn timing_expressions_read_media_metadata_through_the_store() {
+    fn metadata_is_read_through_the_store_as_the_declared_kind() {
         let root = tempfile::tempdir().unwrap();
         for (file, input, codec) in [
             (
@@ -1382,24 +1382,24 @@ mod tests {
             ("tone.wav", "sine=frequency=440:duration=0.5", "pcm_s16le"),
         ] {
             let args = ["-f", "lavfi", "-i", input, "-c", codec];
-            if !ffmpeg(&args, &root.path().join(file)) {
-                return;
-            }
+            assert!(
+                ffmpeg(&args, &root.path().join(file)),
+                "{file} was not made"
+            );
         }
         let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
-        let probe = |source, kind| crate::json::probe_media_timing(&store, source, kind);
-        let video = probe("clip.mp4", AssetKind::Video).unwrap();
+        let read = |source, kind| MediaMetadata::read(&store, source, kind);
+        let video = read("clip.mp4", AssetKind::Video).unwrap();
         assert_eq!(
             (video.width, video.height, video.frames, video.fps),
             (Some(32), Some(16), Some(60), Some(60000.0 / 1001.0))
         );
-        let audio = probe("tone.wav", AssetKind::Audio).unwrap();
+        let audio = read("tone.wav", AssetKind::Audio).unwrap();
         assert!(
             audio.frames.is_none() && (audio.duration_seconds.unwrap() - 0.5).abs() < 1e-3,
             "{audio:?}"
         );
-        // Media is read only as its declared kind.
-        let error = probe("tone.wav", AssetKind::Video).unwrap_err();
+        let error = read("tone.wav", AssetKind::Video).unwrap_err();
         assert_eq!(error.code(), "media.wrong_kind", "{error}");
 
         let document = |duration_frames: &str| {
@@ -1414,24 +1414,33 @@ mod tests {
                         "duration_ms": "=round(media_duration('tone.wav') * 1000)"
                     }]
                 },
-                "nodes": [],
-                "connections": []
+                "nodes": [
+                    { "id": 1, "type": "media_in", "params": { "source": "clip.mp4" } },
+                    { "id": 2, "type": "media_output" }
+                ],
+                "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
             })
         };
         // The video's rate at full precision, so its whole frames come to a whole number.
         let rounded_up = document("=ceil(media_duration('clip.mp4') * fps)");
-        let resolved = crate::json::resolve_timing_from_store(&rounded_up, &store).unwrap();
-        assert_eq!(resolved["timeline"]["duration_frames"], 60);
-        assert_eq!(resolved["audio"]["clips"][0]["duration_ms"], 500);
+        let composition = crate::json::parse_value_with_store(&rounded_up, &store).unwrap();
+        assert_eq!(composition.timeline().duration_frames, 60);
+        assert_eq!(composition.audio().unwrap().clips[0].duration_ms, 500);
 
         let missing = document("=media_frames('missing.mp4')");
-        let error = crate::json::resolve_timing_from_store(&missing, &store).unwrap_err();
-        let codes: Vec<_> = error.diagnostics().iter().map(|d| d.code).collect();
-        assert_eq!(codes, ["media.not_found"], "{error}");
+        let error = crate::json::parse_value_with_store(&missing, &store).unwrap_err();
+        let found: Vec<_> = (error.diagnostics().iter())
+            .map(|d| (d.code, d.path.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [("media.not_found", "/timeline/duration_frames")],
+            "{error}"
+        );
 
         // A server reads only uploaded media before the render starts.
         let staged = |name: &str| name == "tone.wav";
-        let error = super::super::resolve_uploaded_timing(
+        let error = super::super::checked_composition(
             &document("=media_frames('clip.mp4')"),
             &staged,
             Arc::new(NoAssets),

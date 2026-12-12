@@ -132,6 +132,7 @@ impl<'a> Scope<'a> {
             graph: Some(&self.scene.graph),
             media,
             assets: Some(self.root.assets()),
+            metadata: self.root.metadata(),
             glyph: None,
             instance: None,
             props: self.props.as_deref(),
