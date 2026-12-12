@@ -167,13 +167,22 @@ function checkMovie(name, index, whole, bytes) {
   const origin = Math.min(...rows.filter(([, , , , discard]) => !discard).map(([pts]) => pts));
   if (name === "long.webm") {
     const original = readFileSync(new URL(reference, fixtures));
-    assert.equal(count, rows.length * 15);
+    assert.equal(count, rows.length * 15, `${name} video packet count`);
+    let previousEnd = 0;
     for (let i = 0; i < count; i++) {
       const [pts, size, pos, key] = rows[i % rows.length];
       const [start, end, time, , sync] = video.subarray(i * STRIDE);
-      assert.deepEqual(bytes.subarray(start, end), original.subarray(pos + 4, pos + 4 + size));
-      assert.equal(time, round((pts - origin + 4 * Math.floor(i / rows.length)) * 1e6));
-      assert.equal(sync === 1, key);
+      const packet = `${name} video packet ${i}`;
+      assert.ok(start >= previousEnd && end > start && end <= bytes.length, `${packet} range`);
+      previousEnd = end;
+      assert.deepEqual(
+        bytes.subarray(start, end),
+        original.subarray(pos + 4, pos + 4 + size),
+        `${packet} payload`,
+      );
+      const expectedTime = round((pts - origin + 4 * Math.floor(i / rows.length)) * 1e6);
+      assert.equal(time, expectedTime, `${packet} timestamp`);
+      assert.equal(sync === 1, key, `${packet} sync`);
     }
   } else {
     // FFmpeg moves the first picture of the short edit to zero, leaving sound where it is.

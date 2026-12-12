@@ -44,7 +44,8 @@ vp9() {
 }
 vp9 cfr -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 vp9.webm
 vp9 alpha -pix_fmt yuva420p alpha.webm
-# The long streaming test compares each repetition directly with the packets in vp9.webm.
+# A minute of video exercises streaming across several Clusters with Cues at the end.
+# Compare each repetition directly with the packets in vp9.webm.
 run -stream_loop 14 -i vp9.webm -map 0:v -c copy -fflags +bitexact long.webm
 # Files the index refuses: sound alone, and VP8.
 run -i "$raw/tone.wav" -t 0.5 -c:a aac -b:a 24k -fflags +bitexact sound.mp4
