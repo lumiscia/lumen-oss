@@ -44,7 +44,7 @@ describe("LumenPreviewSession: loading", () => {
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     expect(loadId).not.toBe(failedLoad);
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -68,7 +68,7 @@ describe("LumenPreviewSession: loading", () => {
 
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -370,7 +370,7 @@ describe("LumenPreviewSession: loading", () => {
     expect(preview.getSnapshot().errorCode).toBe("load_failed");
 
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 30,
       height: 16,
       loadId: first,
@@ -386,7 +386,7 @@ describe("LumenPreviewSession: loading", () => {
     const retry = worker.ofType("load").at(-1)?.loadId as number;
     expect(retry).toBeGreaterThan(first);
     worker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 30,
       height: 16,
       loadId: retry,
@@ -461,7 +461,7 @@ describe("LumenPreviewSession: loading", () => {
     await attached;
     const loadId = nextWorker.ofType("load").at(-1)?.loadId as number;
     nextWorker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId,
@@ -506,7 +506,7 @@ describe("LumenPreviewSession: loading", () => {
     const currentLoad = (worker: FakeWorker) => worker.ofType("load").at(-1)?.loadId as number;
     const loaded = (worker: FakeWorker) =>
       worker.emit({
-        audioTimelineJson: null,
+        audioRevision: null,
         fps: 10,
         height: 720,
         loadId: currentLoad(worker),

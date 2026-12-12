@@ -142,7 +142,6 @@ export interface LumenRuntimeFile {
 export interface LumenRuntime {
   worker: LumenRuntimeFile;
   wasm: LumenRuntimeFile;
-  audioWorker: LumenRuntimeFile;
   audioWorklet: LumenRuntimeFile;
 }
 

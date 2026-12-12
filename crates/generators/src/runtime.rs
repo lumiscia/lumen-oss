@@ -4,7 +4,6 @@
 use anyhow::{Context, Result, anyhow};
 use lumen_3d::model::ModelInfo;
 use lumen_engine::{
-    audio::AudioPlan,
     diagnostic::{self, Diagnostic, Severity},
     error::MediaFailure,
     json::EvaluateRequest,
@@ -30,7 +29,6 @@ fn render_schema() -> Result<Value> {
     generator.subschema_for::<EvaluateRequest>();
     generator.subschema_for::<MediaFailure>();
     generator.subschema_for::<ModelInfo>();
-    generator.subschema_for::<AudioPlan>();
     generator.subschema_for::<FrameRequirements>();
     let mut defs = Value::Object(generator.take_definitions(true));
     drop_null_types(&mut defs);
