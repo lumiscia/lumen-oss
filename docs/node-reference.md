@@ -750,7 +750,7 @@ Inputs:
 Params:
 
 - **`aperture`** (number, at least 0; default `4`) How fast the blur grows past `focus_range`: a pixel `aperture × (|depth - focus| - focus_range)` of the way to `radius`, up to all of it. Higher is a shallower depth of field.
-- **`aperture_blades`** (integer, 0 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_blades`** (integer, 0 or 3 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
 - **`aperture_rotation`** (number; default `0`) Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
 - **`focus`** (number, 0 to 1; default `0.5`) The depth that stays sharp, in the depth raster's 0 to 1 range. For a `render_3d`'s `depth`, 0 is at its `depth_near` and 1 at its `depth_far`, so a distance in world units is `(distance - depth_near) / (depth_far - depth_near)`. Unused without `depth`.
 - **`focus_range`** (number, 0 to 1; default `0.05`) How far either side of `focus`, in the same range, depth stays sharp.
@@ -1063,7 +1063,7 @@ Inputs:
 Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
-- **`duration`** (number, at least -1; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
+- **`duration`** (number, -1 or at least 0; default `-1`) Frames the clip plays for, -1 or at least 0; -1 plays the template to its end, or a source to the end of this composition.
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
@@ -1127,7 +1127,7 @@ Category: scene. Output: scene.
 
 Params:
 
-- **`aperture_blades`** (integer, 0 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
+- **`aperture_blades`** (integer, 0 or 3 to 16; default `0`) Blades of the aperture, which shape a blurred highlight: 0 is a circle, and 3 to 16 a polygon with that many sides.
 - **`aperture_rotation`** (number; default `0`) Turn of the aperture polygon in degrees, clockwise. At 0 one corner points up.
 - **`f_stop`** (number, at least 0; default `0`) Aperture of the lens as an f-number, which blurs what is nearer or farther than `focus_distance` as a camera does: lower is blurrier. The aperture is the focal length over this, for a full-frame (36 × 24 mm) camera with this `fov` and world units in metres. 0 is a pinhole, which keeps everything sharp. `render_3d`'s `dof_samples` sets how smooth the blur is. An orthographic projection ignores it.
 - **`far`** (number, at least 0; default `1000`) Farthest distance drawn, in world units.

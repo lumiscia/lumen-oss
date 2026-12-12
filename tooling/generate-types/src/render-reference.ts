@@ -82,6 +82,7 @@ interface Range {
   readonly min: number | undefined;
   /** Whether `min` itself is out of range. */
   readonly exclusiveMin: boolean;
+  readonly gap?: readonly [number, number] | undefined;
   readonly max: number | undefined;
 }
 
@@ -125,7 +126,15 @@ const bound = (value: unknown): number | undefined => {
   return found !== undefined && Math.abs(found) !== 2 ** 63 ? found : undefined;
 };
 
-function rangeText({ min, exclusiveMin, max }: Range): string {
+function rangeText({ min, exclusiveMin, max, gap }: Range): string {
+  if (gap !== undefined) {
+    const [lower, upper] = gap;
+    const left =
+      min === lower ? lower : min === undefined ? `at most ${lower}` : `${min} to ${lower}`;
+    const right =
+      max === upper ? upper : max === undefined ? `at least ${upper}` : `${upper} to ${max}`;
+    return `, ${left} or ${right}`;
+  }
   if (min !== undefined && exclusiveMin) {
     return max !== undefined ? `, above ${min} to ${max}` : `, above ${min}`;
   }
@@ -153,7 +162,9 @@ function describe(schema: JsonSchema, ctx: Context, inherited: Range): Described
   assertKeywords(schema);
   const constraints = object(schema["x-lumen-constraints"]);
   const exclusiveMin = bound(schema.exclusiveMinimum);
+  const [lower, upper] = array(constraints.gap).map(number);
   const bounds: Range = {
+    gap: lower !== undefined && upper !== undefined ? [lower, upper] : inherited.gap,
     min: number(constraints.min) ?? inherited.min ?? exclusiveMin ?? bound(schema.minimum),
     exclusiveMin:
       constraints.exclusiveMin === true || inherited.exclusiveMin || exclusiveMin !== undefined,
