@@ -86,7 +86,7 @@ pub struct MediaUse {
     pub kinds: Vec<AssetKind>,
 }
 
-/// A source the composition names as written (a path, a URL or an alias, or `asset:<id>`), with
+/// A source the composition names as written (a path, a URL or a name the host binds), with
 /// each place it is used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
@@ -109,7 +109,7 @@ pub struct DynamicMediaUse {
 }
 
 /// A font family a text node names as a literal. A family is not a media source: the host
-/// resolves it by name, falling back to its own fonts, unless it is written `asset:<id>`.
+/// resolves it by name, falling back to its own fonts, unless it binds the name to stored media.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
 pub struct FontDependency {
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn a_kind_set_by_an_expression_accepts_images_and_videos() {
         let inventory = composition(
-            json!([media_in(1, "=if(frame < 5, 0, 1)", "asset:clip")]),
+            json!([media_in(1, "=if(frame < 5, 0, 1)", "clip")]),
             json!({}),
         )
         .media_dependencies();
@@ -588,7 +588,7 @@ mod tests {
                     "tracks": [{ "id": "t" }],
                     "clips": [
                         { "id": "a", "source_id": "voice.wav", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                        { "id": "b", "source_id": "asset:song", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                        { "id": "b", "source_id": "song", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
                     ]
                 }
             }),
@@ -606,7 +606,7 @@ mod tests {
                 index: 0
             }
         );
-        assert_eq!(inventory.media[1].source, "asset:song");
+        assert_eq!(inventory.media[1].source, "song");
         assert_eq!(inventory.media[1].kinds, [AssetKind::Audio]);
     }
 
@@ -615,7 +615,7 @@ mod tests {
         let inventory = composition(
             json!([{ "id": 1, "type": "text", "params": {
                 "font_family": "Display",
-                "content": [{ "text": "a", "font_family": "asset:brand" }, { "text": "b" }]
+                "content": [{ "text": "a", "font_family": "Brand" }, { "text": "b" }]
             } }]),
             json!({}),
         )
@@ -631,7 +631,7 @@ mod tests {
             families,
             [
                 ("Display", "font_family"),
-                ("asset:brand", "content[0].font_family")
+                ("Brand", "content[0].font_family")
             ]
         );
     }
@@ -679,7 +679,7 @@ mod tests {
     fn models_and_environment_maps_are_media_of_their_own_kinds() {
         let inventory = composition(
             json!([
-                { "id": 1, "type": "model_3d", "params": { "source": "asset:robot" } },
+                { "id": 1, "type": "model_3d", "params": { "source": "robot" } },
                 { "id": 2, "type": "render_3d", "params": { "environment_map": "sky.hdr" } },
             ]),
             json!({ "connections": [
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                ("asset:robot", vec![AssetKind::Model]),
+                ("robot", vec![AssetKind::Model]),
                 ("sky.hdr", vec![AssetKind::Environment])
             ]
         );

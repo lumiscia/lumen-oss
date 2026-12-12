@@ -446,13 +446,13 @@
         {
           "code": "media.not_found",
           "foundBy": "check, render",
-          "meaning": "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.",
+          "meaning": "A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have.",
           "severity": "error"
         },
         {
           "code": "media.wrong_kind",
           "foundBy": "check, render",
-          "meaning": "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.",
+          "meaning": "A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read.",
           "severity": "error"
         },
         {
@@ -621,7 +621,7 @@
       "type": "object"
     },
     "FontDependency": {
-      "description": "A font family a text node names as a literal. A family is not a media source: the host\nresolves it by name, falling back to its own fonts, unless it is written `asset:<id>`.",
+      "description": "A font family a text node names as a literal. A family is not a media source: the host\nresolves it by name, falling back to its own fonts, unless it binds the name to stored media.",
       "properties": {
         "family": {
           "type": "string"
@@ -677,7 +677,7 @@
       "type": "object"
     },
     "MediaDependency": {
-      "description": "A source the composition names as written (a path, a URL or an alias, or `asset:<id>`), with\neach place it is used.",
+      "description": "A source the composition names as written (a path, a URL or a name the host binds), with\neach place it is used.",
       "properties": {
         "kinds": {
           "description": "The kinds of media the uses read, without repeats, in the order the uses first name them.",
@@ -739,7 +739,7 @@
           "type": "integer"
         },
         "source": {
-          "description": "The source as the composition wrote it: a path, URL, alias or `asset:<id>`.",
+          "description": "The source as the composition wrote it: a path, URL or a name the host binds.",
           "type": "string"
         },
         "wanted": {

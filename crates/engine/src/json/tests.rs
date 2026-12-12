@@ -1,6 +1,6 @@
 use super::*;
 use crate::expr::ExpressionValue;
-use crate::media::{AssetResolver, AssetSources};
+use crate::media::{AssetResolver, BoundSources, MediaBinding, MediaBindings, NoAssets};
 
 #[test]
 fn parses_every_bundled_demo() {
@@ -2120,6 +2120,62 @@ impl AssetResolver for Assets {
     }
 }
 
+/// The names the tests use, each bound to the stored media of the same id in [`Assets`].
+fn bound_names() -> MediaBindings {
+    let names = ["photo", "clip", "voice", "brand", "robot", "gone"];
+    MediaBindings::try_from(
+        names
+            .map(|name| (name.to_string(), MediaBinding::Asset(name.to_string())))
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
+    let document = serde_json::json!({
+        "timeline": { "duration_frames": 1 },
+        "render_settings": { "width": 16, "height": 16 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "asset:m_1" } },
+            { "id": 2, "type": "text", "params": {
+                "font_family": "lumen:brand",
+                "content": [{ "text": "a", "font_family": "asset:font" }, { "text": "b" }]
+            } },
+            { "id": 3, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
+        "audio": {
+            "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
+            "clips": [
+                { "id": "a", "source_id": "asset:voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+            ]
+        }
+    });
+    let diagnostics = check_value(&document, None, None);
+    assert_eq!(
+        codes_and_paths(&diagnostics),
+        [
+            ("node.invalid_param", "/nodes/0/params/source", Some(1)),
+            ("node.invalid_param", "/nodes/1/params/font_family", Some(2)),
+            (
+                "node.invalid_param",
+                "/nodes/1/params/content/0/font_family",
+                Some(2)
+            ),
+            ("audio.invalid", "/audio/clips/0/source_id", None),
+        ]
+    );
+    assert!(
+        diagnostics[0].message.contains(
+            "`source`: `asset:m_1` references stored media by id, which a composition can't"
+        ),
+        "{}",
+        diagnostics[0].message
+    );
+}
+
 // Without 3D, the node fails as unsupported before assets are checked.
 #[cfg(feature = "3d")]
 #[test]
@@ -2127,15 +2183,14 @@ fn model_sources_must_reference_model_assets() {
     let model = |id: u64, source: &str| serde_json::json!({ "id": id, "type": "model_3d", "params": { "source": source } });
     let diagnostics = check_value(
         &scene_document(
-            serde_json::json!([
-                model(4, "asset:robot"),
-                model(5, "asset:photo"),
-                model(6, "asset:gone")
-            ]),
+            serde_json::json!([model(4, "robot"), model(5, "photo"), model(6, "gone")]),
             serde_json::json!([]),
         ),
         None,
-        Some(&AssetSources(&Assets)),
+        Some(&BoundSources {
+            assets: &Assets,
+            bindings: &bound_names(),
+        }),
     );
     let assets: Vec<_> = codes_and_paths(&diagnostics)
         .into_iter()
@@ -2160,7 +2215,7 @@ fn model_sources_must_reference_model_assets() {
 }
 
 #[test]
-fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
+fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
     let media = |id: u64, kind: &str, source: &str| serde_json::json!({ "id": id, "type": "media_in", "params": { "kind": kind, "source": source } });
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
@@ -2168,49 +2223,50 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
         "compositions": {
             "card": {
                 "nodes": [
-                    media(1, "image", "asset:clip"),
+                    media(1, "image", "clip"),
                     { "id": 2, "type": "media_output" }
                 ],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
                 "audio": {
                     "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
                     "clips": [
-                        { "id": "c", "source_id": "asset:gone", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                        { "id": "c", "source_id": "gone", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
                     ]
                 }
             }
         },
         "nodes": [
-            media(1, "image", "asset:photo"),
-            media(2, "video", "asset:clip"),
-            media(3, "video", "asset:gone"),
+            media(1, "image", "photo"),
+            media(2, "video", "clip"),
+            media(3, "video", "gone"),
             media(4, "image", "photo.png"),
             { "id": 5, "type": "text", "params": {
-                "font_family": "asset:brand",
-                "content": [{ "text": "a", "font_family": "asset:photo" }, { "text": "b" }]
+                "font_family": "brand",
+                "content": [{ "text": "a", "font_family": "photo" }, { "text": "b" }]
             } },
             { "id": 6, "type": "media_output" },
-            media(7, "=if(frame < 5, 0, 1)", "asset:clip"),
-            media(8, "=if(frame < 5, 0, 1)", "asset:photo"),
-            media(9, "=if(frame < 5, 0, 1)", "asset:brand"),
-            media(10, "=if(frame < 5, 0, 1)", "asset:voice")
+            media(7, "=if(frame < 5, 0, 1)", "clip"),
+            media(8, "=if(frame < 5, 0, 1)", "photo"),
+            media(9, "=if(frame < 5, 0, 1)", "brand"),
+            media(10, "=if(frame < 5, 0, 1)", "voice")
         ],
         "connections": [{ "from_node": 5, "to_node": 6, "to_port": "source" }],
         "audio": {
             "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
             "clips": [
-                { "id": "a", "source_id": "asset:voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                { "id": "b", "source_id": "asset:brand", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                { "id": "a", "source_id": "voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
+                { "id": "b", "source_id": "brand", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
             ]
         }
     });
     let unknown = |_: &str| false;
+    let bindings = bound_names();
+    let sources = BoundSources {
+        assets: &Assets,
+        bindings: &bindings,
+    };
     assert_eq!(
-        codes_and_paths(&check_value(
-            &document,
-            Some(&unknown),
-            Some(&AssetSources(&Assets))
-        )),
+        codes_and_paths(&check_value(&document, Some(&unknown), Some(&sources))),
         [
             ("media.not_found", "/nodes/2/params/source", Some(3)),
             (
@@ -2233,12 +2289,15 @@ fn check_finds_asset_references_the_host_lacks_or_holds_as_another_kind() {
             ),
         ]
     );
-    // Without the asset store, references aren't checked, nor taken for families.
-    assert!(check_value(&document, Some(&unknown), None).is_empty());
+    // Without a checker, bound names aren't checked, nor fonts.
+    assert!(check_value(&document, None, None).is_empty());
     let no_assets = check_value(
         &document,
         None,
-        Some(&AssetSources(&crate::media::NoAssets)),
+        Some(&BoundSources {
+            assets: &NoAssets,
+            bindings: &bindings,
+        }),
     );
     assert_eq!(no_assets.len(), 13);
     assert!(

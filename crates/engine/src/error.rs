@@ -556,7 +556,7 @@ pub enum ExpressionError {
 
 /// A media source that can't be used, the same way for every kind of media and in every host.
 ///
-/// `source` is the string the composition wrote (a path, a URL, an alias or `asset:<id>`),
+/// `source` is the string the composition wrote (a path, a URL or a name the host binds),
 /// `wanted` the kinds the place using it accepts, and `found` the kind it turned out to be when
 /// the host or the data says. `at` says where the composition uses it, once the engine knows.
 #[derive(Debug, Clone)]
@@ -861,7 +861,7 @@ impl schemars::JsonSchema for MediaFailure {
                     "enum": MediaReason::CODES
                 },
                 "source": {
-                    "description": "The source as the composition wrote it: a path, URL, alias or `asset:<id>`.",
+                    "description": "The source as the composition wrote it: a path, URL or a name the host binds.",
                     "type": "string"
                 },
                 "wanted": {

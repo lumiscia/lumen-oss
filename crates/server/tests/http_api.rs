@@ -1733,7 +1733,7 @@ fn media_url_imports_download_once_through_the_media_host_checks() {
 }
 
 #[test]
-fn renders_and_checks_resolve_asset_ids() {
+fn renders_and_checks_resolve_names_bound_to_upload_ids() {
     let server = Server::start(&[]);
     let image = media_id(&upload(&server, "pixel.png", "image/png", TINY_PNG));
     let font = media_id(&upload(&server, "Roboto.ttf", "font/ttf", &roboto()));
@@ -1743,33 +1743,38 @@ fn renders_and_checks_resolve_asset_ids() {
 
     let mut text = solid_composition();
     text["nodes"][0] = json!({ "id": 1, "type": "text", "params": { "content": [
-        { "text": "a", "font_family": format!("asset:{font}") }
+        { "text": "a", "font_family": "Brand" }
     ] } });
-    for composition in [image_composition(&format!("asset:{image}")), text] {
-        let checked = server.check(&json!({ "composition": composition }));
+    let assets = bound(&[("hero", &image), ("Brand", &font)]);
+    for composition in [image_composition("hero"), text] {
+        let checked = server.check(&json!({ "composition": composition, "assets": assets }));
         assert_eq!(checked, json!({ "ok": true, "diagnostics": [] }));
     }
-    server.submit(&json!({ "composition": image_composition(&format!("asset:{image}")) }));
+    server.submit(&json!({ "composition": image_composition("hero"), "assets": assets }));
 
-    for (composition, code) in [
+    for (composition, id, code) in [
         (
-            image_composition(&format!("asset:{MISSING_MEDIA_ID}")),
+            image_composition("hero"),
+            MISSING_MEDIA_ID,
             "media.not_found",
         ),
         (
-            image_composition(&format!("asset:{pending}")),
+            image_composition("hero"),
+            pending.as_str(),
             "media.not_found",
         ),
         (
-            image_composition(&format!("asset:{rejected}")),
+            image_composition("hero"),
+            rejected.as_str(),
             "media.not_found",
         ),
         (
-            media_composition("video", &format!("asset:{image}")),
+            media_composition("video", "hero"),
+            image.as_str(),
             "media.wrong_kind",
         ),
     ] {
-        let body = json!({ "composition": composition });
+        let body = json!({ "composition": composition, "assets": bound(&[("hero", id)]) });
         let checked = server.check(&body);
         assert_eq!(checked["ok"], false, "{checked}");
         assert_eq!(
@@ -1782,6 +1787,17 @@ fn renders_and_checks_resolve_asset_ids() {
         assert_eq!(refused["code"], "invalid_project_payload");
         assert_eq!(refused["diagnostics"], checked["diagnostics"]);
     }
+
+    // A composition can't hold an upload's id: it names the media and the request binds it.
+    let body = json!({ "composition": image_composition(&format!("asset:{image}")) });
+    let checked = server.check(&body);
+    assert_eq!(
+        codes_and_paths(&checked["diagnostics"]),
+        asset_source_error("node.invalid_param")
+    );
+    let refused = server.post(&body);
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_code(refused), "invalid_project_payload");
 }
 
 /// A video named `interview`, whose sound an audio clip of the same name plays.
@@ -1901,15 +1917,6 @@ fn renders_and_checks_read_names_bound_to_uploaded_media() {
         assert_eq!(refused["code"], "invalid_project_payload");
         assert_eq!(refused["diagnostics"], checked["diagnostics"]);
     }
-    // A direct reference keeps reading as its own kind only.
-    let mut direct = interview_composition();
-    direct["audio"]["clips"][0]["source_id"] = json!(format!("asset:{talk}"));
-    direct["nodes"][0]["params"]["source"] = json!(format!("asset:{talk}"));
-    let checked = server.check(&json!({ "composition": direct }));
-    assert_eq!(
-        codes_and_paths(&checked["diagnostics"]),
-        [("media.wrong_kind".to_string(), audio_clip.to_string())]
-    );
 
     for (body, code) in [
         (
@@ -2014,8 +2021,9 @@ fn media_expires_after_its_ttl_except_while_a_render_holds_it() {
     let free = media_id(&upload(&server, "free.png", "image/png", TINY_PNG));
     // Staging waits on `/held`, so the render holds its asset until the test releases it.
     let render = server.submit(&json!({
-        "composition": image_composition(&format!("asset:{held}")),
+        "composition": image_composition("hero"),
         "media": { "gate": media.url("localhost", "/held") },
+        "assets": bound(&[("hero", &held)]),
     }));
     let dir = |id: &str| server.media_dir.path().join(id);
     let wait_until_swept = |id: &str| {
@@ -2032,8 +2040,10 @@ fn media_expires_after_its_ttl_except_while_a_render_holds_it() {
     let expired = server.get(&format!("/media/{held}"));
     assert_eq!(expired.status(), StatusCode::NOT_FOUND);
     assert_eq!(error_code(expired), "media_not_found");
-    let checked =
-        server.check(&json!({ "composition": image_composition(&format!("asset:{held}")) }));
+    let checked = server.check(&json!({
+        "composition": image_composition("hero"),
+        "assets": bound(&[("hero", &held)]),
+    }));
     assert_eq!(
         codes_and_paths(&checked["diagnostics"]),
         asset_source_error("media.not_found")
@@ -2282,8 +2292,9 @@ fn deleted_media_a_render_holds_stays_deleted_after_a_restart() {
     let held = media_id(&upload(&server, "held.png", "image/png", TINY_PNG));
     // Staging waits on `/held`, so the render holds its asset until the server stops.
     server.submit(&json!({
-        "composition": image_composition(&format!("asset:{held}")),
+        "composition": image_composition("hero"),
         "media": { "gate": media.url("localhost", "/held") },
+        "assets": bound(&[("hero", &held)]),
     }));
 
     let deleted = server

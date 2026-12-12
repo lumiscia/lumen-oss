@@ -3183,7 +3183,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path or `media` alias, or\n`asset:<id>` for an asset of the host's. Tables up to 129 points per axis and 64 MiB are\nread, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest\npoint), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are\nnot supported. Empty uses `lut`; setting both is an error.",
+                    "description": "A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path, or a name the host binds to\na LUT. Tables up to 129 points per axis and 64 MiB are\nread, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest\npoint), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are\nnot supported. Empty uses `lut`; setting both is an error.",
                     "title": "LUT source",
                     "x-lumen-constraints": {
                       "role": "source_id"
@@ -7006,7 +7006,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "External media source: a path or `media` alias, or `asset:<id>` for an asset of the host's.",
+                    "description": "External media source: a path, or a name the host binds to media.",
                     "title": "Source",
                     "x-lumen-constraints": {
                       "role": "source_id"
@@ -7810,7 +7810,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media`\nalias, or `asset:<id>` for a model asset of the host's.",
+                    "description": "A binary glTF (`.glb`) file with its buffers and images inside it: a path, or a name the\nhost binds to a model.",
                     "title": "Source",
                     "x-lumen-constraints": {
                       "role": "source_id"
@@ -9384,7 +9384,7 @@
                       }
                     ],
                     "default": "",
-                    "description": "An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all\naround in place of the studio: a path or `media` alias, or `asset:<id>` for an environment\nmap asset of the host's. Its centre is the view along -Z, with +X to its right and +Y at\nits top, and it is stretched over the whole sphere whatever its aspect. Non-finite and\nnegative pixels are read as black. While a map lights a scene without lights, it gets no\ndefault ones. Empty uses the studio.",
+                    "description": "An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all\naround in place of the studio: a path, or a name the host binds to an environment map.\nIts centre is the view along -Z, with +X to its right and +Y at\nits top, and it is stretched over the whole sphere whatever its aspect. Non-finite and\nnegative pixels are read as black. While a map lights a scene without lights, it gets no\ndefault ones. Empty uses the studio.",
                     "title": "Environment Map",
                     "x-lumen-constraints": {
                       "role": "source_id"
@@ -10911,7 +10911,7 @@
                       }
                     ],
                     "default": "Roboto",
-                    "description": "Font family name, or `asset:<id>` for a font asset of the host's.",
+                    "description": "Font family name, which the host may bind to a font.",
                     "title": "Font Family",
                     "x-lumen-constraints": {
                       "format": "font_family"
@@ -11560,7 +11560,7 @@
                       }
                     ],
                     "default": "Roboto",
-                    "description": "Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers\nto falls back as a `text` node's does.",
+                    "description": "Font family name, which the host may bind to a font. A family no font answers to falls\nback as a `text` node's does.",
                     "title": "Font Family",
                     "x-lumen-constraints": {
                       "format": "font_family"
@@ -11978,7 +11978,7 @@
                       }
                     ],
                     "default": "Roboto",
-                    "description": "Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers\nto falls back as a `text` node's does.",
+                    "description": "Font family name, which the host may bind to a font. A family no font answers to falls\nback as a `text` node's does.",
                     "title": "Font Family",
                     "x-lumen-constraints": {
                       "format": "font_family"

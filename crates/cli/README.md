@@ -123,9 +123,9 @@ The [engine README](../engine/README.md#diagnostics) lists the codes and what on
 Sources are paths under the media root. `lumen check` looks each literal path up there as a
 render would, without opening the file, so a missing file, or a path outside the root, is a
 `media.not_found` error; a file that is there but doesn't decode is still found only by a render.
-`lumen` has no asset store, so an `asset:<id>` reference, which only resolves on the host that
-issued it, is a `media.not_found` error in both `lumen check` and a render; reference the file by
-its path instead.
+A composition names media, never a host's stored media id: a source or font family written
+`asset:<id>` or `lumen:...` is a `node.invalid_param` error on every host. Write a name and bind it
+to a file with `--assets`, or reference the file by its path.
 
 ## `lumen preview`
 

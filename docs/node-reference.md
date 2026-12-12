@@ -50,7 +50,7 @@ Params:
 - **`loop_mode`** (`"clamp"` | `"repeat"` | `"ping_pong"`; default `"clamp"`) Behavior when playback leaves the source range.
 - **`range_end`** (integer, at least 0) First source frame past the range; the source's end when unset.
 - **`range_start`** (integer, at least 0; default `0`) First source frame to include.
-- **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path or `media` alias, or `asset:<id>` for an asset of the host's.
+- **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path, or a name the host binds to media.
 - **`speed`** (number; default `1`) Playback speed multiplier.
 
 ## `text`
@@ -67,7 +67,7 @@ Params:
 - **`color`** ([paint](#type-paint); default `[255,255,255,255]`) Text color, and that of spans without their own.
 - **`content`** ([textContent](#type-textcontent); default `""`) Text to render: a string, or spans that each override the style these params give. A node draws at most 16384 glyphs unless the host sets another limit, counting a stroked glyph twice and each decoration rect once; whitespace is not drawn, and more is a render error. So are more distinct glyphs in one frame than the glyph atlas holds, as hundreds at hundreds of pixels can be; MSDF glyphs take less of it.
 - **`fit`** (`"none"` | `"shrink"`; default `"none"`; literal only) Whether the text shrinks to fit `max_width`, `max_lines` and `max_height` without breaking a word, before any lines are dropped. Every font size, letter spacing, `line_height`, baseline shift, paragraph spacing, decoration size and stroke width scales by the largest factor up to 1 that fits.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `16`) Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`, and those of spans. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
@@ -366,7 +366,7 @@ Params:
 - **`alignment_vertical`** (`"top"` | `"middle"` | `"bottom"` | `"baseline"`; default `"top"`; literal only) Which point of the text sits at `position` vertically: the top of its first line, its middle, or the bottom of its last line. `baseline`: the position is on the first line's baseline, so texts in different fonts line up.
 - **`anchor`** ([number, number]; default `[0,0]`) Pivot for scale and rotation, in pixels relative to `position`.
 - **`content`** (string; default `"Text"`) Text to outline, in one style. Line breaks start new lines. Whitespace has no outline, and glyphs that their font draws from colour or bitmap tables, such as emoji, have none either and are left out with a `font.no_outlines` warning. A node outlines at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and one glyph's outline has at most 4096 commands; more is a render error.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `64`) Font size in pixels: the height of the font's em square. 0 draws nothing, and so does anything under 0.000001. At most 1000000, as are `max_width`, `letter_spacing` and `line_height`. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.
@@ -486,7 +486,7 @@ Params:
 
 - **`interpolation`** (`"nearest"` | `"linear"`; default `"linear"`) Sampling filter used when reading LUT data.
 - **`lut`** (string; default `"identity"`) An inline 1D LUT: `rgb1d:` and RGB stops separated by `;`, each three numbers from 0 to 1, such as `rgb1d:0,0,0;0.2,0.1,0.3;1,1,1`; or `identity`. A value outside 0..1 is an error: divide 0..255 values by 255. Set either this or `lut_source`.
-- **`lut_source`** (string; media: lut; default `""`) A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path or `media` alias, or `asset:<id>` for an asset of the host's. Tables up to 129 points per axis and 64 MiB are read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are not supported. Empty uses `lut`; setting both is an error.
+- **`lut_source`** (string; media: lut; default `""`) A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path, or a name the host binds to a LUT. Tables up to 129 points per axis and 64 MiB are read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are not supported. Empty uses `lut`; setting both is an error.
 - **`strength`** (number, 0 to 1; default `1`) Blend amount for the LUT transform.
 
 ## `corner_pin`
@@ -1334,7 +1334,7 @@ Params:
 - **`receive_shadows`** (boolean; default `true`) Darkens where shadows fall on its lit surfaces.
 - **`rotation`** ([number, number, number]; default `[0,0,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
-- **`source`** (string; media: model; default `""`) A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media` alias, or `asset:<id>` for a model asset of the host's.
+- **`source`** (string; media: model; default `""`) A binary glTF (`.glb`) file with its buffers and images inside it: a path, or a name the host binds to a model.
 - **`texture_material`** (string; default `""`) The material, by name, whose surfaces show the `texture` input instead, unlit. A model's materials are listed in the `materials` of its upload's `metadata` on a host that takes uploads, and by `modelInfo` in the browser bindings.
 - **`variant`** (string; default `""`) The `KHR_materials_variants` variant, by name, whose materials its primitives take, such as another fabric for the same chair; empty takes the file's default materials. A name the model lacks draws those too, with a `scene.model_variant_unknown` warning listing the variants it has.
 
@@ -1401,7 +1401,7 @@ Params:
 - **`environment`** (number, at least 0; default `1`) Brightness of the light from all around that surfaces reflect and are lit by: the `environment_map` when one is set, and otherwise a built-in studio of softboxes. 0 turns it off.
 - **`environment_background`** (boolean; default `false`) Shows the environment map behind the scene, through the exposure and tone mapping but not the fog, which makes the output opaque. Shadow catchers darken it.
 - **`environment_background_blur`** (number, 0 to 1; default `0`) How blurred the background is, as a surface of this roughness reflects it: 0 is sharp.
-- **`environment_map`** (string; media: environment; default `""`) An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all around in place of the studio: a path or `media` alias, or `asset:<id>` for an environment map asset of the host's. Its centre is the view along -Z, with +X to its right and +Y at its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and negative pixels are read as black. While a map lights a scene without lights, it gets no default ones. Empty uses the studio.
+- **`environment_map`** (string; media: environment; default `""`) An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all around in place of the studio: a path, or a name the host binds to an environment map. Its centre is the view along -Z, with +X to its right and +Y at its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and negative pixels are read as black. While a map lights a scene without lights, it gets no default ones. Empty uses the studio.
 - **`environment_rotation`** (number; default `0`) Turn of the environment map about +Y in degrees, as a yaw turns an object.
 - **`exposure`** (number; default `0`) Exposure adjustment in stops before tone mapping.
 - **`fog_color`** ([color](#type-color); default `[255,255,255,255]`) Colour surfaces fade to with distance.
@@ -1459,7 +1459,7 @@ Params:
 - **`bevel_size`** (number, 0 to 1000000; default `0`) How far the bevel rounds off each glyph's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. A glyph whose strokes are too thin for the bevel gets the widest one that fits it, so at regular weights bevels past about 0.04 of the font size stop growing on most glyphs.
 - **`content`** (string; default `"Text"`) Text to extrude, in one style. Line breaks start new lines. Whitespace is not drawn, and glyphs that their font draws from colour or bitmap tables, such as emoji, have no outline and are left out with a `font.no_outlines` warning. A node extrudes at most as many glyphs as the host's text glyph limit lets a `text` node draw, 16384 unless the host sets another, and at most 4000000 vertices and 12000000 indices; more is a render error. One glyph builds from an outline of at most 4096 commands, 64 contours and 8192 flattened points, and takes at most 262144 vertices and 786432 indices, and 3072 points where it is bevelled; a font with a glyph past any of these fails the render rather than the glyph being left out.
 - **`depth`** (number, 0 to 1000000; default `0.25`) Thickness along Z in world units, centred on `position`, so the front faces +Z at half of it. 0 is flat.
-- **`font_family`** (string; default `"Roboto"`) Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers to falls back as a `text` node's does.
+- **`font_family`** (string; default `"Roboto"`) Font family name, which the host may bind to a font. A family no font answers to falls back as a `text` node's does.
 - **`font_features`** ([fontFeatures](#type-fontfeatures); default `{}`; literal as a whole) OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a feature off, 1 turns it on and larger values select an alternate. Values take literals or expressions, but the whole map cannot be an expression.
 - **`font_size`** (number, 0 to 1000000; default `1`) Font size in world units: the height of the font's em square, so capitals are about 0.7 of it tall. At 1, the default, a word is about as tall as a default `shape_3d` box is wide. 0 draws nothing, and so does anything under 0.000001. At most 1000000; `depth`, `bevel_size`, `max_width`, `letter_spacing` and `line_height` may be at most 100000 times it, and at most 1000000 themselves. A literal outside these ranges fails the check, and a value from an expression is clamped into them.
 - **`font_style`** (`"normal"` | `"italic"` | `"oblique"`; default `"normal"`) Font style.

@@ -37,7 +37,7 @@ use crate::{
     expr::FunctionScope,
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
-    media::{AssetKind, Found, MediaLocation, SourceChecker, asset_id},
+    media::{AssetKind, Found, MediaLocation, SourceChecker},
     node::{Deferred, Node, NodeId, NodeKind, OutputPort, compositing::merge::MaskModeDelegate},
 };
 
@@ -921,10 +921,10 @@ pub fn parse_value(root: &Value) -> Result<Composition, ParseError> {
 
 /// Everything wrong with a composition that can be told without rendering it: its errors, or the
 /// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
-/// `sources` checks the media sources and `asset:` font families the composition holds as
-/// literals, such as [`crate::media::AssetSources`] for a host's asset store; without them, fonts
-/// and sources aren't checked. Values set by expressions, and anything that only rendering finds,
-/// aren't covered.
+/// `sources` checks the media sources and bound font families the composition holds as literals,
+/// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
+/// them, fonts and sources aren't checked. Values set by expressions, and anything that only
+/// rendering finds, aren't covered.
 pub fn check(
     json: &str,
     known_font: Option<&dyn Fn(&str) -> bool>,
@@ -959,7 +959,10 @@ pub fn check_composition(
         source_errors(composition, root, sources)
     });
     if let Some(known_font) = known_font {
-        diagnostics.extend(font_fallbacks(composition, root, known_font));
+        let checked = |family: &str| sources.is_some_and(|sources| sources.checks_font(family));
+        diagnostics.extend(font_fallbacks(composition, root, &|family| {
+            checked(family) || known_font(family)
+        }));
     }
     diagnostics.truncate(MAX_DIAGNOSTICS);
     diagnostics
@@ -1458,8 +1461,7 @@ fn source_errors(
 }
 
 /// A warning for each family a text node names as a literal that `known_font` can't resolve. The
-/// bundled family always resolves, and asset references are checked against the asset store
-/// instead.
+/// bundled family always resolves, and a family checked as a source is an error instead.
 fn font_fallbacks(
     composition: &Composition,
     root: &Value,
@@ -1470,10 +1472,7 @@ fn font_fallbacks(
         let Found::Font { family, at } = found else {
             return;
         };
-        if family == lumen_text::DEFAULT_FONT_FAMILY
-            || asset_id(family).is_some()
-            || known_font(family)
-        {
+        if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(family) {
             return;
         }
         let warning = Warning {

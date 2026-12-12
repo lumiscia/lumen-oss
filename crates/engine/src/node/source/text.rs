@@ -183,7 +183,7 @@ pub struct TextLayoutParams {
     /// hundreds of pixels can be; MSDF glyphs take less of it.
     #[meta(multiline, recommended_rows = 4)]
     pub content: TextContent,
-    /// Font family name, or `asset:<id>` for a font asset of the host's.
+    /// Font family name, which the host may bind to a font.
     #[meta(format = "font_family")]
     pub font_family: String,
     /// Font size in pixels; 0 draws nothing. At most 1000000, as are `max_width`,

@@ -10,7 +10,7 @@ use crate::{
     error::{At, DocumentError, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
     graph::{Graph, TemplateOutputs},
-    media::AssetKind,
+    media::{AssetKind, Found, MediaLocation, source_name_problem, walk_media},
     node::{
         ClipPropValue, MediaValue, Node, NodeId, NodeKind, OutputPort, PortKind,
         compositing::{clip::Clip, switch::selectable_layers},
@@ -325,6 +325,37 @@ pub(crate) fn media_expression_problem(
     }
 }
 
+/// An error for each source and font family `composition` holds as a literal that
+/// [`source_name_problem`] refuses, located where it is written.
+fn reserved_name_errors(composition: &Composition) -> Vec<LumenError> {
+    let mut errors = Vec::new();
+    walk_media(composition, &mut |found| {
+        let (name, at) = match found {
+            Found::Media { source, at, .. } => (source, at),
+            Found::Font { family, at } => (family, MediaLocation::Node(at)),
+        };
+        let Some(problem) = source_name_problem(name) else {
+            return;
+        };
+        errors.push(match at {
+            MediaLocation::Node(at) => DocumentError::InvalidParam {
+                at: at.at(),
+                details: format!("`{}`: {problem}", at.param),
+            }
+            .into(),
+            MediaLocation::AudioClip {
+                template, index, ..
+            } => GraphValidationError::InvalidAudio {
+                at: At::default().in_template(template.as_deref()),
+                field: format!("/audio/clips/{index}/source_id").into(),
+                details: problem,
+            }
+            .into(),
+        });
+    });
+    errors
+}
+
 /// What's wrong with the first media param of `node`, located at the param.
 fn media_source_problem(
     node: &NodeKind,
@@ -538,6 +569,10 @@ impl CompositionBuilder {
                 .collect(),
             parts: self,
         };
+        let reserved = reserved_name_errors(&composition);
+        if !reserved.is_empty() {
+            return Err(reserved);
+        }
         compile_recorded_shaders(&composition)?;
         Ok(composition)
     }

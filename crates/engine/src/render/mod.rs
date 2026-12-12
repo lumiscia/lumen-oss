@@ -129,7 +129,7 @@ pub struct RenderOptions {
     /// The encoders to try, for a video output only. `None` resolves the built-in presets with
     /// [`resolve_encoder`].
     pub encoder: Option<VideoEncoderChoice>,
-    /// Where `asset:` sources resolve. Without one, they don't.
+    /// Where names `bindings` binds to stored media resolve. Without one, they don't.
     pub assets: Option<Arc<dyn AssetResolver>>,
     /// The files and assets names the composition uses as sources are bound to.
     pub bindings: MediaBindings,
@@ -197,8 +197,7 @@ fn resolve_encoder_with(
 
 /// What [`crate::json::check`] finds in `payload`, with fonts resolved as a render with
 /// `config` resolves them: from its font directory, the system, or the media `staged` says the
-/// render will stage under that name. `asset:` references, and names `bindings` binds to assets,
-/// resolve in `assets`.
+/// render will stage under that name. Names `bindings` binds to stored media resolve in `assets`.
 pub fn check_composition(
     payload: &serde_json::Value,
     staged: &dyn Fn(&str) -> bool,

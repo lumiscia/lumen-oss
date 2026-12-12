@@ -32,8 +32,8 @@ pub struct ColorGradeParams {
     /// divide 0..255 values by 255. Set either this or `lut_source`.
     #[meta(name = "LUT", role = "lut", multiline, recommended_rows = 4)]
     pub lut: String,
-    /// A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path or `media` alias, or
-    /// `asset:<id>` for an asset of the host's. Tables up to 129 points per axis and 64 MiB are
+    /// A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path, or a name the host binds to
+    /// a LUT. Tables up to 129 points per axis and 64 MiB are
     /// read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest
     /// point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are
     /// not supported. Empty uses `lut`; setting both is an error.

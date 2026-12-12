@@ -1,14 +1,11 @@
-//! References to files in a host's asset store, written `asset:<id>` in a source field.
+//! Media in a host's asset store, which a host binds to the names a composition uses.
 
 use std::fmt;
 use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::error::{MediaError, MediaFailure};
-
-/// What starts a source that names an asset rather than a path or `media` alias.
-pub const ASSET_SCHEME: &str = "asset:";
+use crate::error::MediaError;
 
 /// What an asset holds, which its store knows from checking it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -111,7 +108,7 @@ pub trait AssetResolver: Send + Sync + fmt::Debug {
     }
 }
 
-/// A host without an asset store, where no asset reference resolves.
+/// A host without an asset store, where no name binds to stored media.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoAssets;
 
@@ -128,87 +125,9 @@ pub trait SourceChecker {
     /// it would raise. `Ok` too for a source the host doesn't check.
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError>;
 
-    /// Whether `family` names a font this checker checks as a source, as every `asset:` family is.
-    fn checks_font(&self, family: &str) -> bool {
-        asset_id(family).is_some()
-    }
-}
-
-/// Checks `asset:` references against an asset store, and no other source.
-#[derive(Debug, Clone, Copy)]
-pub struct AssetSources<'a>(pub &'a dyn AssetResolver);
-
-impl SourceChecker for AssetSources<'_> {
-    fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
-        match asset_id(source) {
-            Some(id) => resolve_asset_of(self.0, id, kinds).map(drop),
-            None => Ok(()),
-        }
-    }
-}
-
-/// The id `source` references, if it is an asset reference.
-pub fn asset_id(source: &str) -> Option<&str> {
-    source.strip_prefix(ASSET_SCHEME)
-}
-
-/// The asset `id` names in `assets`, which must be of kind `expected`.
-pub fn resolve_asset(
-    assets: &dyn AssetResolver,
-    id: &str,
-    expected: AssetKind,
-) -> Result<Asset, MediaError> {
-    resolve_asset_of(assets, id, &[expected])
-}
-
-/// The asset `id` names in `assets`, which must be of one of `kinds`, of which there must be at
-/// least one. An asset of another kind fails as `media.wrong_kind`.
-pub fn resolve_asset_of(
-    assets: &dyn AssetResolver,
-    id: &str,
-    kinds: &[AssetKind],
-) -> Result<Asset, MediaError> {
-    let source = format!("{ASSET_SCHEME}{id}");
-    let asset = assets.resolve(id).ok_or_else(|| {
-        MediaFailure::not_found(&source, "this host has no asset with that id").wanting(kinds)
-    })?;
-    if kinds.contains(&asset.kind()) {
-        Ok(asset)
-    } else {
-        Err(MediaFailure::wrong_kind(&source, kinds, Some(asset.kind()), "").into())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[derive(Debug)]
-    struct OneImage;
-
-    impl AssetResolver for OneImage {
-        fn resolve(&self, id: &str) -> Option<Asset> {
-            (id == "logo").then(|| Asset::Image(PathBuf::from("logo.png")))
-        }
-    }
-
-    #[test]
-    fn a_reference_resolves_only_to_an_asset_of_its_kind() {
-        assert_eq!(asset_id("asset:logo"), Some("logo"));
-        assert_eq!(asset_id("logo.png"), None);
-        assert_eq!(
-            resolve_asset(&OneImage, "logo", AssetKind::Image).unwrap(),
-            Asset::Image(PathBuf::from("logo.png"))
-        );
-
-        let wrong = resolve_asset(&OneImage, "logo", AssetKind::Font).unwrap_err();
-        assert_eq!(wrong.code(), "media.wrong_kind");
-        assert_eq!(wrong.to_string(), "`asset:logo` is an image, not a font");
-        let missing = resolve_asset(&NoAssets, "logo", AssetKind::Image).unwrap_err();
-        assert_eq!(missing.code(), "media.not_found");
-        assert_eq!(
-            missing.to_string(),
-            "image `asset:logo` not found: this host has no asset with that id"
-        );
+    /// Whether `family` names a font this checker checks as a source, as a family the host binds
+    /// to stored media is. Other families fall back to other fonts.
+    fn checks_font(&self, _family: &str) -> bool {
+        false
     }
 }

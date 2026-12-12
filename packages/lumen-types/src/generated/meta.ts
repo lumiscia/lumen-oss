@@ -2062,8 +2062,8 @@ export interface ColorGradeNode extends CompositionNodeBase<"color_grade"> {
      */
     readonly lut?: ExpressionValue<string>;
     /**
-     * A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path or `media` alias, or
-     * `asset:<id>` for an asset of the host's. Tables up to 129 points per axis and 64 MiB are
+     * A 3D `.cube` LUT file (Adobe/Resolve) to grade with: a path, or a name the host binds to
+     * a LUT. Tables up to 129 points per axis and 64 MiB are
      * read, sampled with trilinear interpolation (`interpolation` `nearest` takes the nearest
      * point), and `DOMAIN_MIN`/`DOMAIN_MAX` set the input range they cover. 1D `.cube` tables are
      * not supported. Empty uses `lut`; setting both is an error.
@@ -3070,7 +3070,7 @@ export interface MediaInNode extends CompositionNodeBase<"media_in"> {
     readonly range_end?: ExpressionValue<number>;
     /** First source frame to include. */
     readonly range_start?: ExpressionValue<number>;
-    /** External media source: a path or `media` alias, or `asset:<id>` for an asset of the host's. */
+    /** External media source: a path, or a name the host binds to media. */
     readonly source?: ExpressionValue<string>;
     /** Playback speed multiplier. */
     readonly speed?: ExpressionValue<number>;
@@ -3269,8 +3269,8 @@ export interface Model3dNode extends CompositionNodeBase<"model_3d"> {
     /** Scale multiplier along X, Y and Z, applied before the rotation. */
     readonly scale?: ExpressionValue<Vec3>;
     /**
-     * A binary glTF (`.glb`) file with its buffers and images inside it: a path or `media`
-     * alias, or `asset:<id>` for a model asset of the host's.
+     * A binary glTF (`.glb`) file with its buffers and images inside it: a path, or a name the
+     * host binds to a model.
      */
     readonly source?: ExpressionValue<string>;
     /**
@@ -3674,8 +3674,8 @@ export interface Render3dNode extends CompositionNodeBase<"render_3d"> {
     readonly environment_background_blur?: ExpressionValue<number>;
     /**
      * An equirectangular Radiance `.hdr` or OpenEXR `.exr` file that lights the scene from all
-     * around in place of the studio: a path or `media` alias, or `asset:<id>` for an environment
-     * map asset of the host's. Its centre is the view along -Z, with +X to its right and +Y at
+     * around in place of the studio: a path, or a name the host binds to an environment map.
+     * Its centre is the view along -Z, with +X to its right and +Y at
      * its top, and it is stretched over the whole sphere whatever its aspect. Non-finite and
      * negative pixels are read as black. While a map lights a scene without lights, it gets no
      * default ones. Empty uses the studio.
@@ -4009,7 +4009,7 @@ export interface TextNode extends CompositionNodeBase<"text"> {
      * factor up to 1 that fits.
      */
     readonly fit?: TextFit;
-    /** Font family name, or `asset:<id>` for a font asset of the host's. */
+    /** Font family name, which the host may bind to a font. */
     readonly font_family?: ExpressionValue<string>;
     /**
      * OpenType features by four-character tag, such as `{ "tnum": 1, "liga": 0 }`. 0 turns a
@@ -4180,8 +4180,8 @@ export interface Text2dNode extends CompositionNodeBase<"text_2d"> {
      */
     readonly content?: ExpressionValue<TextString>;
     /**
-     * Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers
-     * to falls back as a `text` node's does.
+     * Font family name, which the host may bind to a font. A family no font answers to falls
+     * back as a `text` node's does.
      */
     readonly font_family?: ExpressionValue<string>;
     /**
@@ -4276,8 +4276,8 @@ export interface Text3dNode extends CompositionNodeBase<"text_3d"> {
      */
     readonly depth?: ExpressionValue<number>;
     /**
-     * Font family name, or `asset:<id>` for a font asset of the host's. A family no font answers
-     * to falls back as a `text` node's does.
+     * Font family name, which the host may bind to a font. A family no font answers to falls
+     * back as a `text` node's does.
      */
     readonly font_family?: ExpressionValue<string>;
     /**
