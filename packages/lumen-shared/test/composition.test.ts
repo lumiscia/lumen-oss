@@ -53,6 +53,58 @@ describe("Composition node IDs", () => {
     );
     expect(composition.toJSON().nodes).toHaveLength(1);
   });
+
+  test("a node value's automatic ID skips the explicit ID of the node reading it", () => {
+    const composition = new Composition();
+    const blur = composition.addNode({
+      id: 0,
+      type: "blur",
+      inputs: { source: nodes.background() },
+    });
+
+    expect(blur.id).toBe(0);
+    expect(composition.toJSON().connections).toEqual([
+      { from_node: 1, to_node: 0, to_port: "source" },
+    ]);
+  });
+
+  test("automatic IDs skip explicit IDs anywhere in the nodes one addNode adds", () => {
+    const composition = new Composition();
+    composition.addNode({
+      type: "multimerge",
+      inputs: {
+        layers: [
+          nodes.blur({ source: nodes.background() }),
+          { id: 1, type: "opacity", inputs: { source: { id: 0, type: "text" } } },
+        ],
+      },
+    });
+
+    expect(composition.toJSON().nodes.map(({ id, type }) => [id, type])).toEqual([
+      [2, "background"],
+      [3, "blur"],
+      [0, "text"],
+      [1, "opacity"],
+      [4, "multimerge"],
+    ]);
+  });
+
+  test("an explicit ID repeated in one addNode throws and adds nothing", () => {
+    const composition = new Composition();
+
+    expect(() =>
+      composition.addNode({
+        type: "merge",
+        inputs: {
+          base: nodes.background(),
+          overlay: { id: 0, type: "text" },
+          mask: { id: 0, type: "text" },
+        },
+      }),
+    ).toThrow("Node `0` already exists.");
+    expect(composition.toJSON().nodes).toEqual([]);
+    expect(composition.addNode({ type: "media_output" }).id).toBe(0);
+  });
 });
 
 describe("Composition connections", () => {
