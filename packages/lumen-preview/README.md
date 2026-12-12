@@ -72,7 +72,7 @@ Browser video uses the Rust container index and WebCodecs. A video's optional `f
 
 Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
 
-The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. A minute of decoded 48 kHz stereo still takes about 23 MB, even for a short excerpt.
+The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. A minute of decoded 48 kHz stereo still takes about 23 MB, even for a short excerpt. A duration that reads an audio file waits for its samples before playback. Other audio can join after the first picture.
 
 Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
 

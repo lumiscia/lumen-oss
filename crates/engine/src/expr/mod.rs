@@ -20,13 +20,14 @@ pub use ast::{
     BinaryOp, BuiltinFn, Easing, ExprNode, Expression, ExpressionValue, GlobalVar, Key, Reads,
     UnaryOp,
 };
+pub(crate) use builtins::media_read_outside_timing;
 pub use cache::HeldValues;
 pub(crate) use cache::{HeldCache, same_value};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use eval::evaluation_count;
 pub(crate) use eval::{DataList, InstanceEvaluator, MAX_EVALUATION_LEVELS, scoped_global};
 pub use functions::FunctionScope;
-pub(crate) use parser::quoted_source;
+pub(crate) use parser::{media_calls, quoted_source};
 pub use spec::{
     BUILTINS, BuiltinArg, BuiltinSpec, FORMS, FormSpec, GLOBALS, GlobalSpec, NamedEasing,
     ValueKind, reserved_names,

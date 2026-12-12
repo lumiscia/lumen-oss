@@ -723,6 +723,32 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn).toEqual(["A"]);
   });
 
+  it("waits only for sound used to calculate duration and reuses a settled source", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [
+      ["song", "audio"],
+      ["other", "audio"],
+    ]);
+    Object.assign(inventories.get("A")!, { timing: { song: ["video", "audio"] } });
+    load(1, "A", ["song", "other"]);
+    await settle();
+    expect(drawn).toEqual([]);
+    const request = sent.find((event) => event.type === "audio-source" && event.source === "song");
+    if (request?.type !== "audio-source") throw new Error("missing song");
+    receive({
+      failure: null,
+      requestId: request.requestId,
+      type: "audio-source-settled",
+    });
+    await settle();
+    expect(drawn).toEqual(["A"]);
+    load(2, "A", ["song", "other"]);
+    await settle();
+    expect(calls.filter((call) => call === "load A")).toHaveLength(2);
+    expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(2);
+  });
+
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {
     gpuReady.resolve();
     await startWorker();

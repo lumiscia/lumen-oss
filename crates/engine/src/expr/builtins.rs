@@ -280,6 +280,11 @@ pub fn evaluate_builtin(
                 "`instance_data('{name}')` reads `data.{name}`, which only an `instance_2d` that lists `{name}` in its `data` holds, in its per-copy params"
             )))
         }
+        BuiltinFn::MediaDuration
+        | BuiltinFn::MediaWidth
+        | BuiltinFn::MediaHeight
+        | BuiltinFn::MediaFps
+        | BuiltinFn::MediaFrames => Err(error(media_read_outside_timing(builtin))),
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(
             checked(0, number(0)?)?,
             checked(1, number(1)?)?,
@@ -317,6 +322,15 @@ pub fn evaluate_builtin(
             })
         }
     }
+}
+
+/// Why a `media_*` read can't be where it is.
+pub(crate) fn media_read_outside_timing(builtin: BuiltinFn) -> String {
+    format!(
+        "`{}` is only read in timing expressions: the root `timeline.duration_frames` and the \
+         `duration_ms` of the root's audio clips",
+        builtin.name()
+    )
 }
 
 /// The argument `index` of a call to `spec` binds to. The second argument of `keyframes` is its

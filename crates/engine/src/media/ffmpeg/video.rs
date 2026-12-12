@@ -823,7 +823,7 @@ enum WorkerRequest {
 }
 
 /// What the worker reports once its decoder is open.
-type Startup = Result<(VideoMetadata, GpuDecodeStatus, Option<String>), MediaError>;
+type Startup = Result<(VideoMetadata, f64, GpuDecodeStatus, Option<String>), MediaError>;
 
 fn run_decode_worker(
     source: String,
@@ -837,6 +837,7 @@ fn run_decode_worker(
             decoder.worker = Some(request_tx);
             let _ = startup_tx.send(Ok((
                 decoder.metadata(),
+                decoder.fps,
                 decoder.gpu_decode_status.clone(),
                 decoder.color_warning.clone(),
             )));
@@ -915,6 +916,8 @@ fn handle_worker_request(
 pub struct FfmpegVideoResolver {
     id: String,
     metadata: VideoMetadata,
+    /// The frame rate `metadata` holds rounded to `f32`.
+    fps: f64,
     decode_status: GpuDecodeStatus,
     color_warning: Option<String>,
     request_tx: mpsc::Sender<WorkerRequest>,
@@ -945,7 +948,7 @@ impl FfmpegVideoResolver {
                 "video decode worker stopped while opening".to_string(),
             ))
         });
-        let (metadata, decode_status, color_warning) = match startup {
+        let (metadata, fps, decode_status, color_warning) = match startup {
             Ok(opened) => opened,
             Err(error) => {
                 let _ = worker_handle.join();
@@ -956,6 +959,7 @@ impl FfmpegVideoResolver {
         Ok(Self {
             id: source,
             metadata,
+            fps,
             decode_status,
             color_warning,
             request_tx,
@@ -987,6 +991,10 @@ impl Drop for FfmpegVideoResolver {
 impl VideoFrameResolver for FfmpegVideoResolver {
     fn metadata(&self) -> VideoMetadata {
         self.metadata
+    }
+
+    fn exact_fps(&self) -> f64 {
+        self.fps
     }
 
     fn color_warning(&self) -> Option<&str> {

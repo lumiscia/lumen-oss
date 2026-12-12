@@ -68,7 +68,9 @@ export interface LumenPreviewBindings {
    * the kinds each reads and where it is used, and the font families its text uses. Throws, with
    * `diagnostics`, on a composition the engine rejects.
    */
-  mediaDependencies(compositionJson: string): MediaInventory;
+  mediaDependencies(
+    compositionJson: string,
+  ): MediaInventory & { timing?: Record<string, readonly string[]> };
   /**
    * The animation clips and materials of a binary glTF (`.glb`), which a `model_3d` selects with
    * `animation` and `texture_material`. Reads the file as a render would and throws on one it
