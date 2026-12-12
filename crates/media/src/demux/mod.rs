@@ -207,7 +207,6 @@ impl Indexer {
             return Ok(Indexing::More(self));
         }
         match std::mem::replace(&mut self.stage, Stage::Probe) {
-            Stage::Probe if is_audio_file(data) => Err(Error::AudioOnly),
             Stage::Probe if data.starts_with(&EBML_MAGIC) => {
                 match webm::Reader::new(data, self.file_len) {
                     Ok(reader) => self.webm(Box::new(reader), base, data),
@@ -219,6 +218,9 @@ impl Indexer {
                     }
                     Err(error) => Err(error),
                 }
+            }
+            Stage::Probe if !is_iso_box(data, self.file_len) && is_audio_file(data) => {
+                Err(Error::AudioOnly)
             }
             Stage::Probe => self.mp4(0, base, data),
             Stage::Mp4 { pos } => self.mp4(pos, base, data),
@@ -280,6 +282,16 @@ impl Indexer {
     }
 }
 
+/// Whether `head` starts with a top-level ISO box header: a size that fits the file and a printable
+/// type. A movie can begin with any box, of any size, so this is checked before audio signatures.
+fn is_iso_box(head: &[u8], file_len: u64) -> bool {
+    let (Some(size), Some(kind)) = (head.get(..4), head.get(4..8)) else {
+        return false;
+    };
+    let size = u64::from(u32::from_be_bytes([size[0], size[1], size[2], size[3]]));
+    (size <= 1 || (8..=file_len).contains(&size)) && kind.iter().all(|b| (32..=126).contains(b))
+}
+
 /// Whether `head` starts a WAV, FLAC, MP3 or ADTS AAC file, or an Ogg file whose first stream
 /// is Opus, Vorbis or FLAC: files that hold sound and no picture.
 fn is_audio_file(head: &[u8]) -> bool {
@@ -289,7 +301,7 @@ fn is_audio_file(head: &[u8]) -> bool {
         && [&b"OpusHead"[..], b"\x01vorbis", b"\x7fFLAC"]
             .iter()
             .any(|magic| ogg_codec.starts_with(magic));
-    // An MPEG audio or ADTS frame header; an MP4 box that long can't start a file.
+    // An MPEG audio or ADTS frame header.
     let frame_sync = matches!(head, [0xff, second, ..] if second & 0xe0 == 0xe0);
     wav || ogg || frame_sync || head.starts_with(b"fLaC") || head.starts_with(b"ID3")
 }
