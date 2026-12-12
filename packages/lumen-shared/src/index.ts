@@ -8,6 +8,9 @@ export { wgslShader } from "./shader.js";
 export { defineComposition, defineProps, prop, type DefinedProps } from "./template.js";
 export type * from "@lumiscia/lumen-types";
 export type {
+  AssetPropDeclaration,
+  AssetPropKind,
+  AssetRead,
   AudioClipOptions,
   AudioTrackOptions,
   ClipOptions,

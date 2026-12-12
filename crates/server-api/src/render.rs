@@ -67,8 +67,8 @@ pub struct CheckRequest {
     pub assets: HashMap<String, AssetBinding>,
 }
 
-/// What a name in a request's `assets` stands for. The composition reads the name as it would
-/// read `asset:<id>`, except that a video with sound can also be read as audio.
+/// What a name in a request's `assets` stands for: uploaded media, which the composition reads
+/// under the name as the kind it holds, and a video with sound also as audio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

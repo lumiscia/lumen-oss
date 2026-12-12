@@ -650,6 +650,11 @@ impl MediaStore for TestMedia {
     fn text_session(&self) -> Option<&TextSession> {
         self.session.as_deref()
     }
+
+    /// "Bound Missing" is bound, as a host binds a family to stored media, but never served.
+    fn requires_font(&self, family: &str) -> bool {
+        family == "Bound Missing"
+    }
 }
 
 struct TestImage {

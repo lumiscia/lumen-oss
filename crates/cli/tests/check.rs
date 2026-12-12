@@ -65,13 +65,13 @@ fn errors_exit_1_and_warnings_alone_exit_0() {
 }
 
 #[test]
-fn missing_media_and_asset_references_are_errors() {
+fn missing_media_and_stored_media_ids_are_errors() {
     let output = check(&text_composition("asset:01JCA2QX"), &["--format", "json"]);
     assert_eq!(output.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
     let diagnostics = report["diagnostics"].as_array().expect("diagnostics");
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    assert_eq!(diagnostics[0]["code"], json!("media.not_found"));
+    assert_eq!(diagnostics[0]["code"], json!("node.invalid_param"));
     assert_eq!(diagnostics[0]["path"], json!("/nodes/0/params/font_family"));
 
     // A path is looked up under the media root without opening the file, so the composition

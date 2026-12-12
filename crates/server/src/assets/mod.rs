@@ -1,5 +1,5 @@
 //! Uploaded media: files checked once their bytes are complete, kept until they expire, and resolved
-//! for `asset:` references.
+//! for the names a request's `assets` binds to them.
 
 mod probe;
 

@@ -14,6 +14,7 @@ mod failures;
 mod icc;
 mod identity;
 mod inventory;
+mod names;
 mod prediction;
 mod resolver;
 mod sniff;
@@ -23,10 +24,7 @@ mod yuv;
 #[cfg(feature = "ffmpeg")]
 pub use ffmpeg::{FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver};
 
-pub use asset::{
-    ASSET_SCHEME, Asset, AssetKind, AssetResolver, AssetSources, NoAssets, SourceChecker, asset_id,
-    resolve_asset, resolve_asset_of,
-};
+pub use asset::{Asset, AssetKind, AssetResolver, NoAssets, SourceChecker};
 #[cfg(feature = "render")]
 pub(crate) use bindings::resolve_bound_asset;
 pub use bindings::{BoundSources, InvalidBindings, MediaBinding, MediaBindings};
@@ -38,6 +36,7 @@ pub use inventory::{
     NodeParamAt,
 };
 pub(crate) use inventory::{Found, walk as walk_media};
+pub use names::{binding_name_problem, source_name_problem};
 pub use prediction::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
 #[cfg(feature = "ffmpeg")]
 pub use resolver::GpuVideoMediaFrame;

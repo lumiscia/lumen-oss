@@ -333,12 +333,12 @@ pub const CODE_DOCS: &[CodeDoc] = &[
     CodeDoc {
         code: "media.not_found",
         found_by: FoundBy::CheckAndRender,
-        meaning: "A media source isn't there: a path or alias the host doesn't have, or an `asset:` id its asset store doesn't have.",
+        meaning: "A media source isn't there: a path or name the host doesn't have, or a name bound to stored media the host doesn't have.",
     },
     CodeDoc {
         code: "media.wrong_kind",
         found_by: FoundBy::CheckAndRender,
-        meaning: "A media source is another kind than the place using it reads, such as an `asset:` image used as a model, or a video file given where an image is read.",
+        meaning: "A media source is another kind than the place using it reads, such as a name bound to an image used as a model, or a video file given where an image is read.",
     },
     CodeDoc {
         code: "media.unsupported",

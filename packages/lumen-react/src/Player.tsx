@@ -2,11 +2,23 @@ import { useEffect, useRef } from "react";
 
 import type { CSSProperties } from "react";
 import { mountPreview, type LumenPreviewSession } from "@lumiscia/lumen-preview";
-import type { LumenPreviewSessionInputs, LumenRuntime } from "@lumiscia/lumen-preview";
+import type {
+  LumenPreviewComposition,
+  LumenPreviewSessionInputs,
+  LumenRuntime,
+  WithDeclaredAssets,
+} from "@lumiscia/lumen-preview";
 
 import type { LumenPreviewContext } from "./preview.js";
 
-export interface PlayerProps extends LumenPreviewSessionInputs {
+/**
+ * A `Player`'s props. A composition that declared its assets with `composition({ assets })` needs
+ * an `assets` entry for each of their names.
+ */
+export type PlayerProps<Composition extends LumenPreviewComposition = LumenPreviewComposition> =
+  WithDeclaredAssets<PlayerOptions, Composition>;
+
+interface PlayerOptions extends LumenPreviewSessionInputs {
   preview: LumenPreviewContext;
   /**
    * The runtime files to load. Defaults to `runtime` from `@lumiscia/lumen-preview/urls`, or
@@ -26,8 +38,10 @@ export interface PlayerProps extends LumenPreviewSessionInputs {
 
 /** A `Player` whose runtime defaults to `defaultRuntime`, so an entry point names only the build it uses. */
 export function createPlayer(defaultRuntime: LumenRuntime) {
-  return function Player(props: PlayerProps) {
-    return <PreviewPlayer {...props} defaultRuntime={defaultRuntime} />;
+  return function Player<Composition extends LumenPreviewComposition = LumenPreviewComposition>(
+    props: PlayerProps<Composition>,
+  ) {
+    return <PreviewPlayer {...(props as PlayerOptions)} defaultRuntime={defaultRuntime} />;
   };
 }
 
@@ -39,7 +53,7 @@ function PreviewPlayer({
   className,
   style,
   ...inputs
-}: PlayerProps & { defaultRuntime: LumenRuntime }) {
+}: PlayerOptions & { defaultRuntime: LumenRuntime }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<LumenPreviewSession | null>(null);
   const directory = runtimeUrl === undefined ? undefined : String(runtimeUrl);

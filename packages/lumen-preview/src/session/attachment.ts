@@ -1,5 +1,4 @@
-import type { MediaSourceInput } from "../media/index.js";
-import type { PreviewMediaEntry } from "../media/dependencies.js";
+import type { PreviewInput } from "../media/dependencies.js";
 import type { LumenPreviewWorkerCommand } from "../worker-host.js";
 import type { Load } from "./load.js";
 import { Transport, type TransportHost } from "./transport.js";
@@ -25,8 +24,8 @@ export class Attachment {
   // Why the inputs last failed to resolve. The same failure isn't reported again, so a callback that
   // re-renders with the same inputs can't loop.
   resolveFailure: string | null = null;
-  sentFonts: ReadonlyMap<string, MediaSourceInput> = new Map();
-  sentMedia: ReadonlyMap<string, PreviewMediaEntry> = new Map();
+  // The inputs the worker holds, by key, so a load sends only those that changed.
+  sentInputs: ReadonlyMap<string, PreviewInput> = new Map();
   worker: Worker | null = null;
 
   constructor(

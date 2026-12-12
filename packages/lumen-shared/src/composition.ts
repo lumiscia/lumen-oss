@@ -1,5 +1,6 @@
 import {
   lumenSchemaVersion,
+  type AssetRefRecord,
   type CompositionNode,
   type CompositionTemplate,
   type Connection,
@@ -13,7 +14,7 @@ import {
 import { assetAlias, lowerAssetParams } from "./asset-params.js";
 import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
-import { Expr, type FunctionDefinition } from "./expression.js";
+import { Expr, literal, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
 import { isNodeOutput, withAccessors } from "./output.js";
 import type {
@@ -143,7 +144,9 @@ export function captureClipTemplate(
   return { name, template, ...dependenciesOf(composition) };
 }
 
-export class Composition {
+export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
+  /** The assets `assets` declared, by alias. None reach the JSON. */
+  readonly assets: Assets;
   readonly #compositions = new Map<string, ClipTemplate>();
   readonly #connections: Connection[] = [];
   readonly #functions = new Map<string, FunctionDefinition>();
@@ -169,7 +172,8 @@ export class Composition {
     serializeTemplate = (composition) => composition.#serialize();
   }
 
-  constructor(options: CompositionOptions = {}) {
+  constructor(options: CompositionOptions<Assets> = {}) {
+    this.assets = declaredAssets(options.assets) as Assets;
     this.#audio = options.audio && {
       ...options.audio,
       clips: options.audio.clips.map((clip) => ({ ...clip })),
@@ -563,7 +567,9 @@ export class Composition {
           ...(name === undefined ? {} : { name }),
           source_id: isAssetRef(source)
             ? assetAlias(source, ["audio", "video"], "An audio clip")
-            : source,
+            : typeof source === "string"
+              ? literal(source)
+              : source.toString(),
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
           ...(speed === undefined ? {} : { speed }),
           start_ms: milliseconds(startSeconds),
@@ -647,6 +653,23 @@ export class Composition {
       ...(this.#metadata !== undefined ? { metadata: this.#metadata } : {}),
     };
   }
+}
+
+/** A frozen copy of `assets`, each entry a reference under its own alias. */
+function declaredAssets(assets: AssetRefRecord | undefined): AssetRefRecord {
+  const declared: Record<string, AssetRefRecord[string]> = Object.create(null);
+  for (const [key, ref] of Object.entries(assets ?? {})) {
+    if (!isAssetRef(ref)) {
+      throw new TypeError(`\`assets.${key}\` must be a reference from \`defineAssets\`.`);
+    }
+    if (ref.name !== key) {
+      throw new TypeError(
+        `\`assets.${key}\` is the asset "${ref.name}"; declare it under its own name.`,
+      );
+    }
+    declared[key] = ref;
+  }
+  return Object.freeze(declared);
 }
 
 function isPlainObject(value: unknown): value is object {

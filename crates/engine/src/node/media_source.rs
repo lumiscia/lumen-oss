@@ -31,7 +31,7 @@ pub struct MediaSource<'a> {
 /// What a media param holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaValue<'a> {
-    /// A source as written: a path, a URL or an alias, or `asset:<id>`. Empty when unset.
+    /// A source as written: a path, a URL or a name the host binds. Empty when unset.
     Literal(&'a str),
     /// An expression, whose source is known only when it is evaluated.
     Expression(&'a Expression),

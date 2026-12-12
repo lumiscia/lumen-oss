@@ -180,12 +180,7 @@ describe("LumenPreviewSession: loading", () => {
       fonts: { Inter: font },
       media: { clip: video, logo },
     });
-    expect(
-      worker
-        .ofType("load")
-        .at(-1)
-        ?.media.map(([source]) => source),
-    ).toEqual(["clip", "logo"]);
+    expect(worker.ofType("load").at(-1)?.keys).toEqual(["media:clip", "media:logo", "font:Inter"]);
 
     session.setInputs({
       composition: composition("first"),
@@ -201,10 +196,50 @@ describe("LumenPreviewSession: loading", () => {
     });
     const load = worker.ofType("load").at(-1);
     expect(worker.ofType("load")).toHaveLength(2);
-    expect(load?.media.map(([source]) => source)).toEqual(["logo"]);
-    expect(load?.keepMedia).toEqual(["clip", "logo"]);
-    expect(load?.fonts).toEqual([]);
-    expect(load?.keepFonts).toEqual(["Inter"]);
+    expect(load?.changed.map(({ name }) => name)).toEqual(["logo"]);
+    expect(load?.keys).toEqual(["media:clip", "media:logo", "font:Inter"]);
+  });
+
+  it("sends assets like media, only when they change, and refuses a name passed twice", async () => {
+    const logo = new Blob(["i"], { type: "image/png" });
+    const onError = vi.fn();
+    const { session, worker } = await playable({
+      assets: { Brand: "fonts/brand.ttf", logo },
+      onError,
+    });
+    expect(worker.ofType("load").at(-1)?.changed).toEqual([
+      { name: "Brand", role: "asset", source: "https://a.test/fonts/brand.ttf" },
+      { name: "logo", role: "asset", source: logo },
+    ]);
+
+    const first = composition("first");
+    session.setInputs({
+      assets: { Brand: "fonts/brand.ttf", logo: { source: logo } },
+      composition: first,
+      onError,
+    });
+    expect(worker.ofType("load")).toHaveLength(1);
+
+    session.setInputs({
+      assets: { logo },
+      composition: first,
+      fonts: { Brand: "fonts/brand.ttf" },
+      onError,
+    });
+    const load = worker.ofType("load").at(-1);
+    expect(load?.changed).toEqual([
+      { name: "Brand", role: "font", source: "https://a.test/fonts/brand.ttf" },
+    ]);
+    expect(load?.keys).toEqual(["font:Brand", "asset:logo"]);
+
+    session.setInputs({ assets: { logo }, composition: first, media: { logo }, onError });
+    expect(worker.ofType("load")).toHaveLength(2);
+    expect(onError).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: "load_failed",
+        message: "`logo` is in both `assets` and `media`: pass it in one",
+      }),
+    );
   });
 
   it("sends each media entry as given, with its URL made absolute, for the worker to match", async () => {
@@ -213,9 +248,9 @@ describe("LumenPreviewSession: loading", () => {
       media: { clip: { fps: 24, source: "clip.mp4" }, fox },
     });
 
-    expect(worker.ofType("load").at(-1)?.media).toEqual([
-      ["clip", { fps: 24, source: "https://a.test/clip.mp4" }],
-      ["fox", { source: fox }],
+    expect(worker.ofType("load").at(-1)?.changed).toEqual([
+      { fps: 24, name: "clip", role: "media", source: "https://a.test/clip.mp4" },
+      { name: "fox", role: "media", source: fox },
     ]);
   });
 
@@ -283,7 +318,7 @@ describe("LumenPreviewSession: loading", () => {
     const loadId = worker.ofType("load").at(-1)?.loadId as number;
     const media = {
       code: "media.wrong_kind" as const,
-      source: "asset:logo",
+      source: "logo",
       wanted: ["model" as const],
       found: "image" as const,
       at: { type: "node" as const, node: 3, param: "source" },
@@ -294,7 +329,7 @@ describe("LumenPreviewSession: loading", () => {
       diagnostics: [],
       loadId,
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
       type: "render-failed",
     });
 
@@ -302,7 +337,7 @@ describe("LumenPreviewSession: loading", () => {
       code: "render_failed",
       diagnostics: [],
       media,
-      message: "`asset:logo` is an image, not a model",
+      message: "`logo` is an image, not a model",
     });
   });
 
@@ -377,7 +412,7 @@ describe("LumenPreviewSession: loading", () => {
       worker
         .ofType("load")
         .at(-1)
-        ?.media.map(([source]) => source),
+        ?.changed.map(({ name }) => name),
     ).toEqual(["logo"]);
   });
 

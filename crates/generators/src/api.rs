@@ -55,7 +55,7 @@ fn document(schemas: Map<String, Value>) -> Result<Value> {
         },
         "tags": [
             { "name": "renders", "description": "Rendering compositions." },
-            { "name": "media", "description": "Uploaded files a composition uses as `asset:<id>`." },
+            { "name": "media", "description": "Uploaded files a request binds to the names a composition uses." },
             { "name": "health" }
         ],
         "paths": paths,

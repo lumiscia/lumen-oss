@@ -18,7 +18,7 @@ describe("LumenPreviewSession: video formats", () => {
     });
     const sent = structuredClone(worker.ofType("load").at(-1)!);
 
-    expect(sent.media.map(([, entry]) => entry.formats)).toEqual([["mp4", "webm"]]);
+    expect(sent.changed.map((input) => input.formats)).toEqual([["mp4", "webm"]]);
   });
 
   it("fails the load on the page for a format it doesn't know", async () => {

@@ -2,7 +2,7 @@
 
 use lumen_engine::{
     json::check_value,
-    media::{AssetKind, AssetSources, MediaStore},
+    media::{AssetKind, MediaStore},
     render::{LocalMediaStore, RenderConfig},
 };
 use serde_json::{Value, json};
@@ -40,11 +40,7 @@ fn the_3d_guides_compositions_pass_check() {
         // The guide shows `nodes` and `connections`; the rest is the same for every example.
         block["timeline"] = json!({ "duration_frames": 30 });
         block["render_settings"] = json!({ "width": 64, "height": 36 });
-        let diagnostics = check_value(
-            &block,
-            Some(&known_font),
-            Some(&AssetSources(store.assets())),
-        );
+        let diagnostics = check_value(&block, Some(&known_font), None);
         assert!(
             diagnostics.is_empty(),
             "JSON block {index} of docs/3d.md:\n{block:#}\n{diagnostics:?}"
