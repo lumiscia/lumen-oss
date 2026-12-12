@@ -1,4 +1,7 @@
 import type {
+  AssetRef,
+  Media,
+  MediaKind,
   Render as WireRender,
   RenderFailure,
   RenderOutput,
@@ -130,3 +133,43 @@ export interface CreateUrlMediaOptions {
   readonly signal?: AbortSignal;
   readonly url: string | URL;
 }
+
+/** Asset references by key, such as what `defineAssets` returns. */
+export type AssetRefSet = { readonly [key: string]: AssetRef<string, MediaKind> };
+
+/** A file for an asset: its body, or the body with `uploadMedia`'s other options. */
+export type UploadAssetFile = UploadMediaBody | Omit<UploadMediaOptions, "signal">;
+
+/** A file for each reference, under the same key. */
+export type UploadAssetFiles<Refs extends AssetRefSet> = {
+  readonly [Key in keyof Refs]: UploadAssetFile;
+};
+
+export interface UploadAssetsOptions {
+  /** How many files upload at once. Defaults to 4. */
+  readonly concurrency?: number;
+  /** Cancels uploads and polling. The promise rejects with the abort reason. */
+  readonly signal?: AbortSignal;
+}
+
+/** Media validated by the host as the declared kind, ready to bind by name. */
+export type UploadedAsset<Ref extends AssetRef = AssetRef> = Media & {
+  readonly kind: Ref["kind"];
+  readonly status: "validated";
+};
+
+export interface FailedAssetUpload<Ref extends AssetRef = AssetRef> {
+  readonly ref: Ref;
+  /**
+   * A `LumenError`, the signal's abort reason, or what reading the body threw. The host rejecting
+   * the file is `media_rejected`, and validating it as another kind `asset_kind_mismatch`.
+   */
+  readonly error: unknown;
+  /** The media, when the host created it before the failure. Delete it if it won't be reused. */
+  readonly media?: Media;
+}
+
+/** Validated media keyed by declaration name. */
+export type UploadAssetsResult<Refs extends AssetRefSet> = {
+  readonly [Key in keyof Refs]: UploadedAsset<Refs[Key]>;
+};
