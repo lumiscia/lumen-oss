@@ -3,21 +3,21 @@ import {
   BufferSource as MediabunnyBufferSource,
   UrlSource,
   type BlobSourceOptions,
-  type InputFormat,
   type Source,
   type UrlSourceOptions,
 } from "mediabunny";
 
 import { toUint8Array } from "./buffer.js";
 import { LumenMediaError } from "./errors.js";
-import type { MediaSourceInput } from "./types.js";
+import type { MediaInputFormat, MediaSourceInput } from "./types.js";
 
 export const DEFAULT_BLOB_CACHE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
 
 export interface MediaSourceDefaults {
   blobCacheBytes: number;
-  formats: InputFormat[];
+  /** The formats to try for a video without its own. Without them, every format is tried. */
+  formats?: readonly MediaInputFormat[];
   urlCacheBytes: number;
 }
 

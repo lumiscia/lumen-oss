@@ -1,7 +1,19 @@
 import {
+  ADTS,
   ALL_FORMATS,
+  FLAC,
+  HLS,
   Input,
+  MATROSKA,
+  MP3,
+  MP4,
+  MPEG_TS,
+  OGG,
+  QTFF,
   VideoSampleSink,
+  WAVE,
+  WEBM,
+  type InputFormat,
   type InputVideoTrack,
   type VideoSample,
 } from "mediabunny";
@@ -13,10 +25,11 @@ import {
   isYuvVideoFrame,
 } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
-import { createInputSource } from "./source.js";
+import { isMediaInputFormat } from "./formats.js";
+import { createInputSource, type MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
 import type {
-  LumenMediaBridgeOptions,
+  MediaInputFormat,
   MediaSourceInput,
   VideoFrameMetadata,
   VideoFramePayload,
@@ -58,7 +71,7 @@ export class VideoSession {
   constructor(
     private readonly streamId: string,
     private readonly registration: VideoSourceRegistration,
-    private readonly options: Required<LumenMediaBridgeOptions>,
+    private readonly options: MediaSourceDefaults,
     /** Whether the target takes YUV planes, so frames are sent unrotated. */
     private readonly yuvPlanes = false,
   ) {}
@@ -140,7 +153,7 @@ export class VideoSession {
         );
       }
       input = new Input({
-        formats: this.registration.formats ?? this.options.formats,
+        formats: inputFormats(this.streamId, this.registration.formats ?? this.options.formats),
         source: createInputSource(this.registration.source, {
           blobCacheBytes: this.options.blobCacheBytes,
           urlCacheBytes: this.options.urlCacheBytes,
@@ -444,11 +457,41 @@ export function createVideoRegistration(
   source: MediaSourceInput,
   options: Omit<VideoSourceRegistration, "source"> = {},
 ): VideoSourceRegistration {
-  return {
-    ...options,
-    formats: options.formats ?? ALL_FORMATS,
-    source,
-  };
+  return { ...options, source };
+}
+
+const INPUT_FORMATS: Record<MediaInputFormat, InputFormat> = {
+  adts: ADTS,
+  flac: FLAC,
+  hls: HLS,
+  matroska: MATROSKA,
+  mp3: MP3,
+  mp4: MP4,
+  "mpeg-ts": MPEG_TS,
+  ogg: OGG,
+  quicktime: QTFF,
+  wave: WAVE,
+  webm: WEBM,
+};
+
+/** The Mediabunny formats a video's format ids name, or all of them without any. */
+export function inputFormats(
+  streamId: string,
+  formats: readonly MediaInputFormat[] | undefined,
+): InputFormat[] {
+  if (formats === undefined) {
+    return ALL_FORMATS;
+  }
+  return formats.map((format) => {
+    if (!isMediaInputFormat(format)) {
+      throw new LumenMediaError(
+        "invalid_source",
+        `video source "${streamId}" lists an unknown format "${String(format)}"`,
+        { sourceId: streamId, wanted: ["video"] },
+      );
+    }
+    return INPUT_FORMATS[format];
+  });
 }
 
 export function dedupeFrameNumbers(frames: Iterable<number>): number[] {
