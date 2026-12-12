@@ -360,14 +360,24 @@ pub enum GraphValidationError {
     #[code("clip.invalid")]
     #[error("{at}: {details}")]
     InvalidClip { at: At, details: String },
-    /// `at` is the timing param, or the clip prop that feeds one.
+    /// `at` is the timing param, or the clip prop that feeds one. `field` is a JSON pointer from
+    /// the scene to an audio clip's key, empty for a node's param.
     #[code("timing.not_static")]
     #[error("{at}: {details}")]
-    NotStaticTiming { at: At, details: String },
-    /// `at` is the param that needs the content's length.
+    NotStaticTiming {
+        at: At,
+        field: Box<str>,
+        details: String,
+    },
+    /// `at` is the param that needs the content's length. `field` is a JSON pointer from the
+    /// scene to an audio clip's key, empty for a node's param.
     #[code("timing.unknown_length")]
     #[error("{at}: {details}")]
-    UnknownLength { at: At, details: String },
+    UnknownLength {
+        at: At,
+        field: Box<str>,
+        details: String,
+    },
     /// `at` is the node's whole `params`.
     #[code("expression.invalid_prop_read")]
     #[error("{at}: {details}")]
@@ -1256,6 +1266,10 @@ pub enum WarningKind {
     #[code("composition.unused")]
     #[error("composition `{name}` is registered, but nothing places it")]
     CompositionUnused { name: String },
+    /// An audio clip places a composition that has no sound, so it plays silence.
+    #[code("audio.silent_composition")]
+    #[error("an audio clip places composition `{name}`, which has no sound, so it plays silence")]
+    SilentComposition { name: String },
 }
 
 impl WarningKind {
@@ -1269,7 +1283,9 @@ impl WarningKind {
             Self::ModelPrimitivesSkipped { .. } | Self::ModelVariantUnknown { .. } => {
                 Some("model_3d")
             }
-            Self::AssetUnused { .. } | Self::CompositionUnused { .. } => None,
+            Self::AssetUnused { .. }
+            | Self::CompositionUnused { .. }
+            | Self::SilentComposition { .. } => None,
         }
     }
 
@@ -1281,7 +1297,8 @@ impl WarningKind {
             Self::ImageReduced { image, .. } => Some(image),
             Self::MatteUnused { name }
             | Self::AssetUnused { name }
-            | Self::CompositionUnused { name } => Some(name),
+            | Self::CompositionUnused { name }
+            | Self::SilentComposition { name } => Some(name),
             Self::NoOutlines { .. }
             | Self::ShadowLimit { .. }
             | Self::ModelPrimitivesSkipped { .. }

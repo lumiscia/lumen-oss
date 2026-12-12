@@ -54,8 +54,8 @@ fn voice() -> serde_json::Value {
     json!({
         "tracks": [{ "id": "t", "name": "t", "muted": false, "solo": false, "gain": 1.0 }],
         "clips": [{
-            "id": "c", "source_id": "voice.wav", "track_id": "t", "name": "voice.wav",
-            "start_ms": 0, "duration_ms": 3000, "source_start_ms": 0, "gain": 1.0
+            "id": "c", "source": "voice.wav", "track_id": "t", "name": "voice.wav",
+            "start_seconds": 0, "duration_seconds": 3, "range_start_seconds": 0, "gain": 1.0
         }]
     })
 }

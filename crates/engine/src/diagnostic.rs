@@ -306,6 +306,11 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         meaning: "`compositions` holds a template nothing places.",
     },
     CodeDoc {
+        code: "audio.silent_composition",
+        found_by: FoundBy::Check,
+        meaning: "An audio clip places a composition whose audio, and the audio of what it places, plays no media, so the clip plays silence.",
+    },
+    CodeDoc {
         code: "font.fallback",
         found_by: FoundBy::CheckAndRender,
         meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.",
@@ -662,6 +667,12 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             GraphValidationError::InvalidAudio {
                 at: place, field, ..
             }
+            | GraphValidationError::NotStaticTiming {
+                at: place, field, ..
+            }
+            | GraphValidationError::UnknownLength {
+                at: place, field, ..
+            }
             | GraphValidationError::UndeclaredAsset {
                 at: place, field, ..
             }
@@ -680,9 +691,7 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
             | GraphValidationError::InputAlreadyConnected { at: place, .. }
             | GraphValidationError::MissingRequiredInput { at: place, .. }
             | GraphValidationError::InvalidClip { at: place, .. }
-            | GraphValidationError::InvalidPropRead { at: place, .. }
-            | GraphValidationError::NotStaticTiming { at: place, .. }
-            | GraphValidationError::UnknownLength { at: place, .. } => at(place, ""),
+            | GraphValidationError::InvalidPropRead { at: place, .. } => at(place, ""),
         },
         LumenError::Property(PropertyError::InvalidType { at: place, .. })
         | LumenError::Expression(ExpressionError::Located { at: place, .. }) => at(place, ""),
@@ -691,11 +700,9 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
         ) => (String::new(), None),
         LumenError::Media(error) => match error.failure().and_then(|failure| failure.at.as_ref()) {
             Some(MediaLocation::Node(node)) => at(&node.at(), ""),
-            Some(MediaLocation::AudioClip {
-                template, index, ..
-            }) => at(
+            Some(location @ MediaLocation::AudioClip { template, .. }) => at(
                 &At::default().in_template(template.as_deref()),
-                &format!("/audio/clips/{index}/source_id"),
+                &location.audio_clip_field(),
             ),
             Some(MediaLocation::Field { template, pointer }) => {
                 at(&At::default().in_template(template.as_deref()), pointer)

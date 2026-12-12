@@ -28,7 +28,10 @@ use serde_json::{Number, Value};
 
 use crate::node::count_read_problem;
 use crate::{
-    audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack, FadeCurve},
+    audio::{
+        AudioClip, AudioContent, AudioGain, AudioTimeline, AudioTrack, CompositionAudio, FadeCurve,
+        MediaAudio, RangeEnd,
+    },
     composition::{
         BlendSpace, Composition, CompositionBuilder, CompositionTemplate, MetadataRead, PropDef,
         PropKind, RenderSettings, Scene, TimelineSettings, metadata_reads,
@@ -45,7 +48,10 @@ use crate::{
         AssetKind, AssetMetadata, Found, MediaInventory, MediaLocation, MediaMetadata, MediaStore,
         SourceChecker,
     },
-    node::{Deferred, Node, NodeId, NodeKind, OutputPort, compositing::merge::MaskModeDelegate},
+    node::{
+        ClipProps, Deferred, Node, NodeId, NodeKind, OutputPort,
+        compositing::{clip::PLAY_TO_END, merge::MaskModeDelegate},
+    },
 };
 
 pub use evaluate::{EvaluateRequest, evaluate_param};
@@ -211,7 +217,7 @@ struct TimelineJson {
     #[serde(default, deserialize_with = "present")]
     fps: Option<f64>,
     #[serde(deserialize_with = "whole_u32_or_timing")]
-    duration_frames: TimingJson,
+    duration_frames: TimingJson<u64>,
 }
 
 impl TimelineJson {
@@ -223,7 +229,7 @@ impl TimelineJson {
         loads: Option<&mut Vec<LoadExpression>>,
         errors: &mut Vec<LumenError>,
     ) -> TimelineSettings {
-        let duration_frames = self.duration_frames.whole(Target::Duration, loads, errors);
+        let duration_frames = self.duration_frames.value(Target::Duration, loads, errors);
         TimelineSettings::new(
             self.fps.unwrap_or(default_fps),
             u32::try_from(duration_frames).expect("read as a u32"),
@@ -231,23 +237,23 @@ impl TimelineJson {
     }
 }
 
-/// A whole number, or a load expression that gives one when the composition loads.
-enum TimingJson {
-    Whole(u64),
+/// A number, or a load expression that gives one when the composition loads.
+enum TimingJson<T> {
+    Value(T),
     Expr(String),
 }
 
-impl TimingJson {
-    /// The number, or for a load expression 0 after adding it to `loads`, or adding an error to
-    /// `errors` in a template, which has no `loads`.
-    fn whole(
+impl<T: Copy + Default> TimingJson<T> {
+    /// The number, or for a load expression the default after adding it to `loads`, or adding an
+    /// error to `errors` in a template, which has no `loads`.
+    fn value(
         &self,
         target: Target,
         loads: Option<&mut Vec<LoadExpression>>,
         errors: &mut Vec<LumenError>,
-    ) -> u64 {
+    ) -> T {
         let source = match self {
-            Self::Whole(whole) => return *whole,
+            Self::Value(value) => return *value,
             Self::Expr(source) => source,
         };
         match loads {
@@ -272,7 +278,7 @@ impl TimingJson {
                 );
             }
         }
-        0
+        T::default()
     }
 }
 
@@ -577,7 +583,7 @@ impl AudioJson {
     fn schema() -> Value {
         json!({
             "x-lumen-type": "AudioTimeline",
-            "description": "Audio tracks and clips. A template's audio plays wherever a `clip` plays the template, following the clip's start, duration, offset, speed and end.",
+            "description": "Audio tracks and clips. A template's audio plays wherever a clip of the timeline places the template.",
             "type": "object",
             "required": ["tracks", "clips"],
             "properties": {
@@ -629,6 +635,8 @@ impl AudioTrackJson {
     }
 }
 
+/// An audio clip as the document holds it: a clip of a media file or of a composition, each key
+/// read when it is there so a key of the other kind can be named in an error.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AudioClipJson {
@@ -636,36 +644,96 @@ struct AudioClipJson {
     /// A label for editors; playback doesn't read it.
     #[serde(rename = "name", default)]
     _name: Option<String>,
-    source_id: String,
+    #[serde(default, deserialize_with = "present")]
+    source: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    composition: Option<String>,
     track_id: String,
-    #[serde(deserialize_with = "whole_u64")]
-    start_ms: u64,
-    #[serde(deserialize_with = "whole_u64_or_timing")]
-    duration_ms: TimingJson,
-    #[serde(default, deserialize_with = "whole_u64")]
-    source_start_ms: u64,
     #[serde(default)]
     gain: GainJson,
-    #[serde(default, deserialize_with = "whole_u64")]
-    fade_in_ms: u64,
-    #[serde(default, deserialize_with = "whole_u64")]
-    fade_out_ms: u64,
+    #[serde(default, deserialize_with = "present")]
+    fade_in_seconds: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    fade_out_seconds: Option<f64>,
     #[serde(default)]
     fade_in_curve: FadeCurve,
     #[serde(default)]
     fade_out_curve: FadeCurve,
-    #[serde(default = "unit_speed")]
-    speed: f64,
-    #[serde(default)]
-    reverse: bool,
-    #[serde(default, deserialize_with = "some_whole_u64")]
-    loop_ms: Option<u64>,
-    #[serde(default)]
-    pan: f64,
+    #[serde(default, deserialize_with = "present")]
+    on_end: Option<AudioEndJson>,
+    #[serde(default, deserialize_with = "present")]
+    start_seconds: Option<f64>,
+    #[serde(default, deserialize_with = "some_seconds_or_timing")]
+    duration_seconds: Option<TimingJson<f64>>,
+    #[serde(default, deserialize_with = "present")]
+    range_start_seconds: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    range_end_seconds: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    speed: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    reverse: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pan: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    props: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    start_frame: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    duration_frames: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    range_start_frame: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    range_end_frame: Option<Value>,
 }
 
-fn unit_speed() -> f64 {
-    1.0
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum AudioEndJson {
+    Hide,
+    Hold,
+    Loop,
+    PingPong,
+}
+
+impl From<AudioEndJson> for RangeEnd {
+    fn from(end: AudioEndJson) -> Self {
+        match end {
+            AudioEndJson::Hide => Self::Hide,
+            AudioEndJson::Hold => Self::Hold,
+            AudioEndJson::Loop => Self::Loop,
+            AudioEndJson::PingPong => Self::PingPong,
+        }
+    }
+}
+
+impl AudioClipJson {
+    /// The keys of one kind of clip that are set, by their names.
+    fn media_keys(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("start_seconds", self.start_seconds.is_some()),
+            ("duration_seconds", self.duration_seconds.is_some()),
+            ("range_start_seconds", self.range_start_seconds.is_some()),
+            ("range_end_seconds", self.range_end_seconds.is_some()),
+            ("speed", self.speed.is_some()),
+            ("reverse", self.reverse.is_some()),
+            ("pan", self.pan.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
+    }
+
+    fn composition_keys(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("props", self.props.is_some()),
+            ("start_frame", self.start_frame.is_some()),
+            ("duration_frames", self.duration_frames.is_some()),
+            ("range_start_frame", self.range_start_frame.is_some()),
+            ("range_end_frame", self.range_end_frame.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
+    }
 }
 
 #[cfg(feature = "metadata")]
@@ -673,59 +741,135 @@ impl AudioClipJson {
     fn schema() -> Value {
         json!({
             "x-lumen-type": "AudioClip",
-            "type": "object",
-            "required": ["id", "source_id", "track_id", "start_ms", "duration_ms"],
-            "properties": {
-                "id": { "type": "string" },
-                "source_id": {
-                    "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
-                    "type": "string"
-                },
-                "track_id": { "type": "string" },
-                "name": { "type": "string" },
-                "start_ms": { "type": "integer", "minimum": 0 },
-                "duration_ms": {
-                    "description": "Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number.",
-                    "anyOf": [
-                        { "type": "integer", "minimum": 1 },
-                        { "$ref": "#/$defs/expression" }
-                    ]
-                },
-                "source_start_ms": { "type": "integer", "minimum": 0 },
-                "gain": GainJson::schema(),
-                "fade_in_ms": {
-                    "description": "Milliseconds the clip rises from silence over at its start, on `fade_in_curve`.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "fade_out_ms": {
-                    "description": "Milliseconds the clip falls to silence over at its end, on `fade_out_curve`.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "fade_in_curve": { "$ref": "#/$defs/audioFadeCurve" },
-                "fade_out_curve": { "$ref": "#/$defs/audioFadeCurve" },
-                "speed": {
-                    "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                },
-                "reverse": {
-                    "description": "Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set.",
-                    "type": "boolean"
-                },
-                "loop_ms": {
-                    "description": "Milliseconds of source from `source_start_ms` that repeat until the clip ends.",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "pan": {
-                    "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
-                    "type": "number",
-                    "minimum": -1,
-                    "maximum": 1
-                }
+            "description": "A clip of a media file, timed in seconds, or a placement of a composition's own audio, timed in frames as a `clip` node places its picture.",
+            "oneOf": [
+                { "$ref": "#/$defs/mediaAudioClip" },
+                { "$ref": "#/$defs/compositionAudioClip" }
+            ]
+        })
+    }
+
+    fn shared_properties() -> serde_json::Map<String, Value> {
+        let Value::Object(properties) = json!({
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "track_id": { "type": "string" },
+            "gain": GainJson::schema(),
+            "fade_in_seconds": {
+                "description": "Seconds the clip rises from silence over at its start, on `fade_in_curve`.",
+                "type": "number",
+                "minimum": 0
             },
+            "fade_out_seconds": {
+                "description": "Seconds the clip falls to silence over at its end, on `fade_out_curve`.",
+                "type": "number",
+                "minimum": 0
+            },
+            "fade_in_curve": { "$ref": "#/$defs/audioFadeCurve" },
+            "fade_out_curve": { "$ref": "#/$defs/audioFadeCurve" }
+        }) else {
+            unreachable!("an object literal")
+        };
+        properties
+    }
+
+    fn media_schema() -> Value {
+        let mut properties = Self::shared_properties();
+        let Value::Object(own) = json!({
+            "source": {
+                "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
+                "type": "string"
+            },
+            "start_seconds": {
+                "description": "Seconds into the composition the clip is in where it starts.",
+                "type": "number",
+                "minimum": 0
+            },
+            "duration_seconds": {
+                "description": "Seconds the clip plays. In the root's audio it can be a timing expression, such as `=media_duration('song.mp3')`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions.",
+                "anyOf": [
+                    { "type": "number", "exclusiveMinimum": 0 },
+                    { "$ref": "#/$defs/expression" }
+                ]
+            },
+            "range_start_seconds": {
+                "description": "Seconds into the source where play starts, 0 by default.",
+                "type": "number",
+                "minimum": 0
+            },
+            "range_end_seconds": {
+                "description": "Seconds into the source where the range ends. Without it the clip plays on through the source.",
+                "type": "number",
+                "minimum": 0
+            },
+            "on_end": {
+                "description": "What plays once the range runs out: `hide`, silence, by default, or `loop`, the range again, which needs `range_end_seconds`.",
+                "type": "string",
+                "enum": ["hide", "loop"]
+            },
+            "speed": {
+                "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
+                "type": "number",
+                "exclusiveMinimum": 0
+            },
+            "reverse": {
+                "description": "Plays the range backwards: to `range_end_seconds`, or without it the source the clip covers, `duration_seconds` times `speed` from `range_start_seconds`.",
+                "type": "boolean"
+            },
+            "pan": {
+                "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+            }
+        }) else {
+            unreachable!("an object literal")
+        };
+        properties.extend(own);
+        json!({
+            "x-lumen-type": "MediaAudioClip",
+            "description": "A clip of a media file, timed in seconds, which may be fractional.",
+            "type": "object",
+            "required": ["id", "source", "track_id", "start_seconds", "duration_seconds"],
+            "properties": properties,
+            "additionalProperties": false
+        })
+    }
+
+    fn composition_schema() -> Value {
+        let frames = |description: &str| {
+            json!({
+                "description": description,
+                "anyOf": [{ "type": "number" }, { "$ref": "#/$defs/expression" }]
+            })
+        };
+        let mut properties = Self::shared_properties();
+        let Value::Object(own) = json!({
+            "composition": {
+                "description": "The template from `compositions` whose audio timeline plays.",
+                "type": "string",
+                "minLength": 1
+            },
+            "props": { "$ref": "#/$defs/clipProps" },
+            "start_frame": frames("Frame of the composition the clip is in where it starts, 0 by default. A literal or a value known before the first frame."),
+            "duration_frames": frames("Frames it plays for, -1 by default, which plays it to the end of the composition it is in. A literal or a value known before the first frame."),
+            "range_start_frame": frames("First frame of the template's audio to play, in the template's frames, 0 by default."),
+            "range_end_frame": frames("Template frame the range ends before; the template's end when unset."),
+            "on_end": {
+                "description": "What plays once the range runs out: `hide` or `hold`, silence, `hide` by default, or `loop`, the range again, which needs the content's length.",
+                "type": "string",
+                "enum": ["hide", "hold", "loop"]
+            }
+        }) else {
+            unreachable!("an object literal")
+        };
+        properties.extend(own);
+        json!({
+            "x-lumen-type": "CompositionAudioClip",
+            "description": "A placement of a template's own audio timeline, with the meanings a `clip` node's timing params have: it starts at `start_frame` of the composition it is in and plays the template's audio from `range_start_frame` on the template's clock. A `clip` node of a template is silent; its sound plays only through such a clip.",
+            "type": "object",
+            "required": ["id", "composition", "track_id"],
+            "properties": properties,
             "additionalProperties": false
         })
     }
@@ -827,67 +971,196 @@ pub(crate) fn dotted(pointer: &str) -> String {
     path
 }
 
-/// An audio timeline, adding the expressions that don't parse to `errors`. A load expression is
-/// added to `loads` at the root, and is an error in a template, which has no `loads`.
+/// An audio timeline, adding the expressions that don't parse, and the keys a clip of its kind
+/// doesn't take, to `errors`. A load expression is added to `loads` at the root, and is an error
+/// in a template, which has no `loads`.
 fn audio_timeline(
     audio: &AudioJson,
     mut loads: Option<&mut Vec<LoadExpression>>,
     errors: &mut Vec<LumenError>,
 ) -> AudioTimeline {
-    let sources = (audio.clips.iter().enumerate())
-        .map(|(index, clip)| audio_source(&clip.source_id, index, errors))
-        .collect::<Vec<_>>();
-    let durations = (audio.clips.iter().enumerate())
-        .map(|(index, clip)| {
-            let target = Target::ClipDuration(index);
-            clip.duration_ms.whole(target, loads.as_deref_mut(), errors)
-        })
-        .collect::<Vec<_>>();
-    let mut gain = |gain: &GainJson, pointer: String| {
+    let gain = |gain: &GainJson, pointer: String, errors: &mut Vec<LumenError>| {
         gain.gain(pointer).unwrap_or_else(|error| {
             errors.push(error);
             AudioGain::Value(0.0)
         })
     };
-    let tracks = audio
-        .tracks
-        .iter()
-        .enumerate()
+    let tracks = (audio.tracks.iter().enumerate())
         .map(|(index, track)| AudioTrack {
             id: track.id.clone(),
             muted: track.muted,
             solo: track.solo,
-            gain: gain(&track.gain, format!("/audio/tracks/{index}/gain")),
+            gain: gain(&track.gain, format!("/audio/tracks/{index}/gain"), errors),
         })
         .collect();
-    let clips = audio
-        .clips
-        .iter()
-        .zip(sources)
-        .zip(durations)
-        .enumerate()
-        .map(|(index, ((clip, source_id), duration_ms))| AudioClip {
+    let clips = (audio.clips.iter().enumerate())
+        .map(|(index, clip)| AudioClip {
             id: clip.id.clone(),
-            source_id,
             track_id: clip.track_id.clone(),
-            start_ms: clip.start_ms,
-            duration_ms,
-            source_start_ms: clip.source_start_ms,
-            gain: gain(&clip.gain, format!("/audio/clips/{index}/gain")),
-            fade_in_ms: clip.fade_in_ms,
-            fade_out_ms: clip.fade_out_ms,
+            gain: gain(&clip.gain, format!("/audio/clips/{index}/gain"), errors),
+            fade_in_seconds: clip.fade_in_seconds.unwrap_or(0.0),
+            fade_out_seconds: clip.fade_out_seconds.unwrap_or(0.0),
             fade_in_curve: clip.fade_in_curve,
             fade_out_curve: clip.fade_out_curve,
-            speed: clip.speed,
-            reverse: clip.reverse,
-            loop_ms: clip.loop_ms,
-            pan: clip.pan,
+            content: audio_content(clip, index, loads.as_deref_mut(), errors),
         })
         .collect();
     AudioTimeline { tracks, clips }
 }
 
-/// An audio clip's `source_id`: a name, or an `=expression` that validation narrows to a bare
+/// What clip `index` plays, adding to `errors` the keys its kind doesn't take and the
+/// expressions that don't parse.
+fn audio_content(
+    clip: &AudioClipJson,
+    index: usize,
+    loads: Option<&mut Vec<LoadExpression>>,
+    errors: &mut Vec<LumenError>,
+) -> AudioContent {
+    let mut invalid = |key: &str, details: String| {
+        errors.push(
+            GraphValidationError::InvalidAudio {
+                at: At::default(),
+                field: format!("/audio/clips/{index}/{key}").into(),
+                details: format!("clip `{}` {details}", clip.id),
+            }
+            .into(),
+        );
+    };
+    match (&clip.source, &clip.composition) {
+        (Some(source), None) => {
+            for key in clip.composition_keys() {
+                invalid(
+                    key,
+                    format!(
+                        "plays a media file, which takes no `{key}`; `{key}` is for a clip of a composition"
+                    ),
+                );
+            }
+            if matches!(
+                clip.on_end,
+                Some(AudioEndJson::Hold | AudioEndJson::PingPong)
+            ) {
+                invalid(
+                    "on_end",
+                    "plays a media file, whose on_end is `hide` or `loop`".to_string(),
+                );
+            }
+            let (Some(start_seconds), Some(duration)) =
+                (clip.start_seconds, &clip.duration_seconds)
+            else {
+                let missing = [
+                    ("start_seconds", clip.start_seconds.is_none()),
+                    ("duration_seconds", clip.duration_seconds.is_none()),
+                ];
+                for (key, _) in missing.into_iter().filter(|(_, missing)| *missing) {
+                    invalid(key, format!("plays a media file and needs `{key}`"));
+                }
+                return AudioContent::Media(MediaAudio {
+                    source: Deferred::Value(String::new()),
+                    start_seconds: 0.0,
+                    duration_seconds: 1.0,
+                    range_start_seconds: 0.0,
+                    range_end_seconds: None,
+                    on_end: RangeEnd::Hide,
+                    reverse: false,
+                    speed: 1.0,
+                    pan: 0.0,
+                });
+            };
+            AudioContent::Media(MediaAudio {
+                source: audio_source(source, index, errors),
+                start_seconds,
+                duration_seconds: duration.value(Target::ClipDuration(index), loads, errors),
+                range_start_seconds: clip.range_start_seconds.unwrap_or(0.0),
+                range_end_seconds: clip.range_end_seconds,
+                on_end: clip.on_end.map_or(RangeEnd::Hide, RangeEnd::from),
+                reverse: clip.reverse.unwrap_or(false),
+                speed: clip.speed.unwrap_or(1.0),
+                pan: clip.pan.unwrap_or(0.0),
+            })
+        }
+        (None, Some(composition)) => {
+            for key in clip.media_keys() {
+                let details = match key {
+                    "reverse" => "places a composition, whose audio can't play reversed yet".to_string(),
+                    "speed" => "places a composition, which plays at the speed of the composition it is in; retime its audio inside the template".to_string(),
+                    "pan" => "places a composition, which takes no `pan`; pan the clips inside the template".to_string(),
+                    _ => format!(
+                        "places a composition, which is timed in frames and takes no `{key}`"
+                    ),
+                };
+                invalid(key, details);
+            }
+            let props = match &clip.props {
+                None => ClipProps::default(),
+                Some(props) => ClipProps::from_json_value(props, "props").unwrap_or_else(|error| {
+                    invalid("props", error);
+                    ClipProps::default()
+                }),
+            };
+            let mut frames =
+                |key: &str, value: Option<&Value>, default: f64| -> Option<Deferred<f64>> {
+                    let value = value?;
+                    let parsed = match value {
+                        Value::Number(number) => number.as_f64().map(Deferred::Value),
+                        Value::String(text) => match classify_string(text) {
+                            Some(StringParam::Expression(source)) => {
+                                match crate::expr::Expression::parse(source) {
+                                    Ok(expression) => Some(Deferred::Expr(Box::new(expression))),
+                                    Err(error) => {
+                                        invalid(key, format!("`{key}`: `={source}`: {error}"));
+                                        return Some(Deferred::Value(default));
+                                    }
+                                }
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    Some(parsed.unwrap_or_else(|| {
+                        invalid(
+                            key,
+                            format!("`{key}` must be a number or an `=expression`, got {value}"),
+                        );
+                        Deferred::Value(default)
+                    }))
+                };
+            let start_frame = frames("start_frame", clip.start_frame.as_ref(), 0.0);
+            let duration_frames = frames("duration_frames", clip.duration_frames.as_ref(), 0.0);
+            let range_start_frame =
+                frames("range_start_frame", clip.range_start_frame.as_ref(), 0.0);
+            let range_end_frame = frames("range_end_frame", clip.range_end_frame.as_ref(), 1.0);
+            AudioContent::Composition(CompositionAudio {
+                composition: composition.clone(),
+                props,
+                start_frame: start_frame.unwrap_or(Deferred::Value(0.0)),
+                duration_frames: duration_frames.unwrap_or(Deferred::Value(PLAY_TO_END)),
+                range_start_frame: range_start_frame.unwrap_or(Deferred::Value(0.0)),
+                range_end_frame,
+                on_end: clip.on_end.map_or(RangeEnd::Hide, RangeEnd::from),
+            })
+        }
+        (source, _) => {
+            let details = if source.is_some() {
+                "sets both `source` and `composition`; a clip plays a media file or a composition"
+            } else {
+                "sets neither `source` nor `composition`; name the media file or the composition it plays"
+            };
+            invalid("composition", details.to_string());
+            AudioContent::Composition(CompositionAudio {
+                composition: String::new(),
+                props: ClipProps::default(),
+                start_frame: Deferred::Value(0.0),
+                duration_frames: Deferred::Value(PLAY_TO_END),
+                range_start_frame: Deferred::Value(0.0),
+                range_end_frame: None,
+                on_end: RangeEnd::Hide,
+            })
+        }
+    }
+}
+
+/// An audio clip's `source`: a name, or an `=expression` that validation narrows to a bare
 /// prop read. An expression that doesn't parse is added to `errors`.
 fn audio_source(source: &str, index: usize, errors: &mut Vec<LumenError>) -> Deferred<String> {
     match classify_string(source) {
@@ -897,7 +1170,7 @@ fn audio_source(source: &str, index: usize, errors: &mut Vec<LumenError>) -> Def
                 Err(error) => {
                     let error = error.to_string();
                     let quoted = crate::expr::quoted_source(expression, &error);
-                    let pointer = format!("/audio/clips/{index}/source_id");
+                    let pointer = format!("/audio/clips/{index}/source");
                     errors.push(
                         DocumentError::Invalid {
                             at: At::default(),
@@ -933,19 +1206,10 @@ pub(crate) fn whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u6
 }
 
 /// Reads a whole `u32`, or an `=expression` for timing.
-fn whole_u32_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
-    whole_or_timing(deserializer, u64::from(u32::MAX))
-}
-
-/// Reads a whole `u64`, or an `=expression` for timing.
-fn whole_u64_or_timing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TimingJson, D::Error> {
-    whole_or_timing(deserializer, u64::MAX)
-}
-
-fn whole_or_timing<'de, D: Deserializer<'de>>(
+fn whole_u32_or_timing<'de, D: Deserializer<'de>>(
     deserializer: D,
-    max: u64,
-) -> Result<TimingJson, D::Error> {
+) -> Result<TimingJson<u64>, D::Error> {
+    let max = u64::from(u32::MAX);
     match Value::deserialize(deserializer)? {
         Value::String(text) => match classify_string(&text) {
             Some(StringParam::Expression(source)) => Ok(TimingJson::Expr(source.to_string())),
@@ -954,14 +1218,28 @@ fn whole_or_timing<'de, D: Deserializer<'de>>(
             ))),
         },
         value => whole(value, max)
-            .map(TimingJson::Whole)
+            .map(TimingJson::Value)
             .map_err(D::Error::custom),
     }
 }
 
-/// Reads an optional `u64` that must hold a whole number when it is there.
-fn some_whole_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
-    whole_u64(deserializer).map(Some)
+/// Reads an optional number of seconds, or an `=expression` for timing, that must be there when
+/// the key is.
+fn some_seconds_or_timing<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TimingJson<f64>>, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::String(text) => match classify_string(&text) {
+            Some(StringParam::Expression(source)) => Ok(Some(TimingJson::Expr(source.to_string()))),
+            _ => Err(D::Error::custom(format!(
+                "must be a number of seconds or an `=expression`, got \"{text}\""
+            ))),
+        },
+        Value::Number(number) => Ok(number.as_f64().map(TimingJson::Value)),
+        other => Err(D::Error::custom(format!(
+            "must be a number of seconds or an `=expression`, got {other}"
+        ))),
+    }
 }
 
 /// Reads a whole number from 0 to `max`.
@@ -1002,6 +1280,8 @@ pub fn schema_defs() -> Vec<(&'static str, Value)> {
         ("audio", AudioJson::schema()),
         ("audioTrack", AudioTrackJson::schema()),
         ("audioClip", AudioClipJson::schema()),
+        ("mediaAudioClip", AudioClipJson::media_schema()),
+        ("compositionAudioClip", AudioClipJson::composition_schema()),
         ("audioFadeCurve", fade_curve_schema()),
     ]
 }
@@ -1203,6 +1483,20 @@ pub fn check_composition(
         let path = format!("/compositions/{}", crate::diagnostic::escape(name));
         Diagnostic::from_warning(&warning, path)
     }));
+    diagnostics.extend(composition.silent_placements().into_iter().map(
+        |(template, index, name)| {
+            let warning = Warning {
+                at: At::default().in_template(template),
+                kind: WarningKind::SilentComposition {
+                    name: name.to_string(),
+                },
+            };
+            let scene = template.map_or_else(String::new, |template| {
+                format!("/compositions/{}", crate::diagnostic::escape(template))
+            });
+            Diagnostic::from_warning(&warning, format!("{scene}/audio/clips/{index}"))
+        },
+    ));
     diagnostics.truncate(MAX_DIAGNOSTICS);
     diagnostics
 }
@@ -1375,7 +1669,7 @@ fn load(
         Metadata::Unchecked => {
             for load in &loads {
                 let value = if load.reads_metadata() {
-                    Ok(1)
+                    Ok(1.0)
                 } else {
                     load.value(&load_context(&builder.scene, None))
                 };
@@ -1408,19 +1702,18 @@ fn load_context<'a>(scene: &Scene, metadata: Option<&'a AssetMetadata>) -> Expre
 }
 
 /// Sets the value `target` of `builder` to `value`, which a load expression gave.
-fn set_load_value(builder: &mut CompositionBuilder, target: Target, value: u64) {
+fn set_load_value(builder: &mut CompositionBuilder, target: Target, value: f64) {
     match target {
         Target::Duration => {
-            builder.scene.timeline.duration_frames =
-                u32::try_from(value).expect("a duration is at most u32::MAX");
+            builder.scene.timeline.duration_frames = value as u32;
         }
         Target::ClipDuration(index) => {
-            builder
-                .audio
-                .as_mut()
+            let clip = &mut (builder.audio.as_mut())
                 .expect("the clip is in the root's audio")
-                .clips[index]
-                .duration_ms = value;
+                .clips[index];
+            if let AudioContent::Media(media) = &mut clip.content {
+                media.duration_seconds = value;
+            }
         }
     }
 }

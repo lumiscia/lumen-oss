@@ -241,8 +241,8 @@ mod tests {
             "audio": {
                 "tracks": [{ "id": "main" }],
                 "clips": [{
-                    "id": "c", "source_id": "chirp", "track_id": "main",
-                    "start_ms": 0, "duration_ms": 6000, "reverse": true
+                    "id": "c", "source": "chirp", "track_id": "main",
+                    "start_seconds": 0, "duration_seconds": 6, "reverse": true
                 }]
             }
         });

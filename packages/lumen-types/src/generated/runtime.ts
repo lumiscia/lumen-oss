@@ -69,6 +69,8 @@ export type DiagnosticCode =
   | "asset.unused"
   /** `compositions` holds a template nothing places. */
   | "composition.unused"
+  /** An audio clip places a composition whose audio, and the audio of what it places, plays no media, so the clip plays silence. */
+  | "audio.silent_composition"
   /** A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback. */
   | "font.fallback"
   /** A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out. */
@@ -168,6 +170,7 @@ export const diagnosticCodes = [
   { code: "asset.wrong_kind", severity: "error", foundBy: "check", meaning: "A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound." },
   { code: "asset.unused", severity: "warning", foundBy: "check", meaning: "`assets` declares an asset nothing reads." },
   { code: "composition.unused", severity: "warning", foundBy: "check", meaning: "`compositions` holds a template nothing places." },
+  { code: "audio.silent_composition", severity: "warning", foundBy: "check", meaning: "An audio clip places a composition whose audio, and the audio of what it places, plays no media, so the clip plays silence." },
   { code: "font.fallback", severity: "warning", foundBy: "check, render", meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback." },
   { code: "font.no_outlines", severity: "warning", foundBy: "render", meaning: "A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out." },
   { code: "scene.shadow_limit", severity: "warning", foundBy: "render", meaning: "A `render_3d` scene has more than 8 lights casting shadows, so those past the first 8 cast none." },
@@ -356,6 +359,8 @@ export type MediaLocation = (NodeParamAt & {
   readonly clip: string;
   /** The clip's position in the timeline's `clips`. */
   readonly index: number;
+  /** The asset prop of the placed composition that the clip binds the media to. */
+  readonly prop?: string;
   readonly template?: string;
   readonly track: string;
   readonly type: "audioClip";

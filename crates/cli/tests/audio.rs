@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-//! Renders template audio through the real `lumen` binary on lavapipe and checks the
+//! Renders placed template audio through the real `lumen` binary on lavapipe and checks the
 //! envelope of the encoded sound. Skips like the engine's GPU tests when lavapipe isn't installed.
 
 mod support;
@@ -44,10 +44,15 @@ fn write_tone(path: &Path) {
     fs::write(path, wav).expect("write tone");
 }
 
-/// A 0.5 s template sound with a 100 ms fade in, played at 0.5 s and again at 1.5 s through a
-/// time remap twice as fast.
+/// A 0.5 s template sound with a 100 ms fade in, placed at 0.5 s and again at 1.5 s at half gain.
 fn composition() -> serde_json::Value {
     let background = |id: u64| json!({ "id": id, "type": "background", "params": { "width": 64, "height": 64 } });
+    let sting = |id: &str, start_frame: u64, gain: f64| {
+        json!({
+            "id": id, "composition": "sting", "track_id": "main",
+            "start_frame": start_frame, "gain": gain
+        })
+    };
     json!({
         "timeline": { "fps": 30, "duration_frames": 75 },
         "render_settings": { "width": 64, "height": 64 },
@@ -58,31 +63,20 @@ fn composition() -> serde_json::Value {
                 "audio": {
                     "tracks": [{ "id": "main" }],
                     "clips": [{
-                        "id": "tone", "source_id": "tone.wav", "track_id": "main",
-                        "start_ms": 0, "duration_ms": 500, "fade_in_ms": 100
+                        "id": "tone", "source": "tone.wav", "track_id": "main",
+                        "start_seconds": 0, "duration_seconds": 0.5, "fade_in_seconds": 0.1
                     }]
                 },
                 "nodes": [background(1), { "id": 2, "type": "media_output" }],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
             }
         },
-        "nodes": [
-            background(1),
-            { "id": 3, "type": "clip", "params": { "composition": "sting", "start_frame": 15 } },
-            { "id": 7, "type": "clip", "params": { "composition": "sting", "start_frame": 45 } },
-            { "id": 4, "type": "time_remap", "params": { "frame": "=frame * 2 - 45" } },
-            { "id": 5, "type": "merge" },
-            { "id": 6, "type": "merge" },
-            { "id": 2, "type": "media_output" }
-        ],
-        "connections": [
-            { "from_node": 1, "to_node": 5, "to_port": "base" },
-            { "from_node": 3, "to_node": 5, "to_port": "overlay" },
-            { "from_node": 5, "to_node": 6, "to_port": "base" },
-            { "from_node": 7, "to_node": 4, "to_port": "source" },
-            { "from_node": 4, "to_node": 6, "to_port": "overlay" },
-            { "from_node": 6, "to_node": 2, "to_port": "source" }
-        ]
+        "audio": {
+            "tracks": [{ "id": "main" }],
+            "clips": [sting("first", 15, 1.0), sting("second", 45, 0.5)]
+        },
+        "nodes": [background(1), { "id": 2, "type": "media_output" }],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
     })
 }
 
@@ -103,7 +97,7 @@ fn frequency(left: &[f32], from: f64, to: f64) -> f64 {
 }
 
 #[test]
-fn template_audio_plays_at_each_clip_placement_and_remapped_rate() {
+fn template_audio_plays_at_each_audio_placement() {
     let Some(icd) = lavapipe_icd() else { return };
     let directory = tempfile::tempdir().expect("temp dir");
     write_tone(&directory.path().join("tone.wav"));
@@ -136,23 +130,26 @@ fn template_audio_plays_at_each_clip_placement_and_remapped_rate() {
     let left: Vec<f32> = decoded.interleaved_f32.iter().step_by(2).copied().collect();
     let full = AMPLITUDE / 2_f64.sqrt();
 
-    for (from, to) in [(0.0, 0.45), (1.05, 1.45), (1.8, 2.4)] {
+    for (from, to) in [(0.0, 0.45), (1.05, 1.45), (2.05, 2.4)] {
         assert!(
             rms(&left, from, to) < 0.01,
             "silent from {from} s to {to} s"
         );
     }
-    // The first instance: the equal-power fade is at sin(π/4) of full halfway through.
+    // The first placement: the equal-power fade is at sin(π/4) of full halfway through.
     let halfway = rms(&left, 0.545, 0.555);
     assert!(
         (halfway - full * (PI / 4.0).sin()).abs() < 0.04,
         "fade halfway: {halfway}"
     );
     let steady = rms(&left, 0.65, 0.95);
-    assert!((steady - full).abs() < 0.02, "first instance: {steady}");
+    assert!((steady - full).abs() < 0.02, "first placement: {steady}");
     assert!((frequency(&left, 0.65, 0.95) - TONE_HZ).abs() < 10.0);
-    // The second plays the same 0.5 s in 0.25 s, an octave up.
-    let fast = rms(&left, 1.58, 1.72);
-    assert!((fast - full).abs() < 0.02, "second instance: {fast}");
-    assert!((frequency(&left, 1.58, 1.72) - 2.0 * TONE_HZ).abs() < 20.0);
+    // The second plays the same sound at half gain.
+    let quieter = rms(&left, 1.65, 1.95);
+    assert!(
+        (quieter - full / 2.0).abs() < 0.02,
+        "second placement: {quieter}"
+    );
+    assert!((frequency(&left, 1.65, 1.95) - TONE_HZ).abs() < 10.0);
 }

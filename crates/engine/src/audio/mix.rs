@@ -12,8 +12,8 @@ use std::{
 };
 
 use super::{
-    AUDIO_CHANNELS, AudioBuffer, AudioPlan, AudioResolver, AudioSegment, AudioVoice, FadeCurve,
-    plan, plan::SpanIndex,
+    AUDIO_CHANNELS, AudioBuffer, AudioPlan, AudioResolver, AudioSegment, AudioVoice, Envelope,
+    FadeCurve, plan, plan::SpanIndex,
 };
 use crate::{
     composition::Composition,
@@ -66,8 +66,8 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
         let mut resolved = HashSet::new();
         for segment in &plan.segments {
             let voice = &plan.voices[segment.voice];
-            if resolved.insert(voice.source_id.as_str()) {
-                self.resolve(&voice.source_id).map_err(|error| {
+            if resolved.insert(voice.source.as_str()) {
+                self.resolve(&voice.source).map_err(|error| {
                     error.media_used_as(&[AssetKind::Audio], || voice.at.clone())
                 })?;
             }
@@ -76,7 +76,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
             .segments
             .iter()
             .map(|segment| &plan.voices[segment.voice])
-            .filter_map(|voice| Some((voice.source_id.as_str(), SpoolRange::of(voice)?.first)))
+            .filter_map(|voice| Some((voice.source.as_str(), SpoolRange::of(voice)?.first)))
             .collect();
         self.spools
             .retain(|source, first| playing.contains(&(source, first)));
@@ -89,13 +89,15 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 .saturating_sub(segment.start);
             let voice = &plan.voices[segment.voice];
             let spool = SpoolRange::of(voice);
+            let envelope = segment.envelope.map(|index| &plan.envelopes[index]);
             let mut cursor = None;
             play_segment(
                 voice,
                 segment,
+                envelope,
                 first..last,
                 |at| {
-                    self.frame(&voice.source_id, spool, &mut cursor, at)
+                    self.frame(&voice.source, spool, &mut cursor, at)
                         .map_err(|error| {
                             error.media_used_as(&[AssetKind::Audio], || voice.at.clone())
                         })
@@ -234,9 +236,12 @@ impl SpoolRange {
         }
         // Interpolation reads up to a sample before the range.
         let first = (voice.source_start - 1.0).floor().max(0.0) as u64 / BLOCK_FRAMES;
-        let through = voice.loop_length.map_or(first, |length| {
-            ((voice.source_start + length).ceil() as u64).saturating_sub(1) / BLOCK_FRAMES
-        });
+        let through = match voice.range_length {
+            Some(length) if voice.loops => {
+                ((voice.source_start + length).ceil() as u64).saturating_sub(1) / BLOCK_FRAMES
+            }
+            _ => first,
+        };
         Some(Self { first, through })
     }
 }
@@ -390,20 +395,33 @@ fn spool_failure(source: &str, error: &io::Error) -> MediaError {
     MediaError::decode(source, format!("spooling reversed audio failed: {error}"))
 }
 
-/// Plays samples `range` of `segment`, reading source samples through `frame`, and hands each
-/// sample that sounds to `add` with its stereo value, panned and at its gain.
+/// Plays samples `range` of `segment`, inside the placements of `envelope`, reading source
+/// samples through `frame`, and hands each sample that sounds to `add` with its stereo value,
+/// panned and at its gain.
 fn play_segment<E>(
     voice: &AudioVoice,
     segment: &AudioSegment,
+    envelope: Option<&Envelope>,
     range: std::ops::Range<u64>,
     mut frame: impl FnMut(i64) -> Result<[f64; AUDIO_CHANNELS], E>,
     mut add: impl FnMut(u64, [f64; AUDIO_CHANNELS]),
 ) -> Result<(), E> {
     let pan = Pan::new(voice.pan);
     for i in range {
-        let Some((position, gain)) = voice_sample(voice, segment, i) else {
+        let Some((position, mut gain)) = voice_sample(voice, segment, i) else {
             continue;
         };
+        if let Some(Envelope(fades)) = envelope {
+            let at = (segment.start + i) as f64;
+            for placed in fades {
+                gain *= fade(at - placed.start, placed.fade_in, placed.fade_in_curve)
+                    * fade(
+                        placed.start + placed.duration - at,
+                        placed.fade_out,
+                        placed.fade_out_curve,
+                    );
+            }
+        }
         let (whole, next, fraction) = source_taps(voice, position);
         let at = frame(whole)?;
         let value = if fraction == 0.0 {
@@ -515,9 +533,10 @@ impl<S: PlanSource> PlanMixer<S> {
         {
             let segment = &self.plan.segments[index];
             let voice = &self.plan.voices[segment.voice];
-            let Some(source) = self.sources.get(&voice.source_id) else {
+            let Some(source) = self.sources.get(&voice.source) else {
                 continue;
             };
+            let envelope = segment.envelope.map(|index| &self.plan.envelopes[index]);
             let first = start.saturating_sub(segment.start);
             let last = end.min(segment.start + segment.frames) - segment.start;
             let read = |at: i64| {
@@ -527,7 +546,7 @@ impl<S: PlanSource> PlanMixer<S> {
                         .unwrap_or_default(),
                 )
             };
-            let Ok(()) = play_segment(voice, segment, first..last, read, |i, value| {
+            let Ok(()) = play_segment(voice, segment, envelope, first..last, read, |i, value| {
                 let index = (segment.start + i - start) as usize * AUDIO_CHANNELS;
                 output[index] += value[0] as f32;
                 output[index + 1] += value[1] as f32;
@@ -555,7 +574,7 @@ impl<S: PlanSource> PlanMixer<S> {
 
 /// The clip position sample `i` of `segment` plays and its gain, or `None` where it is silent.
 fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f64, f64)> {
-    let position = segment.position + segment.step * i as f64;
+    let position = segment.position + i as f64;
     if !(position >= segment.from && position < segment.to) {
         return None;
     }
@@ -573,12 +592,14 @@ fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f
 
 /// The two source samples clip position `position` reads between, and how far it is from the
 /// first to the second. A loop wraps both into its range, so its end reads on into its start.
-/// Played backwards, source sample `n` of the range plays where `length - 1 - n` would.
+/// Played backwards, source sample `n` of the range plays where `length - 1 - n` would: the
+/// range to its end, or without one the source the clip covers.
 fn source_taps(voice: &AudioVoice, position: f64) -> (i64, i64, f64) {
     let along = position * voice.speed;
-    let Some(length) = voice.loop_length else {
+    let looped = voice.range_length.filter(|_| voice.loops);
+    let Some(length) = looped else {
         let offset = if voice.reverse {
-            voice.duration * voice.speed - 1.0 - along
+            voice.range_length.unwrap_or(voice.duration * voice.speed) - 1.0 - along
         } else {
             along
         };

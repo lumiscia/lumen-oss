@@ -11,7 +11,7 @@ use std::{
 use serde::Serialize;
 
 use crate::{
-    audio::AudioGain,
+    audio::{AudioContent, AudioGain},
     composition::{
         Composition, CompositionBuilder, CompositionTemplate, PropDef, PropKind, Scene,
         asset_reads, bare_prop_read,
@@ -20,7 +20,8 @@ use crate::{
     expr::{BuiltinFn, ExprNode, Expression, ExpressionValue, functions::visit},
     gpu::frame_graph::RecordNode,
     node::{
-        ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind, PropertyEval, PropertyRead,
+        ClipPropValue, Deferred, MediaSource, MediaValue, Node, NodeId, NodeKind, PropertyEval,
+        PropertyRead,
     },
 };
 
@@ -57,7 +58,8 @@ impl fmt::Display for NodeParamAt {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum MediaLocation {
     Node(NodeParamAt),
-    /// The `source_id` of a clip of an audio timeline, in the root or in a template.
+    /// The `source` of a clip of an audio timeline, in the root or in a template, or the asset
+    /// prop `prop` a clip placing a composition binds.
     #[serde(rename_all = "camelCase")]
     AudioClip {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +68,9 @@ pub enum MediaLocation {
         clip: String,
         /// The clip's position in the timeline's `clips`.
         index: usize,
+        /// The asset prop of the placed composition that the clip binds the media to.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prop: Option<String>,
     },
     /// A value outside the nodes, in the root or in a template, such as
     /// `timeline.duration_frames` or an audio clip's `gain`.
@@ -78,6 +83,28 @@ pub enum MediaLocation {
     },
 }
 
+impl MediaLocation {
+    /// The JSON pointer from its scene to what it names: an audio clip's `source` or the prop it
+    /// binds, or a field itself. Empty for a node.
+    pub(crate) fn audio_clip_field(&self) -> String {
+        match self {
+            Self::Node(_) => String::new(),
+            Self::Field { pointer, .. } => pointer.clone(),
+            Self::AudioClip {
+                index, prop: None, ..
+            } => format!("/audio/clips/{index}/source"),
+            Self::AudioClip {
+                index,
+                prop: Some(prop),
+                ..
+            } => format!(
+                "/audio/clips/{index}/props/{}",
+                crate::diagnostic::escape(prop)
+            ),
+        }
+    }
+}
+
 impl fmt::Display for MediaLocation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -86,6 +113,7 @@ impl fmt::Display for MediaLocation {
                 template,
                 track,
                 clip,
+                prop,
                 ..
             } => {
                 let scene = At::default().in_template(template.as_deref());
@@ -93,7 +121,11 @@ impl fmt::Display for MediaLocation {
                     f,
                     "{}audio clip `{clip}` on track `{track}`",
                     scene.prefix()
-                )
+                )?;
+                match prop {
+                    Some(prop) => write!(f, " prop `{prop}`"),
+                    None => Ok(()),
+                }
             }
             Self::Field { template, pointer } => {
                 let scene = At::default().in_template(template.as_deref());
@@ -281,6 +313,13 @@ pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a
             }
         }
         for (index, clip) in audio.clips.iter().enumerate() {
+            let at = |prop: Option<&str>| MediaLocation::AudioClip {
+                template: template.map(str::to_string),
+                track: clip.track_id.clone(),
+                clip: clip.id.clone(),
+                index,
+                prop: prop.map(str::to_string),
+            };
             clip.for_each_media_source(&mut |source| {
                 if let MediaValue::Literal(value) = source.value
                     && !value.is_empty()
@@ -288,12 +327,7 @@ pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a
                     f(Found::Media {
                         source: value,
                         kinds: source.kinds,
-                        at: MediaLocation::AudioClip {
-                            template: template.map(str::to_string),
-                            track: clip.track_id.clone(),
-                            clip: clip.id.clone(),
-                            index,
-                        },
+                        at: at(None),
                         prop: None,
                     });
                 }
@@ -301,6 +335,41 @@ pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a
             if let AudioGain::Expr(expression) = &clip.gain {
                 let at = field(format!("/audio/clips/{index}/gain"));
                 visit_reads(expression, props, &at, f);
+            }
+            if let AudioContent::Composition(placement) = &clip.content {
+                for (key, value) in placement.timing() {
+                    if let Some(Deferred::Expr(expression)) = value {
+                        let at = field(format!("/audio/clips/{index}/{key}"));
+                        visit_reads(expression, props, &at, f);
+                    }
+                }
+                for (prop, value) in &placement.props.0 {
+                    if let ClipPropValue::Expr(expression) = value {
+                        let prop = crate::diagnostic::escape(prop);
+                        let at = field(format!("/audio/clips/{index}/props/{prop}"));
+                        visit_reads(expression, props, &at, f);
+                    }
+                    let ClipPropValue::Literal(serde_json::Value::String(source)) = value else {
+                        continue;
+                    };
+                    let Some(read) = reads.get(&placement.composition, prop, true) else {
+                        continue;
+                    };
+                    let bound = at(Some(prop));
+                    for builtin in read.metadata {
+                        f(Found::Metadata {
+                            name: Cow::Borrowed(source),
+                            builtin,
+                            at: bound.clone(),
+                        });
+                    }
+                    f(Found::Media {
+                        source,
+                        kinds: read.kinds,
+                        at: bound,
+                        prop: Some(read.kind),
+                    });
+                }
             }
         }
     }
@@ -346,7 +415,7 @@ fn walk_nodes<'a>(
                 let ClipPropValue::Literal(serde_json::Value::String(source)) = value else {
                     continue;
                 };
-                let Some(read) = reads.get(name, prop) else {
+                let Some(read) = reads.get(name, prop, false) else {
                     continue;
                 };
                 let bound = MediaLocation::Node(at(id, &format!("props.{prop}")));
@@ -512,7 +581,7 @@ struct PropReads {
 /// following the clips that play the template.
 struct AssetPropReads<'a> {
     compositions: &'a BTreeMap<String, CompositionTemplate>,
-    found: HashMap<(&'a str, &'a str), PropReads>,
+    found: HashMap<(&'a str, &'a str, bool), PropReads>,
 }
 
 impl<'a> AssetPropReads<'a> {
@@ -524,14 +593,16 @@ impl<'a> AssetPropReads<'a> {
     }
 
     /// What asset prop `prop` of template `template` is read as, through the templates it
-    /// forwards the prop to. `None` when `prop` is not an asset prop of the template.
-    fn get(&mut self, template: &str, prop: &str) -> Option<PropReads> {
+    /// forwards the prop to: by the template's audio when `sound`, as an audio clip places it,
+    /// and otherwise by its nodes, as a `clip` node places it. `None` when `prop` is not an asset
+    /// prop of the template.
+    fn get(&mut self, template: &str, prop: &str, sound: bool) -> Option<PropReads> {
         let (template, def) = self.compositions.get_key_value(template)?;
         let (prop, prop_def) = def.props.get_key_value(prop)?;
         let PropKind::Asset(kind) = prop_def.kind else {
             return None;
         };
-        let key = (template.as_str(), prop.as_str());
+        let key = (template.as_str(), prop.as_str(), sound);
         if let Some(found) = self.found.get(&key) {
             return Some(found.clone());
         }
@@ -547,6 +618,9 @@ impl<'a> AssetPropReads<'a> {
         let mut metadata = Vec::new();
         let mut nodes: Vec<&NodeKind> = def.scene.graph.nodes.values().collect();
         NodeKind::sort_by_id(&mut nodes);
+        if sound {
+            nodes.clear();
+        }
         for node in nodes {
             node.for_each_media_source(&mut |source| {
                 if let MediaValue::Expression(expression) = source.value
@@ -564,7 +638,7 @@ impl<'a> AssetPropReads<'a> {
                 for (inner, value) in &clip.props().0 {
                     if let ClipPropValue::Expr(expression) = value
                         && reads_prop(expression)
-                        && let Some(forwarded) = self.get(name, inner)
+                        && let Some(forwarded) = self.get(name, inner, false)
                     {
                         kinds.extend(forwarded.kinds);
                         metadata.extend(forwarded.metadata);
@@ -572,7 +646,7 @@ impl<'a> AssetPropReads<'a> {
                 }
             }
         }
-        if let Some(audio) = &def.audio {
+        if let Some(audio) = def.audio.as_ref().filter(|_| sound) {
             for gain in (audio.tracks.iter().map(|track| &track.gain))
                 .chain(audio.clips.iter().map(|clip| &clip.gain))
             {
@@ -588,6 +662,25 @@ impl<'a> AssetPropReads<'a> {
                         kinds.extend(asset_reads(kind, &source.kinds));
                     }
                 });
+                if let AudioContent::Composition(placement) = &clip.content {
+                    for (_, value) in placement.timing() {
+                        if let Some(Deferred::Expr(expression)) = value {
+                            metadata_reads_of_prop(expression, prop, &mut metadata);
+                        }
+                    }
+                    for (inner, value) in &placement.props.0 {
+                        let ClipPropValue::Expr(expression) = value else {
+                            continue;
+                        };
+                        metadata_reads_of_prop(expression, prop, &mut metadata);
+                        if reads_prop(expression)
+                            && let Some(forwarded) = self.get(&placement.composition, inner, true)
+                        {
+                            kinds.extend(forwarded.kinds);
+                            metadata.extend(forwarded.metadata);
+                        }
+                    }
+                }
             }
         }
         dedup(&mut kinds);
@@ -725,7 +818,8 @@ mod tests {
     }
 
     /// Each clip lists the names it binds once, however often the clip is played, as the kinds
-    /// its template reads the prop as, through the templates it forwards the prop to.
+    /// its template reads the prop as, through the templates it forwards the prop to: its nodes
+    /// for a `clip` node, and its audio for an audio clip.
     #[test]
     fn asset_props_are_listed_where_clips_bind_them() {
         let clip = |id: u64, props: Value| json!({ "id": id, "type": "clip", "params": { "composition": "card", "props": props } });
@@ -736,6 +830,11 @@ mod tests {
             ]),
             json!({
                 "assets": { "logo.png": "image", "film.mp4": "video", "other.mp4": "video" },
+                "audio": {
+                    "tracks": [{ "id": "t" }],
+                    "clips": [{ "id": "p", "composition": "card", "track_id": "t",
+                                "props": { "logo": "logo.png", "film": "film.mp4" } }]
+                },
                 "compositions": {
                     "card": {
                         "props": {
@@ -751,8 +850,8 @@ mod tests {
                         "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
                         "audio": {
                             "tracks": [{ "id": "t" }],
-                            "clips": [{ "id": "a", "source_id": "=prop('film')", "track_id": "t",
-                                        "start_ms": 0, "duration_ms": 10 }]
+                            "clips": [{ "id": "a", "source": "=prop('film')", "track_id": "t",
+                                        "start_seconds": 0, "duration_seconds": 0.01 }]
                         }
                     },
                     "badge": {
@@ -768,6 +867,13 @@ mod tests {
         )
         .media_dependencies();
 
+        let placed = |prop: &str| MediaLocation::AudioClip {
+            template: None,
+            track: "t".to_string(),
+            clip: "p".to_string(),
+            index: 0,
+            prop: Some(prop.to_string()),
+        };
         let listed: Vec<_> = inventory
             .media
             .iter()
@@ -786,19 +892,20 @@ mod tests {
                 (
                     "film.mp4",
                     vec![AssetKind::Video, AssetKind::Audio],
-                    vec![at_node(None, 1, "props.film")]
+                    vec![at_node(None, 1, "props.film"), placed("film")]
                 ),
                 (
                     "logo.png",
                     vec![AssetKind::Image],
                     vec![
                         at_node(None, 1, "props.logo"),
-                        at_node(None, 2, "props.logo")
+                        at_node(None, 2, "props.logo"),
+                        placed("logo")
                     ]
                 ),
                 (
                     "other.mp4",
-                    vec![AssetKind::Video, AssetKind::Audio],
+                    vec![AssetKind::Video],
                     vec![at_node(None, 2, "props.film")]
                 ),
             ]
@@ -814,8 +921,8 @@ mod tests {
                 "audio": {
                     "tracks": [{ "id": "t" }],
                     "clips": [
-                        { "id": "a", "source_id": "film", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                        { "id": "b", "source_id": "song", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                        { "id": "a", "source": "film", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 },
+                        { "id": "b", "source": "song", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 }
                     ]
                 }
             }),
@@ -831,7 +938,8 @@ mod tests {
                     template: None,
                     track: "t".to_string(),
                     clip: "a".to_string(),
-                    index: 0
+                    index: 0,
+                    prop: None,
                 },
                 kinds: vec![AssetKind::Audio]
             }
@@ -874,7 +982,7 @@ mod tests {
                 "assets": { "clip.mp4": "video", "song.mp3": "audio" },
                 "audio": {
                     "tracks": [{ "id": "t" }],
-                    "clips": [{ "id": "a", "source_id": "song.mp3", "track_id": "t", "start_ms": 0, "duration_ms": 10 }]
+                    "clips": [{ "id": "a", "source": "song.mp3", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 }]
                 }
             }),
         )
