@@ -591,6 +591,11 @@ describe("Composition timeline defaults", () => {
       { duration_frames: 7, fps: 50 },
     ],
     [
+      "converts seconds at the exact rate an NTSC fps plays at, keeping the fps as written",
+      { durationSeconds: 1001.001, fps: 29.97 },
+      { duration_frames: 30_001, fps: 29.97 },
+    ],
+    [
       "writes durationFrames as the timeline's duration_frames",
       { durationFrames: 45, fps: 24 },
       { duration_frames: 45, fps: 24 },

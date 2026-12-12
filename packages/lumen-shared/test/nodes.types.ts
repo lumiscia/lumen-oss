@@ -16,7 +16,7 @@ import {
 } from "../src/expression.js";
 import { nodes as n } from "../src/nodes.js";
 import { defineComposition } from "../src/template.js";
-import type { NodeInput, NodeSource, NodeValue } from "../src/types.js";
+import type { NodeInput, NodeSource, NodeValue, TimeRemapValue } from "../src/types.js";
 
 const composition = new Composition();
 const title = composition.addNode({ type: "text", params: { content: "Title" } });
@@ -186,6 +186,15 @@ n.render_3d({ scene: remappedLiteral });
 // @ts-expect-error a remapped scene isn't a raster
 n.opacity({ source: remappedLiteral });
 n.opacity({ source: remaps.addNode(n.time_remap({ source: n.background(), frame })) });
+// A time remap typed as one kind keeps it once added.
+declare function remapScene(): TimeRemapValue<"scene">;
+declare function remapRaster(): TimeRemapValue<"raster">;
+n.render_3d({ scene: remaps.addNode(remapScene()) });
+n.opacity({ source: remaps.addNode(remapRaster()) });
+// @ts-expect-error a time remap typed as a scene isn't a raster
+n.opacity({ source: remaps.addNode(remapScene()) });
+// @ts-expect-error a time remap typed as a raster isn't a scene
+n.render_3d({ scene: remaps.addNode(remapRaster()) });
 
 // A template that may return either kind makes clips that fit neither kind of input.
 const either = defineComposition({

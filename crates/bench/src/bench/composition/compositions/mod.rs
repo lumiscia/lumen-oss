@@ -34,10 +34,7 @@ pub fn by_name(name: &str) -> Option<Box<dyn CompositionFixture>> {
 }
 
 pub(crate) fn timeline(fps: f64, duration_frames: u32) -> TimelineSettings {
-    TimelineSettings {
-        fps,
-        duration_frames,
-    }
+    TimelineSettings::new(fps, duration_frames)
 }
 
 /// Inserts `geometry` filled by `fill` and, when there is one, stroked over it by `stroke`,

@@ -214,10 +214,13 @@ fn resolve_parsed<'a>(
         return Ok(Cow::Borrowed(root));
     }
     let ctx = ExpressionContext {
-        fps: super::timeline_fps(
-            root.pointer("/timeline/fps").and_then(Value::as_f64),
-            DEFAULT_FPS,
-        ),
+        fps: crate::composition::TimelineSettings::new(
+            root.pointer("/timeline/fps")
+                .and_then(Value::as_f64)
+                .unwrap_or(DEFAULT_FPS),
+            1,
+        )
+        .fps(),
         width: dimension(root, "/render_settings/width"),
         height: dimension(root, "/render_settings/height"),
         ..ExpressionContext::default()

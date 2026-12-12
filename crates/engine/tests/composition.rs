@@ -130,10 +130,7 @@ fn clip(video: impl VideoFrameResolver + 'static) -> ResolvedMedia {
 fn build(graph: Graph) -> Result<Composition, Vec<LumenError>> {
     CompositionBuilder::new(
         graph,
-        TimelineSettings {
-            fps: 30.0,
-            duration_frames: 1,
-        },
+        TimelineSettings::new(30.0, 1),
         RenderSettings {
             width: 100,
             height: 100,
@@ -726,7 +723,7 @@ fn a_vector_written_as_a_literal_keeps_its_components_exactly() {
     )
     .unwrap();
     let ctx = ExpressionContext {
-        fps: composition.timeline().fps,
+        fps: composition.timeline().fps(),
         graph: Some(composition.graph()),
         ..Default::default()
     };
@@ -970,6 +967,65 @@ fn every_node_puts_a_time_next_to_a_range_end_on_the_same_side() {
         shown(range("clip", 0.5, 2.0, "hide"), "=1.5 - 0.0000000005"),
         [1]
     );
+}
+
+#[test]
+fn an_integer_range_end_from_an_expression_is_the_frame_it_lands_on() {
+    const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
+    let shown = |node: Value| {
+        let mut document = root(30.0, json!({}), node);
+        document["nodes"].as_array_mut().unwrap().push(
+            json!({ "id": 3, "type": "media_in", "params": { "kind": "video", "source": "v" } }),
+        );
+        document["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "from_node": 3, "to_node": 1, "to_port": "source" }));
+        predicted(&document, &MEDIA, 28..29).remove(0)
+    };
+    // `0.29 * 100` is 28.999999999999996.
+    let range = json!({ "range_end_frame": "=0.29 * 100", "on_end": "hide" });
+    let video = json!({ "type": "media_in", "params": { "kind": "video", "source": "v" } });
+    let mut direct = video.clone();
+    direct["params"]
+        .as_object_mut()
+        .unwrap()
+        .extend(range.as_object().unwrap().clone());
+    let direct = predicted(&root(30.0, json!({}), direct), &MEDIA, 28..29).remove(0);
+    let clip = shown(json!({ "type": "clip", "params": range }));
+    assert_eq!(direct, [("v".to_string(), vec![28])]);
+    assert_eq!(clip, direct);
+}
+
+#[test]
+fn a_rate_set_through_the_builder_plays_as_it_does_loaded_from_json() {
+    const MEDIA: Videos = Videos(&[("v", 30_000, 30_000.0 / 1001.0)]);
+    let document = json!({
+        "timeline": { "fps": 29.97, "duration_frames": 30_000 },
+        "render_settings": { "width": 8, "height": 4 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": {
+                "kind": "video", "source": "v", "range_end_frame": "=1001s", "on_end": "hide"
+            } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    });
+    let shown = |composition: &Composition| {
+        collect_frame_requirements(composition, &MEDIA, 29_999)
+            .unwrap()
+            .videos
+            .into_iter()
+            .flat_map(|video| video.frames)
+            .collect::<Vec<_>>()
+    };
+    let loaded = lumen_engine::json::parse_value(&document).unwrap();
+    assert_eq!(shown(&loaded), [29_999]);
+    let mut builder = loaded.into_builder();
+    builder.scene.timeline = TimelineSettings::new(29.97, 30_000);
+    let rebuilt = builder.build().unwrap();
+    assert_eq!(rebuilt.timeline().fps(), 30_000.0 / 1001.0);
+    assert_eq!(shown(&rebuilt), [29_999]);
 }
 
 #[test]

@@ -213,17 +213,11 @@ impl TimelineJson {
         let duration_frames =
             self.duration_frames
                 .whole("/timeline/duration_frames", scene, errors);
-        TimelineSettings {
-            fps: timeline_fps(self.fps, default_fps),
-            duration_frames: u32::try_from(duration_frames).expect("read as a u32"),
-        }
+        TimelineSettings::new(
+            self.fps.unwrap_or(default_fps),
+            u32::try_from(duration_frames).expect("read as a u32"),
+        )
     }
-}
-
-/// The rate a timeline's `fps` stands for, or `default_fps` when it has none: the exact
-/// `30000 / 1001` that 29.97 means, so every reader of the timeline converts by the same rate.
-pub(crate) fn timeline_fps(fps: Option<f64>, default_fps: f64) -> f64 {
-    fps.map_or(default_fps, lumen_media::frames::exact_rate)
 }
 
 /// Which scene a value is read in. Only the root's values can be timing expressions.
@@ -1527,7 +1521,7 @@ fn build_template(
 ) -> CompositionTemplate {
     let timeline = template.timeline.as_ref().map_or_else(
         || root_timeline.clone(),
-        |timeline| timeline.settings(root_timeline.fps, SceneKind::Template, errors),
+        |timeline| timeline.settings(root_timeline.fps(), SceneKind::Template, errors),
     );
     let render_settings = template
         .render_settings

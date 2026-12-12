@@ -205,7 +205,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                 let Some(source_frame) = playback.source_frame(
                     &stream_id,
                     self.frame,
-                    self.scope.scene.timeline.fps,
+                    self.scope.scene.timeline.fps(),
                     resolver.metadata().frame_count,
                     resolver.exact_fps(),
                 )?

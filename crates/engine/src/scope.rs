@@ -126,7 +126,7 @@ impl<'a> Scope<'a> {
     ) -> ExpressionContext<'s> {
         ExpressionContext {
             frame: frame.value(),
-            fps: self.scene.timeline.fps,
+            fps: self.scene.timeline.fps(),
             width: self.scene.render_settings.width,
             height: self.scene.render_settings.height,
             graph: Some(&self.scene.graph),

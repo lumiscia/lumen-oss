@@ -37,7 +37,7 @@ pub(super) fn expression_problems(
 ) -> Vec<LumenError> {
     let graph = &scene.graph;
     let ctx = ExpressionContext {
-        fps: scene.timeline.fps,
+        fps: scene.timeline.fps(),
         width: scene.render_settings.width,
         height: scene.render_settings.height,
         ..ExpressionContext::default()

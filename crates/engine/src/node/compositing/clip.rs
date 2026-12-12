@@ -224,10 +224,10 @@ impl Clip {
         Ok(ClipWindow {
             start,
             duration,
-            content_fps: template.map_or(scope.scene.timeline.fps, |template| {
-                template.scene.timeline.fps
+            content_fps: template.map_or(scope.scene.timeline.fps(), |template| {
+                template.scene.timeline.fps()
             }),
-            fps: scope.scene.timeline.fps,
+            fps: scope.scene.timeline.fps(),
             range: PlaybackRange {
                 start: range_start,
                 length,

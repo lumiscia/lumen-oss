@@ -149,14 +149,20 @@ export type TimeRemapReference<TOutput extends ClipOutput = TemplateOutput> = {
 } & ClipBrand<TOutput>;
 
 /**
- * The reference `addNode` returns for the time remap value `TRemap`, of the kind its `source`
- * outputs.
+ * The reference `addNode` returns for the time remap value `TRemap`: of the kind its `source`
+ * outputs, or, where the source's type doesn't say, of the kind `TRemap` is typed as.
  */
-export type TimeRemapReferenceTo<TRemap extends TimeRemapValue> = TRemap extends {
-  readonly inputs: { readonly source: infer TSource extends NodeSource<TemplateOutput> };
-}
-  ? TimeRemapReference<SourceOutput<TSource>>
-  : TimeRemapReference<"unchecked">;
+export type TimeRemapReferenceTo<TRemap extends TimeRemapValue> = TRemap extends unknown
+  ? TRemap extends {
+      readonly inputs: { readonly source: infer TSource extends NodeSource<TemplateOutput> };
+    }
+    ? [TemplateOutput] extends [SourceOutput<TSource>]
+      ? TRemap extends { readonly [templateOutput]: "scene" }
+        ? TimeRemapReference<"scene">
+        : TimeRemapReference<"raster">
+      : TimeRemapReference<SourceOutput<TSource>>
+    : TimeRemapReference<"unchecked">
+  : never;
 
 /** What a template outputs, which the clips playing it output too. */
 export type TemplateOutput = "raster" | "scene";

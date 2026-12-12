@@ -741,6 +741,18 @@ function renderSettings(
  */
 const frameSnap = 1e-9;
 
+/**
+ * The rate the engine plays `fps` at: the exact `n / 1001` of an NTSC rate such as 29.97, which
+ * one within 1.5 millionths of it stands for, or `fps` as it is.
+ */
+function exactRate(fps: number): number {
+  if (Number.isInteger(fps)) {
+    return fps;
+  }
+  const ntsc = (Math.round(fps * 1.001) * 1000) / 1001;
+  return Math.abs(fps - ntsc) <= ntsc * 1.5e-6 ? ntsc : fps;
+}
+
 function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   if ("duration_frames" in input) {
     throw new TypeError("Pass `durationFrames` in `timeline`, not `duration_frames`.");
@@ -773,7 +785,7 @@ function timeline(input: TimelineInput = {}): LumenComposition["timeline"] {
   const frames =
     durationSeconds === undefined
       ? (durationFrames ?? defaultTimeline.duration_frames)
-      : Math.ceil(durationSeconds * fps - frameSnap);
+      : Math.ceil(durationSeconds * exactRate(fps) - frameSnap);
   if (!isFrameCount(frames)) {
     throw new TypeError(
       durationSeconds === undefined

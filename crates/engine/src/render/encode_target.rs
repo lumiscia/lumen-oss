@@ -213,7 +213,7 @@ impl EncodeTarget {
             output,
             size.width,
             size.height,
-            composition.timeline().fps,
+            composition.timeline().fps(),
             encoder,
             quality,
             bit_depth,

@@ -221,7 +221,7 @@ pub(super) fn write_composited_audio(
         return Ok(());
     }
 
-    let fps = Rational::from_fps(composition.timeline().fps)?;
+    let fps = Rational::from_fps(composition.timeline().fps())?;
     let end_sample = frame_sample(frames.end, fps);
     let mut mixer = AudioMixer::new(composition, media_store);
     let mut start_sample = frame_sample(frames.start, fps);

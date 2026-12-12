@@ -40,7 +40,7 @@ fn typescript_helper_expressions_round_trip() {
     let props = BTreeMap::from([("title".to_string(), ExpressionValue::String("Lumen".into()))]);
     let ctx = ExpressionContext {
         frame: fixture["frame"].as_f64().unwrap(),
-        fps: composition.timeline().fps,
+        fps: composition.timeline().fps(),
         width: composition.render_settings().width,
         height: composition.render_settings().height,
         graph: Some(composition.graph()),
