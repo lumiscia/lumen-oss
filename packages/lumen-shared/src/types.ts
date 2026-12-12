@@ -14,6 +14,7 @@ import type {
   NodeOutputName,
   NodeOutputPortKind,
   NodePortKind,
+  NodeRequiredInputPortName,
   NodeVariadicInputPortName,
   RenderSettings,
   TextContent,
@@ -57,11 +58,43 @@ type NodeInputs<TKind extends NodeKind> = [NodeInputPortName<TKind>] extends [ne
   : NodePorts<TKind>;
 
 type NodePorts<TKind extends NodeKind> = {
-  readonly [TPort in NodeInputPortName<TKind>]?: TPort extends NodeVariadicInputPortName<TKind>
+  readonly [TPort in NodeInputPortName<TKind>]?: PortSource<TKind, TPort>;
+};
+
+/** `NodePorts` with the ports a `TKind` node needs connected to render required. */
+type ConnectedPorts<TKind extends NodeKind> = {
+  readonly [
+    TPort in NodeInputPortName<TKind> as TPort extends NodeRequiredInputPortName<TKind>
+      ? TPort
+      : never
+  ]: PortSource<TKind, TPort>;
+} & {
+  readonly [
+    TPort in NodeInputPortName<TKind> as TPort extends NodeRequiredInputPortName<TKind>
+      ? never
+      : TPort
+  ]?: PortSource<TKind, TPort>;
+};
+
+type PortSource<TKind extends NodeKind, TPort extends NodeInputPortName<TKind>> =
+  TPort extends NodeVariadicInputPortName<TKind>
     ?
         | NodeSource<NodeInputPortKind<TKind, TPort>>
         | readonly NodeSource<NodeInputPortKind<TKind, TPort>>[]
     : NodeSource<NodeInputPortKind<TKind, TPort>>;
+
+/**
+ * A node value of kind `TKind` as `nodes` builds it, with the inputs its kind needs connected. A
+ * port reads only such values, as a value's inputs are connected when it is added.
+ */
+type ConnectedNodeInput<TKind extends NodeKind = NodeKind> = ConnectedNodeInputByKind[TKind];
+
+type ConnectedNodeInputByKind = {
+  readonly [TKind in NodeKind]: [NodeRequiredInputPortName<TKind>] extends [never]
+    ? NodeInput<TKind>
+    : WithExpressionParams<CompositionNodeInput<TKind>> & {
+        readonly inputs: ConnectedPorts<TKind>;
+      };
 };
 
 /**
@@ -69,7 +102,7 @@ type NodePorts<TKind extends NodeKind> = {
  * template does.
  */
 export type NodeValue<TOutput extends NodePortKind = NodePortKind> =
-  | NodeInput<Exclude<NodeKindOutputting<TOutput>, "clip">>
+  | ConnectedNodeInput<Exclude<NodeKindOutputting<TOutput>, "clip">>
   | ClipValue<Extract<TOutput, TemplateOutput>>;
 
 /** What a template outputs, which the clips playing it output too. */
@@ -205,9 +238,12 @@ type ReadExpr<T> =
                   : never
     : never;
 
-/** A node's params and input ports by name in one object, as `nodes` takes them. */
+/**
+ * A node's params and input ports by name in one object, as `nodes` takes them. The ports the
+ * kind needs connected to render are required.
+ */
 export type NodeProps<TKind extends NodeKind> = NodeParamProps<TKind> &
-  ([NodeInputPortName<TKind>] extends [never] ? unknown : NodePorts<TKind>);
+  ([NodeInputPortName<TKind>] extends [never] ? unknown : ConnectedPorts<TKind>);
 
 /** A kind without params has an open `Record<string, never>` there, which would take no ports. */
 type NodeParamProps<TKind extends NodeKind> =
@@ -226,7 +262,7 @@ export type NodeFunctions = {
     ...props: Record<never, never> extends NodeProps<TKind>
       ? [props?: NodeProps<TKind>]
       : [props: NodeProps<TKind>]
-  ) => WithOuts<TKind, NodeInput<TKind>>;
+  ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
 };
 
 /** Lets each param that takes `=...` strings take an `Expr` of the matching type too. */
