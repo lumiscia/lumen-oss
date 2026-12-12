@@ -43,4 +43,12 @@
   - `feat(types): add composition types`
   - `fix(node): update schema references`
 - Add a changeset with `pnpm changeset` to any PR that should be released. Rust-only changes need one too, because the Rust workspace version follows the fixed TypeScript package group; name `@lumiscia/lumen-preview` for them.
-- Prefer squash merging when asked to merge a PR.
+- Squash individual fix and feature PRs when asked to merge them.
+
+## Release branches
+
+- Start work from the intended PR base. Small patches usually target `main`. Use the active integration branch for a batched patch, minor, or major release. The current batch uses `0.7.1` for fixes and `0.8.0` for features. Name new integration branches `integration/X.Y.Z`.
+- Fix shared bugs on the oldest affected active line first. After a patch ships, merge `main` forward into each newer integration branch by PR. If conflicts need resolving, use `sync/main-into-X.Y.Z` and preserve the merge commit.
+- Keep patches compatible with the existing composition schema. Use patch changesets for fixes. For internal source edits with no release impact, use `pnpm changeset --empty`. Leave package and schema version bumps to Version Packages on `main`.
+- Integration PRs run a lightweight release check. Run focused tests before merging and check full CI on the latest integration push before promotion.
+- Promote to `main` by PR with full CI. Prefer rebase merge for a linear batch of fixes. Squash the promotion if merge commits prevent a clean rebase. Enter or exit beta in a separate PR on `main`.

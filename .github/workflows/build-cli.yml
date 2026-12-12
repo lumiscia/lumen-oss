@@ -4,6 +4,7 @@ on:
   workflow_call:
   workflow_dispatch:
   pull_request:
+    branches-ignore: ["0.7.1", "0.8.0", "integration/*"]
     paths:
       - .github/workflows/build-cli.yml
       - crates/cli/release/**

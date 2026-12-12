@@ -6,10 +6,13 @@ on:
   push:
     branches:
       - main
+      - "0.7.1"
+      - "0.8.0"
+      - "integration/*"
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name != 'main') }}
 
 # Pull requests read the caches main saves instead of each saving their own, which kept the
 # repository over its cache limit. Line tables keep backtraces and make the caches smaller.
@@ -22,8 +25,33 @@ env:
   GALLIUM_OVERRIDE_CPU_CAPS: avx
 
 jobs:
+  policy:
+    name: Release policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.release.outputs.full }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The first parent of the PR merge commit is the exact base we are testing.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pnpm --filter @lumiscia/release-tools install --frozen-lockfile --ignore-scripts
+      - name: Check release versions and changesets
+        id: release
+        env:
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: node tooling/release/src/check-release.ts
+
   typescript:
     name: TypeScript
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -96,6 +124,8 @@ jobs:
 
   lint:
     name: Rust lint
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -131,6 +161,8 @@ jobs:
 
   test:
     name: Rust tests (${{ matrix.shard }}/3)
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -162,11 +194,11 @@ jobs:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
         run: cargo nextest run --partition hash:${{ matrix.shard }}/3 -E 'not binary_id(lumen-server::http_api)'
 
-  # The required check. It passes only when every job above has.
+  # Integration PRs need only the policy. Their merged state gets full CI on push.
   check:
     name: Check
     if: always()
-    needs: [typescript, lint, test]
+    needs: [policy, typescript, lint, test]
     runs-on: ubuntu-latest
 
     steps:
@@ -174,10 +206,17 @@ jobs:
         run: |
           results='${{ join(needs.*.result, ' ') }}'
           echo "$results"
-          [ "$results" = "success success success" ]
+          [ "${{ needs.policy.result }}" = success ]
+          case "${{ needs.policy.outputs.full }}" in
+            true) [ "$results" = "success success success success" ] ;;
+            false) [ "${{ needs.typescript.result }} ${{ needs.lint.result }} ${{ needs.test.result }}" = "skipped skipped skipped" ] ;;
+            *) exit 1 ;;
+          esac
 
   windows:
     name: Windows
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
 
