@@ -397,11 +397,24 @@ export type Size = RenderSettings;
 
 export type RenderSettingsInput = Partial<LumenComposition["render_settings"]>;
 
-/** The length is `durationFrames` or `durationSeconds`, not both. */
+/** `duration` is an expression in composition frames, resolved when media is bound. */
 export type TimelineInput = Partial<Omit<LumenComposition["timeline"], "duration_frames">> &
   (
-    | { readonly durationFrames?: number; readonly durationSeconds?: never }
-    | { readonly durationSeconds?: number; readonly durationFrames?: never }
+    | {
+        readonly durationFrames?: number;
+        readonly durationSeconds?: never;
+        readonly duration?: never;
+      }
+    | {
+        readonly durationSeconds?: number;
+        readonly durationFrames?: never;
+        readonly duration?: never;
+      }
+    | {
+        readonly duration: Expr<number>;
+        readonly durationFrames?: never;
+        readonly durationSeconds?: never;
+      }
   );
 
 /**
@@ -422,7 +435,7 @@ export interface AudioClipOptions {
   readonly source: string | AssetRef<string, "audio" | "video"> | AssetRead<"audio" | "video">;
   /** Where the clip starts on the timeline, in seconds. */
   readonly startSeconds: number;
-  readonly durationSeconds: number;
+  readonly durationSeconds: number | Expr<number>;
   /** Where in the source the clip starts playing, in seconds. */
   readonly offsetSeconds?: number;
   /** The track to play on, declared as a plain track if it isn't one yet. Defaults to `main`. */

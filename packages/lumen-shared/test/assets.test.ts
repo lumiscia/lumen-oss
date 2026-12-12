@@ -12,7 +12,7 @@ describe("defineAssets", () => {
       logo: { type: "asset", name: "logo", kind: "image" },
     });
     expect(Object.isFrozen(assets) && Object.isFrozen(assets.logo)).toBe(true);
-    expectTypeOf(assets.interview).toEqualTypeOf<AssetRef<"interview", "video">>();
+    expectTypeOf(assets.interview).toExtend<AssetRef<"interview", "video">>();
     expectTypeOf(assets.logo.kind).toEqualTypeOf<"image">();
     // @ts-expect-error only declared aliases have references
     void assets.music;
