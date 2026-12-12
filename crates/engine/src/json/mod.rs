@@ -23,9 +23,6 @@ use serde_json::json;
 use serde_json::{Number, Value};
 
 use crate::node::count_read_problem;
-#[cfg(feature = "3d")]
-use crate::node::scene::Instance3d;
-use crate::node::vector::drawing::Instance2d;
 use crate::{
     audio::{AudioClip, AudioGain, AudioTimeline, AudioTrack},
     composition::{
@@ -997,22 +994,6 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
                 continue;
             }
         };
-        let copies_conflict = match &node_kind {
-            NodeKind::Instance2d(_) => params.and_then(Instance2d::copies_conflict),
-            #[cfg(feature = "3d")]
-            NodeKind::Instance3d(_) => params.and_then(Instance3d::copies_conflict),
-            _ => None,
-        };
-        if let Some(details) = copies_conflict {
-            errors.push(
-                DocumentError::InvalidParam {
-                    at: At::param(id, "copies"),
-                    details,
-                }
-                .into(),
-            );
-            continue;
-        }
         if let NodeKind::Instance2d(instance) = &node_kind
             && let Some((param, details)) = instance.data_read_problem()
         {

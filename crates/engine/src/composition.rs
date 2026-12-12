@@ -572,17 +572,8 @@ impl CompositionBuilder {
     }
 
     /// Checks a clip against the template it names: the template exists, the clip doesn't also
-    /// take a source, its props are declared with literals of the right kind, and a literal
-    /// `duration` is not negative other than -1.
+    /// take a source, and its props are declared with literals of the right kind.
     fn check_clip(&self, clip: &Clip) -> Result<(), String> {
-        if let crate::node::Deferred::Value(duration) = clip.params.duration
-            && duration < 0.0
-            && duration != crate::node::compositing::clip::PLAY_TO_END
-        {
-            return Err(format!(
-                "`duration` must be at least 0, or -1 to play to the end, got {duration}"
-            ));
-        }
         let Some(name) = clip.template_name() else {
             return match clip.props().0.keys().next() {
                 Some(prop) => Err(format!(

@@ -1233,7 +1233,7 @@ fn explicit_zero_duration_hides_the_clip_and_negative_literals_are_rejected() {
         "#000000",
     );
     assert!(
-        error.contains("`duration` must be at least 0, or -1 to play to the end, got -2"),
+        error.contains("`duration` must be -1 or at least 0, got -2"),
         "{error}"
     );
 }
@@ -1937,7 +1937,6 @@ fn check_rejects_text_literals_out_of_range() {
         found,
         [
             ("node.invalid_param", "/nodes/0/params/content", Some(3)),
-            ("node.invalid_param", "/nodes/0/params/content", Some(3)),
             ("node.invalid_param", "/nodes/0/params/font_size", Some(3)),
             ("node.invalid_param", "/nodes/0/params/font_weight", Some(3)),
             ("node.invalid_param", "/nodes/0/params/max_width", Some(3)),
@@ -1947,7 +1946,7 @@ fn check_rejects_text_literals_out_of_range() {
     assert!(
         diagnostics.iter().any(|diagnostic| diagnostic
             .message
-            .contains("in `content[1]`, `font_weight`")),
+            .contains("`content[0].font_size` must be from 0 to 1000000, got -2")),
         "{diagnostics:?}"
     );
 }

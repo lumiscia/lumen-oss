@@ -1067,7 +1067,7 @@ Params:
 - **`end`** (`"hide"` | `"hold"` | `"loop"`; default `"hide"`; literal only) What the clip shows after its window: nothing, its last frame, or the window again.
 - **`offset`** (number; default `0`) Frames of the content skipped at the start, in the content's frames.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
-- **`speed`** (number; default `1`) Playback rate of the content; must be greater than 0.
+- **`speed`** (number, above 0; default `1`) Playback rate of the content; must be greater than 0.
 - **`start`** (number; default `0`) Frame the clip starts at, in this composition's frames.
 
 ## `merge`
@@ -1156,13 +1156,13 @@ Inputs:
 Params:
 
 - **`bevel_segments`** (integer, 0 to 16; default `4`) Steps of the bevel's quarter-round profile, up to 16: 1 is a flat 45° chamfer, and 0 is no bevel.
-- **`bevel_size`** (number, at least 0; default `0`) How far the bevel rounds off the outline's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. Where the outline is too thin or too tightly curved for the bevel it gets the widest one that fits.
-- **`depth`** (number, at least 0; default `0.25`) Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces +Z at half of it. 0 is flat.
+- **`bevel_size`** (number, 0 to 1000000; default `0`) How far the bevel rounds off the outline's edges in world units, in from the outline and in from the front and back, up to half of `depth`; 0 is none. The outline keeps its size where the sides meet the bevel. Where the outline is too thin or too tightly curved for the bevel it gets the widest one that fits.
+- **`depth`** (number, 0 to 1000000; default `0.25`) Thickness along Z in world units, centred on Z = 0 before `placement`, so the front faces +Z at half of it. 0 is flat.
 - **`matte`** (string; default `""`) The matte its visible coverage goes to, by a name `render_3d`'s `mattes` lists, for that render's `matte` output. Empty takes the matte of the nearest `merge_3d`, `instance_3d` or `particles_3d` holding it that names one, or none.
 - **`position`** ([number, number, number]; default `[0,0,0]`) Position in world units along X, Y and Z, in the parent's space.
 - **`rotation`** ([number, number, number]; default `[0,0,0]`) Rotation in degrees about X, Y and Z, applied as yaw about Y, then pitch about the turned X, then roll about the turned Z.
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
-- **`units_per_pixel`** (number, at least 0; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
+- **`units_per_pixel`** (number, 0 to 1000000; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel outline is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
 
 ## `image_plane_3d`
 
@@ -1231,7 +1231,7 @@ Params:
 - **`scale`** ([number, number, number]; default `[1,1,1]`) Scale multiplier along X, Y and Z, applied before the rotation.
 - **`segments`** (integer, 3 to 512; default `48`) Steps around the axis for a whole turn, from 3 to 512; a `sweep` of less than 360° has proportionally fewer. The surface is shaded smoothly around the axis, so a few dozen look round.
 - **`sweep`** (number, 0 to 360; default `360`) How far around the axis the profile turns, in degrees, from 0 to 360, starting on +X and turning towards -Z. Under 360 leaves an open wedge with no end caps; 0 draws nothing.
-- **`units_per_pixel`** (number, at least 0; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
+- **`units_per_pixel`** (number, 0 to 1000000; default `0.01`) World units that one pixel of the geometry spans, so that at the default of 0.01 a 100 pixel profile is 1 unit across. The geometry's own position, scale and rotation apply before it. 0 draws nothing. At most 1000000.
 
 ## `light_3d`
 
@@ -1624,7 +1624,7 @@ No other fields.
 
 Matte names, one for each channel of a `render_3d`'s `matte` output in turn: red, green, blue and alpha. Each is a literal, listed once.
 
-Value: array of string, at most 4 items.
+Value: array of string, at most 4 items, each listed once.
 
 ### Type `paint`
 

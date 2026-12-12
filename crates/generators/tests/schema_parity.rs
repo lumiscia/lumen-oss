@@ -1005,6 +1005,8 @@ fn enforced_ranges_match_engine_parsing() {
         ("text", "letter_spacing", json!(-1000000), json!(-1000001)),
         ("text_2d", "max_width", json!(1000000), json!(1000001)),
         ("text_3d", "depth", json!(1000000), json!(1000001)),
+        ("extrude_3d", "bevel_size", json!(1000000), json!(1000001)),
+        ("render_3d", "supersample", json!(1), json!(0)),
     ];
     for (kind, param, limit, past) in rows {
         let composition =
@@ -1100,6 +1102,26 @@ fn literal_params_match_engine_parsing() {
             "clip",
             json!({ "duration": -0.5 }),
             false,
+        ),
+        ("clip speed of 0", "clip", json!({ "speed": 0 }), false),
+        ("clip speed above 0", "clip", json!({ "speed": 0.01 }), true),
+        (
+            "matte listed twice",
+            "render_3d",
+            json!({ "mattes": ["a", "a"] }),
+            false,
+        ),
+        (
+            "copies beside a param they replace",
+            "instance_2d",
+            json!({ "copies": [{ "position": [0, 0] }], "count": 2 }),
+            false,
+        ),
+        (
+            "no copies beside a param they replace",
+            "instance_3d",
+            json!({ "copies": [], "count": 2 }),
+            true,
         ),
     ];
     for (label, kind, params, valid) in rows {

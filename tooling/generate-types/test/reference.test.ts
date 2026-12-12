@@ -128,6 +128,6 @@ test("fails on a schema keyword or shape it does not understand", async () => {
     ),
   ).toThrow(/unsupported schema keyword `patternProperties`/u);
   expect(() =>
-    renderNodeReference(withParam({ type: "array", items: { type: "number" }, uniqueItems: true })),
-  ).toThrow(/unsupported schema keyword `uniqueItems`/u);
+    renderNodeReference(withParam({ type: "array", items: { type: "number" }, contains: {} })),
+  ).toThrow(/unsupported schema keyword `contains`/u);
 });
