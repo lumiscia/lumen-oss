@@ -33,7 +33,7 @@ describe("LumenPreviewSession: engine calls", () => {
     const results = [
       [{ code: "font.fallback", message: "Inter", path: "", severity: "warning" }],
       12,
-      { dynamic: [], fonts: [], media: [] },
+      { fonts: [], media: [] },
     ];
     for (const [index, { requestId }] of posted.entries()) {
       worker.emit({ error: null, requestId, result: results[index], type: "engine-call-settled" });

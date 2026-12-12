@@ -28,7 +28,7 @@ use std::sync::{
 
 /// A one-frame scene of `nodes` on a `width` by `height` canvas. A node's `in` maps each input
 /// port to a node id, or to an array of them for a variadic port, and the last node feeds the
-/// output.
+/// output. It declares `clip` as a video.
 fn scene((width, height): (u32, u32), nodes: Value) -> Composition {
     let Value::Array(mut nodes) = nodes else {
         panic!("scene nodes must be an array");
@@ -54,6 +54,7 @@ fn scene((width, height): (u32, u32), nodes: Value) -> Composition {
     lumen_engine::json::parse_value(&json!({
         "timeline": { "fps": 24, "duration_frames": 12 },
         "render_settings": { "width": width, "height": height },
+        "assets": { "clip": "video" },
         "nodes": nodes,
         "connections": connections,
     }))
@@ -368,6 +369,7 @@ fn media_prediction_follows_direct_ports() {
                 source: Deferred::value("plate".to_string()),
                 ..Default::default()
             },
+            ..MediaIn::default()
         })),
     );
     graph.nodes.insert(
@@ -385,7 +387,18 @@ fn media_prediction_follows_direct_ports() {
             source: Some(NodeId::new(2).into()),
         })),
     );
-    let composition = build(graph).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut builder = CompositionBuilder::new(
+        graph,
+        TimelineSettings::new(30.0, 1),
+        RenderSettings {
+            width: 100,
+            height: 100,
+        },
+    );
+    builder.assets.insert("plate".to_string(), AssetKind::Image);
+    let composition = builder
+        .build()
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
 
     let requirements =
         collect_frame_requirements(&composition, &TestMediaStore::image("plate", 8, 4), 0).unwrap();
@@ -424,9 +437,7 @@ fn media_prediction_visits_shared_inputs_once() {
     }
 
     // Each merge reads the one below it twice, so a walk without memory reaches the clip 16 times.
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } }),
-    ];
+    let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "clip" } })];
     for level in 1..=4u64 {
         nodes.push(json!({
             "id": level + 1, "type": "merge", "in": { "base": level, "overlay": level }
@@ -469,7 +480,6 @@ fn media_prediction_follows_a_videos_range_and_on_end() {
 
     let predicted = |params: Value, frame: u32| {
         let mut params = params.as_object().unwrap().clone();
-        params.insert("kind".into(), json!("video"));
         params.insert("source".into(), json!("clip"));
         let composition = scene(
             (8, 4),
@@ -548,10 +558,11 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
         let composition = lumen_engine::json::parse_value(&json!({
             "timeline": { "fps": 24, "duration_frames": 1000 },
             "render_settings": { "width": 8, "height": 4 },
+            "assets": { "clip": "video" },
             "compositions": { "card": {
                 "timeline": { "fps": template_fps, "duration_frames": 1000 },
                 "nodes": [
-                    { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+                    { "id": 1, "type": "media_in", "params": { "source": "clip" } },
                     { "id": 2, "type": "media_output" }
                 ],
                 "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
@@ -607,8 +618,9 @@ fn a_time_remap_maps_whole_frames_of_an_ntsc_video_exactly() {
         let composition = lumen_engine::json::parse_value(&json!({
             "timeline": { "fps": 24, "duration_frames": 2000 },
             "render_settings": { "width": 8, "height": 4 },
+            "assets": { "clip": "video" },
             "nodes": [
-                { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+                { "id": 1, "type": "media_in", "params": { "source": "clip" } },
                 { "id": 2, "type": "time_remap", "params": { "frame": frame } },
                 { "id": 3, "type": "media_output" }
             ],
@@ -666,7 +678,7 @@ fn media_prediction_sees_a_video_shown_on_an_image_plane() {
     let composition = scene(
         (8, 4),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } },
+            { "id": 1, "type": "media_in", "params": { "source": "clip" } },
             { "id": 2, "type": "image_plane_3d", "in": { "source": 1 } },
             { "id": 3, "type": "merge_3d", "in": { "objects": [2] } },
             { "id": 4, "type": "render_3d", "in": { "scene": 3 } },
@@ -773,13 +785,17 @@ impl VideoFrameResolver for Video {
 }
 
 /// The video frames `document`, its timing resolved from `media`, needs at each of `frames`, by
-/// video name.
+/// video name. Each of `media`'s videos is declared.
 fn predicted(
     document: &Value,
     media: &Videos,
     frames: std::ops::Range<u32>,
 ) -> Vec<Vec<(String, Vec<u32>)>> {
-    let resolved = lumen_engine::json::resolve_timing_from_store(document, media)
+    let mut document = document.clone();
+    for (name, ..) in media.0 {
+        document["assets"][*name] = json!("video");
+    }
+    let resolved = lumen_engine::json::resolve_timing_from_store(&document, media)
         .unwrap_or_else(|error| panic!("timing resolves: {error:#}"));
     let composition = lumen_engine::json::parse_value(&resolved)
         .unwrap_or_else(|error| panic!("the document parses: {error:#}"));
@@ -832,8 +848,7 @@ fn media_in_plays_its_range_as_a_clip_of_the_video_plays_it() {
         ("vntsc", 100, 30_000.0 / 1001.0),
     ]);
     let video = |id: u32, name: &str, params: Value| {
-        let mut node =
-            json!({ "id": id, "type": "media_in", "params": { "kind": "video", "source": name } });
+        let mut node = json!({ "id": id, "type": "media_in", "params": { "source": name } });
         node["params"]
             .as_object_mut()
             .unwrap()
@@ -909,9 +924,7 @@ fn every_node_puts_a_time_next_to_a_range_end_on_the_same_side() {
     const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
     // `node` playing the video, read through a remap to `frame`.
     let shown = |node: Value, frame: &str| {
-        let mut nodes = vec![
-            json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } }),
-        ];
+        let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "v" } })];
         let mut connections = vec![];
         let mut played = 1;
         if node["type"] == "clip" {
@@ -974,9 +987,10 @@ fn an_integer_range_end_from_an_expression_is_the_frame_it_lands_on() {
     const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
     let shown = |node: Value| {
         let mut document = root(30.0, json!({}), node);
-        document["nodes"].as_array_mut().unwrap().push(
-            json!({ "id": 3, "type": "media_in", "params": { "kind": "video", "source": "v" } }),
-        );
+        document["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": 3, "type": "media_in", "params": { "source": "v" } }));
         document["connections"]
             .as_array_mut()
             .unwrap()
@@ -985,7 +999,7 @@ fn an_integer_range_end_from_an_expression_is_the_frame_it_lands_on() {
     };
     // `0.29 * 100` is 28.999999999999996.
     let range = json!({ "range_end_frame": "=0.29 * 100", "on_end": "hide" });
-    let video = json!({ "type": "media_in", "params": { "kind": "video", "source": "v" } });
+    let video = json!({ "type": "media_in", "params": { "source": "v" } });
     let mut direct = video.clone();
     direct["params"]
         .as_object_mut()
@@ -1003,9 +1017,10 @@ fn a_rate_set_through_the_builder_plays_as_it_does_loaded_from_json() {
     let document = json!({
         "timeline": { "fps": 29.97, "duration_frames": 30_000 },
         "render_settings": { "width": 8, "height": 4 },
+        "assets": { "v": "video" },
         "nodes": [
             { "id": 1, "type": "media_in", "params": {
-                "kind": "video", "source": "v", "range_end_frame": "=1001s", "on_end": "hide"
+                "source": "v", "range_end_frame": "=1001s", "on_end": "hide"
             } },
             { "id": 2, "type": "media_output" }
         ],
@@ -1035,7 +1050,7 @@ fn seconds_on_an_ntsc_timeline_are_the_rate_playback_converts_by() {
         "timeline": { "fps": 29.97, "duration_frames": 10 },
         "render_settings": { "width": 8, "height": 4 },
         "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
+            { "id": 1, "type": "media_in", "params": { "source": "v" } },
             { "id": 2, "type": "time_remap", "params": { "frame": "=1s" } },
             { "id": 3, "type": "media_output" }
         ],
@@ -1062,7 +1077,7 @@ fn template_params_read_the_metadata_of_media_each_clip_binds() {
         30.0,
         film.clone(),
         json!([{ "id": 1, "type": "media_in", "params": {
-            "kind": "video", "source": "=prop('film')",
+            "source": "=prop('film')",
             "range_end_frame": "=media_frames(prop('film')) - 30"
         } }]),
     );
@@ -1077,7 +1092,7 @@ fn template_params_read_the_metadata_of_media_each_clip_binds() {
         30.0,
         json!({}),
         json!([{ "id": 1, "type": "media_in", "params": {
-            "kind": "video", "source": "shot", "range_end_frame": "=media_frames('shot') - 40"
+            "source": "shot", "range_end_frame": "=media_frames('shot') - 40"
         } }]),
     );
     let clip = |id: u32, params: Value| json!({ "id": id, "type": "clip", "params": params });

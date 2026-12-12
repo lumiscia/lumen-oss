@@ -286,6 +286,21 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         meaning: "Templates instantiate themselves.",
     },
     CodeDoc {
+        code: "asset.undeclared",
+        found_by: FoundBy::Check,
+        meaning: "A media param, an audio clip, a clip's asset prop or a media metadata expression names something `assets` doesn't declare.",
+    },
+    CodeDoc {
+        code: "asset.wrong_kind",
+        found_by: FoundBy::Check,
+        meaning: "A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound.",
+    },
+    CodeDoc {
+        code: "asset.unused",
+        found_by: FoundBy::Check,
+        meaning: "`assets` declares an asset nothing reads.",
+    },
+    CodeDoc {
         code: "font.fallback",
         found_by: FoundBy::CheckAndRender,
         meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.",
@@ -640,6 +655,12 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
                 at: place, field, ..
             } => at(place, field),
             GraphValidationError::InvalidAudio {
+                at: place, field, ..
+            }
+            | GraphValidationError::UndeclaredAsset {
+                at: place, field, ..
+            }
+            | GraphValidationError::AssetKindMismatch {
                 at: place, field, ..
             } => at(place, field),
             GraphValidationError::TemplateCycle { templates } => {

@@ -24,8 +24,10 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
     let known_font: Option<&dyn Fn(&str) -> bool> = fonts.is_some().then_some(&known_font);
     let checked = lumen_engine::json::read_document(composition_json).and_then(|root| {
         let preflight = lumen_engine::json::timing_preflight(&root)?;
-        Ok(lumen_engine::json::check_value(
-            &preflight.document,
+        let composition = lumen_engine::json::parse_value(&preflight.document)?;
+        Ok(lumen_engine::json::check_composition(
+            &composition,
+            &root,
             known_font,
             None,
         ))
@@ -33,8 +35,9 @@ pub fn check(composition_json: &str, fonts: Option<Vec<String>>) -> wasm_bindgen
     utils::diagnostics_value(&checked.unwrap_or_else(|error| error.into_diagnostics()))
 }
 
-/// What a composition needs before it renders: `{ media, dynamic, fonts }`, as
-/// `Composition::media_dependencies` lists them. Throws as `loadComposition` would on a
+/// What a composition needs before it renders: `{ media, fonts }`, as
+/// `Composition::media_dependencies` lists them, with the names its timing expressions read in
+/// `timing` and its declared kinds in `assets`. Throws as `loadComposition` would on a
 /// composition the engine rejects, with its `diagnostics`.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "mediaDependencies")]
 pub fn media_dependencies(
@@ -57,15 +60,19 @@ pub fn media_dependencies(
         }
     }
     #[derive(serde::Serialize)]
-    struct Inventory {
+    struct Inventory<'a> {
         #[serde(flatten)]
         inventory: lumen_engine::media::MediaInventory,
         #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         timing: std::collections::BTreeMap<String, Vec<lumen_engine::media::AssetKind>>,
+        /// The kind each name is declared as, which is how the page loads what it binds to it.
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        assets: &'a std::collections::BTreeMap<String, lumen_engine::media::AssetKind>,
     }
     serde_json::to_string(&Inventory {
         inventory,
         timing: preflight.inputs,
+        assets: composition.assets(),
     })
     .ok()
     .and_then(|json| js_sys::JSON::parse(&json).ok())

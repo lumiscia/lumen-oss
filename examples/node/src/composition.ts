@@ -1,12 +1,16 @@
-import { Composition, nodes as n } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
 
 import { footage } from "./components/footage.js";
 import { title } from "./components/title.js";
 import { FPS, H, SECONDS, W } from "./theme.js";
 
-/** The clip at `clip`, with its sound, under a title. */
-export function createComposition(clip: string): Composition {
+const assets = defineAssets({ clip: "video" });
+
+/** The clip, with its sound, under a title. */
+export function createComposition() {
+  const clip = assets.clip.name;
   return new Composition({
+    assets,
     renderSettings: { width: W, height: H },
     timeline: { fps: FPS, durationSeconds: SECONDS },
   })

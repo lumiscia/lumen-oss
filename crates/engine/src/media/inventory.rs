@@ -10,7 +10,9 @@ use crate::{
     error::At,
     expr::Expression,
     gpu::frame_graph::RecordNode,
-    node::{ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind},
+    node::{
+        ClipPropValue, MediaSource, MediaValue, Node, NodeId, NodeKind, PropertyEval, PropertyRead,
+    },
 };
 
 use super::AssetKind;
@@ -97,17 +99,6 @@ pub struct MediaDependency {
     pub uses: Vec<MediaUse>,
 }
 
-/// A media param set by an expression, whose source would be known only when a frame evaluates
-/// it. Validation rejects such params, so none is listed; the type stays for the inventory's
-/// wire format.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
-pub struct DynamicMediaUse {
-    #[serde(flatten)]
-    pub at: NodeParamAt,
-    pub kinds: Vec<AssetKind>,
-}
-
 /// A font family a text node names as a literal. A family is not a media source: the host
 /// resolves it by name, falling back to its own fonts, unless it binds the name to stored media.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -124,8 +115,6 @@ pub struct MediaInventory {
     /// Each distinct source, in the order the root's nodes, the templates' nodes and then the
     /// audio first name it.
     pub media: Vec<MediaDependency>,
-    /// Always empty: every media source is named before rendering.
-    pub dynamic: Vec<DynamicMediaUse>,
     pub fonts: Vec<FontDependency>,
 }
 
@@ -135,6 +124,8 @@ pub(crate) enum Found<'a> {
         source: &'a str,
         kinds: Vec<AssetKind>,
         at: MediaLocation,
+        /// The kind of the asset prop a clip binds `source` to, for a clip's binding.
+        prop: Option<AssetKind>,
     },
     Font {
         family: &'a str,
@@ -145,21 +136,27 @@ pub(crate) enum Found<'a> {
 impl Composition {
     /// The media and font families this composition names, with where each is used. Sources
     /// that are set to the same string appear once, with all their uses. Unset (empty) sources
-    /// are left out, and `dynamic` is always empty, as every source is named before rendering.
+    /// are left out.
     ///
     /// A template's media sources that read an asset prop are listed where clips bind the prop
     /// to a name, at the clip's `props.<name>`, read as the kinds the template's uses of the
     /// prop read, through the templates it forwards the prop to. Each clip is listed once, not
     /// once for each time the clip is played.
     ///
-    /// The kinds are those a node's `#[media(...)]` declares, narrowed to the one its selector
-    /// names.
+    /// A use's kinds are those of the place reading it that the source's declared kind can be
+    /// read as: its own, or the sound of a video.
     pub fn media_dependencies(&self) -> MediaInventory {
         let mut inventory = MediaInventory::default();
         let mut media: HashMap<&str, usize> = HashMap::new();
         let mut fonts: HashMap<&str, usize> = HashMap::new();
         walk(self, &mut |found| match found {
-            Found::Media { source, kinds, at } => {
+            Found::Media {
+                source, kinds, at, ..
+            } => {
+                let kinds = match self.assets().get(source) {
+                    Some(&declared) => asset_reads(declared, &kinds),
+                    None => kinds,
+                };
                 let index = *media.entry(source).or_insert_with(|| {
                     inventory.media.push(MediaDependency {
                         source: source.to_string(),
@@ -230,6 +227,7 @@ pub(crate) fn walk<'a>(composition: &'a Composition, f: &mut dyn FnMut(Found<'a>
                             clip: clip.id.clone(),
                             index,
                         },
+                        prop: None,
                     });
                 }
             });
@@ -265,6 +263,7 @@ fn walk_nodes<'a>(
                     source,
                     kinds,
                     at: MediaLocation::Node(at(id, param)),
+                    prop: None,
                 });
             }
         });
@@ -275,13 +274,14 @@ fn walk_nodes<'a>(
                 let ClipPropValue::Literal(serde_json::Value::String(source)) = value else {
                     continue;
                 };
-                let Some(kinds) = reads.kinds(name, prop) else {
+                let Some((kind, kinds)) = reads.kinds(name, prop) else {
                     continue;
                 };
                 f(Found::Media {
                     source,
                     kinds,
                     at: MediaLocation::Node(at(id, &format!("props.{prop}"))),
+                    prop: Some(kind),
                 });
             }
         }
@@ -291,6 +291,20 @@ fn walk_nodes<'a>(
                     family,
                     at: at(id, &param),
                 });
+            }
+        }
+        // Text measured in a family reads it as a font.
+        for param in node.param_ids() {
+            let Some(PropertyRead::Expr(expression)) = node.get_property(param) else {
+                continue;
+            };
+            for family in crate::expr::measured_families(expression) {
+                if !family.is_empty() {
+                    f(Found::Font {
+                        family,
+                        at: at(id, param),
+                    });
+                }
             }
         }
     }
@@ -311,10 +325,10 @@ impl<'a> AssetPropReads<'a> {
         }
     }
 
-    /// The kinds the uses of asset prop `prop` of template `template` read, in the order the
-    /// template's nodes and then its audio first read them, or the prop's own kind when nothing
-    /// reads it. `None` when `prop` is not an asset prop of the template.
-    fn kinds(&mut self, template: &str, prop: &str) -> Option<Vec<AssetKind>> {
+    /// The kind asset prop `prop` of template `template` holds, and the kinds its uses read, in
+    /// the order the template's nodes and then its audio first read them, or the prop's own kind
+    /// when nothing reads it. `None` when `prop` is not an asset prop of the template.
+    fn kinds(&mut self, template: &str, prop: &str) -> Option<(AssetKind, Vec<AssetKind>)> {
         let (template, def) = self.composition.compositions().get_key_value(template)?;
         let (prop, def) = def.props.get_key_value(prop)?;
         let PropKind::Asset(kind) = def.kind else {
@@ -322,7 +336,7 @@ impl<'a> AssetPropReads<'a> {
         };
         let key = (template.as_str(), prop.as_str());
         if let Some(kinds) = self.found.get(&key) {
-            return Some(kinds.clone());
+            return Some((kind, kinds.clone()));
         }
         let template_def = &self.composition.compositions()[template];
         let reads_prop = |expression: &Expression| bare_prop_read(expression) == Some(prop);
@@ -344,7 +358,11 @@ impl<'a> AssetPropReads<'a> {
                     if let ClipPropValue::Expr(expression) = value
                         && reads_prop(expression)
                     {
-                        kinds.extend(self.kinds(name, inner).unwrap_or_default());
+                        kinds.extend(
+                            self.kinds(name, inner)
+                                .map(|(_, kinds)| kinds)
+                                .unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -368,7 +386,7 @@ impl<'a> AssetPropReads<'a> {
             kinds.push(kind);
         }
         self.found.insert(key, kinds.clone());
-        Some(kinds)
+        Some((kind, kinds))
     }
 }
 
@@ -397,8 +415,8 @@ mod tests {
         parse_value(&document).unwrap_or_else(|error| panic!("{error:#}"))
     }
 
-    fn media_in(id: u64, kind: &str, source: &str) -> Value {
-        json!({ "id": id, "type": "media_in", "params": { "kind": kind, "source": source } })
+    fn media_in(id: u64, source: &str) -> Value {
+        json!({ "id": id, "type": "media_in", "params": { "source": source } })
     }
 
     fn at_node(template: Option<&str>, node: u64, param: &str) -> MediaLocation {
@@ -410,16 +428,15 @@ mod tests {
     }
 
     #[test]
-    fn a_source_used_twice_is_listed_once_with_both_uses() {
+    fn a_source_used_twice_is_listed_once_with_both_uses_as_its_declared_kind() {
         let inventory = composition(
             json!([
-                media_in(1, "image", "logo.png"),
-                media_in(2, "video", "clip.mp4"),
-                media_in(3, "image", "logo.png"),
-                media_in(4, "video", "logo.png"),
-                media_in(5, "image", ""),
+                media_in(1, "logo.png"),
+                media_in(2, "clip.mp4"),
+                media_in(3, "logo.png"),
+                media_in(5, ""),
             ]),
-            json!({}),
+            json!({ "assets": { "logo.png": "image", "clip.mp4": "video" } }),
         )
         .media_dependencies();
 
@@ -430,7 +447,7 @@ mod tests {
             .collect();
         assert_eq!(sources, ["logo.png", "clip.mp4"]);
         let logo = &inventory.media[0];
-        assert_eq!(logo.kinds, [AssetKind::Image, AssetKind::Video]);
+        assert_eq!(logo.kinds, [AssetKind::Image]);
         assert_eq!(
             logo.uses,
             [
@@ -442,38 +459,21 @@ mod tests {
                     at: at_node(None, 3, "source"),
                     kinds: vec![AssetKind::Image]
                 },
-                MediaUse {
-                    at: at_node(None, 4, "source"),
-                    kinds: vec![AssetKind::Video]
-                },
             ]
         );
-        assert!(inventory.dynamic.is_empty());
-    }
-
-    #[test]
-    fn a_kind_set_by_an_expression_accepts_images_and_videos() {
-        let inventory = composition(
-            json!([media_in(1, "=if(frame < 5, 0, 1)", "clip")]),
-            json!({}),
-        )
-        .media_dependencies();
-
-        assert_eq!(
-            inventory.media[0].uses[0].kinds,
-            [AssetKind::Image, AssetKind::Video]
-        );
+        assert_eq!(inventory.media[1].kinds, [AssetKind::Video]);
     }
 
     #[test]
     fn templates_name_their_media_under_the_template() {
         let inventory = composition(
-            json!([media_in(1, "image", "logo.png")]),
+            json!([media_in(1, "logo.png")]),
             json!({
+                "assets": { "logo.png": "image" },
                 "compositions": {
                     "card": {
                         "nodes": [
-                            media_in(1, "image", "logo.png"),
+                            media_in(1, "logo.png"),
                             { "id": 3, "type": "text", "params": { "font_family": "Display" } },
                             { "id": 4, "type": "media_output" }
                         ],
@@ -495,7 +495,6 @@ mod tests {
                 at_node(Some("card"), 1, "source")
             ]
         );
-        assert!(inventory.dynamic.is_empty());
         assert_eq!(inventory.fonts.len(), 1);
         assert_eq!(inventory.fonts[0].uses[0].template.as_deref(), Some("card"));
     }
@@ -510,34 +509,37 @@ mod tests {
                 clip(1, json!({ "logo": "logo.png", "film": "film.mp4" })),
                 clip(2, json!({ "logo": "logo.png", "film": "other.mp4" })),
             ]),
-            json!({ "compositions": {
-                "card": {
-                    "props": {
-                        "logo": { "type": "asset", "kind": "image" },
-                        "film": { "type": "asset", "kind": "video" }
+            json!({
+                "assets": { "logo.png": "image", "film.mp4": "video", "other.mp4": "video" },
+                "compositions": {
+                    "card": {
+                        "props": {
+                            "logo": { "type": "asset", "kind": "image" },
+                            "film": { "type": "asset", "kind": "video" }
+                        },
+                        "nodes": [
+                            media_in(1, "=prop('film')"),
+                            { "id": 2, "type": "clip", "params": {
+                                "composition": "badge", "props": { "mark": "=prop('logo')" } } },
+                            { "id": 3, "type": "media_output" }
+                        ],
+                        "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
+                        "audio": {
+                            "tracks": [{ "id": "t" }],
+                            "clips": [{ "id": "a", "source_id": "=prop('film')", "track_id": "t",
+                                        "start_ms": 0, "duration_ms": 10 }]
+                        }
                     },
-                    "nodes": [
-                        media_in(1, "video", "=prop('film')"),
-                        { "id": 2, "type": "clip", "params": {
-                            "composition": "badge", "props": { "mark": "=prop('logo')" } } },
-                        { "id": 3, "type": "media_output" }
-                    ],
-                    "connections": [{ "from_node": 1, "to_node": 3, "to_port": "source" }],
-                    "audio": {
-                        "tracks": [{ "id": "t" }],
-                        "clips": [{ "id": "a", "source_id": "=prop('film')", "track_id": "t",
-                                    "start_ms": 0, "duration_ms": 10 }]
+                    "badge": {
+                        "props": { "mark": { "type": "asset", "kind": "image" } },
+                        "nodes": [
+                            media_in(1, "=prop('mark')"),
+                            { "id": 2, "type": "media_output" }
+                        ],
+                        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
                     }
-                },
-                "badge": {
-                    "props": { "mark": { "type": "asset", "kind": "image" } },
-                    "nodes": [
-                        media_in(1, "image", "=prop('mark')"),
-                        { "id": 2, "type": "media_output" }
-                    ],
-                    "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
                 }
-            } }),
+            }),
         )
         .media_dependencies();
 
@@ -576,18 +578,18 @@ mod tests {
                 ),
             ]
         );
-        assert!(inventory.dynamic.is_empty());
     }
 
     #[test]
-    fn audio_clips_are_media_of_the_audio_kind() {
+    fn audio_clips_read_audio_and_the_sound_of_videos() {
         let inventory = composition(
-            json!([media_in(1, "image", "voice.wav")]),
+            json!([media_in(1, "film")]),
             json!({
+                "assets": { "film": "video", "song": "audio" },
                 "audio": {
                     "tracks": [{ "id": "t" }],
                     "clips": [
-                        { "id": "a", "source_id": "voice.wav", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
+                        { "id": "a", "source_id": "film", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
                         { "id": "b", "source_id": "song", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
                     ]
                 }
@@ -595,15 +597,18 @@ mod tests {
         )
         .media_dependencies();
 
-        let voice = &inventory.media[0];
-        assert_eq!(voice.kinds, [AssetKind::Image, AssetKind::Audio]);
+        let film = &inventory.media[0];
+        assert_eq!(film.kinds, [AssetKind::Video, AssetKind::Audio]);
         assert_eq!(
-            voice.uses[1].at,
-            MediaLocation::AudioClip {
-                template: None,
-                track: "t".to_string(),
-                clip: "a".to_string(),
-                index: 0
+            film.uses[1],
+            MediaUse {
+                at: MediaLocation::AudioClip {
+                    template: None,
+                    track: "t".to_string(),
+                    clip: "a".to_string(),
+                    index: 0
+                },
+                kinds: vec![AssetKind::Audio]
             }
         );
         assert_eq!(inventory.media[1].source, "song");
@@ -617,7 +622,7 @@ mod tests {
                 "font_family": "Display",
                 "content": [{ "text": "a", "font_family": "Brand" }, { "text": "b" }]
             } }]),
-            json!({}),
+            json!({ "assets": { "Brand": "font" } }),
         )
         .media_dependencies();
 
@@ -639,11 +644,14 @@ mod tests {
     #[test]
     fn the_inventory_serializes_as_the_bindings_return_it() {
         let inventory = composition(
-            json!([media_in(1, "video", "clip.mp4")]),
-            json!({ "audio": {
-                "tracks": [{ "id": "t" }],
-                "clips": [{ "id": "a", "source_id": "song.mp3", "track_id": "t", "start_ms": 0, "duration_ms": 10 }]
-            } }),
+            json!([media_in(1, "clip.mp4")]),
+            json!({
+                "assets": { "clip.mp4": "video", "song.mp3": "audio" },
+                "audio": {
+                    "tracks": [{ "id": "t" }],
+                    "clips": [{ "id": "a", "source_id": "song.mp3", "track_id": "t", "start_ms": 0, "duration_ms": 10 }]
+                }
+            }),
         )
         .media_dependencies();
 
@@ -668,7 +676,6 @@ mod tests {
                         }]
                     }
                 ],
-                "dynamic": [],
                 "fonts": []
             })
         );
@@ -682,10 +689,13 @@ mod tests {
                 { "id": 1, "type": "model_3d", "params": { "source": "robot" } },
                 { "id": 2, "type": "render_3d", "params": { "environment_map": "sky.hdr" } },
             ]),
-            json!({ "connections": [
-                { "from_node": 101, "to_node": 100, "to_port": "source" },
-                { "from_node": 1, "to_node": 2, "to_port": "scene" }
-            ] }),
+            json!({
+                "assets": { "robot": "model", "sky.hdr": "environment" },
+                "connections": [
+                    { "from_node": 101, "to_node": 100, "to_port": "source" },
+                    { "from_node": 1, "to_node": 2, "to_port": "scene" }
+                ]
+            }),
         )
         .media_dependencies();
 
@@ -731,13 +741,7 @@ mod tests {
                     .find(|(param, ..)| *param == property.id)
                     .unwrap_or_else(|| panic!("{}.{} is not visited", schema.kind, property.id));
                 assert_eq!(*value, MediaValue::Literal("a.bin"));
-                // A selector left at its default picks the first kind, since it is the default
-                // option; none picks all of them.
-                if media.selector.is_none() {
-                    assert_eq!(kinds.as_slice(), media.kinds);
-                } else {
-                    assert_eq!(kinds.as_slice(), &media.kinds[..1]);
-                }
+                assert_eq!(kinds.as_slice(), media.kinds);
                 declared += 1;
             }
         }

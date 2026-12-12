@@ -11,17 +11,35 @@ pub const SIZE: (u32, u32) = (64, 64);
 
 pub const CENTER: u32 = 32;
 
+/// A scene of `nodes` that declares the assets [`plate`] and [`fox`] read, the literal source of
+/// each `model_3d` and the environment map of each `render_3d`.
+pub fn declaring(nodes: Value) -> Scene {
+    let mut assets = json!({ "plate": "image", "fox.glb": "model" });
+    for node in nodes.as_array().expect("nodes") {
+        let (param, kind) = match node["type"].as_str() {
+            Some("model_3d") => ("source", "model"),
+            Some("render_3d") => ("environment_map", "environment"),
+            _ => continue,
+        };
+        if let Some(name) = node["params"][param].as_str() {
+            assets[name] = json!(kind);
+        }
+    }
+    scene(SIZE, nodes).assets(assets)
+}
+
 /// `scene_nodes`, the last of which is the scene, drawn by a `render_3d` filling the canvas.
 pub fn render_3d(scene_nodes: Vec<Value>) -> Scene {
     render_3d_with(json!({}), scene_nodes)
 }
 
+/// [`render_3d`] with `params`, declaring as [`declaring`] does.
 pub fn render_3d_with(params: Value, scene_nodes: Vec<Value>) -> Scene {
     let last = scene_nodes.last().expect("a scene node")["id"].clone();
     let mut nodes = scene_nodes;
     nodes
         .push(json!({ "id": 100, "type": "render_3d", "params": params, "in": { "scene": last } }));
-    scene(SIZE, json!(nodes))
+    declaring(json!(nodes))
 }
 
 /// A `material_3d` of `params`.
@@ -81,7 +99,7 @@ pub fn gradient() -> TestMedia {
 
 /// The image `plate` as a 2D raster.
 pub fn plate(id: u32) -> Value {
-    json!({ "id": id, "type": "media_in", "params": { "kind": "image", "source": "plate" } })
+    json!({ "id": id, "type": "media_in", "params": { "source": "plate" } })
 }
 
 pub fn plane(id: u32, source: u32, params: Value) -> Value {
@@ -311,7 +329,7 @@ impl GroundView {
     /// `objects` over a white, fully rough ground 6 units across at y = 0, without light from
     /// all around.
     pub fn scene(&self, objects: Vec<Value>, render: Value) -> Scene {
-        scene(SIZE, json!(self.nodes(objects, render)))
+        declaring(json!(self.nodes(objects, render)))
     }
 
     /// The nodes of [`Self::scene`], the `render_3d` last, with id 100.

@@ -15,10 +15,11 @@ fn ramp(rows: u32, params: Value) -> Frame {
     let composition = scene(
         (256, rows),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "ramp" } },
+            { "id": 1, "type": "media_in", "params": { "source": "ramp" } },
             { "id": 2, "type": "posterize", "in": { "source": 1 }, "params": params },
         ]),
     )
+    .assets(json!({ "ramp": "image" }))
     .into();
     gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }

@@ -4,8 +4,8 @@ use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, SIZE, covered, framed, gradient, image, material, merge, ortho, plane, plate,
-    render_3d, render_3d_with, with_material,
+    CENTER, SIZE, covered, declaring, framed, gradient, image, material, merge, ortho, plane,
+    plate, render_3d, render_3d_with, with_material,
 };
 use crate::support::{
     BLUE, Case, Expect, Frame, GREEN, RED, Scene, TestMedia, check, gpu, render, scene,
@@ -13,7 +13,7 @@ use crate::support::{
 
 #[test]
 fn an_unlit_plane_filling_the_frame_reproduces_its_source_whatever_the_tone_mapping() {
-    let source = || scene(SIZE, json!([plate(1)]));
+    let source = || declaring(json!([plate(1)]));
     let seen = |params: Value| {
         let mut nodes = vec![plate(10)];
         nodes.extend(framed(10));
@@ -434,7 +434,7 @@ fn a_plane_drawn_pixel_for_pixel_keeps_one_pixel_detail_at_any_supersample() {
                 Case::new(
                     format!("supersample {supersample}"),
                     seen(supersample),
-                    Expect::Matches(scene(SIZE, json!([plate(1)])).into()),
+                    Expect::Matches(declaring(json!([plate(1)])).into()),
                 )
                 .media(fine_detail())
             })
@@ -456,7 +456,7 @@ fn a_plane_with_a_texel_to_each_supersample_is_averaged_by_them_and_not_filtered
             { "id": 100, "type": "render_3d", "params": { "supersample": supersample },
               "in": { "scene": 3 } },
         ]);
-        Composition::from(scene((canvas, canvas), nodes))
+        Composition::from(scene((canvas, canvas), nodes).assets(json!({ "plate": "image" })))
     };
     let to_linear = |byte: u8| {
         let c = f64::from(byte) / 255.0;

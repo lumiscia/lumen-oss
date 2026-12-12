@@ -59,7 +59,7 @@ pub use deferred::enum_value;
 #[doc(hidden)]
 pub use delegate::{assert_unique_params, field_path, nested_fields};
 #[doc(hidden)]
-pub use media_source::{MediaSourceField, selected_media_kind};
+pub use media_source::MediaSourceField;
 #[doc(hidden)]
 pub use schema::{check_literal_bounds, replaced_params_error};
 

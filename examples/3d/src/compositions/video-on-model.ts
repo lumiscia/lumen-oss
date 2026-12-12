@@ -1,12 +1,13 @@
-import { Composition, nodes as n } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
 
 import { screen } from "../components/screen.js";
-import { CLIP } from "../media.js";
+import { CLIP, SHEET } from "../media.js";
 import { FPS, H, SECONDS, W } from "../theme.js";
 
 /** The clip on the material of a model, a sheet that swings about its vertical axis. */
 export function createVideoOnModel(): Composition {
   return new Composition({
+    assets: defineAssets({ [CLIP]: "video", [SHEET]: "model" }),
     renderSettings: { width: W, height: H },
     timeline: { fps: FPS, durationSeconds: SECONDS },
   }).addOutput(

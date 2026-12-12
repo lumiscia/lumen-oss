@@ -19,10 +19,11 @@ fn sorted(
     let composition = scene(
         (width, height),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "picture" } },
+            { "id": 1, "type": "media_in", "params": { "source": "picture" } },
             { "id": 2, "type": "pixel_sort", "in": { "source": 1 }, "params": params },
         ]),
     )
+    .assets(json!({ "picture": "image" }))
     .into();
     gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }
@@ -149,12 +150,13 @@ fn a_source_off_the_canvas_origin_keeps_its_pixels() {
     let composition = scene(
         (5, 1),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "picture" } },
+            { "id": 1, "type": "media_in", "params": { "source": "picture" } },
             { "id": 2, "type": "transform", "in": { "source": 1 },
               "params": { "translate_x": 1, "sampling": "nearest" } },
             { "id": 3, "type": "pixel_sort", "in": { "source": 2 }, "params": { "max_length": 4 } },
         ]),
     )
+    .assets(json!({ "picture": "image" }))
     .into();
     let frame = gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media));
     assert_eq!(&row(&frame, 0)[1..4], [90, 120, 180]);

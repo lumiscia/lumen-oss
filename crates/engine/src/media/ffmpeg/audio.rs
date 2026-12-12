@@ -235,6 +235,7 @@ mod tests {
         let document = serde_json::json!({
             "timeline": { "fps": 30, "duration_frames": 180 },
             "render_settings": { "width": 4, "height": 4 },
+            "assets": { "chirp": "audio" },
             "nodes": [{ "id": 1, "type": "background" }, { "id": 2, "type": "media_output" }],
             "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }],
             "audio": {

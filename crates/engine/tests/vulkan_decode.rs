@@ -297,9 +297,14 @@ fn composition(store: &Store, nodes: Value, sources: &[&str]) -> Composition {
     }
     all.push(json!({ "id": 9999, "type": "media_output" }));
     connections.push(json!({ "from_node": last, "to_node": 9999, "to_port": "source" }));
+    let assets: serde_json::Map<String, Value> = sources
+        .iter()
+        .map(|source| (source.to_string(), json!("video")))
+        .collect();
     lumen_engine::json::parse_value(&json!({
         "timeline": { "fps": metadata.fps, "duration_frames": metadata.frame_count },
         "render_settings": { "width": metadata.width, "height": metadata.height },
+        "assets": assets,
         "nodes": all,
         "connections": connections,
     }))
@@ -307,7 +312,7 @@ fn composition(store: &Store, nodes: Value, sources: &[&str]) -> Composition {
 }
 
 fn media(id: u32, source: &str) -> Value {
-    json!({ "id": id, "type": "media_in", "params": { "kind": "video", "source": source } })
+    json!({ "id": id, "type": "media_in", "params": { "source": source } })
 }
 
 fn render(
@@ -983,8 +988,8 @@ fn a_failed_first_import_moves_a_source_with_two_bound_frames_to_the_cpu() {
     let (mut other_renderer, _) = hardware().expect("second device");
     let (mut software_renderer, software_store) = software();
     let nodes = json!([
-        { "id": 1, "type": "media_in", "params": { "kind": "video", "source": source, "range_start_frame": 0 } },
-        { "id": 2, "type": "media_in", "params": { "kind": "video", "source": source, "range_start_frame": 1 } },
+        { "id": 1, "type": "media_in", "params": { "source": source, "range_start_frame": 0 } },
+        { "id": 2, "type": "media_in", "params": { "source": source, "range_start_frame": 1 } },
         { "id": 3, "type": "opacity", "in": { "source": 2 }, "params": { "opacity": 0.5 } },
         { "id": 4, "type": "multimerge", "in": { "layers": [1, 3] } },
     ]);

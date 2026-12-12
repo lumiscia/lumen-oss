@@ -318,9 +318,7 @@ function details(schema: JsonSchema, ctx: Context, required: boolean): string {
   const parts = [...(required ? ["required"] : []), inline({ ...described, expression: false })];
   const media = object(schema["x-lumen-media"]);
   if (Array.isArray(media.kinds)) {
-    const chosen =
-      typeof media.selectedBy === "string" ? `, chosen by ${code(media.selectedBy)}` : "";
-    parts.push(`media: ${media.kinds.join(", ")}${chosen}`);
+    parts.push(`media: ${media.kinds.join(", ")}`);
   }
   if ("default" in schema) parts.push(`default ${code(JSON.stringify(schema.default))}`);
   if (!described.expression)

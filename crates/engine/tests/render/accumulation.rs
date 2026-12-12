@@ -140,13 +140,14 @@ fn video_blurs_across_the_source_frames_its_sub_frames_show() {
         scene(
             (1, 1),
             json!([
-                { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
+                { "id": 1, "type": "media_in", "params": { "source": "v" } },
                 { "id": 3, "type": "time_remap", "params": { "frame": "=frame * 8" },
                   "in": { "source": 1 } },
                 motion_blur(2, 3, 4, 360.0),
             ]),
         )
         .frames(4)
+        .assets(json!({ "v": "video" }))
     };
     let media = TestMedia::default().numbered_video("v");
     let required = collect_frame_requirements(&video().into(), &media, 0).unwrap();
@@ -156,14 +157,15 @@ fn video_blurs_across_the_source_frames_its_sub_frames_show() {
     let switching = scene(
         (1, 1),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "a", "range_end_frame": 1 } },
-            { "id": 3, "type": "media_in", "params": { "kind": "video", "source": "b", "range_end_frame": 1 } },
+            { "id": 1, "type": "media_in", "params": { "source": "a", "range_end_frame": 1 } },
+            { "id": 3, "type": "media_in", "params": { "source": "b", "range_end_frame": 1 } },
             { "id": 4, "type": "switch", "params": { "selected_layer": "=if(frame < 1, 0, 1)" },
               "in": { "layers": [1, 3] } },
             motion_blur(2, 4, 8, 180.0),
         ]),
     )
-    .frames(4);
+    .frames(4)
+    .assets(json!({ "a": "video", "b": "video" }));
     check(vec![
         Case::new(
             "video at a frame whose sub-frames show several source frames",
@@ -240,9 +242,12 @@ fn a_stationary_source_comes_through_every_sample_count_unchanged() {
         [200, 100, 50, 128],
     ];
     let media = TestMedia::default().straight_image("plate", 3, 1, pixels.concat());
-    let source =
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } });
-    let strip = |nodes: Vec<Value>| -> Composition { scene((3, 1), json!(nodes)).frames(8).into() };
+    let source = json!({ "id": 1, "type": "media_in", "params": { "source": "plate" } });
+    let strip = |nodes: Vec<Value>| -> Composition {
+        (scene((3, 1), json!(nodes)).frames(8))
+            .assets(json!({ "plate": "image" }))
+            .into()
+    };
     let expected = render_working_space(
         &mut gpu.renderer(),
         &strip(vec![source.clone()]),

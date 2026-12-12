@@ -8,10 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lumen_engine::render::{self, RenderConfig, RenderPlan, check_composition};
-use lumen_engine::{
-    composition::Composition,
-    media::{AssetResolver, BoundSources, MediaBindings},
-};
+use lumen_engine::{composition::Composition, media::MediaBindings};
 use lumen_ffmpeg::{BitDepth, EncodeCodec, QualityRequest};
 use lumen_server_api::{
     CheckReport, CheckRequest, CreateRenderResponse, ErrorCode, Health, RenderRequest,
@@ -190,7 +187,7 @@ pub(super) async fn create_render(
 }
 
 /// The request's composition, with its timing expressions resolved from the uploaded media they
-/// read.
+/// read, refused when `/renders/check` would find an error in it.
 fn load_composition(
     input: &RenderRequest,
     assets: Arc<JobAssets>,
@@ -198,27 +195,11 @@ fn load_composition(
     config: &RenderConfig,
 ) -> Result<Composition, ApiError> {
     let staged = |name: &str| input.media.contains_key(name);
-    let value = render::resolve_uploaded_timing(
-        &input.composition,
-        &staged,
-        Arc::clone(&assets) as Arc<dyn AssetResolver>,
-        bindings,
-        config,
-    )
-    .map_err(|error| ApiError::invalid_composition(&error))?;
-    let composition = lumen_engine::json::parse_value(&value)
-        .map_err(|error| ApiError::invalid_composition(&error))?;
-    let asset_errors = lumen_engine::json::check_composition(
-        &composition,
-        &value,
-        None,
-        Some(&BoundSources {
-            assets: assets.as_ref(),
-            bindings,
-        }),
-    );
-    if asset_errors.iter().any(|diagnostic| diagnostic.is_error()) {
-        return Err(ApiError::invalid_diagnostics(&asset_errors));
+    let (composition, diagnostics) =
+        render::checked_composition(&input.composition, &staged, assets, bindings, config)
+            .map_err(|error| ApiError::invalid_composition(&error))?;
+    if diagnostics.iter().any(|diagnostic| diagnostic.is_error()) {
+        return Err(ApiError::invalid_diagnostics(&diagnostics));
     }
     Ok(composition)
 }
@@ -259,19 +240,13 @@ pub(super) async fn check_render(
     let report = tokio::task::spawn_blocking(move || {
         let _held = (admission, slot);
         let staged = |name: &str| input.media.contains_key(name);
-        let assets: Arc<dyn AssetResolver> = Arc::new(assets);
-        match render::resolve_uploaded_timing(
+        check_composition(
             &input.composition,
             &staged,
-            Arc::clone(&assets),
+            Arc::new(assets),
             &bindings,
             &config,
-        ) {
-            Ok(composition) => {
-                check_composition(&composition, &staged, assets.as_ref(), &bindings, &config)
-            }
-            Err(error) => render::CheckReport::new(error.into_diagnostics()),
-        }
+        )
     })
     .await
     .map_err(|error| {

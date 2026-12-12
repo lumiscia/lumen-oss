@@ -1736,6 +1736,20 @@
       "description": "URL of the composition schema, for editors.",
       "type": "string"
     },
+    "assets": {
+      "additionalProperties": {
+        "enum": ["video", "audio", "image", "font", "model", "environment", "lut"],
+        "type": "string"
+      },
+      "description": "The assets the composition and its templates read, each name with the kind of asset it is. Media params, audio clips, clip asset props and `media_*` reads name only these. A `font_family` naming a `font` asset requires that font. Hosts bind the names to files or uploaded media outside the document.",
+      "propertyNames": {
+        "minLength": 1,
+        "not": {
+          "pattern": "^(=|asset:|lumen:)"
+        }
+      },
+      "type": "object"
+    },
     "audio": {
       "$ref": "#/$defs/audio"
     },
@@ -7117,34 +7131,6 @@
                     ],
                     "x-lumen-kind": "enum"
                   },
-                  "kind": {
-                    "anyOf": [
-                      {
-                        "enum": ["image", "video"],
-                        "type": "string",
-                        "x-lumen-type": "MediaInSourceKind"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
-                    "default": "image",
-                    "description": "Type of external media source.",
-                    "title": "Media type",
-                    "x-lumen-enumOptions": [
-                      {
-                        "label": "Image",
-                        "name": "image",
-                        "value": 0
-                      },
-                      {
-                        "label": "Video",
-                        "name": "video",
-                        "value": 1
-                      }
-                    ],
-                    "x-lumen-kind": "enum"
-                  },
                   "on_end": {
                     "default": "hold",
                     "description": "What shows once playback is past the range: nothing, its last frame, the range again, or\nthe range back and forth, showing its first and last frames once a turn. A literal.",
@@ -7235,15 +7221,14 @@
                       }
                     ],
                     "default": "",
-                    "description": "External media source: a path, or a name the host binds to media.",
+                    "description": "A declared `image` or `video` asset, or an asset prop that holds one.",
                     "title": "Source",
                     "x-lumen-constraints": {
                       "role": "source_id"
                     },
                     "x-lumen-kind": "string",
                     "x-lumen-media": {
-                      "kinds": ["image", "video"],
-                      "selectedBy": "kind"
+                      "kinds": ["image", "video"]
                     },
                     "x-lumen-readType": "string"
                   }

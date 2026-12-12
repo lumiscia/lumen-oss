@@ -22,9 +22,7 @@ test("renders the media params each node kind declares, the same every time", as
   const schema = JSON.parse(await readFile(compositionSchemaPath, "utf8"));
   const { meta } = renderTypes(schema);
 
-  expect(meta).toContain(
-    '"media_in": { "source": { kinds: ["image", "video"], selectedBy: "kind" } },',
-  );
+  expect(meta).toContain('"media_in": { "source": { kinds: ["image", "video"] } },');
   expect(meta).toContain('"render_3d": { "environment_map": { kinds: ["environment"] } },');
   expect(meta).toContain('"blur": {},');
   expect(meta).toContain('export type MediaSourceKind = "audio" | "environment"');

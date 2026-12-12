@@ -10,10 +10,10 @@ use lumen_engine::{
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    GroundView, Quad, SIZE, fox, fox_media, light, material, merge, model, model_glb, ortho,
-    texel_png, with_material,
+    GroundView, Quad, SIZE, declaring, fox, fox_media, light, material, merge, model, model_glb,
+    ortho, texel_png, with_material,
 };
-use crate::support::{Frame, Scene, TestMedia, gpu, render, render_working_space, scene};
+use crate::support::{Frame, Scene, TestMedia, gpu, render, render_working_space};
 
 const BACKGROUND: [u8; 4] = [255, 255, 255, 255];
 
@@ -23,7 +23,7 @@ fn output(params: Value, scene_nodes: Vec<Value>) -> Scene {
     let mut nodes = scene_nodes;
     nodes
         .push(json!({ "id": 100, "type": "render_3d", "params": params, "in": { "scene": last } }));
-    scene(SIZE, json!(nodes))
+    declaring(json!(nodes))
 }
 
 fn frame(scene: Scene, media: &TestMedia) -> Frame {
@@ -216,12 +216,13 @@ fn blended_surfaces_write_depth_only_where_their_alpha_reaches_half() {
         .collect();
     let media = TestMedia::default().image("half", SIZE.0, SIZE.1, pixels);
     let nodes = vec![
-        json!({ "id": 5, "type": "media_in", "params": { "kind": "image", "source": "half" } }),
+        json!({ "id": 5, "type": "media_in", "params": { "source": "half" } }),
         json!({ "id": 1, "type": "image_plane_3d", "params": { "width": 4 }, "in": { "source": 5 } }),
         wall,
         merge(3, &[1, 2], json!({})),
     ];
-    let depth = frame(output(range, nodes), &media);
+    let scene = output(range, nodes).assets(json!({ "half": "image" }));
+    let depth = frame(scene, &media);
     grey(
         depth.pixel(20, 32),
         2.0 / 8.0,
@@ -372,7 +373,7 @@ fn fog_nodes(masked: bool, render_depth: bool) -> Vec<Value> {
     let mut nodes = vec![
         fox(1, json!({ "animation": "Walk" })),
         json!({ "id": 2, "type": "shape_3d", "params": { "position": [-1, 0.5, -2] } }),
-        json!({ "id": 3, "type": "media_in", "params": { "kind": "image", "source": "plate" } }),
+        json!({ "id": 3, "type": "media_in", "params": { "source": "plate" } }),
         json!({ "id": 4, "type": "image_plane_3d", "params": { "position": [1, 0.5, -1] }, "in": { "source": 3 } }),
         light(5, json!({ "cast_shadows": true })),
         merge(6, &[1, 2, 4, 5], json!({})),
@@ -400,7 +401,7 @@ fn a_depth_render_of_a_scene_shares_its_loads_with_the_colour_render_and_skips_i
     };
     let passes = |nodes: Vec<Value>, media: &TestMedia| {
         let mut renderer = gpu.renderer();
-        let composition: Composition = scene(SIZE, json!(nodes)).into();
+        let composition: Composition = declaring(json!(nodes)).into();
         render(&mut renderer, &composition, 0.0, media);
         (
             renderer.submitted_pass_count(),
@@ -464,7 +465,7 @@ fn reading(mut nodes: Vec<Value>, base: &str, mask: &str) -> Scene {
             node["in"] = json!({ "overlay": 9 });
         }
     }
-    scene(SIZE, json!(nodes)).connect([
+    declaring(json!(nodes)).connect([
         json!({ "from_node": 7, "from_port": base, "to_node": 10, "to_port": "base" }),
         json!({ "from_node": 7, "from_port": mask, "to_node": 10, "to_port": "mask" }),
     ])
@@ -498,7 +499,7 @@ fn one_render_reading_colour_and_depth_draws_what_two_renders_do_from_one_walk_o
             renderer.submitted_pass_count(),
         )
     };
-    let (two, two_walks, two_passes) = draw(scene(SIZE, json!(fog_nodes(true, true))));
+    let (two, two_walks, two_passes) = draw(declaring(json!(fog_nodes(true, true))));
     let (one, one_walks, one_passes) = draw(fog_from_one_render());
     assert_eq!((two_walks, one_walks), (2, 1));
     assert_eq!(
@@ -524,7 +525,7 @@ fn each_output_read_is_kept_across_frames() {
             nodes.retain(|node| node["id"] != 8);
             reading_outputs(nodes)
         } else {
-            scene(SIZE, json!(nodes))
+            declaring(json!(nodes))
         }
     };
     let gpu = gpu();
@@ -553,7 +554,7 @@ fn an_output_only_an_unselected_switch_layer_reads_is_not_drawn() {
         json!({ "id": 7, "type": "render_3d", "params": { "depth_near": 2, "depth_far": 1 }, "in": { "scene": 4 } }),
         json!({ "id": 11, "type": "switch", "params": { "selected_layer": 0 } }),
     ]);
-    let switched = scene(SIZE, json!(nodes)).connect([
+    let switched = declaring(json!(nodes)).connect([
         json!({ "from_node": 7, "from_port": "color", "to_node": 11, "to_port": "layers" }),
         json!({ "from_node": 7, "from_port": "depth", "to_node": 11, "to_port": "layers" }),
     ]);
@@ -582,7 +583,7 @@ fn an_output_only_a_node_the_output_does_not_reach_reads_is_not_drawn() {
         json!({ "id": 12, "type": "blur" }),
         json!({ "id": 7, "type": "render_3d", "params": params, "in": { "scene": 4 } }),
     ]);
-    let unread = scene(SIZE, json!(nodes)).connect([
+    let unread = declaring(json!(nodes)).connect([
         json!({ "from_node": 7, "from_port": "matte", "to_node": 12, "to_port": "source" }),
     ]);
     let (unread, unread_passes) = passes(unread);
@@ -603,7 +604,7 @@ fn outputs_read_through_inputs_the_builder_edits_share_one_walk_and_draw_nothing
     ]);
     let gpu = gpu();
     let media = TestMedia::default();
-    let unedited: Composition = scene(SIZE, json!(nodes.clone())).into();
+    let unedited: Composition = declaring(json!(nodes.clone())).into();
     gpu.renderer()
         .render(&unedited, 0.0, &media, RenderTarget::Owned)
         .expect_err("the colour render fails on the missing environment map");
@@ -656,7 +657,7 @@ fn light_is_the_direct_light_after_shadows_and_albedo_the_base_colour() {
         nodes[0]["params"]["unlit"] = json!(true);
         // Near enough to see the sphere.
         nodes[2]["params"]["near"] = json!(1);
-        let scene = scene(SIZE, json!(nodes));
+        let scene = declaring(json!(nodes));
         render_working_space(
             &mut gpu().renderer(),
             &scene.into(),

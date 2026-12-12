@@ -4,13 +4,14 @@ use crate::{
     error::LumenError,
     expr::{
         ExpressionContext,
-        ast::{BuiltinFn, Easing, ExpressionValue, Key},
+        ast::{BuiltinFn, Easing, ExprNode, Expression, ExpressionValue, Key},
         easing::{SPRING_DAMPING, SPRING_STIFFNESS, spring},
         format::{MAX_DECIMALS, MAX_WIDTH, fixed, pad},
         noise::{noise, random},
         path::{MorphError, morph, sample_path},
         spec::{BuiltinArg, BuiltinSpec, NamedEasing, ValueKind, easing_builtins},
     },
+    media::AssetKind,
     node::{
         DelegateEvalContext, DelegateEvaluable, NodeId, NodeKind, ParamValue,
         source::{
@@ -293,11 +294,17 @@ pub fn evaluate_builtin(
                     "reads the media `{name}`, whose metadata is known once media is bound"
                 ))
             })?;
-            crate::json::timing::media_value(builtin, &name, &mut |name| {
-                crate::json::probe_media_timing(media, name).map_err(|error| error.to_string())
-            })
-            .map(ExpressionValue::Number)
-            .map_err(named)
+            let kind = (ctx.assets)
+                .and_then(|assets| assets.get(&*name).copied())
+                .ok_or_else(|| {
+                    named(format!(
+                        "reads the media `{name}`, which isn't a declared asset"
+                    ))
+                })?;
+            let metadata = crate::json::probe_media_timing(media, &name, kind)?;
+            crate::json::timing::metadata_value(builtin, &name, &metadata)
+                .map(ExpressionValue::Number)
+                .map_err(|why| named(format!("reads the media `{name}`, but {why}")))
         }
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(
             checked(0, number(0)?)?,
@@ -828,11 +835,27 @@ fn measure_text_value(
 ) -> crate::Result<lumen_text::TextMeasurement> {
     let mut text_system = crate::node::source::text_fonts::text_system(ctx.media)?;
     for span in &request.spans {
+        let family = &span.font_family;
         crate::node::source::text_fonts::load_font_family(
             &mut text_system,
             ctx.media,
-            &span.font_family,
+            family,
+            ctx.assets
+                .is_some_and(|assets| assets.get(family) == Some(&AssetKind::Font)),
         )?;
     }
     Ok(text_system.measure(&request))
+}
+
+/// The families `text_width` and `text_height` calls in `expression` name as literals.
+pub(crate) fn measured_families(expression: &Expression) -> Vec<&str> {
+    let mut families = Vec::new();
+    crate::expr::functions::visit(expression.ast(), &mut |node| {
+        if let ExprNode::Builtin(BuiltinFn::TextWidth | BuiltinFn::TextHeight, args) = node
+            && let Some(ExprNode::Literal(ExpressionValue::String(family))) = args.get(3)
+        {
+            families.push(&**family);
+        }
+    });
+    families
 }

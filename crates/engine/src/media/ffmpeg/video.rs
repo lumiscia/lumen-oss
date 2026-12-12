@@ -823,7 +823,7 @@ enum WorkerRequest {
 }
 
 /// What the worker reports once its decoder is open.
-type Startup = Result<(VideoMetadata, f64, GpuDecodeStatus, Option<String>), MediaError>;
+type Startup = Result<(VideoMetadata, f64, GpuDecodeStatus, Option<String>, bool), MediaError>;
 
 fn run_decode_worker(
     source: String,
@@ -840,6 +840,7 @@ fn run_decode_worker(
                 decoder.fps,
                 decoder.gpu_decode_status.clone(),
                 decoder.color_warning.clone(),
+                decoder.input.is_image(),
             )));
             VideoDecodeWorker::new(decoder)
         }
@@ -920,6 +921,8 @@ pub struct FfmpegVideoResolver {
     fps: f64,
     decode_status: GpuDecodeStatus,
     color_warning: Option<String>,
+    /// Whether an image demuxer read the file.
+    image: bool,
     request_tx: mpsc::Sender<WorkerRequest>,
     worker_handle: Mutex<Option<thread::JoinHandle<()>>>,
     scheduled_frames: Mutex<HashSet<u32>>,
@@ -948,7 +951,7 @@ impl FfmpegVideoResolver {
                 "video decode worker stopped while opening".to_string(),
             ))
         });
-        let (metadata, fps, decode_status, color_warning) = match startup {
+        let (metadata, fps, decode_status, color_warning, image) = match startup {
             Ok(opened) => opened,
             Err(error) => {
                 let _ = worker_handle.join();
@@ -962,6 +965,7 @@ impl FfmpegVideoResolver {
             fps,
             decode_status,
             color_warning,
+            image,
             request_tx,
             worker_handle: Mutex::new(Some(worker_handle)),
             scheduled_frames: Mutex::new(HashSet::new()),
@@ -974,6 +978,12 @@ impl FfmpegVideoResolver {
 
     pub fn decode_unavailable_reason(&self) -> Option<&str> {
         self.decode_status.unavailable_reason()
+    }
+
+    /// Whether the file is an image, such as a PNG, JPEG or animated GIF, which FFmpeg reads as
+    /// a video.
+    pub fn is_image(&self) -> bool {
+        self.image
     }
 }
 

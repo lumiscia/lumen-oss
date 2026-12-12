@@ -4,8 +4,8 @@ use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    GroundView, SIZE, every_pixel, flat, fox, fox_media, half_blue, image, light, material, merge,
-    model, plane, plate, quads, render_3d_with, with_material,
+    GroundView, SIZE, declaring, every_pixel, flat, fox, fox_media, half_blue, image, light,
+    material, merge, model, plane, plate, quads, render_3d_with, with_material,
 };
 use crate::support::{
     CLEAR, Case, Expect, Frame, RED, Scene, TestMedia, check, frame_of, gpu, render, scene,
@@ -318,8 +318,7 @@ fn a_shadow_catcher_darkens_what_is_under_it_by_the_light_its_shadows_take_away(
         ];
         view.nodes(objects, render)
     };
-    let scene =
-        |render: Value, catcher: Value| crate::support::scene(SIZE, json!(nodes(render, catcher)));
+    let scene = |render: Value, catcher: Value| declaring(json!(nodes(render, catcher)));
     let (middle_x, middle_y) = view.pixel(0.0, 0.0);
     let (edge_x, edge_y) = view.pixel(2.5, 2.5);
     let probes = |middle: [u8; 4], edge: [u8; 4]| {
@@ -361,7 +360,7 @@ fn a_shadow_catcher_darkens_what_is_under_it_by_the_light_its_shadows_take_away(
         .tolerance(1),
         Case::new(
             "composited over a backdrop",
-            crate::support::scene(SIZE, json!(over_backdrop)),
+            declaring(json!(over_backdrop)),
             probes(darkened, BACKDROP),
         )
         .tolerance(1),
@@ -701,7 +700,7 @@ fn point_and_wide_spot_lights_shadow_casters_off_their_views_axes() {
             );
             // The ground's material, which `GroundView` lists first.
             nodes[0]["params"]["cast_shadows"] = json!(false);
-            frame_of(scene(SIZE, json!(nodes)), &TestMedia::default())
+            frame_of(declaring(json!(nodes)), &TestMedia::default())
         };
         let (shadowed, lit) = (frame(true), frame(false));
         let (x, y) = view.pixel(-1.0, -1.0);

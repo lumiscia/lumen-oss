@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::Composition;
 
 /// A document whose root plays template `card` with `clip` params, where `card` declares `props`
-/// and shows `media`, a node of id 1, and has `audio`.
+/// and shows `media`, a node of id 1, and has `audio`. The root declares the assets the tests bind.
 fn document(clip: Value, props: Value, media: Value, audio: Value) -> Value {
     let mut card = json!({
         "props": props,
@@ -23,6 +23,10 @@ fn document(clip: Value, props: Value, media: Value, audio: Value) -> Value {
     json!({
         "timeline": { "fps": 30, "duration_frames": 30 },
         "render_settings": { "width": 8, "height": 8 },
+        "assets": {
+            "logo.png": "image", "mark.png": "image", "a.png": "image", "b.png": "image",
+            "song.mp3": "audio", "film.mp4": "video"
+        },
         "compositions": { "card": card },
         "nodes": [
             { "id": 1, "type": "clip", "params": clip_params },
@@ -59,13 +63,6 @@ fn a_template_source_reads_a_bare_asset_prop_of_a_kind_it_reads() {
         Value::Null,
     ))
     .unwrap();
-
-    let mut changing_kind = image("=prop('logo')");
-    changing_kind["params"]["kind"] = json!("=if(frame < 1, 0, 1)");
-    assert_fails(
-        &document(bound.clone(), logo.clone(), changing_kind, Value::Null),
-        "set `kind` to a literal",
-    );
 
     assert_fails(
         &document(
@@ -173,6 +170,44 @@ fn every_clip_binds_each_asset_prop_to_a_name_or_forwards_one() {
 }
 
 #[test]
+fn a_clip_binds_an_asset_prop_to_a_declared_asset_of_its_kind() {
+    let logo = json!({ "logo": { "type": "asset", "kind": "image" } });
+    let source = image("=prop('logo')");
+    assert_fails(
+        &document(
+            json!({ "props": { "logo": "other.png" } }),
+            logo.clone(),
+            source.clone(),
+            Value::Null,
+        ),
+        "`other.png` is not a declared asset: declare it in `assets`, such as \
+         `\"other.png\": \"image\"`",
+    );
+    assert_fails(
+        &document(
+            json!({ "props": { "logo": "film.mp4" } }),
+            logo,
+            source,
+            Value::Null,
+        ),
+        "`film.mp4` is declared as a video, and the asset prop holds an image",
+    );
+    // A video binds an asset prop read as sound.
+    let audio = json!({
+        "tracks": [{ "id": "t" }],
+        "clips": [{ "id": "a", "source_id": "=prop('sound')", "track_id": "t",
+                    "start_ms": 0, "duration_ms": 100 }]
+    });
+    parse(&document(
+        json!({ "props": { "sound": "film.mp4" } }),
+        json!({ "sound": { "type": "asset", "kind": "audio" } }),
+        json!({ "id": 1, "type": "background" }),
+        audio,
+    ))
+    .unwrap();
+}
+
+#[test]
 fn an_asset_prop_names_its_kind_and_has_no_default() {
     let source = image("=prop('logo')");
     let bound = json!({ "props": { "logo": "logo.png" } });
@@ -216,7 +251,7 @@ fn a_template_audio_clip_plays_the_asset_each_clip_binds() {
     });
     let film = json!({ "film": { "type": "asset", "kind": "video" } });
     let video = json!({ "id": 1, "type": "media_in",
-        "params": { "kind": "video", "source": "=prop('film')" } });
+        "params": { "source": "=prop('film')" } });
     let composition = parse(&document(
         json!({ "props": { "film": "film.mp4" } }),
         film.clone(),

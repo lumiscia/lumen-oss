@@ -48,11 +48,12 @@ fn graded(lut: &str) -> Composition {
     scene(
         (2, 1),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "image" } },
+            { "id": 1, "type": "media_in", "params": { "source": "image" } },
             { "id": 2, "type": "color_grade", "in": { "source": 1 },
               "params": { "lut_source": lut } },
         ]),
     )
+    .assets(json!({ "image": "image", lut: "lut" }))
     .into()
 }
 
@@ -89,11 +90,12 @@ fn mip_chains_past_their_budget_keep_only_what_the_frame_uses() {
         scene(
             (16, 16),
             json!([
-                { "id": 1, "type": "media_in", "params": { "kind": "image", "source": source } },
+                { "id": 1, "type": "media_in", "params": { "source": source } },
                 { "id": 2, "type": "transform", "in": { "source": 1 },
                   "params": { "scale_x": "=0.125", "scale_y": "=0.125" } },
             ]),
         )
+        .assets(json!({ source: "image" }))
         .into()
     };
     // Idle chains of a size are reused for the next of it, so the images differ in size. The
@@ -119,8 +121,9 @@ fn images_past_their_budget_keep_only_what_the_frame_binds() {
         scene(
             (4, 4),
             json!([{ "id": 1, "type": "media_in",
-                     "params": { "kind": "image", "source": source } }]),
+                     "params": { "source": source } }]),
         )
+        .assets(json!({ source: "image" }))
         .into()
     };
     let media =
@@ -172,11 +175,12 @@ fn image_textures_count_the_size_images_are_decoded_at() {
     let composition: Composition = scene(
         (4, 3),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "image" } },
+            { "id": 1, "type": "media_in", "params": { "source": "image" } },
             { "id": 2, "type": "resize", "in": { "source": 1 },
               "params": { "width": 4, "height": 3 } },
         ]),
     )
+    .assets(json!({ "image": "image" }))
     .into();
     let media = TestMedia::default().image("image", 40, 30, vec![255; 40 * 30 * 4]);
     render(&mut renderer, &composition, 0.0, &media);
@@ -201,7 +205,9 @@ mod scene_caches {
             .model("a.glb", fox.clone())
             .model("b.glb", fox);
         let drawn = |source: &str| -> Composition {
-            render_3d_with(json!({}), vec![model(1, json!({ "source": source }))]).into()
+            render_3d_with(json!({}), vec![model(1, json!({ "source": source }))])
+                .assets(json!({ source: "model" }))
+                .into()
         };
         check_budget(
             drawn("a.glb"),
@@ -222,7 +228,9 @@ mod scene_caches {
             .environment("a.hdr", map.clone())
             .environment("b.hdr", map);
         let lit = |source: &str| -> Composition {
-            render_3d_with(json!({ "environment_map": source }), vec![sphere()]).into()
+            render_3d_with(json!({ "environment_map": source }), vec![sphere()])
+                .assets(json!({ source: "environment" }))
+                .into()
         };
         check_budget(
             lit("a.hdr"),
@@ -302,7 +310,9 @@ mod scene_caches {
         ];
         let gpu = gpu();
         for (name, params, node, media, zero, held) in cases {
-            let composition: Composition = render_3d_with(params, vec![node]).frames(3).into();
+            let composition: Composition = (render_3d_with(params, vec![node]).frames(3))
+                .assets(json!({ "a.glb": "model", "a.hdr": "environment" }))
+                .into();
             let mut renderer = gpu.renderer();
             renderer.set_cache_budgets(zero(renderer.cache_budgets()));
             let first = render(&mut renderer, &composition, 0.0, &media);

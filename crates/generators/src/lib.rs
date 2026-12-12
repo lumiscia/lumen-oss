@@ -800,15 +800,9 @@ fn field_schema_json(property: &PropertyDef, default: Option<Value>, value_schem
     schema
 }
 
-/// The `x-lumen-media` of a param that names media: the kinds it accepts, and the param whose
-/// value picks among them.
+/// The `x-lumen-media` of a param that names media: the kinds it accepts.
 fn media_json(media: &MediaParam) -> Value {
-    let mut json =
-        json!({ "kinds": media.kinds.iter().map(|kind| kind.name()).collect::<Vec<_>>() });
-    if let Some(selector) = media.selector {
-        json["selectedBy"] = json!(selector);
-    }
-    json
+    json!({ "kinds": media.kinds.iter().map(|kind| kind.name()).collect::<Vec<_>>() })
 }
 
 /// The editor hints and literal bounds a property sets, or `None` when it sets none.

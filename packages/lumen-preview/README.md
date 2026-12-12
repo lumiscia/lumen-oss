@@ -33,7 +33,7 @@ document.querySelector("button")?.addEventListener("click", () => {
 
 ## Media
 
-Pass `media` and `fonts` when the composition uses them. `media` maps each source the composition writes (in `media_in.source`, `model_3d.source`, `render_3d.environment_map`, `color_grade.lut_source` or an audio clip's `source_id`) to a URL, a `Blob` or bytes: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps and `.cube` 3D LUTs. `fonts` maps each font family to its file.
+Pass `media` and `fonts` when the composition uses them. `media` maps each source the composition declares in `assets` and writes (in `media_in.source`, `model_3d.source`, `render_3d.environment_map`, `color_grade.lut_source` or an audio clip's `source_id`) to a URL, a `Blob` or bytes: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps and `.cube` 3D LUTs. `fonts` maps each font family to its file.
 
 ```ts
 mountPreview(document.body, {
@@ -43,7 +43,7 @@ mountPreview(document.body, {
   media: {
     "clips/intro.mp4": "/media/intro.mp4",
     "clips/outro.webm": { source: "/media/outro.webm", formats: ["webm"] },
-    logo: { source: logoBlob, kind: "image" },
+    logo: { source: logoBlob },
     fox: "/models/Fox.glb",
     "studio.hdr": "/env/studio.hdr",
     "looks/warm.cube": "/luts/warm.cube",
@@ -52,7 +52,7 @@ mountPreview(document.body, {
 });
 ```
 
-`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A name can't also be in `media` or `fonts`, and can't be empty, start with `=`, or start with the reserved `asset:` or `lumen:`; such inputs fail to load as `load_failed`.
+`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A font the composition declares in `assets` must be bound, since the browser can't look fonts up: one with no binding that isn't a bundled font fails to load as `media.not_found`. A name can't also be in `media` or `fonts`, and can't be empty, start with `=`, or start with the reserved `asset:` or `lumen:`; such inputs fail to load as `load_failed`.
 
 ```ts
 mountPreview(document.body, {
@@ -227,7 +227,7 @@ const ok = diagnostics.every((diagnostic) => diagnostic.severity !== "error");
 
 Warnings never stop a composition from loading. A composition `loadComposition` rejects throws an `Error` with the same `diagnostics`.
 
-`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, dynamic, fonts }`. Each `media` entry is a source as written, the kinds it is read as, and where it is used, in a node of the root or of a template or in an audio clip. The compatibility field `dynamic` is empty. Text font families are listed in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
+`mediaDependencies` lists what a composition needs before it renders, as the engine finds it: `{ media, fonts }`. Each `media` entry is a source as written, the kinds its declaration lets it be read as, and where it is used, in a node of the root or of a template or in an audio clip. Text font families are listed in `fonts`. It throws, with `diagnostics`, on a composition the engine rejects. The result is typed as `MediaInventory` in `@lumiscia/lumen-types`:
 
 ```ts
 const { mediaDependencies } = await loadLumenBindings();

@@ -44,6 +44,7 @@ fn ramp(audio: bool) -> Composition {
     });
     if audio {
         composition["audio"] = voice();
+        composition["assets"] = json!({ "voice.wav": "audio" });
     }
     parse_composition(&composition).unwrap()
 }
@@ -788,6 +789,7 @@ fn translucent_disc() -> Composition {
         ]
     });
     composition["audio"] = voice();
+    composition["assets"] = json!({ "voice.wav": "audio" });
     parse_composition(&composition).unwrap()
 }
 

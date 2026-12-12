@@ -6,6 +6,8 @@ import type { AudioTimeline, BlendSpace, CompositionNode, CompositionTemplate, C
 export type LumenComposition = {
   /** URL of the composition schema, for editors. */
   readonly $schema?: string;
+  /** The assets the composition and its templates read, each name with the kind of asset it is. Media params, audio clips, clip asset props and `media_*` reads name only these. A `font_family` naming a `font` asset requires that font. Hosts bind the names to files or uploaded media outside the document. */
+  readonly assets?: Readonly<Record<string, "video" | "audio" | "image" | "font" | "model" | "environment" | "lut">>;
   readonly audio?: AudioTimeline;
   readonly blend_space?: BlendSpace;
   /** Reusable compositions by name, which `clip` nodes play. Node ids are scoped to each template. */

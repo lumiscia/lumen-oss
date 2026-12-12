@@ -236,6 +236,20 @@ impl Scene {
         self
     }
 
+    /// The scene with `assets`, an object of names and kinds, declared beside those it declares
+    /// already.
+    pub fn assets(mut self, assets: Value) -> Self {
+        let declared = self.0.as_object_mut().expect("a scene is an object");
+        let declared = declared.entry("assets").or_insert_with(|| json!({}));
+        declared.as_object_mut().expect("assets").extend(
+            assets
+                .as_object()
+                .expect("assets must be an object")
+                .clone(),
+        );
+        self
+    }
+
     /// The scene with `connections` beside those its nodes' `in` makes.
     pub fn connect(mut self, connections: impl IntoIterator<Item = Value>) -> Self {
         self.0["connections"]

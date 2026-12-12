@@ -1,4 +1,11 @@
-import type { ClipProps, Color, CompositionTemplate, Vec2, Vec3 } from "@lumiscia/lumen-types";
+import type {
+  AssetKind,
+  ClipProps,
+  Color,
+  CompositionTemplate,
+  Vec2,
+  Vec3,
+} from "@lumiscia/lumen-types";
 
 import {
   Composition,
@@ -181,7 +188,9 @@ function literalProps(values: object, props: PropDeclarations): ClipProps {
       if (isAssetRef(value)) {
         const prop = props[name];
         if (prop?.type !== "asset") throw new TypeError(`Prop ${name} does not take an asset.`);
-        return [name, assetAlias(value, [prop.kind], `Prop ${name}`)];
+        const kinds: readonly AssetKind[] =
+          prop.kind === "audio" ? ["audio", "video"] : [prop.kind];
+        return [name, assetAlias(value, kinds, `Prop ${name}`)];
       }
       return [name, typeof value === "string" ? literal(value) : value];
     }),

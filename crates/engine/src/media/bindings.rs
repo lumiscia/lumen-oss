@@ -78,6 +78,11 @@ impl MediaBindings {
         }
     }
 
+    /// Whether `name` is bound to anything.
+    pub fn binds(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     /// The path a host looks up for `source`: the file bound to it, or `source` itself.
     pub fn path<'a>(&'a self, source: &'a str) -> &'a str {
         self.file(source).unwrap_or(source)
@@ -111,19 +116,27 @@ pub(crate) fn resolve_bound_asset(
     Err(MediaFailure::wrong_kind(name, kinds, Some(kind), bound).into())
 }
 
-/// Checks the names `bindings` binds to stored media against an asset store, and no other
-/// source.
-#[derive(Debug, Clone, Copy)]
+/// Checks sources as a host without a filesystem of its own resolves them: a name `bindings`
+/// binds to stored media must be in the asset store, a name `staged` says the host fetches for the
+/// render resolves, and any other name is missing.
+#[derive(Clone, Copy)]
 pub struct BoundSources<'a> {
     pub assets: &'a dyn AssetResolver,
     pub bindings: &'a MediaBindings,
+    pub staged: &'a dyn Fn(&str) -> bool,
 }
 
 impl SourceChecker for BoundSources<'_> {
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
         match self.bindings.asset(source) {
             Some(id) => resolve_bound_asset(self.assets, source, id, kinds).map(drop),
-            None => Ok(()),
+            None if (self.staged)(source) => Ok(()),
+            None => Err(MediaFailure::not_found(
+                source,
+                "nothing is bound to it: bind it to uploaded media in `assets`",
+            )
+            .wanting(kinds)
+            .into()),
         }
     }
 

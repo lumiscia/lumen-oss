@@ -298,6 +298,7 @@ impl SourceArgs {
     fn render_config(&self) -> RenderConfig {
         RenderConfig {
             font_dir: self.font_dir(),
+            system_fonts: true,
             hardware_decode: env::var(HARDWARE_DECODE_ENV)
                 .is_ok_and(|value| is_enabled_flag(&value)),
             gpu: GpuSettings::from_env(),

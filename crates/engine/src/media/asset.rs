@@ -3,12 +3,13 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::MediaError;
 
-/// What an asset holds, which its store knows from checking it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// What an asset holds, which its store knows from checking it, and what a composition's
+/// `assets` declares each name to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AssetKind {

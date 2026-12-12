@@ -157,17 +157,30 @@ pub struct Args {
     /// Directory of fonts, looked up before the system fonts. Must exist.
     #[arg(long, env = FONT_DIR_ENV, value_name = "PATH", value_parser = existing_font_dir)]
     pub font_dir: Option<PathBuf>,
+
+    /// Whether font families are looked up among the fonts installed on this host, after the font
+    /// directory. With `false`, a family resolves only to bound or staged media, the font
+    /// directory or the bundled font.
+    #[arg(
+        long,
+        env = "LUMEN_SERVER_SYSTEM_FONTS",
+        value_name = "BOOL",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub system_fonts: bool,
 }
 
 impl Args {
-    /// What renders take from this host: the font directory, and `LUMEN_HARDWARE_DECODE` and the
-    /// GPU settings from the environment.
+    /// What renders take from this host: the font directory, whether system fonts resolve, and
+    /// `LUMEN_HARDWARE_DECODE` and the GPU settings from the environment.
     fn render_config(&self) -> RenderConfig {
         RenderConfig {
             font_dir: self
                 .font_dir
                 .clone()
                 .filter(|dir| !dir.as_os_str().is_empty()),
+            system_fonts: self.system_fonts,
             hardware_decode: std::env::var(HARDWARE_DECODE_ENV)
                 .is_ok_and(|value| is_enabled_flag(&value)),
             gpu: GpuSettings::from_env(),
@@ -343,4 +356,21 @@ fn init_tracing() {
         )
         .with_writer(std::io::stderr)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Args;
+
+    #[test]
+    fn system_fonts_are_looked_up_unless_turned_off() {
+        let config = |args: &[&str]| {
+            let args = std::iter::once("lumen-server").chain(args.iter().copied());
+            Args::try_parse_from(args).unwrap().render_config()
+        };
+        assert!(config(&[]).system_fonts);
+        assert!(!config(&["--system-fonts", "false"]).system_fonts);
+    }
 }

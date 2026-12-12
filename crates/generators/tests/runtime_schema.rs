@@ -3,8 +3,8 @@ use lumen_engine::{
     diagnostic::{Diagnostic, Severity},
     error::MediaFailure,
     media::{
-        AssetKind, DynamicMediaUse, FontDependency, FrameRequirements, MediaDependency,
-        MediaInventory, MediaLocation, MediaUse, NodeParamAt, VideoFrameRequirement,
+        AssetKind, FontDependency, FrameRequirements, MediaDependency, MediaInventory,
+        MediaLocation, MediaUse, NodeParamAt, VideoFrameRequirement,
     },
     node::NodeId,
 };
@@ -95,10 +95,6 @@ fn media_inventory_matches_the_schema() {
                         kinds: vec![AssetKind::Audio],
                     },
                 ],
-            }],
-            dynamic: vec![DynamicMediaUse {
-                at: param(Some("intro")),
-                kinds: vec![AssetKind::Image],
             }],
             fonts: vec![FontDependency {
                 family: "Inter".to_string(),

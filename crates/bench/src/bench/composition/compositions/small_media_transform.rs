@@ -1,6 +1,7 @@
 use lumen_engine::{
     composition::{Composition, CompositionBuilder},
     graph::Graph,
+    media::AssetKind,
     node::{
         Deferred, NodeId, NodeKind,
         media_output::MediaOutput,
@@ -67,6 +68,7 @@ fn build_small_media_transform(with_exposure: bool) -> Composition {
                 source: Deferred::value(MEDIA_ID.to_string()),
                 ..Default::default()
             },
+            ..MediaIn::default()
         })),
     );
     graph.nodes.insert(
@@ -106,9 +108,11 @@ fn build_small_media_transform(with_exposure: bool) -> Composition {
     };
     connect(&mut graph, output_source, output, "source");
 
-    CompositionBuilder::new(graph, timeline(30.0, 1_200), render_1080p())
-        .build()
-        .expect("valid benchmark composition")
+    let mut builder = CompositionBuilder::new(graph, timeline(30.0, 1_200), render_1080p());
+    builder
+        .assets
+        .insert(MEDIA_ID.to_string(), AssetKind::Image);
+    builder.build().expect("valid benchmark composition")
 }
 
 fn small_media_store() -> BenchmarkMediaStore {

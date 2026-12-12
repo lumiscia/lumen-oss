@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { defineAssets } from "../src/assets.js";
 import { Composition } from "../src/composition.js";
+import { defineComposition, prop } from "../src/template.js";
 import { nodes } from "../src/nodes.js";
 
 const assets = defineAssets({
@@ -13,11 +14,11 @@ const assets = defineAssets({
 });
 
 describe("asset references in node params", () => {
-  test("lower to their alias, a media_in's kind taken from the reference", () => {
+  test("lower to their alias", () => {
     const composition = new Composition();
     composition.addNode(nodes.media_in({ source: assets.clip }));
-    composition.addNode({ type: "media_in", params: { source: assets.logo, kind: "image" } });
-    composition.addNode(nodes.media_in({ source: "plain.mp4", kind: "video" }));
+    composition.addNode({ type: "media_in", params: { source: assets.logo } });
+    composition.addNode(nodes.media_in({ source: "plain.mp4" }));
     composition.addNode({ type: "color_grade", params: { lut_source: assets.grade } });
     composition.addNode(
       nodes.text({
@@ -27,23 +28,21 @@ describe("asset references in node params", () => {
     );
 
     expect(composition.toJSON().nodes.map((node) => node.params)).toEqual([
-      { source: "clip", kind: "video" },
-      { source: "logo", kind: "image" },
-      { source: "plain.mp4", kind: "video" },
+      { source: "clip" },
+      { source: "logo" },
+      { source: "plain.mp4" },
       { lut_source: "grade" },
       { content: [{ text: "Hi", font_family: "font" }, { text: "!" }], font_family: "font" },
     ]);
   });
 
-  test("refuse an asset of a kind the param doesn't read, or a kind that disagrees", () => {
+  test("refuse an asset of a kind the param doesn't read", () => {
     const composition = new Composition();
     // @ts-expect-error a media_in reads images and videos
     expect(() => composition.addNode(nodes.media_in({ source: assets.music }))).toThrow(
       '`media_in` param `source` takes image or video assets, but asset "music" is audio.',
     );
-    expect(() =>
-      composition.addNode(nodes.media_in({ source: assets.clip, kind: "image" })),
-    ).toThrow('`media_in` param `kind` is "image", but asset "clip" is video.');
+
     // @ts-expect-error a font family reads fonts
     expect(() => composition.addNode(nodes.text_2d({ font_family: assets.logo }))).toThrow(
       /takes font assets, but asset "logo" is image/,
@@ -53,6 +52,29 @@ describe("asset references in node params", () => {
       `Asset "logo" is in a param that doesn't read assets.`,
     );
     expect(composition.toJSON().nodes).toEqual([]);
+  });
+});
+
+describe("asset references as clip props", () => {
+  test("bind an asset of the prop's kind, or a video to an audio prop", () => {
+    const card = defineComposition({
+      name: "card",
+      props: { music: prop.asset("audio"), photo: prop.asset("image") },
+      build: (c, { music, photo }) => {
+        c.addAudio({ source: music, startSeconds: 0, durationSeconds: 1 });
+        return c.addNode({ type: "media_in", params: { source: photo } });
+      },
+    });
+    const composition = new Composition();
+    composition.addNode(card.clip({ props: { music: assets.clip, photo: assets.logo } }));
+
+    expect(composition.toJSON().nodes[0]).toMatchObject({
+      params: { props: { music: "clip", photo: "logo" } },
+    });
+    expect(() =>
+      // @ts-expect-error an image prop binds images
+      card.clip({ props: { music: assets.music, photo: assets.clip } }),
+    ).toThrow('Prop photo takes image assets, but asset "clip" is video.');
   });
 });
 

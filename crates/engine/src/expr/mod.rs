@@ -20,7 +20,7 @@ pub use ast::{
     BinaryOp, BuiltinFn, Easing, ExprNode, Expression, ExpressionValue, GlobalVar, Key, Reads,
     UnaryOp,
 };
-pub(crate) use builtins::media_read_outside_timing;
+pub(crate) use builtins::{measured_families, media_read_outside_timing};
 pub use cache::HeldValues;
 pub(crate) use cache::{HeldCache, same_value};
 #[cfg(any(test, feature = "test-hooks"))]
@@ -48,6 +48,8 @@ pub struct ExpressionContext<'a> {
     pub height: u32,
     pub graph: Option<&'a Graph>,
     pub media: Option<&'a dyn crate::media::MediaStore>,
+    /// The composition's declared assets, whose `font` families text measurement must load.
+    pub assets: Option<&'a std::collections::BTreeMap<String, crate::media::AssetKind>>,
     /// The glyph being drawn, while a text node evaluates its per-glyph params.
     pub glyph: Option<GlyphScope>,
     /// The copy being placed, while an `instance_2d` or `instance_3d` evaluates its per-copy

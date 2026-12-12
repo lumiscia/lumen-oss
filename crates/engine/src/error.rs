@@ -390,6 +390,25 @@ pub enum GraphValidationError {
         field: Box<str>,
         details: String,
     },
+    /// A source name, or a media metadata read, that names no declared asset. `at` is the scene,
+    /// and the node and param reading it when a node does.
+    #[code("asset.undeclared")]
+    #[error("{}{details}", .at.prefix())]
+    UndeclaredAsset {
+        at: At,
+        /// A JSON pointer from the scene to a reader that isn't a node, such as an audio clip.
+        field: Box<str>,
+        details: String,
+    },
+    /// A declared asset read, or bound to an asset prop, as a kind it isn't.
+    #[code("asset.wrong_kind")]
+    #[error("{}{details}", .at.prefix())]
+    AssetKindMismatch {
+        at: At,
+        /// A JSON pointer from the scene to a reader that isn't a node, such as an audio clip.
+        field: Box<str>,
+        details: String,
+    },
     #[code("composition.cycle")]
     #[error("compositions instantiate themselves: {}", .templates.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(" -> "))]
     TemplateCycle {
@@ -417,7 +436,9 @@ impl GraphValidationError {
             | Self::NotStaticTiming { at, .. }
             | Self::UnknownLength { at, .. }
             | Self::InvalidSettings { at, .. }
-            | Self::InvalidAudio { at, .. } => Some(at),
+            | Self::InvalidAudio { at, .. }
+            | Self::UndeclaredAsset { at, .. }
+            | Self::AssetKindMismatch { at, .. } => Some(at),
             Self::InvalidFromPort(invalid) => Some(&mut invalid.at),
             Self::WrongInputKind(wrong) => Some(&mut wrong.at),
             Self::TemplateCycle { .. } => None,
@@ -1143,6 +1164,9 @@ impl Warning {
 
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.at == At::default() {
+            return self.kind.fmt(f);
+        }
         write!(
             f,
             "{}: {}",
@@ -1224,6 +1248,10 @@ pub enum WarningKind {
         reduced_height: u32,
         limit: u32,
     },
+    /// An asset `assets` declares that nothing in the composition reads.
+    #[code("asset.unused")]
+    #[error("asset `{name}` is declared, but nothing reads it")]
+    AssetUnused { name: String },
 }
 
 impl WarningKind {
@@ -1237,6 +1265,7 @@ impl WarningKind {
             Self::ModelPrimitivesSkipped { .. } | Self::ModelVariantUnknown { .. } => {
                 Some("model_3d")
             }
+            Self::AssetUnused { .. } => None,
         }
     }
 
@@ -1246,7 +1275,7 @@ impl WarningKind {
             Self::FontFallback { family } => Some(family),
             Self::UnsupportedColor { media, .. } => Some(media),
             Self::ImageReduced { image, .. } => Some(image),
-            Self::MatteUnused { name } => Some(name),
+            Self::MatteUnused { name } | Self::AssetUnused { name } => Some(name),
             Self::NoOutlines { .. }
             | Self::ShadowLimit { .. }
             | Self::ModelPrimitivesSkipped { .. }

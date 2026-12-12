@@ -34,8 +34,7 @@ pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
 pub use image::ImageFileResolver;
 pub use inventory::{
-    DynamicMediaUse, FontDependency, MediaDependency, MediaInventory, MediaLocation, MediaUse,
-    NodeParamAt,
+    FontDependency, MediaDependency, MediaInventory, MediaLocation, MediaUse, NodeParamAt,
 };
 pub(crate) use inventory::{Found, walk as walk_media};
 pub use names::{binding_name_problem, source_name_problem};

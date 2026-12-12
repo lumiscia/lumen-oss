@@ -121,11 +121,9 @@ impl PropertyConstraintsAttr {
     }
 }
 
-/// What `#[media(image, video, by = kind)]` declares: the kinds of media a `String` param
-/// reads, and the enum param that picks one of them.
+/// What `#[media(image, video)]` declares: the kinds of media a `String` param reads.
 pub(crate) struct MediaAttr {
     kinds: Vec<Ident>,
-    pub(crate) by: Option<Ident>,
 }
 
 const MEDIA_KINDS: [(&str, &str); 6] = [
@@ -144,21 +142,14 @@ impl MediaAttr {
             return Ok(None);
         };
         let mut kinds: Vec<Ident> = Vec::new();
-        let mut by = None;
         attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("by") {
-                by = Some(ident_value(&meta)?);
-                return Ok(());
-            }
             let Some(kind) = meta
                 .path
                 .get_ident()
                 .filter(|ident| MEDIA_KINDS.iter().any(|(name, _)| ident == name))
             else {
                 let names = MEDIA_KINDS.map(|(name, _)| name).join(", ");
-                return Err(meta.error(format!(
-                    "unknown media kind, expected one of {names}, or `by = <param>`"
-                )));
+                return Err(meta.error(format!("unknown media kind, expected one of {names}")));
             };
             if kinds.contains(kind) {
                 return Err(meta.error("media kind listed twice"));
@@ -172,21 +163,11 @@ impl MediaAttr {
                 "#[media(...)] needs at least one kind",
             ));
         }
-        if by.is_some() && kinds.len() < 2 {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "`by` picks among kinds, so #[media(...)] needs two or more",
-            ));
-        }
-        Ok(Some(Self { kinds, by }))
+        Ok(Some(Self { kinds }))
     }
 
-    /// A `MediaParam` for the param `param`, whose selector's id is `selector`.
-    pub(crate) fn tokens(
-        &self,
-        param: &LitStr,
-        selector: Option<&LitStr>,
-    ) -> proc_macro2::TokenStream {
+    /// A `MediaParam` for the param `param`.
+    pub(crate) fn tokens(&self, param: &LitStr) -> proc_macro2::TokenStream {
         let kinds = self.kinds.iter().map(|kind| {
             let variant = MEDIA_KINDS
                 .iter()
@@ -195,15 +176,10 @@ impl MediaAttr {
                 .expect("kinds are checked when parsed");
             quote!(::lumen_engine::media::AssetKind::#variant)
         });
-        let selector = match selector {
-            Some(selector) => quote!(Some(#selector)),
-            None => quote!(None),
-        };
         quote! {
             ::lumen_engine::node::MediaParam {
                 param: #param,
                 kinds: &[#(#kinds),*],
-                selector: #selector,
             }
         }
     }
@@ -402,23 +378,19 @@ mod tests {
     }
 
     #[test]
-    fn media_lists_kinds_and_a_selector() {
-        let attr = media(quote!(#[media(image, video, by = kind)]))
-            .unwrap()
-            .unwrap();
+    fn media_lists_kinds() {
+        let attr = media(quote!(#[media(image, video)])).unwrap().unwrap();
         assert_eq!(attr.kinds, ["image", "video"]);
-        assert_eq!(attr.by.unwrap(), "kind");
         assert!(media(quote!(#[meta()])).unwrap().is_none());
     }
 
     #[test]
-    fn media_tokens_name_the_kinds_the_param_and_its_selector() {
+    fn media_tokens_name_the_kinds_and_the_param() {
         let attr = media(quote!(#[media(model, environment)]))
             .unwrap()
             .unwrap();
         let param = LitStr::new("source", proc_macro2::Span::call_site());
-        let selector = LitStr::new("kind", proc_macro2::Span::call_site());
-        let tokens = attr.tokens(&param, Some(&selector)).to_string();
+        let tokens = attr.tokens(&param).to_string();
         assert!(
             tokens.contains(
                 "AssetKind :: Model , :: lumen_engine :: media :: AssetKind :: Environment"
@@ -426,7 +398,6 @@ mod tests {
             "{tokens}"
         );
         assert!(tokens.contains("param : \"source\""), "{tokens}");
-        assert!(tokens.contains("selector : Some (\"kind\")"), "{tokens}");
     }
 
     #[test]
@@ -434,6 +405,6 @@ mod tests {
         assert!(error(quote!(#[media(font)])).contains("unknown media kind"));
         assert!(error(quote!(#[media(image, image)])).contains("listed twice"));
         assert!(error(quote!(#[media()])).contains("at least one kind"));
-        assert!(error(quote!(#[media(image, by = kind)])).contains("two or more"));
+        assert!(error(quote!(#[media(image, by = kind)])).contains("unknown media kind"));
     }
 }

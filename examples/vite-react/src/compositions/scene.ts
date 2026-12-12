@@ -1,4 +1,4 @@
-import { Composition, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, expressions as e, nodes as n } from "@lumiscia/lumen-shared";
 
 import { fox } from "../components/fox.js";
 import { orbit } from "../components/orbit.js";
@@ -14,6 +14,7 @@ export function createScene(): Composition {
   const sun = n.light_3d({ light: "directional", intensity: 3, rotation: [-35, 40, 0] });
   const fill = n.light_3d({ light: "ambient", intensity: 0.4 });
   return new Composition({
+    assets: defineAssets({ [CLIP]: "video", [FOX]: "model" }),
     renderSettings: { width: W, height: H },
     timeline: { fps: FPS, durationSeconds: SECONDS },
   }).addOutput(

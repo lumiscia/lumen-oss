@@ -1,7 +1,7 @@
 //! `lens_blur` on a point, whose bokeh is a flat disc or polygon of the radius, and on two halves
 //! at different depths, one in focus.
 
-use lumen_engine::gpu::GpuCompositionRenderer;
+use lumen_engine::{composition::Composition, gpu::GpuCompositionRenderer};
 use serde_json::{Value, json};
 
 use crate::color::linear;
@@ -257,6 +257,15 @@ const BLACK: [u8; 4] = [0, 0, 0, 255];
 const SPLIT: u32 = 33;
 
 /// Red and black stripes, two pixels wide, left of `SPLIT`, and green and blue ones right of it.
+/// A scene of `nodes`, which may read the images `colour`, `depth`, `mask` and `stripes`.
+fn reading_images(canvas: (u32, u32), nodes: Value) -> Composition {
+    scene(canvas, nodes)
+        .assets(json!({
+            "colour": "image", "depth": "image", "mask": "image", "stripes": "image"
+        }))
+        .into()
+}
+
 fn halves_color(x: u32) -> [u8; 4] {
     match (x < SPLIT, (x / 2).is_multiple_of(2)) {
         (true, true) => RED,
@@ -291,11 +300,11 @@ fn columns(
         .image("stripes", width, height, pixels(width, color))
         .image("depth", depth_width, height, pixels(depth_width, depth));
     let nodes = json!([
-        { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } },
-        { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "stripes" } },
+        { "id": 1, "type": "media_in", "params": { "source": "depth" } },
+        { "id": 2, "type": "media_in", "params": { "source": "stripes" } },
         { "id": 3, "type": "lens_blur", "params": params, "in": { "source": 2, "depth": 1 } },
     ]);
-    let composition = scene((width, height), nodes).into();
+    let composition = reading_images((width, height), nodes);
     render(&mut gpu().renderer(), &composition, 0.0, &media)
 }
 
@@ -354,15 +363,15 @@ fn a_blurred_foreground_spreads_over_the_sharp_background_only_where_it_is_unmas
         .image("stripes", 64, 16, pixels(&halves_color))
         .image("depth", 64, 16, pixels(&depth));
     let nodes = json!([
-        { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "depth" } },
-        { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "stripes" } },
+        { "id": 1, "type": "media_in", "params": { "source": "depth" } },
+        { "id": 2, "type": "media_in", "params": { "source": "stripes" } },
         filled_shape(3, json!({ "position": [SPLIT, 0], "width": 64 - SPLIT, "height": 8 }), json!({ "paint": [255, 255, 255, 255] })),
         { "id": 4, "type": "lens_blur", "params": { "radius": 8, "focus": 1, "focus_range": 0.05 },
           "in": { "source": 2, "depth": 1, "mask": 3 } },
     ]);
     let frame = render(
         &mut gpu().renderer(),
-        &scene((64, 16), nodes).into(),
+        &reading_images((64, 16), nodes),
         0.0,
         &media,
     );
@@ -552,14 +561,14 @@ fn a_mask_reads_the_channel_its_mode_names() {
             .image("colour", 64, 16, pixels(&colour))
             .image("mask", 64, 16, pixels(&stripes));
         let nodes = json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "colour" } },
-            { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "mask" } },
+            { "id": 1, "type": "media_in", "params": { "source": "colour" } },
+            { "id": 2, "type": "media_in", "params": { "source": "mask" } },
             { "id": 3, "type": "lens_blur", "params": { "radius": 8, "mask_mode": mode },
               "in": { "source": 1, "mask": 2 } },
         ]);
         render(
             &mut gpu().renderer(),
-            &scene((64, 16), nodes).into(),
+            &reading_images((64, 16), nodes),
             0.0,
             &media,
         )
@@ -595,13 +604,13 @@ fn a_masked_object_neither_spreads_nor_is_covered_by_the_blur_around_it() {
             lens["in"]["mask"] = json!(2);
         }
         let nodes = json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "stripes" } },
-            { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "mask" } },
+            { "id": 1, "type": "media_in", "params": { "source": "stripes" } },
+            { "id": 2, "type": "media_in", "params": { "source": "mask" } },
             lens,
         ]);
         render(
             &mut gpu().renderer(),
-            &scene((64, 16), nodes).into(),
+            &reading_images((64, 16), nodes),
             0.0,
             &media,
         )

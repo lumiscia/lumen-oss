@@ -32,7 +32,7 @@ pub fn existing_font_dir(value: &str) -> Result<PathBuf, String> {
 }
 
 /// Where a family's fonts are looked up, in order: the configured directory, the media root's
-/// `assets/fonts`, then the system fonts. A family is matched exactly by the names inside the font
+/// `assets/fonts`, then the system fonts unless the host turns them off. A family is matched exactly by the names inside the font
 /// files, as shaping does, not by file name, and the first place with a match supplies all of its
 /// faces.
 pub struct FontCatalog {
@@ -75,27 +75,34 @@ impl FontTier {
 
 impl FontCatalog {
     /// A catalog that looks in `configured` first, which must exist, then in `media_root`'s
-    /// `assets/fonts` if there is one.
-    pub fn new(configured: Option<&Path>, media_root: &Path) -> Self {
+    /// `assets/fonts` if there is one, then in the system fonts when `system_fonts` is set.
+    pub fn new(configured: Option<&Path>, media_root: &Path, system_fonts: bool) -> Self {
         let bundled = media_root.join("assets/fonts");
-        Self::in_directories([
+        let directories = [
             configured,
             (configured != Some(bundled.as_path())).then_some(bundled.as_path()),
-        ])
+        ];
+        Self::in_directories(directories, system_fonts)
     }
 
-    /// A catalog of `configured` and the system fonts, for families no media root holds.
-    pub fn without_media(configured: Option<&Path>) -> Self {
-        Self::in_directories([configured])
+    /// A catalog of `configured` and, when `system_fonts` is set, the system fonts, for families
+    /// no media root holds.
+    pub fn without_media(configured: Option<&Path>, system_fonts: bool) -> Self {
+        Self::in_directories([configured], system_fonts)
     }
 
-    fn in_directories<'a>(directories: impl IntoIterator<Item = Option<&'a Path>>) -> Self {
+    fn in_directories<'a>(
+        directories: impl IntoIterator<Item = Option<&'a Path>>,
+        system_fonts: bool,
+    ) -> Self {
         let mut tiers: Vec<FontTier> = directories
             .into_iter()
             .flatten()
             .filter_map(FontTier::directory)
             .collect();
-        tiers.push(FontTier { database: None });
+        if system_fonts {
+            tiers.push(FontTier { database: None });
+        }
         Self {
             tiers,
             resolved: RwLock::default(),
@@ -215,7 +222,7 @@ mod tests {
     fn a_family_is_matched_by_the_names_in_the_font_not_the_file_name() {
         let configured = font_directory("not-the-family-name.ttf");
         let root = tempfile::tempdir().unwrap();
-        let catalog = FontCatalog::new(Some(configured.path()), root.path());
+        let catalog = FontCatalog::new(Some(configured.path()), root.path(), true);
 
         let font = catalog.resolve("Roboto", || None).expect("Roboto");
         assert_eq!(font.data().unwrap(), vec![ROBOTO.to_vec()]);
@@ -231,7 +238,7 @@ mod tests {
         fs::create_dir_all(&bundled).unwrap();
         fs::write(bundled.join("bundled.ttf"), ROBOTO).unwrap();
 
-        let both = FontCatalog::new(Some(configured.path()), root.path());
+        let both = FontCatalog::new(Some(configured.path()), root.path(), true);
         let directories: Vec<_> = both
             .tiers
             .iter()
@@ -243,11 +250,19 @@ mod tests {
             Some(configured.path().join("configured.ttf"))
         );
 
-        let bundled_only = FontCatalog::new(None, root.path());
+        let bundled_only = FontCatalog::new(None, root.path(), true);
         assert_eq!(
             first_file(&bundled_only, "Roboto"),
             Some(bundled.join("bundled.ttf"))
         );
         assert_eq!(first_file(&bundled_only, "No Such Family 4f1c"), None);
+
+        let without_system = FontCatalog::new(Some(configured.path()), root.path(), false);
+        assert!(
+            without_system
+                .tiers
+                .iter()
+                .all(|tier| tier.database.is_some())
+        );
     }
 }

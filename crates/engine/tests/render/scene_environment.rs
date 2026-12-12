@@ -9,11 +9,11 @@ use lumen_engine::{
 use serde_json::{Value, json};
 
 use crate::support::scene::{
-    CENTER, GroundView, SIZE, environment_file, every_pixel, light, lit_by, material,
+    CENTER, GroundView, declaring, environment_file, every_pixel, light, lit_by, material,
     render_3d_with, sphere, with_material,
 };
 use crate::support::{
-    CLEAR, Case, Expect, Frame, TestMedia, check, filled_shape, frame_of, gpu, render, scene,
+    CLEAR, Case, Expect, Frame, TestMedia, check, filled_shape, frame_of, gpu, render,
 };
 
 /// Linear `value` as an 8-bit sRGB channel.
@@ -440,7 +440,7 @@ fn a_colour_kept_from_a_draw_its_matte_made_is_drawn_again_when_the_environment_
         json!({ "id": 20, "type": "switch", "params": { "selected_layer": "=min(frame, 1)" },
             "in": { "layers": [14, 12] } }),
     ]);
-    let composition: Composition = scene(SIZE, json!(nodes))
+    let composition: Composition = declaring(json!(nodes))
         .frames(3)
         .connect([
             json!({ "from_node": 100, "from_port": "matte", "to_node": 11, "to_port": "source" }),

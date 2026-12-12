@@ -118,8 +118,9 @@ fn working_space(file: &[u8], width: u32, height: u32) -> Vec<[f32; 4]> {
     let media = TestMedia::default().image_file("photo", file);
     let composition = scene(
         (width, height),
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "photo" } }]),
     )
+    .assets(json!({ "photo": "image" }))
     .into();
     render_working_space(&mut gpu().renderer(), &composition, 0.0, &media)
 }
@@ -199,8 +200,9 @@ fn untagged_and_srgb_tagged_images_pass_through_exactly() {
         let media = TestMedia::default().image_file("photo", &file);
         let composition = scene(
             (256, 1),
-            json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } }]),
+            json!([{ "id": 1, "type": "media_in", "params": { "source": "photo" } }]),
         )
+        .assets(json!({ "photo": "image" }))
         .into();
         let mut renderer = gpu().renderer();
         let frame = render(&mut renderer, &composition, 0.0, &media);
@@ -235,8 +237,9 @@ fn profiles_that_cant_be_honoured_warn_once_and_render_as_srgb() {
         let media = TestMedia::default().image_file("photo", &file);
         let composition = scene(
             (width, height),
-            json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } }]),
+            json!([{ "id": 1, "type": "media_in", "params": { "source": "photo" } }]),
         )
+        .assets(json!({ "photo": "image" }))
         .frames(2)
         .into();
         let mut renderer = gpu().renderer();
@@ -291,8 +294,9 @@ fn a_16_bit_gradient_keeps_more_than_256_levels() {
     let media = TestMedia::default().image_file("ramp", &file);
     let composition = scene(
         (WIDTH, 1),
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "ramp" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "ramp" } }]),
     )
+    .assets(json!({ "ramp": "image" }))
     .into();
     let mut renderer = gpu().renderer();
     let shown = render_working_space(&mut renderer, &composition, 0.0, &media);
@@ -330,11 +334,12 @@ fn a_16_bit_image_shrunk_by_a_transform_is_averaged_in_linear_light() {
     let composition = scene(
         (SIZE, SIZE),
         json!([
-            { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 1, "type": "media_in", "params": { "source": "plate" } },
             { "id": 2, "type": "transform", "in": { "source": 1 },
               "params": { "scale_x": "=0.25", "scale_y": "=0.25", "translate_x": 0.125, "translate_y": 0.125 } },
         ]),
     )
+    .assets(json!({ "plate": "image" }))
     .into();
     let mut renderer = gpu().renderer();
     let shown = render_working_space(&mut renderer, &composition, 0.0, &media);
@@ -379,8 +384,9 @@ fn eight_bit_images_keep_their_frame_and_texture_format() {
         let media = TestMedia::default().image_file("photo", &file);
         let composition = scene(
             (width, height),
-            json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } }]),
+            json!([{ "id": 1, "type": "media_in", "params": { "source": "photo" } }]),
         )
+        .assets(json!({ "photo": "image" }))
         .into();
         let mut renderer = gpu().renderer();
         render_working_space(&mut renderer, &composition, 0.0, &media);

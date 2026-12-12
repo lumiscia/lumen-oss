@@ -680,14 +680,13 @@ export const nodeSpecs: readonly NodeSpec[] = [
     ],
     params: [
       { id: "alpha", name: "Alpha", kind: "enum", description: "Whether a video's colour is already multiplied by its alpha. Images ignore it.", acceptsExpressions: true, defaultValue: "straight", enumOptions: [{ name: "straight", label: "Straight", value: 0 }, { name: "premultiplied", label: "Premultiplied", value: 1 }] },
-      { id: "kind", name: "Media type", kind: "enum", description: "Type of external media source.", acceptsExpressions: true, defaultValue: "image", enumOptions: [{ name: "image", label: "Image", value: 0 }, { name: "video", label: "Video", value: 1 }] },
       { id: "on_end", name: "On End", kind: "enum", description: "What shows once playback is past the range: nothing, its last frame, the range again, or\nthe range back and forth, showing its first and last frames once a turn. A literal.", acceptsExpressions: false, defaultValue: "hold", enumOptions: [{ name: "hide", label: "Hide", value: 0 }, { name: "hold", label: "Hold", value: 1 }, { name: "loop", label: "Loop", value: 2 }, { name: "ping_pong", label: "Ping Pong", value: 3 }] },
       { id: "range_end_frame", name: "Range End Frame", kind: "int", description: "Source frame the range ends before; the source's end when unset.", acceptsExpressions: true, readType: "number", constraints: { min: 0, step: 1 } },
       { id: "range_start_frame", name: "Range Start Frame", kind: "int", description: "First source frame of the range.", acceptsExpressions: true, readType: "number", defaultValue: 0, constraints: { min: 0, step: 1 } },
       { id: "reverse", name: "Reverse", kind: "bool", description: "Plays the frames forward play shows in reverse order, from the range's last to\n`range_start_frame`. A literal.", acceptsExpressions: false, readType: "boolean", defaultValue: false },
-      { id: "source", name: "Source", kind: "string", description: "External media source: a path, or a name the host binds to media.", acceptsExpressions: false, bindingOnly: true, readType: "string", defaultValue: "", constraints: { role: "source_id" } },
+      { id: "source", name: "Source", kind: "string", description: "A declared `image` or `video` asset, or an asset prop that holds one.", acceptsExpressions: false, bindingOnly: true, readType: "string", defaultValue: "", constraints: { role: "source_id" } },
     ],
-    defaultParams: { alpha: "straight", kind: "image", on_end: "hold", range_start_frame: 0, reverse: false, source: "" },
+    defaultParams: { alpha: "straight", on_end: "hold", range_start_frame: 0, reverse: false, source: "" },
   },
   {
     kind: "media_output",

@@ -10,8 +10,11 @@ use crate::support::{
     scene,
 };
 
+/// A scene of `nodes` that may read `plate`, an image.
 fn composition((width, height): (u32, u32), nodes: Value) -> Composition {
-    scene((width, height), nodes).frames(12).into()
+    (scene((width, height), nodes).frames(12))
+        .assets(json!({ "plate": "image" }))
+        .into()
 }
 
 fn solid(id: u64, color: [u8; 4]) -> Value {
@@ -27,8 +30,11 @@ struct BindError {
     message: String,
 }
 
+/// A row whose nodes may read `gone`, an image, and `grade.cube`, a LUT.
 fn row(name: &str, nodes: Value, message: impl Into<String>) -> BindError {
-    let document = scene((8, 4), nodes).frames(12).0;
+    let document = (scene((8, 4), nodes).frames(12))
+        .assets(json!({ "gone": "image", "grade.cube": "lut" }))
+        .0;
     BindError {
         name: name.to_string(),
         composition: lumen_engine::json::parse_value(&document).map_err(|error| error.to_string()),
@@ -221,7 +227,7 @@ fn bind_errors() {
 
     rows.push(row(
         "media source that can't be resolved",
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "gone" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "gone" } }]),
         "not registered",
     ));
 
@@ -381,7 +387,7 @@ fn media_keeps_its_native_size_and_a_transform_stores_only_what_it_covers() {
             { "id": 1, "type": "background", "params": {
                 "paint": [0, 0, 0, 255], "width": 192, "height": 108
             } },
-            { "id": 2, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 2, "type": "media_in", "params": { "source": "plate" } },
             { "id": 3, "type": "transform", "in": { "source": 2 } },
             { "id": 4, "type": "merge", "in": { "base": 1, "overlay": 3 } },
         ]),
