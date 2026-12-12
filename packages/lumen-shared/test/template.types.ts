@@ -52,8 +52,8 @@ titleCard.clip({ props: { accent: [1, 2] } });
 titleCard.clip({ props: { spot: rgb(1, 2, 3) } });
 // @ts-expect-error a colour prop doesn't take a vec3 expression
 titleCard.clip({ props: { accent: vec3(1, 2, 3) } });
-// @ts-expect-error unknown end mode
-titleCard.clip({ end: "freeze" });
+// @ts-expect-error `freeze` is no end mode
+titleCard.clip({ on_end: "freeze" });
 const plain = defineComposition({ name: "plain", build: (c) => c.addNode({ type: "background" }) });
 // @ts-expect-error templates without props take none
 plain.clip({ props: { title: "x" } });
@@ -79,7 +79,7 @@ card.clip({ props: { photo: "a.png", reel: "b.mp4", title: "x" } });
 // @ts-expect-error asset props are bound by every clip
 card.clip();
 // @ts-expect-error asset props are bound by every clip
-card.clip({ start: 10 });
+card.clip({ start_frame: 10 });
 // @ts-expect-error each asset prop is bound
 card.clip({ props: { photo: "a.png" } });
 // @ts-expect-error an asset prop takes a name
@@ -115,6 +115,18 @@ defineComposition({
   name: "both",
   // @ts-expect-error a timeline takes `duration_frames` or `duration_seconds`, not both
   timeline: { duration_frames: 1, duration_seconds: 1 },
+  build: () => 0,
+});
+defineComposition({
+  name: "timed",
+  // @ts-expect-error a template's duration is a number
+  timeline: { fps: 30, duration_frames: frame.mul(2) },
+  build: () => 0,
+});
+defineComposition({
+  name: "timed",
+  // @ts-expect-error a template's duration is a number
+  timeline: { fps: 30, duration_seconds: frame.div(2) },
   build: () => 0,
 });
 // @ts-expect-error `compositions` lists definitions

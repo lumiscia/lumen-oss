@@ -45,6 +45,7 @@ export type {
   RootDefinitionOptions,
   Size,
   TemplateOutput,
+  TemplateTimelineInput,
   TimelineInput,
   TimeRemapReference,
   TimeRemapValue,

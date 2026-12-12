@@ -10,6 +10,7 @@ import type {
 } from "@lumiscia/lumen-types";
 
 import {
+  clipDefinition,
   recordDefinition,
   registry,
   templateComposition,
@@ -120,6 +121,12 @@ export function defineComposition<
 ): CompositionDefinition<TProps, SourceOutput<TSource>, TAssets & DefinitionAssets<TDefinitions>> {
   const { name, compositions = [] } = options;
   const label = `\`timeline\` of composition \`${name}\``;
+  const duration = options.timeline?.duration_frames ?? options.timeline?.duration_seconds;
+  if (duration !== undefined && typeof duration !== "number") {
+    throw new TypeError(
+      `The ${label} takes its duration as a number; a template's duration cannot be an expression.`,
+    );
+  }
   const timeline =
     options.timeline === undefined ? undefined : timelineJSON(options.timeline, label);
   if (timeline !== undefined && timeline.duration_frames === undefined) {
@@ -178,6 +185,8 @@ export function defineComposition<
         ...(values === undefined ? {} : { props: literalProps(values, props) }),
       },
     };
+    // Non-enumerable, so it never reaches the JSON.
+    Object.defineProperty(node, clipDefinition, { value: definition });
     return node as ClipValue;
   };
   const definition = Object.freeze({

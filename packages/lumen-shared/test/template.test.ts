@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { defineAssets, defineProps, nodes as n, composition } from "../src/index.js";
 import { Composition } from "../src/composition.js";
-import { fn, progress, sec, tween, type Num } from "../src/expression.js";
+import { fn, fps, progress, sec, tween, type Num } from "../src/expression.js";
 import { defineComposition, prop } from "../src/template.js";
 
 const fadeIn = fn("fade_in(start)", (start: Num) => tween(0, 1, start, 10));
@@ -190,6 +190,29 @@ describe("defineComposition", () => {
     ).toThrow("which the root does not list");
   });
 
+  test("checks a clip against the definition that made it, not only its name", () => {
+    const scene = defineComposition({ name: "card", root: n.shape_3d() });
+    const raster = defineComposition({ name: "card", root: n.background() });
+    expect(() => composition({ compositions: [scene], root: raster.clip() })).toThrow(
+      "A clip in the root places a composition `card` other than the one the root lists under that name; list the definition the clip comes from instead.",
+    );
+    const film = composition({ compositions: [raster], root: raster.clip() });
+    expect(Object.getOwnPropertySymbols(film.toJSON().nodes[0])).toEqual([]);
+    // A clip written by hand names its composition and nothing else.
+    expect(() =>
+      composition({ compositions: [raster], root: n.clip({ composition: "card" }) }),
+    ).not.toThrow();
+  });
+
+  test("takes a clip with an empty composition as a clip of its source", () => {
+    const film = composition({ root: n.clip({ composition: "", source: n.background() }) });
+    expect(film.toJSON().nodes.map((node) => node.type)).toEqual([
+      "background",
+      "clip",
+      "media_output",
+    ]);
+  });
+
   test("rejects two definitions of one name and a definition that reaches itself", () => {
     const impostor = defineComposition({
       name: "title_card",
@@ -284,6 +307,16 @@ describe("defineComposition", () => {
     ).toThrow(
       "The `timeline` of composition `x` needs `fps` to turn `duration_seconds` into frames.",
     );
+    for (const timeline of [
+      { fps: 30, duration_frames: fps.mul(2) },
+      { fps: 30, duration_seconds: fps.div(15) },
+    ]) {
+      expect(() =>
+        defineComposition({ name: "x", timeline: timeline as never, root: n.background() }),
+      ).toThrow(
+        "The `timeline` of composition `x` takes its duration as a number; a template's duration cannot be an expression.",
+      );
+    }
     expect(() =>
       defineComposition({ name: "x", timeline: { duration_frames: 0 }, root: n.background() }),
     ).toThrow(

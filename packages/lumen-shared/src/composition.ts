@@ -63,6 +63,12 @@ export interface ShaderDefinition {
   readonly source: string;
 }
 
+/**
+ * The definition whose `clip()` made a clip node value. `addNode` checks it against the definition
+ * listed under its name; it registers nothing, and a spread copy drops it.
+ */
+export const clipDefinition = Symbol("clipDefinition");
+
 /** The shader a `wgsl_shader` node input names, which `addNode` registers. Spreading keeps it. */
 export const shaderDefinition = Symbol("shaderDefinition");
 
@@ -92,7 +98,11 @@ export function templateJSON(composition: Composition): LumenComposition {
   return serializeTemplate(composition);
 }
 
-let placing: (composition: Composition, owner: string, names: Iterable<string>) => void;
+let placing: (
+  composition: Composition,
+  owner: string,
+  listed: readonly AnyCompositionDefinition[],
+) => void;
 
 /**
  * A composition for the graph of the template `owner`, whose clips may place only the
@@ -103,11 +113,7 @@ export function templateComposition(
   compositions: readonly AnyCompositionDefinition[],
 ): Composition {
   const composition = new Composition();
-  placing(
-    composition,
-    owner,
-    compositions.map(({ name }) => name),
-  );
+  placing(composition, owner, compositions);
   return composition;
 }
 
@@ -264,8 +270,8 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   #nextNodeId = 0;
   /** The template whose graph this is, or none for a root. */
   #owner: string | undefined;
-  /** The names of the definitions a clip may place: those `compositions` lists. */
-  #placeable: ReadonlySet<string>;
+  /** The definitions a clip may place, by name: those `compositions` lists. */
+  #placeable: ReadonlyMap<string, AnyCompositionDefinition>;
   #audio: LumenComposition["audio"];
   #blendSpace: LumenComposition["blend_space"];
   #metadata: LumenComposition["metadata"] | undefined;
@@ -278,16 +284,16 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       shaders: [...composition.#shaders].map(([name, source]) => ({ name, source })),
     });
     serializeTemplate = (composition) => composition.#serialize();
-    placing = (composition, owner, names) => {
+    placing = (composition, owner, listed) => {
       composition.#owner = owner;
-      composition.#placeable = new Set(names);
+      composition.#placeable = byName(listed);
     };
   }
 
   constructor(options: CompositionOptions<Assets> = {}) {
     const listed = options.compositions ?? [];
     this.#compositions = registry(listed);
-    this.#placeable = new Set(listed.map(({ name }) => name));
+    this.#placeable = byName(listed);
     for (const definition of this.#compositions.values()) {
       const { functions, shaders } = definitions.get(definition) as Dependencies;
       for (const fn of functions) {
@@ -455,6 +461,7 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     if (input.type === "clip") {
       this.#checkPlacement(
         (input.params as { readonly composition?: unknown } | undefined)?.composition,
+        (node as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
       );
     }
     if (shader !== undefined) {
@@ -513,14 +520,23 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     return node.id;
   }
 
-  /** Throws unless a clip may place the composition `name`: one `compositions` lists. */
-  #checkPlacement(name: unknown): void {
-    if (typeof name !== "string" || this.#placeable.has(name)) {
+  /**
+   * Throws unless a clip may place the composition `name`: one `compositions` lists, and, for a
+   * clip `definition.clip()` made, that definition itself. An empty name plays the clip's `source`.
+   */
+  #checkPlacement(name: unknown, definition: AnyCompositionDefinition | undefined): void {
+    if (typeof name !== "string" || name === "") {
+      return;
+    }
+    const listed = this.#placeable.get(name);
+    if (listed !== undefined && (definition === undefined || definition === listed)) {
       return;
     }
     const owner = this.#owner === undefined ? "the root" : `\`${this.#owner}\``;
     throw new Error(
-      `A clip in ${owner} places composition \`${name}\`, which ${owner} does not list; add it to the \`compositions\` of ${owner}.`,
+      listed === undefined
+        ? `A clip in ${owner} places composition \`${name}\`, which ${owner} does not list; add it to the \`compositions\` of ${owner}.`
+        : `A clip in ${owner} places a composition \`${name}\` other than the one ${owner} lists under that name; list the definition the clip comes from instead.`,
     );
   }
 
@@ -794,6 +810,12 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       ...(this.#metadata !== undefined ? { metadata: this.#metadata } : {}),
     };
   }
+}
+
+function byName(
+  definitions: readonly AnyCompositionDefinition[],
+): Map<string, AnyCompositionDefinition> {
+  return new Map(definitions.map((definition) => [definition.name, definition]));
 }
 
 function isPlainObject(value: unknown): value is object {

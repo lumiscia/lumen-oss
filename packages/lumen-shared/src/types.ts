@@ -531,18 +531,21 @@ export type RenderSettingsInput = Partial<LumenComposition["render_settings"]>;
 /**
  * A timeline: `fps` and its length as `duration_frames` or `duration_seconds`. Seconds become the
  * frames that cover them at `fps`. At the root either may be an expression, resolved when media
- * is bound.
+ * is bound; a template's `TemplateTimelineInput` takes numbers.
  */
-export type TimelineInput = { readonly fps?: number } & (
+export type TimelineInput<TDuration = number | Expr<number>> = { readonly fps?: number } & (
   | {
-      readonly duration_frames?: number | Expr<number>;
+      readonly duration_frames?: TDuration;
       readonly duration_seconds?: never;
     }
   | {
-      readonly duration_seconds?: number | Expr<number>;
+      readonly duration_seconds?: TDuration;
       readonly duration_frames?: never;
     }
 );
+
+/** A template's timeline, whose duration is a number. */
+export type TemplateTimelineInput = TimelineInput<number>;
 
 /**
  * A track declared with `addAudioTrack`. Gain scales every clip on the track; an expression is
@@ -807,7 +810,7 @@ interface TemplateSettings<
    * Defaults to the timeline of the composition the template is placed in, and `fps` to its fps.
    * `duration_seconds` needs `fps`.
    */
-  readonly timeline?: TimelineInput;
+  readonly timeline?: TemplateTimelineInput;
   readonly audio?: readonly AudioClipOptions[];
 }
 
