@@ -43,6 +43,11 @@ export const generatedExpressionsPath = path.join(
   "packages/lumen-shared/src/generated/expressions.ts",
 );
 
+export const generatedEngineExpressionsPath = path.join(
+  repoRoot,
+  "packages/lumen-shared/src/generated/engine-expressions.ts",
+);
+
 export const generatedArityPath = path.join(
   repoRoot,
   "packages/lumen-shared/src/generated/arity.ts",

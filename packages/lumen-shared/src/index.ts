@@ -1,5 +1,6 @@
 export { Composition } from "./composition.js";
 export * from "./expression.js";
+export { expressions } from "./expressions.js";
 export { nodes } from "./nodes.js";
 export { wgslShader } from "./shader.js";
 export { defineComposition, prop } from "./template.js";

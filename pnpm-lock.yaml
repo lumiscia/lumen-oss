@@ -101,9 +101,9 @@ importers:
 
   examples/3d:
     dependencies:
-      '@lumiscia/lumen-sdk':
+      '@lumiscia/lumen-shared':
         specifier: workspace:*
-        version: link:../../packages/lumen-sdk
+        version: link:../../packages/lumen-shared
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -114,6 +114,9 @@ importers:
       '@lumiscia/lumen-sdk':
         specifier: workspace:*
         version: link:../../packages/lumen-sdk
+      '@lumiscia/lumen-shared':
+        specifier: workspace:*
+        version: link:../../packages/lumen-shared
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -238,13 +241,13 @@ importers:
 
   packages/lumen-sdk:
     dependencies:
-      '@lumiscia/lumen-shared':
-        specifier: workspace:*
-        version: link:../lumen-shared
       '@lumiscia/lumen-types':
         specifier: workspace:*
         version: link:../lumen-types
     devDependencies:
+      '@lumiscia/lumen-shared':
+        specifier: workspace:*
+        version: link:../lumen-shared
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.5
