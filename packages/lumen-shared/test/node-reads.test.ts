@@ -7,6 +7,25 @@ import { nodes as n } from "../src/nodes.js";
 import type { NodeInput } from "../src/types.js";
 
 describe("expressions reading nodes", () => {
+  test("keeps plain ID references distinct from node values and owned handles", () => {
+    const graph = new Composition();
+    graph.addNode({ type: "text", id: 7 });
+    const reader = graph.addNode(
+      n.text({
+        font_size: node({ id: 7 }, "font_size"),
+        opacity: node({ id: 7, type: "text" }, "opacity"),
+      }),
+    );
+    expect(reader.params).toEqual({
+      font_size: "=node(7, 'font_size')",
+      opacity: "=node(7, 'opacity')",
+    });
+    const foreign = new Composition().addNode({ type: "text", id: 7 });
+    expect(() => graph.addNode(n.text({ opacity: node(foreign, "opacity") }))).toThrow(
+      "is not a node of this composition",
+    );
+  });
+
   test("keeps node references in negated conditions and engine-named helpers", () => {
     const title = n.text({ content: "Title" });
     const graph = new Composition();

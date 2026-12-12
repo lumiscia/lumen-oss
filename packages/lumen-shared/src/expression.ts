@@ -108,9 +108,14 @@ export function node<T extends Value = never>(
   if (id !== undefined && (!Number.isSafeInteger(id) || id < 0)) {
     throw new RangeError(`\`node\` expects an unsigned integer id, got ${id}.`);
   }
-  return typeof target === "number"
-    ? grouped<T>(`node(${target}, ${quote(property)})`)
-    : readNode<T>(target, property);
+  // Plain ID references may include a type hint. Builder values and handles retain identity.
+  if (
+    typeof target === "number" ||
+    (id !== undefined && !("props" in target) && !("params" in target) && !("inputs" in target))
+  ) {
+    return grouped<T>(`node(${id}, ${quote(property)})`);
+  }
+  return readNode<T>(target, property);
 }
 
 /** A node `textWidth` and `textHeight` measure with all its params. */
