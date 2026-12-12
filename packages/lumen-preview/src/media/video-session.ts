@@ -26,7 +26,8 @@ import {
 } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
 import { isMediaInputFormat } from "./formats.js";
-import { createInputSource, type MediaSourceDefaults } from "./source.js";
+import { createInputSource } from "./decoder-source.js";
+import type { MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
 import type {
   MediaInputFormat,

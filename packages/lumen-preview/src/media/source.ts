@@ -1,12 +1,3 @@
-import {
-  BlobSource,
-  BufferSource as MediabunnyBufferSource,
-  UrlSource,
-  type BlobSourceOptions,
-  type Source,
-  type UrlSourceOptions,
-} from "mediabunny";
-
 import { toUint8Array } from "./buffer.js";
 import { LumenMediaError } from "./errors.js";
 import type { MediaInputFormat, MediaSourceInput } from "./types.js";
@@ -25,54 +16,16 @@ function isRequest(value: unknown): value is Request {
   return typeof Request !== "undefined" && value instanceof Request;
 }
 
-function isBlob(value: unknown): value is Blob {
+export function isBlob(value: unknown): value is Blob {
   return typeof Blob !== "undefined" && value instanceof Blob;
 }
 
-function isUrlLike(value: unknown): value is string | URL | Request {
+export function isUrlLike(value: unknown): value is string | URL | Request {
   return typeof value === "string" || value instanceof URL || isRequest(value);
 }
 
-function isBufferSource(value: unknown): value is BufferSource {
+export function isBufferSource(value: unknown): value is BufferSource {
   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
-}
-
-export function createInputSource(
-  input: MediaSourceInput,
-  defaults: Pick<MediaSourceDefaults, "blobCacheBytes" | "urlCacheBytes">,
-): Source {
-  if (isUrlLike(input)) {
-    return createUrlSource(input, { maxCacheSize: defaults.urlCacheBytes });
-  }
-
-  if (isBlob(input)) {
-    return createBlobSource(input, { maxCacheSize: defaults.blobCacheBytes });
-  }
-
-  if (isBufferSource(input)) {
-    return new MediabunnyBufferSource(toUint8Array(input));
-  }
-
-  if (!input || typeof input !== "object" || !("kind" in input)) {
-    throw new LumenMediaError("invalid_source", "media source input is invalid");
-  }
-
-  switch (input.kind) {
-    case "blob":
-      return createBlobSource(input.blob, {
-        maxCacheSize: defaults.blobCacheBytes,
-        ...input.options,
-      });
-    case "buffer":
-      return new MediabunnyBufferSource(toUint8Array(input.bytes));
-    case "url":
-      return createUrlSource(input.url, {
-        maxCacheSize: defaults.urlCacheBytes,
-        ...input.options,
-      });
-    default:
-      throw new LumenMediaError("invalid_source", "media source kind is unsupported");
-  }
 }
 
 export async function sourceInputToBlob(
@@ -155,14 +108,6 @@ export async function fetchBlob(
   }
 
   return response.blob();
-}
-
-function createBlobSource(blob: Blob, options: BlobSourceOptions): BlobSource {
-  return new BlobSource(blob, options);
-}
-
-function createUrlSource(url: string | URL | Request, options: UrlSourceOptions): UrlSource {
-  return new UrlSource(url, options);
 }
 
 function bytesToBlob(bytes: Uint8Array): Blob {
