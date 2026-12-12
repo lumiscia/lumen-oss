@@ -196,7 +196,7 @@ const DRAW_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
 
 #[test]
 fn the_pool_budget_counts_only_textures_the_frame_left_unused() {
-    let (_renderer, mut recorder) = setup();
+    let (renderer, mut recorder) = setup();
     let size = Size::new(64, 64);
     let usage = TextureDesc::storage(size, FORMAT).usage;
     recorder.set_pool_budget(recorder_texture_bytes(size));
@@ -210,7 +210,15 @@ fn the_pool_budget_counts_only_textures_the_frame_left_unused() {
     recorder.retain(kept);
     recorder.resolve(kept, None).expect("resolve");
     recorder.upload().expect("upload");
-    recorder.submit().expect("submit");
+    let submission = recorder.submit().expect("submit");
+    // The process must not exit while lavapipe's queue thread still runs the submission.
+    renderer
+        .device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
+        .expect("wait for the submission");
     recorder.end_frame();
 
     // The retained texture alone fills the budget, and the spare still fits it.
