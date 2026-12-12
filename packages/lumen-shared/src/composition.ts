@@ -60,9 +60,20 @@ export interface ShaderDefinition {
 
 /**
  * The definition whose `clip()` made a clip node value. `addNode` checks it against the definition
- * listed under its name; it registers nothing, and a spread copy drops it.
+ * listed under its name; it registers nothing, and a spread copy keeps it.
  */
 export const clipDefinition = Symbol("clipDefinition");
+
+/** The audio clip options only a clip of a media file takes. */
+const mediaAudioKeys = [
+  "start_seconds",
+  "duration_seconds",
+  "range_start_seconds",
+  "range_end_seconds",
+  "speed",
+  "reverse",
+  "pan",
+] as const;
 
 /** The shader a `wgsl_shader` node input names, which `addNode` registers. Spreading keeps it. */
 export const shaderDefinition = Symbol("shaderDefinition");
@@ -432,9 +443,13 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
   #addResolved(node: NodeInput, asInput: boolean, reserved: ReadonlySet<number>): CompositionNode {
     const {
       [shaderDefinition]: shader,
+      [clipDefinition]: made,
       inputs,
       ...input
-    } = node as NodeInput & { readonly [shaderDefinition]?: ShaderDefinition };
+    } = node as NodeInput & {
+      readonly [shaderDefinition]?: ShaderDefinition;
+      readonly [clipDefinition]?: AnyCompositionDefinition;
+    };
     const sources = Object.entries(
       (inputs ?? {}) as Readonly<Record<string, NodeSource | readonly NodeSource[]>>,
     ).map(([toPort, from]) => ({
@@ -456,7 +471,7 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     if (input.type === "clip") {
       this.#checkPlacement(
         (input.params as { readonly composition?: unknown } | undefined)?.composition,
-        (node as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
+        made,
       );
     }
     if (shader !== undefined) {
@@ -524,7 +539,9 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       return;
     }
     const listed = this.#placeable.get(name);
-    if (listed !== undefined && (definition === undefined || definition === listed)) {
+    // A copy renamed to another composition is no longer a clip of its definition.
+    const made = definition?.name === name ? definition : undefined;
+    if (listed !== undefined && (made === undefined || made === listed)) {
       return;
     }
     const owner = this.#owner === undefined ? "the root" : `\`${this.#owner}\``;
@@ -745,6 +762,12 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       composition,
       (options as { readonly [clipDefinition]?: AnyCompositionDefinition })[clipDefinition],
     );
+    const media = mediaAudioKeys.find((key) => options[key] !== undefined);
+    if (media !== undefined) {
+      throw new TypeError(
+        `An audio clip that places a composition takes no \`${media}\`; it is timed in frames and plays as the template mixes it.`,
+      );
+    }
     const timing = {
       start_frame: options.start_frame,
       duration_frames: options.duration_frames,

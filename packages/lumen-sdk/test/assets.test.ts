@@ -243,9 +243,11 @@ describe("declared composition assets", () => {
     settle(lumen.render(film, { assets: { interview: binding, logo: binding, closing: binding } }));
     // @ts-expect-error a declared composition needs its bindings
     settle(lumen.check(film));
-    // A composition without declarations, or plain JSON, takes any names or none.
+    // A composition that declares nothing takes no names; plain JSON takes any or none.
     const loose = composition({ root: n.text() });
     settle(lumen.render(loose));
+    // @ts-expect-error nothing is declared
+    settle(lumen.render(loose, { assets: { anything: binding } }));
     settle(lumen.check(loose.toJSON(), { assets: { anything: binding } }));
   });
 });
