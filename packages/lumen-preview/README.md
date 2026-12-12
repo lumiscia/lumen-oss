@@ -213,7 +213,7 @@ Diagnostic codes are public API, and new ones can appear in a patch release, so 
 ```ts
 const session = mountPreview(document.body, { preview, composition, runtime });
 
-const diagnostics = await session.check(draft, ["Inter"]); // a draft with errors resolves with them
+const diagnostics = await session.check(draft); // a draft with errors resolves with them
 const opacity = await session.evaluate(draft, { node: 4, param: "opacity", frame: 30 });
 const { media, fonts } = await session.mediaDependencies(draft);
 ```

@@ -63,9 +63,7 @@ function absoluteSource(source: MediaSourceInput): MediaSourceInput {
     return absoluteUrl(source);
   }
   if (typeof source === "object" && "kind" in source && source.kind === "url") {
-    return typeof source.url === "string" || source.url instanceof URL
-      ? { ...source, url: absoluteUrl(source.url) }
-      : source;
+    return { ...source, url: absoluteUrl(source.url) };
   }
   return source;
 }

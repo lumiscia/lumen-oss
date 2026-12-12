@@ -390,7 +390,7 @@ describe("createLumenPreviewWorkerHost", () => {
     gpuReady.resolve();
     await startWorker();
     receive({
-      call: { compositionJson: "A", fonts: null, kind: "check" },
+      call: { compositionJson: "A", kind: "check" },
       requestId: 1,
       type: "engine-call",
     });
@@ -543,7 +543,7 @@ describe("createLumenPreviewWorkerHost", () => {
     load(1, "A");
     await settle();
     receive({
-      call: { compositionJson: "A", fonts: null, kind: "check" },
+      call: { compositionJson: "A", kind: "check" },
       requestId: 1,
       type: "engine-call",
     });

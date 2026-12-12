@@ -14,7 +14,7 @@ describe("LumenPreviewSession: engine calls", () => {
 
   it("runs each call in the worker once it is ready, and resolves with its reply", async () => {
     const { attached, session, worker } = createSession();
-    const checked = session.check(composition("other"), ["Inter"]);
+    const checked = session.check(composition("other"));
     expect(worker.ofType("engine-call")).toHaveLength(0);
 
     worker.emit({ type: "ready" });
@@ -23,7 +23,7 @@ describe("LumenPreviewSession: engine calls", () => {
     const inventory = session.mediaDependencies(composition("other"));
     const posted = worker.ofType("engine-call");
     expect(posted.map(({ call }) => call)).toEqual([
-      { compositionJson: '{"metadata":{"name":"other"}}', fonts: ["Inter"], kind: "check" },
+      { compositionJson: '{"metadata":{"name":"other"}}', kind: "check" },
       {
         compositionJson: '{"metadata":{"name":"other"}}',
         kind: "evaluate",
