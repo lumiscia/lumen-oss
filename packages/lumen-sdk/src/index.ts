@@ -1,4 +1,3 @@
-export * from "@lumiscia/lumen-shared";
 export { Lumen, assetSource } from "./client.js";
 export { LumenError } from "./errors.js";
 export type { LumenErrorFields } from "./errors.js";
