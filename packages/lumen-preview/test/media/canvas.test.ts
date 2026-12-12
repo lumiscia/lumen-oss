@@ -312,6 +312,21 @@ describe("syncVideoFrameToTarget", () => {
   });
 });
 
+describe("TransferBuffers", () => {
+  it("drops a buffer given back after it was cleared", () => {
+    const buffers = new TransferBuffers();
+    const kept = buffers.take(8);
+    buffers.give(kept);
+    const inFlight = buffers.take(8);
+    expect(inFlight).toBe(kept);
+
+    buffers.clear();
+    buffers.give(inFlight);
+
+    expect(buffers.take(8)).not.toBe(kept);
+  });
+});
+
 describe("decodeImageBitmapToRgba", () => {
   it("draws and reads the image back in sRGB, on either kind of canvas", async () => {
     for (const kind of ["offscreen", "document"] as const) {

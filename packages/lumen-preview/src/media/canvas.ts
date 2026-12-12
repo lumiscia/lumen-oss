@@ -1,3 +1,4 @@
+import { toMediaError } from "./errors.js";
 import type { TransferBuffers } from "./transfer-buffers.js";
 import type { DecodedImageFrame, NativeVideoFrameTarget, VideoFramePayload } from "./types.js";
 import type { Picture } from "./video-decoder.js";
@@ -201,23 +202,23 @@ async function copyYuvToTarget(
       color.copyTo(buffer.subarray(0, colorSize)),
       alpha?.copyTo(buffer.subarray(colorSize)),
     ]);
-    if (colorCopy.status === "rejected") {
-      throw colorCopy.reason;
-    }
-    if (alphaCopy.status === "rejected") {
-      throw alphaCopy.reason;
-    }
-    const layout = colorCopy.value;
-    const alphaLayout = alphaCopy.value;
     if (!isCurrent()) {
       return;
     }
+    if (colorCopy.status === "rejected") {
+      throw copyFailure(streamId, frame, colorCopy.reason);
+    }
+    if (alphaCopy.status === "rejected") {
+      throw copyFailure(streamId, frame, alphaCopy.reason);
+    }
+    const layout = colorCopy.value;
+    const alphaLayout = alphaCopy.value;
     let format = color.format!;
     let size = colorSize;
     if (alphaLayout) {
       const luma = alphaLayout[0];
       if (!luma) {
-        throw new Error("VP9 alpha is missing its luma plane.");
+        throw copyFailure(streamId, frame, new Error("VP9 alpha is missing its luma plane."));
       }
       format = "I420A";
       layout.push({ offset: colorSize + luma.offset, stride: luma.stride });
@@ -243,4 +244,15 @@ async function copyYuvToTarget(
   } finally {
     buffers.give(buffer);
   }
+}
+
+/** A copy of a decoded picture that failed, reported as that frame failing to decode. */
+function copyFailure(streamId: string, frame: number, cause: unknown) {
+  return toMediaError(
+    "decode_failed",
+    streamId,
+    `video frame ${frame} failed to decode for "${streamId}"`,
+    cause,
+    { wanted: ["video"] },
+  );
 }

@@ -9,6 +9,8 @@ const MAX_IDLE_BUFFERS = 4;
  */
 export class TransferBuffers {
   private readonly idle: Uint8Array<ArrayBuffer>[] = [];
+  /** Buffers taken since the last `clear()`, the only ones given back to the pool. */
+  private readonly lent = new Set<Uint8Array<ArrayBuffer>>();
 
   /**
    * The smallest idle buffer of at least `size` bytes. When none is large enough, the largest
@@ -20,19 +22,29 @@ export class TransferBuffers {
     if (chosen) {
       this.idle.splice(this.idle.indexOf(chosen), 1);
     }
-    return chosen && chosen.byteLength >= size ? chosen : new Uint8Array(size);
+    const buffer = chosen && chosen.byteLength >= size ? chosen : new Uint8Array(size);
+    this.lent.add(buffer);
+    return buffer;
   }
 
-  /** Keeps `buffer` for later transfers, dropping the smallest idle buffer beyond the limit. */
+  /**
+   * Keeps `buffer` for later transfers, dropping the smallest idle buffer beyond the limit. A
+   * buffer taken before the last `clear()` is dropped.
+   */
   give(buffer: Uint8Array<ArrayBuffer>): void {
+    if (!this.lent.delete(buffer)) {
+      return;
+    }
     this.idle.push(buffer);
     if (this.idle.length > MAX_IDLE_BUFFERS) {
       this.idle.splice(this.idle.indexOf(smallest(this.idle)!), 1);
     }
   }
 
+  /** Drops the idle buffers and every buffer still in flight once it comes back. */
   clear(): void {
     this.idle.length = 0;
+    this.lent.clear();
   }
 }
 

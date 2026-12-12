@@ -108,6 +108,9 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     this.videos.get(streamId)?.session.dispose();
     this.videos.delete(streamId);
     this.target.removeVideoSource(streamId);
+    if (this.videos.size === 0) {
+      this.transferBuffers.clear();
+    }
   }
 
   async registerImageSource(imageId: string, source: MediaSourceInput): Promise<void> {

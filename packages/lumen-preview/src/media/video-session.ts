@@ -301,9 +301,11 @@ export class VideoSession {
   private restart(setup: VideoSetup, first: number): DecodeCursor {
     const cursor = this.cursor;
     if (cursor) {
+      // `shown` is cleared before the reset, which throws a decoder's recorded failure.
       cursor.shown?.close();
+      cursor.shown = null;
       cursor.decoder.reset();
-      Object.assign(cursor, { start: first, next: first, drained: false, shown: null });
+      Object.assign(cursor, { start: first, next: first, drained: false });
       return cursor;
     }
     this.cursor = {
