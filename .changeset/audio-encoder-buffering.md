@@ -2,4 +2,4 @@
 "@lumiscia/lumen-preview": patch
 ---
 
-Encoding a video's audio track takes far less CPU: a 10-minute render with audio uses about a third less CPU time, and the encoded audio is unchanged.
+Encoding a video's audio track takes less CPU: about half a second less per minute of audio, which is a third of the whole render when the picture is cheap to draw. The encoded audio is unchanged.
