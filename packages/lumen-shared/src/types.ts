@@ -10,6 +10,7 @@ import type {
   ExpressionString,
   HexColor,
   LumenComposition,
+  MatteNames,
   NodeInputPortKind,
   NodeInputPortName,
   NodeKind,
@@ -91,7 +92,16 @@ type PortSource<TKind extends NodeKind, TPort extends NodeInputPortName<TKind>> 
     ?
         | NodeSource<NodeInputPortKind<TKind, TPort>>
         | readonly NodeSource<NodeInputPortKind<TKind, TPort>>[]
-    : NodeSource<NodeInputPortKind<TKind, TPort>>;
+    : NodeSource<NodeInputPortKind<TKind, TPort>> | MatteSource<TKind, TPort>;
+
+/** A matte read by name, which only the `mask` of a node kind with a `mask_mode` takes. */
+export type MatteSource<TKind extends NodeKind, TPort> = TKind extends unknown
+  ? TPort extends "mask"
+    ? "mask_mode" extends keyof NodeParams<TKind>
+      ? NodeMatteOf
+      : never
+    : never
+  : never;
 
 /**
  * A node value of kind `TKind` as `nodes` builds it, with the inputs its kind needs connected. A
@@ -182,7 +192,46 @@ export interface NodeOutputOf<
 > {
   readonly node: TNode;
   readonly output: TOutput;
+  readonly matte?: never;
 }
+
+/**
+ * The matte `TName` of `TNode`, a `render_3d` whose `mattes` lists it, as its `mattes` holds it.
+ * It feeds the `mask` of a node with a `mask_mode`, such as `merge` or `lens_blur`, which then
+ * reads the name's channel of the packed `matte` output.
+ */
+export interface NodeMatteOf<
+  TName extends string = string,
+  TNode extends TypedNode<"render_3d"> = TypedNode<"render_3d">,
+> {
+  readonly node: TNode;
+  readonly output: "matte";
+  readonly matte: TName;
+}
+
+/** The mattes of `TNode`, a `render_3d` whose `mattes` lists `TName`, by name. */
+export type NodeMattes<TName extends string, TNode extends TypedNode<"render_3d">> = {
+  readonly [TMatte in TName]: NodeMatteOf<TMatte, TNode>;
+};
+
+/** `TNode`, a `render_3d` whose `mattes` lists `TName`, with a `mattes` holding each one. */
+export type WithMattes<TName extends string, TNode extends TypedNode<"render_3d">> = TNode & {
+  readonly mattes: NodeMattes<TName, TNode>;
+};
+
+/**
+ * The names a `render_3d` node input lists in `mattes`: those of a node value's `mattes`, or of a
+ * literal `params.mattes`. A list whose names the types can't see gives any name.
+ */
+export type MatteNamesOf<TNode> = TNode extends { readonly mattes: infer TMattes }
+  ? keyof TMattes & string
+  : TNode extends { readonly params?: infer TParams }
+    ? TParams extends { readonly mattes: infer TNames extends MatteNames }
+      ? TNames[number]
+      : "mattes" extends keyof NonNullable<TParams>
+        ? string
+        : never
+    : never;
 
 /**
  * A named output of any node kind, of any name, that outputs `TOutput`. A clip, which outputs
@@ -268,12 +317,22 @@ type NodeParamProps<TKind extends NodeKind> =
  * ports in one object and returns the node value, without adding anything.
  */
 export type NodeFunctions = {
-  readonly [TKind in keyof typeof nodeInputPorts]: (
-    ...props: Record<never, never> extends NodeProps<TKind>
-      ? [props?: NodeProps<TKind>]
-      : [props: NodeProps<TKind>]
-  ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
+  readonly [TKind in keyof typeof nodeInputPorts]: TKind extends "render_3d"
+    ? Render3dFunction
+    : (
+        ...props: Record<never, never> extends NodeProps<TKind>
+          ? [props?: NodeProps<TKind>]
+          : [props: NodeProps<TKind>]
+      ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
 };
+
+/**
+ * `render_3d` keeps the names its `mattes` lists, so its `mattes` holds each one, as
+ * `n.render_3d({ scene, mattes: ["product"] }).mattes.product`.
+ */
+type Render3dFunction = <const TMattes extends MatteNames = readonly []>(
+  props: NodeProps<"render_3d"> & { readonly mattes?: TMattes },
+) => WithMattes<TMattes[number], WithOuts<"render_3d", ConnectedNodeInput<"render_3d">>>;
 
 /**
  * Lets each param that takes `=...` strings take an `Expr` of the matching type too, and each

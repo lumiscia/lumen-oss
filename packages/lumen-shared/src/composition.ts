@@ -25,11 +25,14 @@ import type {
   CompositionOptions,
   ConnectOptions,
   ConnectSource,
+  MatteNamesOf,
+  MatteSource,
   NodeInput,
   NodeReference,
   NodeSource,
   RenderSettingsInput,
   TimelineInput,
+  WithMattes,
   WithOuts,
 } from "./types.js";
 
@@ -119,9 +122,17 @@ function sourceNode(source: NodeSource): NodeSource {
   return isNodeOutput(source) ? (source.node as NodeSource) : source;
 }
 
-/** The `from_port` of a connection reading `source`; the default `output` needs none. */
-function fromPort(source: NodeSource): Pick<Connection, "from_port"> {
-  return isNodeOutput(source) && source.output !== "output" ? { from_port: source.output } : {};
+/**
+ * The `from_port` of a connection reading `source`, which the default `output` needs none of,
+ * and the `matte` of one reading a matte by name.
+ */
+function fromPort(source: NodeSource): Pick<Connection, "from_port" | "matte"> {
+  if (!isNodeOutput(source) || source.output === "output") {
+    return {};
+  }
+  return source.matte === undefined
+    ? { from_port: source.output }
+    : { from_port: source.output, matte: source.matte };
 }
 
 /** Captures what `composition`, a template's built nodes, has registered so far. */
@@ -182,9 +193,12 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
    * of a node value, such as `{ ...render, params }`, is a new node description without outputs of
    * its own: read its outputs from the node `addNode` returns for it. A clip
    * returns a reference that outputs what its template does. A reference has the `out` of a node
-   * value of its kind.
+   * value of its kind, and a `render_3d`'s has the `mattes` its `mattes` param lists.
    */
   addNode<TClip extends ClipValue>(node: TClip): CompositionNode<"clip"> & ClipReferenceTo<TClip>;
+  addNode<const TNode extends NodeInput<"render_3d"> & { readonly type: "render_3d" }>(
+    node: TNode,
+  ): WithMattes<MatteNamesOf<TNode>, WithOuts<"render_3d", CompositionNode<"render_3d">>>;
   addNode<TKind extends NodeKind>(
     node: NodeInput<TKind> & { readonly type: TKind },
   ): TKind extends NodeKind ? WithOuts<TKind, CompositionNode<TKind>> : never;
@@ -495,7 +509,9 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     TKind extends NodeKind,
     TPort extends NodeInputPortName<TKind> = NodeInputPortName<TKind>,
   >(
-    from: ConnectSource<NodeInputPortKind<NoInfer<TKind>, NoInfer<TPort>>>,
+    from:
+      | ConnectSource<NodeInputPortKind<NoInfer<TKind>, NoInfer<TPort>>>
+      | MatteSource<NoInfer<TKind>, NoInfer<TPort>>,
     to: number | { readonly id: number; readonly type?: TKind },
     options: ConnectOptions<NoInfer<TKind>, TPort>,
   ): this {

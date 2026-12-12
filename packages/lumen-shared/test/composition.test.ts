@@ -254,6 +254,28 @@ describe("Composition inputs", () => {
     ).toThrow("A `render_3d` node value is read before it is added to this composition.");
   });
 
+  test("a matte read by name connects the packed `matte` output with its name", () => {
+    const composition = new Composition();
+    const render = nodes.render_3d({ scene: nodes.merge_3d({}), mattes: ["product", "floor"] });
+    composition.addNode(
+      nodes.merge({ base: render.out.color, overlay: render, mask: render.mattes.floor }),
+    );
+    const hero = composition.addNode({
+      type: "render_3d",
+      params: { mattes: ["hero"] },
+      inputs: { scene: 0 },
+    });
+    const blur = composition.addNode({ type: "lens_blur", inputs: { source: hero } });
+    composition.connect(hero.mattes.hero, blur, { toPort: "mask" });
+
+    expect(composition.toJSON().connections.filter((c) => c.to_port === "mask")).toEqual([
+      { from_node: 1, from_port: "matte", matte: "floor", to_node: 2, to_port: "mask" },
+      { from_node: hero.id, from_port: "matte", matte: "hero", to_node: blur.id, to_port: "mask" },
+    ]);
+    expect(Object.keys(render.mattes)).toEqual(["product", "floor"]);
+    expect(Object.keys(render)).not.toContain("mattes");
+  });
+
   test("a spread variant of a node value is a second node, read through its own handle", () => {
     const composition = new Composition();
     const base = nodes.render_3d({ scene: nodes.merge_3d({}) });

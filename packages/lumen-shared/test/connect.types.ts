@@ -124,3 +124,40 @@ const missingOutput: NodeOutputName = "roughness";
 // @ts-expect-error background names no `depth` output
 const exactOutput: NodeOutputName<"background"> = "depth";
 void [anyOutput, unionOutput, unionKind, missingOutput, exactOutput];
+
+// A `render_3d` names each matte its `mattes` lists, for a `mask` with a `mask_mode`.
+const products = nodes.render_3d({ scene: group, mattes: ["product", "floor"] });
+composition.addNode({
+  type: "merge",
+  inputs: { base: products.out.color, overlay: background, mask: products.mattes.product },
+});
+nodes.lens_blur({ source: products.out.color, mask: products.mattes.floor });
+// @ts-expect-error `mattes` lists no `shadow`
+void products.mattes.shadow;
+// @ts-expect-error a matte read by name feeds only a `mask`
+composition.addNode({ type: "merge", inputs: { base: products.mattes.product } });
+// @ts-expect-error opacity has no `mask_mode` to read a matte by name with
+composition.addNode({ type: "opacity", inputs: { source: products.mattes.product } });
+// @ts-expect-error a render without `mattes` names none
+void nodes.render_3d({ scene: group }).mattes.product;
+// @ts-expect-error shape_3d has no mattes
+void nodes.shape_3d().mattes;
+
+const hero = composition.addNode({
+  type: "render_3d",
+  params: { mattes: ["hero"] },
+  inputs: { scene: group },
+});
+composition.connect(hero.mattes.hero, merge, { toPort: "mask" });
+// @ts-expect-error a matte read by name feeds only a `mask`
+composition.connect(hero.mattes.hero, merge, { toPort: "base" });
+// @ts-expect-error `mattes` lists no `villain`
+void hero.mattes.villain;
+const addedProducts = composition.addNode(products);
+composition.connect(addedProducts.mattes.floor, merge, { toPort: "mask" });
+// @ts-expect-error `mattes` lists no `hero`
+void addedProducts.mattes.hero;
+// @ts-expect-error a render without `mattes` names none
+void render.mattes.product;
+const listed: string[] = ["any"];
+void nodes.render_3d({ scene: group, mattes: listed }).mattes.whatever;

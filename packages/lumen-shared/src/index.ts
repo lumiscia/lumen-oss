@@ -26,6 +26,8 @@ export type {
   ExpressionInput,
   NodeFunctions,
   NodeInput,
+  NodeMatteOf,
+  NodeMattes,
   NodeOutput,
   NodeOutputOf,
   NodeOuts,
