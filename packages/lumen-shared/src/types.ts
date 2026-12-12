@@ -278,16 +278,18 @@ type WithExpressionParams<
   TNode extends { readonly params?: object },
 > = Omit<TNode, "params"> & {
   readonly params?: {
-    readonly [K in keyof NonNullable<TNode["params"]>]:
-      | ExpressionInput<NonNullable<TNode["params"]>[K]>
-      | AssetParamInput<TKind, K>;
+    readonly [
+      K in keyof NonNullable<TNode["params"]>
+    ]: K extends keyof (typeof nodeMediaSources)[TKind]
+      ? NonNullable<TNode["params"]>[K] | AssetParamInput<TKind, K>
+      : ExpressionInput<NonNullable<TNode["params"]>[K]> | AssetParamInput<TKind, K>;
   };
 };
 
 /** The asset reference a `TKind` node's param `K` takes, if it reads media or a font. */
 type AssetParamInput<TKind extends NodeKind, K> = K extends keyof (typeof nodeMediaSources)[TKind]
   ? (typeof nodeMediaSources)[TKind][K] extends { readonly kinds: readonly (infer TAsset)[] }
-    ? AssetRef<string, TAsset & AssetKind>
+    ? AssetRef<string, TAsset & AssetKind> | AssetRead<TAsset & AssetPropKind>
     : never
   : K extends "font_family"
     ? AssetRef<string, "font">

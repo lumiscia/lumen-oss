@@ -59,6 +59,10 @@ const card = defineComposition({
     c.addAudio({ source: p.reel, startSeconds: 0, durationSeconds: 1 });
     // @ts-expect-error an image prop is no audio source
     c.addAudio({ source: p.photo, startSeconds: 0, durationSeconds: 1 });
+    // @ts-expect-error template sources can only read an asset prop
+    c.addNode({ type: "media_in", params: { source: uppercase("logo") } });
+    // @ts-expect-error a model cannot read an image prop
+    c.addNode({ type: "model_3d", params: { source: p.photo } });
     return c.addNode({ type: "media_in", params: { source: p.photo } });
   },
 });
