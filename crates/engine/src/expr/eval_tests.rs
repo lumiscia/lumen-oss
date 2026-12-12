@@ -13,6 +13,7 @@ fn test_context() -> ExpressionContext<'static> {
         height: 1080,
         graph: None,
         media: None,
+        assets: None,
         glyph: None,
         instance: None,
         props: None,
@@ -1948,6 +1949,25 @@ impl crate::media::MediaStore for RobotoWithInter {
     fn text_session(&self) -> Option<&crate::media::TextSession> {
         Some(&self.session)
     }
+}
+
+#[test]
+fn text_measured_in_a_declared_font_needs_that_font() {
+    let fonts = RobotoWithInter::default();
+    let assets = [("Brand".to_string(), crate::media::AssetKind::Font)].into();
+    let width = Expression::parse("text_width('a', 16, 0, 'Brand')").unwrap();
+    let ctx = ExpressionContext {
+        media: Some(&fonts),
+        ..test_context()
+    };
+    assert!(width.evaluate(&ctx).is_ok());
+    let error = width
+        .evaluate(&ExpressionContext {
+            assets: Some(&assets),
+            ..ctx
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "media.not_found", "{error}");
 }
 
 #[test]

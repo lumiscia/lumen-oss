@@ -552,11 +552,12 @@ mod tests {
         let composition: Composition = lumen_engine::json::parse_value(&serde_json::json!({
             "timeline": { "fps": 30, "duration_frames": 1 },
             "render_settings": { "width": 8, "height": 8 },
+            "assets": { "a.cube": "lut", "b.cube": "lut", "photo.png": "image" },
             "nodes": [
                 { "id": 1, "type": "background" },
                 { "id": 2, "type": "color_grade", "params": { "lut_source": "a.cube" } },
                 { "id": 3, "type": "color_grade", "params": { "lut_source": "b.cube" } },
-                { "id": 4, "type": "media_in", "params": { "kind": "image", "source": "photo.png" } },
+                { "id": 4, "type": "media_in", "params": { "source": "photo.png" } },
                 { "id": 5, "type": "media_output" }
             ],
             "connections": [

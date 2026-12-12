@@ -46,12 +46,11 @@ Category: source. Output: raster.
 Params:
 
 - **`alpha`** (`"straight"` | `"premultiplied"`; default `"straight"`) Whether a video's colour is already multiplied by its alpha. Images ignore it.
-- **`kind`** (`"image"` | `"video"`; default `"image"`) Type of external media source.
 - **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hold"`; literal only) What shows once playback is past the range: nothing, its last frame, the range again, or the range back and forth, showing its first and last frames once a turn. A literal.
 - **`range_end_frame`** (integer, at least 0) Source frame the range ends before; the source's end when unset.
 - **`range_start_frame`** (integer, at least 0; default `0`) First source frame of the range.
 - **`reverse`** (boolean; default `false`; literal only) Plays the frames forward play shows in reverse order, from the range's last to `range_start_frame`. A literal.
-- **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path, or a name the host binds to media.
+- **`source`** (string; media: image, video; default `""`) A declared `image` or `video` asset, or an asset prop that holds one.
 
 ## `text`
 

@@ -391,10 +391,11 @@ impl InputContext {
         matches!(self.demuxer().as_ref(), "mpegts" | "flv")
     }
 
-    /// Whether an image demuxer read this input. They report no frame count or duration.
+    /// Whether an image demuxer read this input, a still or an animated GIF or APNG. They may
+    /// report no frame count or duration.
     pub fn is_image(&self) -> bool {
         let name = self.demuxer();
-        name.ends_with("_pipe") || name == "apng"
+        name.ends_with("_pipe") || matches!(name.as_ref(), "apng" | "gif" | "image2")
     }
 
     /// The name of the demuxer that read this input, such as `avi` or `matroska,webm`.

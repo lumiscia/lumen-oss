@@ -75,14 +75,17 @@ fn check(args: &CheckArgs) -> Result<bool> {
     let raw = args.source.read_composition()?;
     let media_store = args.source.media_store()?.explaining_missing_sources();
     let known_font = |family: &str| media_store.resolve(family, AssetKind::Font).is_ok();
-    let resolved = lumen_engine::json::read_document(&raw).and_then(|root| {
-        lumen_engine::json::resolve_timing_from_store(&root, &media_store)
-            .map(|resolved| resolved.into_owned())
+    let checked = lumen_engine::json::read_document(&raw).and_then(|root| {
+        let resolved = lumen_engine::json::resolve_timing_from_store(&root, &media_store)?;
+        let composition = lumen_engine::json::parse_value(&resolved)?;
+        Ok(lumen_engine::json::check_composition(
+            &composition,
+            &root,
+            Some(&known_font),
+            Some(&media_store),
+        ))
     });
-    let report = CheckReport::new(match resolved {
-        Ok(root) => lumen_engine::json::check_value(&root, Some(&known_font), Some(&media_store)),
-        Err(error) => error.into_diagnostics(),
-    });
+    let report = CheckReport::new(checked.unwrap_or_else(|error| error.into_diagnostics()));
     let diagnostics = &report.diagnostics;
     match args.format {
         Format::Json => println!("{}", serde_json::to_string(&report)?),

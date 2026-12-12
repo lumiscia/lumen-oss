@@ -10,6 +10,12 @@ import type { MediaDependency } from "./lifecycle.js";
 import { sameMediaInput } from "./source.js";
 import type { MediaInputFormat, MediaSourceInput } from "./types.js";
 
+/** What the wasm lists a composition needing, with the kind each asset is declared as. */
+export type PreviewInventory = MediaInventory & {
+  readonly assets?: Readonly<Record<string, AssetKind>>;
+  readonly timing?: Readonly<Record<string, readonly AssetKind[]>>;
+};
+
 /** What the host passes for a source in `media`, with its source made absolute. */
 export interface PreviewMediaEntry {
   fps?: number | null;
@@ -67,12 +73,11 @@ export function refusedSource(source: string): string | null {
 
 /**
  * The dependencies of a composition, from what the engine lists it needing and what the host
- * passes: one for each source and kind it is read as, and one for each font. The visual kinds of
- * one use are alternatives, of which the entry's kind picks; its audio, and the kinds of other
- * uses, are each needed.
+ * passes: one for each source and kind it is read as, one for each asset as its declared kind
+ * whatever reads it, and one for each font.
  */
 export function previewDependencies(
-  inventory: MediaInventory,
+  inventory: PreviewInventory,
   media: ReadonlyMap<string, PreviewMediaEntry>,
   fonts: ReadonlyMap<string, MediaSourceInput>,
 ): PreviewMediaDependency[] {
@@ -89,30 +94,16 @@ export function previewDependencies(
     }
   };
 
-  for (const { source, uses, kinds: requested } of inventory.media) {
-    // A metadata-only source has no node or clip use to select a kind.
-    if (!uses.length) {
-      const entry = media.get(source);
-      const path = entry && sourceName(entry.source).split(/[?#]/, 1)[0];
-      const inferred =
-        path && /\.(wav|mp3|aac|flac|oga|ogg|m4a|opus)$/i.test(path)
-          ? "audio"
-          : path && /\.(png|webp|jpg|jpeg|avif|gif)$/i.test(path)
-            ? "image"
-            : "video";
-      const kind =
-        entryKind(entry, requested) ?? (requested.includes(inferred) ? inferred : requested[0]);
-      if (kind) add(source, kind, undefined, requested);
-    }
+  for (const { source, uses } of inventory.media) {
     for (const { at, kinds } of uses) {
-      if (kinds.includes("audio")) {
-        add(source, "audio", at, ["audio"]);
+      for (const kind of kinds) {
+        add(source, kind, at, [kind]);
       }
-      const visual = kinds.filter((kind) => kind !== "audio");
-      const kind = entryKind(media.get(source), visual) ?? visual[0];
-      if (kind) {
-        add(source, kind, at, visual);
-      }
+    }
+    // A video read only for its sound or its metadata still has its frames.
+    const declared = inventory.assets?.[source];
+    if (declared !== undefined && declared !== "font") {
+      add(source, declared, undefined, [declared]);
     }
   }
 
@@ -128,11 +119,12 @@ export function previewDependencies(
 }
 
 /**
- * The host's `media`, `fonts` and `assets` as `media` and `fonts`: an asset binds as a font for a
+ * The host's `media`, `fonts` and `assets` as `media` and `fonts`: an asset binds as a font when
+ * it is declared as one, and as media otherwise. A name nothing declares binds as a font for a
  * family the composition names, and as media otherwise or when it also names it as a source.
  */
 export function bindInputs(
-  inventory: MediaInventory,
+  inventory: PreviewInventory,
   inputs: Iterable<PreviewInput>,
 ): { fonts: Map<string, MediaSourceInput>; media: Map<string, PreviewMediaEntry> } {
   const families = new Set(inventory.fonts.map(({ family }) => family));
@@ -141,11 +133,13 @@ export function bindInputs(
   const media = new Map<string, PreviewMediaEntry>();
   for (const input of inputs) {
     const { name, role } = input;
-    const family = families.has(name);
-    if (role === "font" || (role === "asset" && family)) {
+    const declared = inventory.assets?.[name];
+    const font = declared === undefined ? families.has(name) : declared === "font";
+    const source = declared === undefined ? !font || sources.has(name) : !font;
+    if (role === "font" || (role === "asset" && font)) {
       fonts.set(name, input.source);
     }
-    if (role === "media" || (role === "asset" && (!family || sources.has(name)))) {
+    if (role === "media" || (role === "asset" && source)) {
       media.set(name, input);
     }
   }
@@ -173,14 +167,10 @@ function dependency(
     ...base,
     load: { failure: { source, wanted, ...(at && { at }), ...failure } },
   });
-  const refused = refusedSource(source);
-  if (refused !== null) {
-    return fail({ code: "media.not_found", details: refused });
-  }
   if (!entry) {
     return fail({
       code: "media.not_found",
-      details: "`media` has no entry by this name",
+      details: refusedSource(source) ?? "`media` has no entry by this name",
     });
   }
   if (entry.kind !== undefined && !wanted.includes(entry.kind) && kind !== "audio") {
@@ -202,60 +192,4 @@ function dependency(
       },
     },
   };
-}
-
-/** The kind an entry says it holds, by its `kind` or its blob's type, if `kinds` reads it. */
-function entryKind(
-  entry: PreviewMediaEntry | undefined,
-  kinds: readonly AssetKind[],
-): AssetKind | undefined {
-  const kind = entry?.kind ?? (entry && sourceKind(entry.source));
-  return kind !== undefined && kinds.includes(kind) ? kind : undefined;
-}
-
-/** The kind a source says it holds: by its blob's type, or a `.cube` file name or URL path. */
-function sourceKind(source: MediaSourceInput): MediaSourceKind | undefined {
-  if (isCubeName(source)) {
-    return "lut";
-  }
-  const blob =
-    source instanceof Blob
-      ? source
-      : typeof source === "object" && "kind" in source && source.kind === "blob"
-        ? source.blob
-        : null;
-  if (blob?.type === "model/gltf-binary") {
-    return "model";
-  }
-  const group = blob?.type.split("/")[0];
-  return group === "audio" || group === "image" || group === "video" ? group : undefined;
-}
-
-function isCubeName(source: MediaSourceInput): boolean {
-  // A query or fragment that happens to end in `.cube` names nothing.
-  return /\.cube$/i.test(sourceName(source).split(/[?#]/, 1)[0] ?? "");
-}
-
-/** The file name or URL a source carries, or an empty string for bytes. */
-function sourceName(source: MediaSourceInput): string {
-  if (typeof source === "string") {
-    return source;
-  }
-  if (source instanceof URL) {
-    return source.pathname;
-  }
-  if (source instanceof Request) {
-    return source.url;
-  }
-  if (source instanceof File) {
-    return source.name;
-  }
-  if (typeof source === "object" && "kind" in source) {
-    return source.kind === "url"
-      ? sourceName(source.url)
-      : source.kind === "blob"
-        ? sourceName(source.blob)
-        : "";
-  }
-  return "";
 }

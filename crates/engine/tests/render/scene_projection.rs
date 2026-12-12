@@ -130,6 +130,7 @@ fn a_model_camera_in_a_scaled_template_frames_the_projection_and_the_render_alik
         json!([model(1, json!({ "source": "rig.glb", "camera": "0" }))]),
     );
     scene.0["compositions"] = json!({ "rig": template.0 });
+    scene = scene.assets(json!({ "rig.glb": "model" }));
     let frame = frame_of(scene, &gradient().model("rig.glb", rig));
     for (x, y) in (0..64).flat_map(|y| (0..64).map(move |x| (x, y))) {
         let expected = [x as u8 * 4, y as u8 * 4, 128, 255];

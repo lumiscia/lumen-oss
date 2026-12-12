@@ -19,28 +19,6 @@ fn group_tokens(meta: &DelegateField) -> Option<proc_macro2::TokenStream> {
         .then(|| quote!(<#ty as ::lumen_engine::node::Delegated>::Delegate))
 }
 
-/// The `MediaParam` of the field `meta` if it declares `#[media(...)]`, with its selector resolved
-/// to that field's param id.
-fn media_param_tokens(
-    metas: &[DelegateField],
-    meta: &DelegateField,
-) -> Result<Option<proc_macro2::TokenStream>> {
-    let Some(media) = &meta.property.media else {
-        return Ok(None);
-    };
-    let selector = match &media.by {
-        Some(by) => {
-            let selector = metas
-                .iter()
-                .find(|other| other.ident == *by && !other.property.flatten)
-                .ok_or_else(|| syn::Error::new(by.span(), "`by` names no param of this struct"))?;
-            Some(&selector.property.id)
-        }
-        None => None,
-    };
-    Ok(Some(media.tokens(&meta.property.id, selector)))
-}
-
 pub(crate) fn expand_struct_delegate(
     input: &DeriveInput,
     fields: &Fields,
@@ -67,8 +45,11 @@ pub(crate) fn expand_struct_delegate(
 
     let media_params = metas
         .iter()
-        .map(|meta| media_param_tokens(&metas, meta))
-        .collect::<Result<Vec<_>>>()?;
+        .map(|meta| {
+            let property = &meta.property;
+            (property.media.as_ref()).map(|media| media.tokens(&property.id))
+        })
+        .collect::<Vec<_>>();
 
     let delegate_fields = metas.iter().map(|meta| {
         let ident = &meta.ident;
@@ -255,13 +236,9 @@ pub(crate) fn expand_struct_delegate(
         let Some(media) = media else {
             return quote!();
         };
-        let selected = match meta.property.media.as_ref().and_then(|media| media.by.as_ref()) {
-            Some(by) => quote!(::lumen_engine::node::selected_media_kind(&self.#by, param.kinds)),
-            None => quote!(None),
-        };
         quote! {
             let param = #media;
-            f(::lumen_engine::node::MediaSource::new(&param, &self.#ident, #selected));
+            f(::lumen_engine::node::MediaSource::new(&param, &self.#ident));
         }
     });
     let field_ids = metas.iter().map(|meta| match group_tokens(meta) {

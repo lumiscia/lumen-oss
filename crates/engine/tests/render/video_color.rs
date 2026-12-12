@@ -144,8 +144,9 @@ fn shown(frame: YuvFrame) -> Vec<[f64; 3]> {
     let media = TestMedia::default().yuv_video("clip", width, height, frame);
     let composition = scene(
         (width, height),
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "clip" } }]),
     )
+    .assets(json!({ "clip": "video" }))
     .into();
     render_working_space(&mut gpu().renderer(), &composition, 0.0, &media)
         .into_iter()
@@ -300,8 +301,9 @@ fn a_video_whose_colour_tags_are_not_converted_warns_once() {
         .color_warning("clip", details);
     let composition = scene(
         (1, 1),
-        json!([{ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "clip" } }]),
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "clip" } }]),
     )
+    .assets(json!({ "clip": "video" }))
     .frames(2)
     .into();
     let mut renderer = gpu().renderer();

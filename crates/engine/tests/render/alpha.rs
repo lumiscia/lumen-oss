@@ -43,6 +43,8 @@ struct Source {
     name: &'static str,
     canvas: (u32, u32),
     node: Value,
+    /// The assets `node` reads, by name.
+    assets: Value,
     media: TestMedia,
     /// A pixel showing the translucent colour with all of its coverage.
     inside: (u32, u32),
@@ -127,7 +129,7 @@ fn video_source(directory: &std::path::Path) -> Option<Source> {
     let media = TestMedia::default().yuv_video("plate", width, height, (*frame).clone());
     Some(media_source(
         "video",
-        json!({ "kind": "video", "source": "plate" }),
+        json!({ "source": "plate" }),
         media,
         3,
     ))
@@ -138,6 +140,7 @@ fn media_source(name: &'static str, params: Value, media: TestMedia, tolerance: 
         name,
         canvas: MEDIA_SIZE,
         node: json!({ "id": 1, "type": "media_in", "params": params }),
+        assets: json!({ "plate": name }),
         media,
         inside: (MEDIA_SIZE.0 - 2, MEDIA_ROW),
         outside: (2, MEDIA_ROW),
@@ -153,6 +156,7 @@ fn text_source() -> Source {
             "content": "I", "font_family": "Inter", "font_size": 96, "position": [10, 2],
             "color": STRAIGHT
         } }),
+        assets: json!({}),
         media: text_pixels::media(),
         inside: TEXT_INSIDE,
         outside: TEXT_OUTSIDE,
@@ -173,13 +177,18 @@ fn at(point: (u32, u32), color: [u8; 4]) -> (u32, u32, [u8; 4]) {
 }
 
 fn row(source: &Source, name: &str, scene: Scene, probes: Vec<(u32, u32, [u8; 4])>) -> Case {
-    Case::new(
+    source_case(
+        source,
         format!("{}: {name}", source.name),
         scene,
         Expect::Probes(probes),
     )
-    .media(source.media.clone())
     .tolerance(source.tolerance)
+}
+
+/// A case of `scene`, which shows `source`.
+fn source_case(source: &Source, name: String, scene: Scene, expect: Expect) -> Case {
+    Case::new(name, scene.assets(source.assets.clone()), expect).media(source.media.clone())
 }
 
 /// The source as it is stored.
@@ -268,7 +277,8 @@ fn rows(source: &Source) -> Vec<Case> {
 fn filtered_edge_rows(source: &Source) -> Vec<Case> {
     let edge = (MEDIA_EDGE, MEDIA_ROW);
     vec![
-        Case::new(
+        source_case(
+            source,
             format!("{}: transform filters by coverage", source.name),
             through(
                 source,
@@ -281,10 +291,10 @@ fn filtered_edge_rows(source: &Source) -> Vec<Case> {
                 at(source.outside, CLEAR),
             ]),
         )
-        .media(source.media.clone())
         .tolerance(source.tolerance),
         // Only the shadow reaches these columns, at the source's alpha.
-        Case::new(
+        source_case(
+            source,
             format!("{}: shadow of the translucent part", source.name),
             through(
                 source,
@@ -294,7 +304,6 @@ fn filtered_edge_rows(source: &Source) -> Vec<Case> {
             ),
             Expect::Probes(vec![at((MEDIA_EDGE - 2, MEDIA_ROW), [0, 0, 0, 128])]),
         )
-        .media(source.media.clone())
         .tolerance(source.tolerance),
     ]
 }
@@ -335,12 +344,12 @@ fn blur_row(source: &Source) -> Case {
             assert_eq!(far[3], 0, "the blur reached {outside:?}: {far:?}");
         }
     };
-    Case::new(
+    source_case(
+        source,
         format!("{}: blur", source.name),
         through(source, "blur", json!({ "radius": 1 })),
         Expect::Custom(Box::new(keeps_its_colour)),
     )
-    .media(source.media.clone())
 }
 
 #[test]

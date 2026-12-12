@@ -19,7 +19,7 @@ const clip = await lumen.uploadMedia({
 });
 
 // The composition reads `clip` by name, and the render binds that name to the upload.
-const render = await lumen.render(createComposition("clip"), { assets: { clip } });
+const render = await lumen.render(createComposition(), { assets: { clip } });
 try {
   const done = await lumen.waitForRender(render, {
     onProgress: ({ progress }) => console.log(`${Math.round(progress * 100)}%`),

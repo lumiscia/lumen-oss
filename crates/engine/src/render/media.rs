@@ -49,7 +49,7 @@ pub struct LocalMediaStore {
 impl LocalMediaStore {
     pub fn new(root: PathBuf, config: &RenderConfig) -> Self {
         let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
-        let fonts = FontCatalog::new(config.font_dir(), &root);
+        let fonts = FontCatalog::new(config.font_dir(), &root, config.system_fonts);
         tracing::info!(
             media_root = %root.display(),
             prefer_hardware_decode = video_options.prefer_hardware_decode,
@@ -192,6 +192,17 @@ impl LocalMediaStore {
             .inspect_err(|error| {
                 tracing::warn!(source, %error, "failed opening video media resolver");
             })?;
+            // Uploads classify a file this way too, so a still is never a video on any host.
+            if resolver.is_image() {
+                let wanted = [AssetKind::Video];
+                let failure = MediaFailure::wrong_kind(
+                    source,
+                    &wanted,
+                    Some(AssetKind::Image),
+                    "the file is an image",
+                );
+                return Err(failure.into());
+            }
             tracing::info!(
                 source,
                 width = resolver.metadata().width,
@@ -428,7 +439,7 @@ impl SourceChecker for LocalMediaStore {
     }
 
     fn checks_font(&self, family: &str) -> bool {
-        self.bindings.asset(family).is_some()
+        self.bindings.binds(family)
     }
 }
 
@@ -482,7 +493,7 @@ impl MediaStore for LocalMediaStore {
     }
 
     fn requires_font(&self, family: &str) -> bool {
-        self.bindings.asset(family).is_some()
+        self.bindings.binds(family)
     }
 }
 
@@ -670,10 +681,9 @@ mod tests {
         }
     }
 
-    /// The cases `@lumiscia/lumen-preview` checks too, so the server and the browser preview accept
-    /// the same sources for the same composition.
+    /// Which sources resolve under the media root.
     #[test]
-    fn sources_resolve_as_the_browser_preview_resolves_them() {
+    fn sources_resolve_only_inside_the_media_root() {
         #[derive(serde::Deserialize)]
         struct Case {
             source: String,
@@ -985,6 +995,39 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_file_must_hold_the_kind_it_is_opened_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        image::RgbaImage::new(4, 4)
+            .save(root.join("still.png"))
+            .unwrap();
+        let video = [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=32x16:rate=30:duration=0.2",
+        ];
+        if !ffmpeg(
+            &[&video[..], &["-c", "libx264"]].concat(),
+            &root.join("clip.mp4"),
+        ) {
+            return;
+        }
+        let bindings = MediaBindings::from_json(
+            r#"{ "film": { "file": "still.png" }, "photo": { "file": "clip.mp4" } }"#,
+        )
+        .unwrap();
+        let store = LocalMediaStore::new(root, &RenderConfig::default()).with_bindings(bindings);
+        for (name, kind) in [("film", AssetKind::Video), ("photo", AssetKind::Image)] {
+            let Err(error) = store.resolve(name, kind) else {
+                panic!("`{name}` resolved as {kind}");
+            };
+            assert_eq!(error.code(), "media.wrong_kind", "{name}: {error}");
+            assert!(error.to_string().contains(name), "{error}");
+        }
+    }
+
+    #[test]
     fn a_bound_name_resolves_and_checks_as_its_file_under_the_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
@@ -1264,6 +1307,7 @@ mod tests {
         let sources = crate::media::BoundSources {
             assets: &assets,
             bindings: &bindings,
+            staged: &|name| name == "clips/a.png",
         };
 
         assert_eq!(
@@ -1314,11 +1358,16 @@ mod tests {
                 "{gone}"
             );
         }
+        // A name the host staged is read from its files, and one bound to nothing is missing.
         assert!(
             sources
                 .check_source("clips/a.png", &[AssetKind::Image])
                 .is_ok()
         );
+        let unbound = sources
+            .check_source("clips/b.png", &[AssetKind::Image])
+            .unwrap_err();
+        assert_eq!(unbound.code(), "media.not_found");
     }
 
     #[test]
@@ -1338,21 +1387,26 @@ mod tests {
             }
         }
         let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
-        let video = crate::json::probe_media_timing(&store, "clip.mp4").unwrap();
+        let probe = |source, kind| crate::json::probe_media_timing(&store, source, kind);
+        let video = probe("clip.mp4", AssetKind::Video).unwrap();
         assert_eq!(
             (video.width, video.height, video.frames, video.fps),
             (Some(32), Some(16), Some(60), Some(60000.0 / 1001.0))
         );
-        let audio = crate::json::probe_media_timing(&store, "tone.wav").unwrap();
+        let audio = probe("tone.wav", AssetKind::Audio).unwrap();
         assert!(
             audio.frames.is_none() && (audio.duration_seconds.unwrap() - 0.5).abs() < 1e-3,
             "{audio:?}"
         );
+        // Media is read only as its declared kind.
+        let error = probe("tone.wav", AssetKind::Video).unwrap_err();
+        assert_eq!(error.code(), "media.wrong_kind", "{error}");
 
         let document = |duration_frames: &str| {
             serde_json::json!({
                 "timeline": { "fps": 60000.0 / 1001.0, "duration_frames": duration_frames },
                 "render_settings": { "width": 32, "height": 16 },
+                "assets": { "clip.mp4": "video", "tone.wav": "audio", "missing.mp4": "video" },
                 "audio": {
                     "tracks": [{ "id": "a" }],
                     "clips": [{
@@ -1372,7 +1426,8 @@ mod tests {
 
         let missing = document("=media_frames('missing.mp4')");
         let error = crate::json::resolve_timing_from_store(&missing, &store).unwrap_err();
-        assert!(error.to_string().contains("not found"), "{error}");
+        let codes: Vec<_> = error.diagnostics().iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["media.not_found"], "{error}");
 
         // A server reads only uploaded media before the render starts.
         let staged = |name: &str| name == "tone.wav";

@@ -51,6 +51,7 @@ fn composition() -> serde_json::Value {
     json!({
         "timeline": { "fps": 30, "duration_frames": 75 },
         "render_settings": { "width": 64, "height": 64 },
+        "assets": { "tone.wav": "audio" },
         "compositions": {
             "sting": {
                 "timeline": { "fps": 30, "duration_frames": 30 },

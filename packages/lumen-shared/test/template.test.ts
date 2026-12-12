@@ -162,7 +162,7 @@ describe("defineComposition", () => {
     const card = defineComposition({
       name: "card",
       props,
-      root: n.media_in({ kind: "image", source: props.mark }),
+      root: n.media_in({ source: props.mark }),
     });
     const film = composition({ root: card.clip({ props: { mark: assets.logo } }) });
     expect(film.toJSON().nodes[0]?.params).toMatchObject({ props: { mark: "logo" } });

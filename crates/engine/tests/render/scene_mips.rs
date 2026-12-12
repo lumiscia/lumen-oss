@@ -47,12 +47,13 @@ fn tilted_plane(
     let scene = scene(
         (128, 128),
         json!([
-            { "id": 10, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+            { "id": 10, "type": "media_in", "params": { "source": "plate" } },
             plane(1, 10, json!({ "width": 4, "rotation": [-60, 0, 0], "sampling": sampling })),
             { "id": 100, "type": "render_3d", "params": { "supersample": supersample },
               "in": { "scene": 1 } },
         ]),
-    );
+    )
+    .assets(json!({ "plate": "image" }));
     (
         scene.into(),
         TestMedia::default().image("plate", size, size, pixels),
@@ -147,7 +148,9 @@ fn model_screen(pixels: Vec<u8>, size: u32) -> (Composition, TestMedia) {
           "params": { "supersample": 1, "width": 160, "height": 160 } },
     ]);
     (
-        scene((160, 160), nodes).into(),
+        scene((160, 160), nodes)
+            .assets(json!({ "plate": "image", "tv.glb": "model" }))
+            .into(),
         TestMedia::default()
             .image("plate", size, size, pixels)
             .model("tv.glb", tv),
@@ -273,6 +276,7 @@ fn mips_of_a_raster_that_stays_the_same_are_made_once() {
                 { "id": 100, "type": "render_3d", "params": {}, "in": { "scene": 3 } },
             ]),
         )
+        .assets(json!({ "plate": "image" }))
         .frames(4)
         .into();
         let mut renderer = gpu.renderer();
@@ -283,8 +287,7 @@ fn mips_of_a_raster_that_stays_the_same_are_made_once() {
             })
             .collect::<Vec<_>>()
     };
-    let image =
-        json!({ "id": 10, "type": "media_in", "params": { "kind": "image", "source": "plate" } });
+    let image = json!({ "id": 10, "type": "media_in", "params": { "source": "plate" } });
     let still = passes(
         image,
         TestMedia::default().image("plate", 512, 512, checker(512)),

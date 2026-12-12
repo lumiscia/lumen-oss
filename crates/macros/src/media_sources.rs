@@ -4,7 +4,7 @@ use syn::{Data, DeriveInput, Fields, LitStr, Result};
 use crate::common::MediaAttr;
 
 /// `MEDIA_PARAMS` and `for_each_media_source` for a struct whose `String` fields carry
-/// `#[media(...)]`, which `by` does not apply to.
+/// `#[media(...)]`.
 pub(crate) fn expand(input: &DeriveInput) -> Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let Data::Struct(data) = &input.data else {
@@ -26,17 +26,11 @@ pub(crate) fn expand(input: &DeriveInput) -> Result<proc_macro2::TokenStream> {
         let Some(media) = MediaAttr::parse(&field.attrs)? else {
             continue;
         };
-        if let Some(by) = &media.by {
-            return Err(syn::Error::new(
-                by.span(),
-                "`by` only applies to node params",
-            ));
-        }
         let field_ident = field.ident.as_ref().expect("named field");
         let name = LitStr::new(&field_ident.to_string(), field_ident.span());
-        let param = media.tokens(&name, None);
+        let param = media.tokens(&name);
         visits.push(quote! {
-            f(::lumen_engine::node::MediaSource::new(&#param, &self.#field_ident, None));
+            f(::lumen_engine::node::MediaSource::new(&#param, &self.#field_ident));
         });
         params.push(param);
     }

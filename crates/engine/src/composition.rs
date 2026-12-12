@@ -1,8 +1,11 @@
 #[cfg(test)]
 mod asset_prop_tests;
+mod assets;
 mod expressions;
 mod nesting;
 mod timing;
+
+pub(crate) use assets::unused_assets;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -11,7 +14,7 @@ use crate::{
     error::{At, DocumentError, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
     graph::{Graph, TemplateOutputs},
-    media::{AssetKind, Found, MediaLocation, source_name_problem, walk_media},
+    media::AssetKind,
     node::{
         ClipPropValue, MediaValue, Node, NodeId, NodeKind, OutputPort, PortKind,
         compositing::{clip::Clip, switch::selectable_layers},
@@ -112,6 +115,8 @@ pub struct Scene {
 #[derive(Debug, lumen_macros::StructuralHash)]
 pub struct CompositionBuilder {
     pub scene: Scene,
+    /// The assets the root and its templates read, by name.
+    pub assets: BTreeMap<String, AssetKind>,
     #[structural_hash(skip)] // Audio is independent of what frames record and of GPU caches.
     pub audio: Option<AudioTimeline>,
     /// Templates that `clip` nodes instantiate, by name.
@@ -328,9 +333,6 @@ pub(crate) fn media_expression_problem(
     let def = props?.get(name)?;
     let wanted = reads.first().map_or("image", |kind| kind.name());
     match def.kind {
-        PropKind::Asset(kind) if reads.len() > 1 => Some(format!(
-            "asset prop `{name}` holds {kind}; set `kind` to a literal so the source is known before rendering"
-        )),
         PropKind::Asset(kind) if asset_reads(kind, reads).is_empty() => Some(format!(
             "asset prop `{name}` holds {kind}, and this param reads {}",
             asset_kind_list(reads)
@@ -342,37 +344,6 @@ pub(crate) fn media_expression_problem(
             other.name()
         )),
     }
-}
-
-/// An error for each source and font family `composition` holds as a literal that
-/// [`source_name_problem`] refuses, located where it is written.
-fn reserved_name_errors(composition: &Composition) -> Vec<LumenError> {
-    let mut errors = Vec::new();
-    walk_media(composition, &mut |found| {
-        let (name, at) = match found {
-            Found::Media { source, at, .. } => (source, at),
-            Found::Font { family, at } => (family, MediaLocation::Node(at)),
-        };
-        let Some(problem) = source_name_problem(name) else {
-            return;
-        };
-        errors.push(match at {
-            MediaLocation::Node(at) => DocumentError::InvalidParam {
-                at: at.at(),
-                details: format!("`{}`: {problem}", at.param),
-            }
-            .into(),
-            MediaLocation::AudioClip {
-                template, index, ..
-            } => GraphValidationError::InvalidAudio {
-                at: At::default().in_template(template.as_deref()),
-                field: format!("/audio/clips/{index}/source_id").into(),
-                details: problem,
-            }
-            .into(),
-        });
-    });
-    errors
 }
 
 /// What's wrong with the first media param of `node`, located at the param.
@@ -416,6 +387,17 @@ impl Composition {
 
     pub fn audio(&self) -> Option<&AudioTimeline> {
         self.parts.audio.as_ref()
+    }
+
+    /// The assets the root and its templates read, by name.
+    pub fn assets(&self) -> &BTreeMap<String, AssetKind> {
+        &self.parts.assets
+    }
+
+    /// Whether text in `family` must load it rather than fall back, as a family declared as a
+    /// `font` asset must.
+    pub(crate) fn requires_font(&self, family: &str) -> bool {
+        self.parts.assets.get(family) == Some(&AssetKind::Font)
     }
 
     /// Whether the root or any template has an audio clip, so a render may have sound.
@@ -547,6 +529,7 @@ impl CompositionBuilder {
                 timeline,
                 render_settings,
             },
+            assets: BTreeMap::new(),
             audio: None,
             compositions: BTreeMap::new(),
             shaders: BTreeMap::new(),
@@ -556,8 +539,8 @@ impl CompositionBuilder {
 
     /// Validates the composition: the timeline and canvas of the root and each template, its
     /// graphs, the clips that instantiate templates, the props its expressions read, that no
-    /// template instantiates itself, the defaults of template props, its audio timeline, and its
-    /// shaders.
+    /// template instantiates itself, the defaults of template props, its audio timeline, its
+    /// shaders, and that the media it reads is declared in `assets`.
     pub fn build(mut self) -> Result<Composition, Vec<LumenError>> {
         let validated = self.validate();
         let shaders = match (validated, resolve_shaders(&mut self)) {
@@ -572,6 +555,7 @@ impl CompositionBuilder {
             }
         };
         let (shaders, shader_sources) = shaders;
+        assets::assign_media_kinds(&mut self);
         self.scene.graph.index_reads();
         for template in self.compositions.values_mut() {
             template.scene.graph.index_reads();
@@ -588,9 +572,9 @@ impl CompositionBuilder {
                 .collect(),
             parts: self,
         };
-        let reserved = reserved_name_errors(&composition);
-        if !reserved.is_empty() {
-            return Err(reserved);
+        let asset_errors = assets::asset_problems(&composition);
+        if !asset_errors.is_empty() {
+            return Err(asset_errors);
         }
         compile_recorded_shaders(&composition)?;
         Ok(composition)

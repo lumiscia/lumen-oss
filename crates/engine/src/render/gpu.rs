@@ -562,8 +562,9 @@ mod tests {
         super::super::parse_composition(&serde_json::json!({
             "timeline": { "fps": 24, "duration_frames": 1 },
             "render_settings": { "width": 16, "height": 16 },
+            "assets": { source: "image" },
             "nodes": [
-                { "id": 1, "type": "media_in", "params": { "kind": "image", "source": source } },
+                { "id": 1, "type": "media_in", "params": { "source": source } },
                 { "id": 2, "type": "media_output" }
             ],
             "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]

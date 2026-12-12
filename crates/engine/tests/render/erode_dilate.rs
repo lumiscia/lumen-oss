@@ -18,15 +18,15 @@ fn shape_frame(
         .flat_map(|index| shape(index % size, index / size).unwrap_or([0; 4]))
         .collect();
     let media = TestMedia::default().image("shape", size, size, rgba);
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "shape" } }),
-    ];
+    let mut nodes = vec![json!({ "id": 1, "type": "media_in", "params": { "source": "shape" } })];
     if let Some(params) = erode_dilate {
         nodes.push(
             json!({ "id": 2, "type": "erode_dilate", "in": { "source": 1 }, "params": params }),
         );
     }
-    let composition = scene((size, size), Value::Array(nodes)).into();
+    let composition = scene((size, size), Value::Array(nodes))
+        .assets(json!({ "shape": "image" }))
+        .into();
     gpu().with_renderer(|renderer| render(renderer, &composition, 0.0, &media))
 }
 

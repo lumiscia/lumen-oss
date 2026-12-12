@@ -52,7 +52,7 @@ lumen render title.json -o title.webm --alpha --quality high
 | `-o`, `--output <path>` |                         | `.mp4`, `.mov`, `.webm`, `.png`, `.jpg`, or a `%d` name for a sequence. Required. Each file is written beside its name, as a hidden `.lumen-*.partial.<ext>` file, and moved into place once whole, so a failed render keeps any earlier file of that name.                                                                                                        |
 | `--frames <start..end>` |                         | The frames to render, `end` not included, either side optional. Defaults to the whole timeline.                                                                                                                                                                                                                                                                    |
 | `--media-root <dir>`    |                         | Directory media sources must stay inside. Defaults to the current directory.                                                                                                                                                                                                                                                                                       |
-| `--assets <path>`       |                         | JSON file binding names used as sources or font families to files under the media root, as `{ "interview": { "file": "clips/a.mp4" } }`. A bound name wins over a file of that name; other names resolve as usual.                                                                                                                                                 |
+| `--assets <path>`       |                         | JSON file binding the names the composition declares in `assets` to files under the media root, as `{ "interview": { "file": "clips/a.mp4" } }`. A binding wins over a file of that name, and one whose file is missing is an error; an unbound name resolves as a path under the media root.                                                                      |
 | `--font-dir <dir>`      | `LUMEN_FONT_DIR`        | Must exist. Fonts looked up first, then `<media-root>/assets/fonts`, then the system fonts, by the family name inside each font file. The flag wins. A family none of them has warns once and renders in the bundled font.                                                                                                                                         |
 | `--max-text-glyphs <n>` | `LUMEN_MAX_TEXT_GLYPHS` | Most glyph, stroke and decoration instances one text node may draw, from 1 to 1048576, which bounds the work its text can ask for; whitespace is not drawn. Defaults to 16384, a full 1920 × 1080 frame of 16 px type. A text over it fails the render.                                                                                                            |
 | `--profile-nodes`       |                         | After the summary, prints each node's own bind (CPU) time per frame for the 10 slowest nodes, then what all nodes took against the whole `bind_ms`. A node's own time leaves out the nodes it takes as input. Also prints peak pooled texture demand with and without sharing, retained bytes, texture and program creation, bind group reuse and external copies. |
@@ -120,9 +120,14 @@ composition.json: 1 errors, 1 warnings
 
 The [engine README](../engine/README.md#diagnostics) lists the codes and what only a render finds.
 
-Sources are paths under the media root. `lumen check` looks each literal path up there as a
-render would, without opening the file, so a missing file, or a path outside the root, is a
-`media.not_found` error; a file that is there but doesn't decode is still found only by a render.
+Every media source a composition reads is a name it declares in its root `assets`, as
+`{ "clips/a.mp4": "video", "Brand": "font" }`. A name `--assets` doesn't bind is a path under the
+media root. `lumen check` looks each one up there as a render would, without opening the file, so a
+missing file, or a path outside the root, is a `media.not_found` error; a file that is there but
+doesn't decode is still found only by a render. A `font_family` that names a declared `font` must
+resolve: with no binding, it is looked up as any family is, and a family that neither the font
+directories, the system fonts nor the bundled fonts have is an error rather than a `font.fallback`
+warning.
 A composition names media, never a host's stored media id: a source or font family written
 `asset:<id>` or `lumen:...` is a `node.invalid_param` error on every host. Write a name and bind it
 to a file with `--assets`, or reference the file by its path.

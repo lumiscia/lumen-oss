@@ -7,7 +7,6 @@ use crate::error::{LumenError, RenderError};
 use crate::expr::{ExpressionContext, GlyphScope};
 use crate::gpu::BoundFrame;
 use crate::gpu::frame_graph::{Staticness, held};
-use crate::media::MediaStore;
 use crate::node::vector::drawing::{clamp_length, clamp_weight};
 use crate::node::vector::{
     drawable::{DrawableMotion, DrawablePlacement, DrawablePlacementDelegate, DrawableTransform},
@@ -506,12 +505,12 @@ impl TextInstance {
     }
 
     /// Evaluates the text with `expr`, placing its glyphs in the atlas and writing what it draws
-    /// to `rec`'s buffers. When it shapes again, the families it asks for that no font answers to
-    /// are added to `fallbacks`.
+    /// to `rec`'s buffers, in the fonts of `expr`'s media. When it shapes again, the families it
+    /// asks for that no font answers to are added to `fallbacks`.
     pub(crate) fn bind(
         &self,
         mut expr: ExpressionContext<'_>,
-        media: Option<&dyn MediaStore>,
+        required_font: &dyn Fn(&str) -> bool,
         bound: &mut BoundFrame,
         rec: &mut lumen_gpu::Recorder,
         fallbacks: &mut Vec<String>,
@@ -542,8 +541,9 @@ impl TextInstance {
             .map_err(|error| error.in_field("content"))?;
         let decorations = self.decorations.get(&fields)?;
 
+        let media = expr.media;
         let mut text_system = text_system(media)?;
-        load_font_families(&mut text_system, media, &layout)?;
+        load_font_families(&mut text_system, media, &layout, required_font)?;
         let mut state = self.state.lock().map_err(|_| {
             LumenError::Render(RenderError::Internal {
                 details: format!("text node {} state lock was poisoned", self.node_id.0),

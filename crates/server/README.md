@@ -24,8 +24,9 @@ Its routes, requests, responses, socket events and error codes are those of the 
   "composition": {
     "timeline": { "fps": 30, "duration_frames": 120 },
     "render_settings": { "width": 1280, "height": 720 },
+    "assets": { "hero": "image" },
     "nodes": [
-      { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "hero" } },
+      { "id": 1, "type": "media_in", "params": { "source": "hero" } },
       { "id": 2, "type": "media_output" }
     ],
     "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
@@ -84,7 +85,7 @@ Bind the composition's names to [uploaded media](#media-uploads) in the request.
 }
 ```
 
-A video node can read `interview` and an audio clip can use that name for the same video's sound. The server checks the upload's kind and whether the video contains audio. A job holds only the media it reads. A name may occur in either `assets` or the remote URL map `media`. The two maps share a limit of 256 entries. A composition can't name an upload by its id: a source or font family written `asset:<id>` fails to parse as `node.invalid_param`.
+Each name is one the composition declares in its root `assets`, as `{ "interview": "video" }`, and every media source it reads must be declared. The server never reads a source from its own filesystem: a declared name that neither `assets` nor `media` binds is refused with `422` and `media.not_found`, except a font, which is looked up by family as below. A video node can read `interview` and an audio clip can use that name for the same video's sound. The server checks the upload's kind and whether the video contains audio. A job holds only the media it reads. A name may occur in either `assets` or the remote URL map `media`. The two maps share a limit of 256 entries. A composition can't name an upload by its id: a source or font family written `asset:<id>` fails to parse as `node.invalid_param`.
 
 The self-hosted server does not implement artifact staging, provider progress callbacks, billing, accounts, durable queueing, or durable artifact storage; it renders in a local background task, stores the artifact (a video, an image or a ZIP of images) as a file on local disk, and streams it from `GET /renders/:id/artifact`.
 
@@ -240,7 +241,7 @@ Video and audio are only read from containers that keep their data inside the fi
 - **Audio:** MP3, AAC, WAV, W64, FLAC, AIFF, CAF, AC-3, E-AC-3, DTS, AMR, and WavPack, plus the audio forms of the containers above and of MPEG-PS.
 - **Stills read as video:** PNG, JPEG, WebP, BMP, and TIFF hold one frame for the whole clip. GIF and APNG play their animation. Other image formats, such as TGA, EXR, and SVG, are refused.
 
-Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Images on `media_in` nodes with `kind: "image"` are decoded from their bytes without FFmpeg.
+Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Assets declared as `image` are decoded from their bytes without FFmpeg.
 
 Each job's manifest is limited to 256 entries, 512 MiB per file, and 2 GiB in total. Aliases can use up to 128 letters, digits, `.`, `_`, and `-`, and can't be only dots. Decoding decides whether a file is usable, so the response `Content-Type` is not checked.
 
@@ -250,9 +251,9 @@ Fonts are found by the family name inside each font file, not by file name, in t
 
 - a font staged in the job's manifest, named by its alias (`"font_family": "<alias>"`).
 - the directory `--font-dir` or `LUMEN_FONT_DIR` names, if set. The server refuses to start if it isn't a directory. It is scanned once per render.
-- the installed system fonts, scanned the first time a family isn't found above and then kept for the life of the process. The family `Roboto` skips this step, so it is always the bundled font unless the directory has one.
+- the installed system fonts, scanned the first time a family isn't found above and then kept for the life of the process. The family `Roboto` skips this step, so it is always the bundled font unless the directory has one. `--system-fonts false` or `LUMEN_SERVER_SYSTEM_FONTS=false` skips it for every family.
 
-A family that none of them has is logged once per render as a warning, and text using it falls back to the bundled font. A composition can only read fonts that are in the font directory or the system fonts, never other files on the server. A font directory is trusted, so it follows symlinks.
+A family that none of them has is logged once per render as a warning, and text using it falls back to the bundled font. A family that names a `font` the composition declares in `assets` must resolve: one that doesn't fails the render with `media.not_found`. A composition can only read fonts that are in the font directory or the system fonts, never other files on the server. A font directory is trusted, so it follows symlinks.
 
 `GET /renders/:id/progress` answers with the same `{ "render": ... }` as `GET /renders/:id`. The WebSocket at `GET /renders/:id/socket` sends the render's current status when it connects, then each change, and closes after the render succeeds, fails or is cancelled. It sends SDK render events like:
 
@@ -332,6 +333,7 @@ baseline, not a hardware performance target.
 | `--max-text-glyphs <n>`           | `LUMEN_SERVER_MAX_TEXT_GLYPHS`        | 16384                       | Most glyph, stroke and decoration instances one text node may draw, from 1 to 1048576. A text over it fails its render. |
 | `--verbose-debug`                 | `LUMEN_SERVER_VERBOSE_DEBUG`          | false                       | Per-frame renderer diagnostics.                                                                                         |
 | `--font-dir <path>`               | `LUMEN_FONT_DIR`                      | none                        | Directory of fonts, looked up before the system fonts. Must exist.                                                      |
+| `--system-fonts <bool>`           | `LUMEN_SERVER_SYSTEM_FONTS`           | true                        | Whether font families are looked up among the fonts installed on the host.                                              |
 |                                   | `LUMEN_VIDEO_ENCODER`                 | platform default            | Encoder name, used when the render options name none.                                                                   |
 |                                   | `LUMEN_HARDWARE_DECODE`               |                             | `1`, `true`, `yes` or `on` turns GPU video decode on, and any other value turns it off.                                 |
 

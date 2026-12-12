@@ -42,13 +42,13 @@ fn dark_and_bright_green_key_alike() {
         .collect();
     let media = TestMedia::default().image("plate", 64, 1, pixels);
     let nodes = json!([
-        { "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } },
+        { "id": 1, "type": "media_in", "params": { "source": "plate" } },
         { "id": 2, "type": "chroma_key", "in": { "source": 1 } },
     ]);
     check(vec![
         Case::new(
             "green gradient",
-            scene((64, 1), nodes),
+            scene((64, 1), nodes).assets(json!({ "plate": "image" })),
             Expect::Uniform([0, 0, 0, 0]),
         )
         .media(media),

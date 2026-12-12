@@ -10,14 +10,15 @@ use crate::media::{
 
 use super::text::TextLayoutParams;
 
-/// Loads the families `layout` and its spans name.
+/// Loads the families `layout` and its spans name. A family `required` names must load.
 pub(crate) fn load_font_families(
     text_system: &mut lumen_text::TextSystem,
     media: Option<&dyn MediaStore>,
     layout: &TextLayoutParams,
+    required: &dyn Fn(&str) -> bool,
 ) -> crate::Result<()> {
     for family in used_font_families(layout) {
-        load_font_family(text_system, media, family)?;
+        load_font_family(text_system, media, family, required(family))?;
     }
     Ok(())
 }
@@ -45,22 +46,32 @@ pub(crate) fn text_system<'a>(
         .lock()
 }
 
+/// Loads `font_family` from `media`. A family the store doesn't have falls back to other fonts,
+/// unless it is `required`, as a declared font is, or the store binds it. The bundled family
+/// always loads.
 pub(crate) fn load_font_family(
     text_system: &mut lumen_text::TextSystem,
     media: Option<&dyn MediaStore>,
     font_family: &str,
+    required: bool,
 ) -> crate::Result<()> {
     if font_family.is_empty() {
         return Ok(());
     }
+    let required = required && font_family != lumen_text::DEFAULT_FONT_FAMILY;
     let Some(store) = media else {
+        if required {
+            let failure = MediaFailure::not_found(font_family, "this host has no fonts to load")
+                .wanting(&[AssetKind::Font]);
+            return Err(LumenError::Media(failure.into()));
+        }
         return Ok(());
     };
     let (identity, resolver) = match resolve_as::<dyn FontResolver>(store, font_family) {
         Ok(resolved) => resolved,
-        // A family the store doesn't have falls back to other fonts, unless the store binds it.
         Err(error)
-            if !store.requires_font(font_family)
+            if !required
+                && !store.requires_font(font_family)
                 && error.failure().is_some_and(|failure| {
                     matches!(failure.reason, MediaReason::NotFound { .. })
                 }) =>
@@ -218,8 +229,8 @@ mod tests {
         let store = CountingStore::default();
         let mut system = lumen_text::TextSystem::new();
         for _ in 0..3 {
-            load_font_family(&mut system, Some(&store), "Known").unwrap();
-            load_font_family(&mut system, Some(&store), "Unknown").unwrap();
+            load_font_family(&mut system, Some(&store), "Known", false).unwrap();
+            load_font_family(&mut system, Some(&store), "Unknown", false).unwrap();
         }
         assert_eq!(
             system.family_resolver("Known"),
@@ -228,8 +239,15 @@ mod tests {
         assert_eq!(system.family_resolver("Unknown"), None);
         assert_eq!(store.reads.load(Ordering::Relaxed), 1);
 
-        let missing = load_font_family(&mut system, Some(&store), "Bound").unwrap_err();
+        let missing = load_font_family(&mut system, Some(&store), "Bound", false).unwrap_err();
         assert_eq!(missing.code(), "media.not_found");
+        let declared = load_font_family(&mut system, Some(&store), "Unknown", true).unwrap_err();
+        assert_eq!(declared.code(), "media.not_found");
+        let bundled = lumen_text::DEFAULT_FONT_FAMILY;
+        load_font_family(&mut system, Some(&store), bundled, true).unwrap();
+        load_font_family(&mut system, None, bundled, true).unwrap();
+        let unserved = load_font_family(&mut system, None, "Unknown", true).unwrap_err();
+        assert_eq!(unserved.code(), "media.not_found");
     }
 
     #[test]
@@ -239,8 +257,8 @@ mod tests {
             ..Default::default()
         };
         let mut system = lumen_text::TextSystem::new();
-        load_font_family(&mut system, Some(&store), "Inter").unwrap();
-        load_font_family(&mut system, Some(&store), "Other").unwrap();
+        load_font_family(&mut system, Some(&store), "Inter", false).unwrap();
+        load_font_family(&mut system, Some(&store), "Other", false).unwrap();
         assert!(system.has_family("Inter"));
         assert_eq!(store.reads.load(Ordering::Relaxed), 2);
     }
@@ -250,7 +268,7 @@ mod tests {
         let store = CountingStore::default();
         let reads = || store.reads.load(Ordering::Relaxed);
         let load = |system: &mut lumen_text::TextSystem| {
-            load_font_family(system, Some(&store), "Known").unwrap();
+            load_font_family(system, Some(&store), "Known", false).unwrap();
         };
 
         let mut first = lumen_text::TextSystem::new();

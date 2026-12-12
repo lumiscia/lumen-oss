@@ -172,11 +172,37 @@ fn document(
     if let Some(audio) = audio {
         document["audio"] = audio;
     }
+    declare_sources(&mut document);
     document
 }
 
+/// Declares the literal source of every audio clip in `document` and its templates as audio.
+fn declare_sources(document: &mut Value) {
+    let scenes = std::iter::once(&*document).chain(
+        document["compositions"]
+            .as_object()
+            .into_iter()
+            .flat_map(|templates| templates.values()),
+    );
+    let sources: Vec<String> = scenes
+        .flat_map(|scene| {
+            scene["audio"]["clips"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|clip| clip["source_id"].as_str().map(str::to_string))
+        .filter(|source| !source.starts_with('='))
+        .collect();
+    for source in sources {
+        document["assets"][source] = json!("audio");
+    }
+}
+
 fn composition(document: &Value) -> Composition {
-    crate::json::parse_value(document).unwrap_or_else(|error| panic!("{error}"))
+    let mut document = document.clone();
+    declare_sources(&mut document);
+    crate::json::parse_value(&document).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The left channel of root samples `[start, start + frames)`, mixed `chunk` samples at a time.

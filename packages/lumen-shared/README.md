@@ -116,11 +116,12 @@ const card = defineComposition({
   duration: 30,
   fps: 30,
   props,
-  root: n.media_in({ kind: "video", source: props.shot }),
+  root: n.media_in({ source: props.shot }),
   audio: [{ source: props.shot, startSeconds: 0, durationSeconds: 1 }],
 });
 
 const film = composition({
+  assets,
   timeline: { fps: 30, durationFrames: 60 },
   root: n.multimerge({
     layers: [
@@ -131,7 +132,7 @@ const film = composition({
 });
 ```
 
-Pass `assets` to `composition` as well, `composition({ assets, timeline, root })`, and the result keeps their names in `film.assets` so the SDK's `render` and `check` and the preview players ask for a binding for each. The declarations never reach the JSON. The document contains `opening` and `closing`. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
+Every media source a composition reads must be declared. `composition({ assets })` writes each name and kind into the JSON's `assets`, here `{ "opening": "video", "closing": "video" }`, and keeps the references in `film.assets` so the SDK's `render` and `check` and the preview players ask for a binding for each. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
 
 ## Deriving duration from a source
 

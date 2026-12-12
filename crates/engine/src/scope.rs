@@ -131,6 +131,7 @@ impl<'a> Scope<'a> {
             height: self.scene.render_settings.height,
             graph: Some(&self.scene.graph),
             media,
+            assets: Some(self.root.assets()),
             glyph: None,
             instance: None,
             props: self.props.as_deref(),

@@ -92,8 +92,9 @@ const inventory = mediaDependencies(
   JSON.stringify({
     timeline: { fps: 30, duration_frames: 90 },
     render_settings: { width: 8, height: 4 },
+    assets: { "clip.mp4": "video", "song.mp3": "audio" },
     nodes: [
-      { id: 1, type: "media_in", params: { kind: "video", source: "clip.mp4" } },
+      { id: 1, type: "media_in", params: { source: "clip.mp4" } },
       { id: 2, type: "text", params: { font_family: "Display" } },
       { id: 3, type: "media_output" },
     ],
@@ -112,6 +113,7 @@ assert.deepEqual(
   ],
 );
 assert.deepEqual(inventory.media[0].uses[0].at, { type: "node", node: 1, param: "source" });
+assert.deepEqual(inventory.assets, { "clip.mp4": "video", "song.mp3": "audio" });
 assert.deepEqual(inventory.fonts, [
   { family: "Display", uses: [{ node: 2, param: "font_family" }] },
 ]);
@@ -124,6 +126,7 @@ assert.throws(
 const synced = JSON.stringify({
   timeline: { fps: 30, duration_frames: "=ceil(media_duration('song') * fps)" },
   render_settings: { width: 8, height: 4 },
+  assets: { song: "audio" },
   audio: {
     tracks: [{ id: "music" }],
     clips: [
@@ -146,7 +149,7 @@ const synced = JSON.stringify({
     { from_node: 2, to_node: 3, to_port: "source" },
   ],
 });
-assert.deepEqual(mediaDependencies(synced).timing, { song: ["video", "audio"] });
+assert.deepEqual(mediaDependencies(synced).timing, { song: ["audio"] });
 assert.deepEqual(check(synced), []);
 assert.throws(() => controller.loadComposition(synced), /metadata/);
 for (const seconds of [2, 1]) {
@@ -163,9 +166,10 @@ assert.throws(() => controller.loadComposition(synced), /metadata/);
 const picture = JSON.stringify({
   ...JSON.parse(synced),
   audio: undefined,
+  assets: { shot: "video" },
   timeline: { fps: 60000 / 1001, duration_frames: "=ceil(media_duration('shot') * fps)" },
   nodes: [
-    { id: 1, type: "media_in", params: { source: "shot", kind: "video" } },
+    { id: 1, type: "media_in", params: { source: "shot" } },
     { id: 2, type: "media_output" },
   ],
   connections: [{ from_node: 1, to_node: 2, to_port: "source" }],

@@ -10,7 +10,7 @@ use crate::support::{Case, Expect, Frame, TestMedia, gpu, render, scene};
 const MID_GREY: u8 = 188;
 
 fn plate_node() -> Value {
-    json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "plate" } })
+    json!({ "id": 1, "type": "media_in", "params": { "source": "plate" } })
 }
 
 /// `plate` through a node of type `kind` with `params`, on a square canvas of `canvas` pixels.
@@ -22,6 +22,7 @@ fn through(canvas: u32, kind: &str, params: Value) -> Composition {
             { "id": 2, "type": kind, "in": { "source": 1 }, "params": params },
         ]),
     )
+    .assets(json!({ "plate": "image" }))
     .into()
 }
 
@@ -79,7 +80,9 @@ fn corners_at_the_sources_own_rect_reproduce_it() {
             .collect(),
     );
     let own = pin(64, [[0.0, 0.0], [64.0, 0.0], [64.0, 64.0], [0.0, 64.0]]);
-    let plain: Composition = scene((64, 64), json!([plate_node()])).into();
+    let plain: Composition = scene((64, 64), json!([plate_node()]))
+        .assets(json!({ "plate": "image" }))
+        .into();
     crate::support::check(vec![
         Case::new("own corners", own, Expect::Matches(plain))
             .media(media)
@@ -297,6 +300,7 @@ fn animated_corners_smear_along_their_motion_with_motion_blur() {
             ]),
         )
         .frames(4)
+        .assets(json!({ "plate": "image" }))
         .into()
     };
     let media = grey_plate(8, |_, _| 255);
@@ -343,6 +347,7 @@ fn a_degenerate_frame_is_an_error_even_when_every_shutter_tap_is_valid() {
         ]),
     )
     .frames(3)
+    .assets(json!({ "plate": "image" }))
     .into();
     let error = render_error_at(&composition, 1.0);
     assert!(

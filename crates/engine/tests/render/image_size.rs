@@ -40,7 +40,9 @@ fn photo(width: u32, height: u32) -> TestMedia {
 }
 
 fn shown_at(canvas: (u32, u32), nodes: Value) -> Composition {
-    scene(canvas, nodes).into()
+    scene(canvas, nodes)
+        .assets(json!({ "photo": "image" }))
+        .into()
 }
 
 fn resized(id: u32, width: Value, height: Value) -> Value {
@@ -49,7 +51,7 @@ fn resized(id: u32, width: Value, height: Value) -> Value {
 }
 
 fn photo_in() -> Value {
-    json!({ "id": 1, "type": "media_in", "params": { "kind": "image", "source": "photo" } })
+    json!({ "id": 1, "type": "media_in", "params": { "source": "photo" } })
 }
 
 fn largest_channel_difference(a: &[u8], b: &[u8]) -> u8 {
@@ -70,6 +72,7 @@ fn an_image_past_the_size_limit_renders_reduced_with_a_warning() {
         json!([photo_in(), resized(2, json!(32), json!(16))]),
     )
     .frames(2)
+    .assets(json!({ "photo": "image" }))
     .into();
     let media = TestMedia::default().image("photo", 32, 16, RED.repeat(32 * 16));
     for frame in 0..2 {
@@ -187,7 +190,7 @@ fn an_image_past_the_size_limit_renders_reduced_on_an_image_plane() {
     let media = crate::support::scene::gradient();
     let mut nodes = vec![plate(10)];
     nodes.extend(framed(10));
-    let composition: Composition = render_3d(nodes).into();
+    let composition: Composition = render_3d(nodes).assets(json!({ "plate": "image" })).into();
     let mut renderer = gpu.renderer();
     let unlimited = render(&mut renderer, &composition, 0.0, &media);
 
@@ -338,11 +341,13 @@ fn warnings_of_reduced_images_stop_at_32_sources() {
     let mut nodes = Vec::new();
     let mut layers = Vec::new();
     let mut media = TestMedia::default();
+    let mut assets = serde_json::Map::new();
     for index in 0..40u32 {
         let source = format!("photo{index}");
+        assets.insert(source.clone(), json!("image"));
         let (image, resize) = (index * 2 + 1, index * 2 + 2);
         nodes.push(json!({ "id": image, "type": "media_in",
-                           "params": { "kind": "image", "source": source } }));
+                           "params": { "source": source } }));
         nodes.push(
             json!({ "id": resize, "type": "resize", "in": { "source": image },
                            "params": { "width": 4, "height": 2 } }),
@@ -351,7 +356,9 @@ fn warnings_of_reduced_images_stop_at_32_sources() {
         media = media.image(&source, 4, 2, RED.repeat(8));
     }
     nodes.push(json!({ "id": 100, "type": "multimerge", "in": { "layers": layers } }));
-    let composition = shown_at((4, 2), Value::Array(nodes));
+    let composition = scene((4, 2), Value::Array(nodes))
+        .assets(Value::Object(assets))
+        .into();
     let mut renderer = gpu.renderer();
     renderer.set_max_image_side(2);
     let shown = render(&mut renderer, &composition, 0.0, &media);
@@ -409,7 +416,7 @@ fn uses_of_one_image_take_the_largest_and_a_larger_one_decodes_it_again() {
             json!([
                 photo_in(),
                 resized(2, json!(100), json!(80)),
-                { "id": 3, "type": "media_in", "params": { "kind": "image", "source": "photo" } },
+                { "id": 3, "type": "media_in", "params": { "source": "photo" } },
                 { "id": 4, "type": "resize", "in": { "source": 3 },
                   "params": { "width": larger, "height": larger * 4 / 5 } },
                 { "id": 5, "type": "merge", "in": { "base": 4, "overlay": 2 } },

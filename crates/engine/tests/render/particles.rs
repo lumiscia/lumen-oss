@@ -478,12 +478,13 @@ fn an_image_plane_emits_only_from_the_region_it_shows() {
                 400,
                 vec![
                     json!({ "id": 5, "type": "media_in",
-                    "params": { "kind": "image", "source": "white" } }),
+                    "params": { "source": "white" } }),
                     json!({ "id": 1, "type": "image_plane_3d",
                     "params": { "width": 4, "region": [0, 0, 48, 96] }, "in": { "source": 5 } }),
                 ],
                 facing(),
             )
+            .assets(json!({ "white": "image" }))
             .into(),
             0.0,
             &media,

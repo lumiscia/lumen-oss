@@ -416,6 +416,7 @@ impl MeasurementFixture {
             height: 900,
             graph: self.graph.as_ref(),
             media: None,
+            assets: None,
             glyph: None,
             instance: None,
             props: None,

@@ -61,6 +61,12 @@ export type DiagnosticCode =
   | "audio.invalid"
   /** Templates instantiate themselves. */
   | "composition.cycle"
+  /** A media param, an audio clip, a clip's asset prop or a media metadata expression names something `assets` doesn't declare. */
+  | "asset.undeclared"
+  /** A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound. */
+  | "asset.wrong_kind"
+  /** `assets` declares an asset nothing reads. */
+  | "asset.unused"
   /** A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback. */
   | "font.fallback"
   /** A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out. */
@@ -156,6 +162,9 @@ export const diagnosticCodes = [
   { code: "settings.invalid", severity: "error", foundBy: "check", meaning: "A timeline, canvas or prop default can't render, such as an `fps` of 0." },
   { code: "audio.invalid", severity: "error", foundBy: "check", meaning: "Audio tracks or clips are duplicated, unknown, too many in one composition, or have invalid timing or gain, or a gain expression reads a node, a glyph, text or an undeclared prop." },
   { code: "composition.cycle", severity: "error", foundBy: "check", meaning: "Templates instantiate themselves." },
+  { code: "asset.undeclared", severity: "error", foundBy: "check", meaning: "A media param, an audio clip, a clip's asset prop or a media metadata expression names something `assets` doesn't declare." },
+  { code: "asset.wrong_kind", severity: "error", foundBy: "check", meaning: "A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound." },
+  { code: "asset.unused", severity: "warning", foundBy: "check", meaning: "`assets` declares an asset nothing reads." },
   { code: "font.fallback", severity: "warning", foundBy: "check, render", meaning: "A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback." },
   { code: "font.no_outlines", severity: "warning", foundBy: "render", meaning: "A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out." },
   { code: "scene.shadow_limit", severity: "warning", foundBy: "render", meaning: "A `render_3d` scene has more than 8 lights casting shadows, so those past the first 8 cast none." },
@@ -201,7 +210,10 @@ export interface AnimationInfo {
   readonly name?: string;
 }
 
-/** What an asset holds, which its store knows from checking it. */
+/**
+ * What an asset holds, which its store knows from checking it, and what a composition's
+ * `assets` declares each name to be.
+ */
 export type AssetKind = "image" | "video" | "audio" | "font" | "model" | "environment" | "lut";
 
 /**
@@ -234,20 +246,6 @@ export interface Diagnostic {
    */
   readonly path: string;
   readonly severity: Severity;
-}
-
-/**
- * A media param set by an expression, whose source would be known only when a frame evaluates
- * it. Validation rejects such params, so none is listed; the type stays for the inventory's
- * wire format.
- */
-export interface DynamicMediaUse {
-  readonly kinds: readonly AssetKind[];
-  readonly node: number;
-  /** The param's path in the node's `params`, such as `source` or `content[1].font_family`. */
-  readonly param: string;
-  /** The template the node is in, absent for the root. */
-  readonly template?: string;
 }
 
 /** Which param of which node to evaluate, and when. */
@@ -340,8 +338,6 @@ export interface MediaFailure {
 
 /** Everything a composition needs before it renders, found without rendering it. */
 export interface MediaInventory {
-  /** Always empty: every media source is named before rendering. */
-  readonly dynamic: readonly DynamicMediaUse[];
   readonly fonts: readonly FontDependency[];
   /**
    * Each distinct source, in the order the root's nodes, the templates' nodes and then the

@@ -1581,6 +1581,7 @@ mod tests {
             height: 1,
             graph: None,
             media: None,
+            assets: None,
             glyph: None,
             instance: None,
             props: None,

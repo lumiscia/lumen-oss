@@ -21,6 +21,7 @@ use std::{
 
 use crate::{
     composition::Composition,
+    diagnostic::Diagnostic,
     media::{AssetResolver, BoundSources, MediaBindings},
 };
 use lumen_ffmpeg::{
@@ -53,6 +54,8 @@ pub struct RenderConfig {
     /// Fonts looked up before the media root's `assets/fonts` and the system fonts. A render fails
     /// with [`ErrorCode::InvalidConfig`] if it isn't a directory.
     pub font_dir: Option<PathBuf>,
+    /// Look font families up among the fonts installed on the system, after the other places.
+    pub system_fonts: bool,
     /// Decode video on the GPU where the hardware supports it.
     pub hardware_decode: bool,
     /// How the GPU instance and adapter are chosen. The default reads no environment variables.
@@ -72,6 +75,7 @@ impl Default for RenderConfig {
     fn default() -> Self {
         Self {
             font_dir: None,
+            system_fonts: true,
             hardware_decode: false,
             gpu: GpuSettings::default(),
             temp_dir: None,
@@ -195,27 +199,53 @@ fn resolve_encoder_with(
     Ok(choice)
 }
 
-/// What [`crate::json::check`] finds in `payload`, with fonts resolved as a render with
-/// `config` resolves them: from its font directory, the system, or the media `staged` says the
-/// render will stage under that name. Names `bindings` binds to stored media resolve in `assets`.
+/// What [`crate::json::check`] finds in `payload`, with its timing expressions resolved as
+/// [`resolve_uploaded_timing`] resolves them and fonts as a render with `config` resolves them:
+/// from its font directory, the system, or the media `staged` says the render will stage under
+/// that name. Names `bindings` binds to stored media resolve in `assets`, and a source neither
+/// bound nor staged is missing.
 pub fn check_composition(
     payload: &serde_json::Value,
-    staged: &dyn Fn(&str) -> bool,
-    assets: &dyn AssetResolver,
+    staged: &(dyn Fn(&str) -> bool + Sync),
+    assets: Arc<dyn AssetResolver>,
     bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> CheckReport {
-    let fonts = FontCatalog::without_media(config.font_dir());
+    let checked = checked_composition(payload, staged, assets, bindings, config);
+    CheckReport::new(match checked {
+        Ok((_, diagnostics)) => diagnostics,
+        Err(error) => error.into_diagnostics(),
+    })
+}
+
+/// The composition `payload` describes, with what [`check_composition`] finds in it, or the
+/// diagnostics of a payload that isn't one.
+pub fn checked_composition(
+    payload: &serde_json::Value,
+    staged: &(dyn Fn(&str) -> bool + Sync),
+    assets: Arc<dyn AssetResolver>,
+    bindings: &MediaBindings,
+    config: &RenderConfig,
+) -> Result<(Composition, Vec<Diagnostic>), crate::json::ParseError> {
+    let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
     let known_font = |family: &str| {
         staged(family)
             || bindings.asset(family).is_some()
             || fonts.resolve(family, || None).is_some()
     };
-    CheckReport::new(crate::json::check_value(
+    let resolved = resolve_uploaded_timing(payload, staged, Arc::clone(&assets), bindings, config)?;
+    let composition = crate::json::parse_value(&resolved)?;
+    let diagnostics = crate::json::check_composition(
+        &composition,
         payload,
         Some(&known_font),
-        Some(&BoundSources { assets, bindings }),
-    ))
+        Some(&BoundSources {
+            assets: assets.as_ref(),
+            bindings,
+            staged,
+        }),
+    );
+    Ok((composition, diagnostics))
 }
 
 /// `payload` with its timing expressions resolved from the metadata of the uploaded media they

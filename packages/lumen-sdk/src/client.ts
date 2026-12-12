@@ -37,6 +37,7 @@ import type {
   UploadAssetsOptions,
   UploadAssetsProgress,
   UploadAssetsResult,
+  UploadableAssetKey,
   UploadedAsset,
   UploadMediaOptions,
   WaitForRenderOptions,
@@ -114,13 +115,16 @@ export class Lumen {
 
   /**
    * Submits a render and returns it queued. Pass it to `waitForRender`, then to `download`. A
-   * composition that declared `assets` needs each of their names bound in `assets` or `media`.
+   * composition that declared `assets` needs each of their names bound in `assets` or `media`,
+   * except fonts, which the host looks up when they aren't bound.
    */
   async render<Source extends CompositionSource, Remote extends string = never>(
     composition: Source,
-    ...[given]: OptionsArgument<RenderOptions<DeclaredAssetName<Source>, Remote>>
+    ...[given]: OptionsArgument<
+      RenderOptions<DeclaredAssetName<Source>, Remote, DeclaredAssetName<Source, "font">>
+    >
   ): Promise<Render> {
-    const options: RenderOptions = given ?? {};
+    const options = (given ?? {}) as RenderOptions;
     const { scale } = options;
     // The server reads `scale` as a positive `f32`, and JSON writes `NaN` and `Infinity` as `null`.
     if (scale !== undefined && !(Math.fround(scale) > 0 && scale <= 3.4028234663852886e38)) {
@@ -162,9 +166,11 @@ export class Lumen {
    */
   async check<Source extends CompositionSource, Remote extends string = never>(
     composition: Source,
-    ...[given]: OptionsArgument<CheckOptions<DeclaredAssetName<Source>, Remote>>
+    ...[given]: OptionsArgument<
+      CheckOptions<DeclaredAssetName<Source>, Remote, DeclaredAssetName<Source, "font">>
+    >
   ): Promise<CheckReport> {
-    const options: CheckOptions = given ?? {};
+    const options = (given ?? {}) as CheckOptions;
     const body = await this.#request(
       "checkRender",
       {},
@@ -351,8 +357,9 @@ export class Lumen {
   }
 
   /**
-   * Uploads a file for each declared asset, `concurrency` at a time, and waits until the host has
-   * validated each as its declared kind. An `AssetUploadError` retains the completed media and
+   * Uploads a file for each of the declared assets `files` names, `concurrency` at a time, and
+   * waits until the host has validated each as its declared kind. Any of the assets may be left
+   * out, and a `lut` doesn't upload. An `AssetUploadError` retains the completed media and
    * individual failures. Nothing here starts a render.
    *
    * ```ts
@@ -361,11 +368,11 @@ export class Lumen {
    * const id = uploaded.interview.id;
    * ```
    */
-  async uploadAssets<Refs extends AssetRefSet>(
+  async uploadAssets<Refs extends AssetRefSet, Key extends UploadableAssetKey<Refs>>(
     assets: Refs,
-    files: UploadAssetFiles<Refs>,
-    options: UploadAssetsOptions<keyof Refs & string> = {},
-  ): Promise<UploadAssetsResult<Refs>> {
+    files: UploadAssetFiles<Refs, Key>,
+    options: UploadAssetsOptions<Key> = {},
+  ): Promise<UploadAssetsResult<Refs, Key>> {
     const { concurrency = defaultAssetConcurrency, signal } = options;
     const onProgress = options.onProgress as ((progress: UploadAssetsProgress) => void) | undefined;
     if (!Number.isInteger(concurrency) || concurrency < 1) {
@@ -376,13 +383,10 @@ export class Lumen {
     }
     const refs: Readonly<Record<string, AssetRef>> = assets;
     const fileOf = files as Readonly<Record<string, UploadAssetFile | undefined>>;
-    const keys = Object.keys(refs);
+    const keys = Object.keys(fileOf).filter((key) => fileOf[key] !== undefined);
     signal?.throwIfAborted();
     for (const key of keys) {
-      if (!Object.hasOwn(fileOf, key) || fileOf[key] === undefined) {
-        throw new LumenError("invalid_upload", `No file was given for asset "${key}".`);
-      }
-      if (refs[key]?.name !== key || refs[key]?.kind === "lut") {
+      if (!Object.hasOwn(refs, key) || refs[key]?.name !== key || refs[key]?.kind === "lut") {
         throw new LumenError("invalid_upload", `Expected an uploadable asset named "${key}".`);
       }
     }
@@ -427,7 +431,7 @@ export class Lumen {
     if (Object.keys(failed).length > 0) {
       throw new AssetUploadError(uploaded, failed);
     }
-    return uploaded as UploadAssetsResult<Refs>;
+    return uploaded as UploadAssetsResult<Refs, Key>;
   }
 
   /** Has the API fetch a file from a public URL, for renders to use. */

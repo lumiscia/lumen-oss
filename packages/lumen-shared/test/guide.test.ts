@@ -7,11 +7,11 @@ import { expect, test } from "vitest";
 import * as shared from "../src/index.js";
 
 // docs/3d.md pairs each `json` block with the `ts` block after it: the TypeScript builds the
-// composition and the JSON is its nodes and connections, and its templates if it has any. Every
-// `ts` block must type-check and define `composition`. `UPDATE_GUIDE=1` rewrites the JSON blocks
-// from the TypeScript ones, on one line each for the formatter to lay out (`just update-3d-guide`
-// does both);
-// `crates/cli/tests/docs.rs` checks that the engine accepts them.
+// composition and the JSON is its nodes and connections, and its assets and templates if it has
+// any. Every `ts` block must type-check and define `composition`. `UPDATE_GUIDE=1` rewrites the
+// JSON blocks from the TypeScript ones, on one line each for the formatter to lay out
+// (`just update-3d-guide` does both); `crates/cli/tests/docs.rs` checks that the engine accepts
+// them.
 const guidePath = fileURLToPath(new URL("../../../docs/3d.md", import.meta.url));
 const sharedPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const baseConfigPath = fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url));
@@ -63,7 +63,12 @@ function typeErrors(): string[] {
   });
 }
 
-function compose(code: string): { compositions?: object; nodes: object[]; connections: object[] } {
+function compose(code: string): {
+  assets?: object;
+  compositions?: object;
+  nodes: object[];
+  connections: object[];
+} {
   const { outputText } = ts.transpileModule(code, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
@@ -73,7 +78,10 @@ function compose(code: string): { compositions?: object; nodes: object[]; connec
     exports,
   );
   type Nodes = { id: number; type: string; params?: object }[];
-  const { compositions, nodes, connections } = JSON.parse(JSON.stringify(exports.composition)) as {
+  const { assets, compositions, nodes, connections } = JSON.parse(
+    JSON.stringify(exports.composition),
+  ) as {
+    assets?: object;
     compositions?: Record<string, { nodes: Nodes }>;
     nodes: Nodes;
     connections: object[];
@@ -81,6 +89,7 @@ function compose(code: string): { compositions?: object; nodes: object[]; connec
   const ordered = (nodes: Nodes) =>
     nodes.map(({ id, type, params }) => ({ id, type, ...(params ? { params } : {}) }));
   return {
+    ...(assets ? { assets } : {}),
     ...(compositions
       ? {
           compositions: Object.fromEntries(

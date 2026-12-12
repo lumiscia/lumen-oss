@@ -102,7 +102,7 @@ pub trait MediaStore: Send + Sync + Debug {
     }
 
     /// Whether text naming `family` must load it from this store rather than fall back to other
-    /// fonts, as a family the store binds to stored media must.
+    /// fonts, as a family the store binds must.
     fn requires_font(&self, _family: &str) -> bool {
         false
     }
