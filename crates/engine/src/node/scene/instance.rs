@@ -107,6 +107,11 @@ impl Instance3d {
         copies_conflict(params, &["count", "position", "rotation", "scale", "tint"])
     }
 
+    /// Whether each copy has a value of its own for `param`.
+    pub(crate) fn is_per_copy(param: &str) -> bool {
+        matches!(param, "position" | "rotation" | "scale" | "tint")
+    }
+
     /// The literal list it places its copies from, if it has any copies in it.
     pub(crate) fn literal_copies(&self) -> Option<&InstanceCopies> {
         match &self.params.copies {

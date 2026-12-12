@@ -72,14 +72,20 @@ fn evaluate(composition: &Composition, request: &EvaluateRequest) -> crate::Resu
     if let Some(index) = request.instance
         && request.param != "count"
     {
-        let count = match node {
-            NodeKind::Instance2d(instances) => Some(instances.count(&ctx)?),
+        let instances = match node {
+            NodeKind::Instance2d(instances) => Some((
+                instances.count(&ctx)?,
+                crate::node::vector::drawing::Instance2d::is_per_copy(&request.param),
+            )),
             #[cfg(feature = "3d")]
-            NodeKind::Instance3d(instances) => Some(instances.count(&ctx)?),
+            NodeKind::Instance3d(instances) => Some((
+                instances.count(&ctx)?,
+                crate::node::scene::Instance3d::is_per_copy(&request.param),
+            )),
             _ => None,
         };
-        if let Some(count) = count {
-            if index >= count {
+        if let Some((count, per_copy)) = instances {
+            if per_copy && index >= count {
                 return Err(RenderError::evaluating_node(
                     node,
                     format!("there is no copy {index}, as it places {count} copies"),
@@ -408,6 +414,12 @@ mod tests {
                 .message
                 .contains("there is no copy 3, as it places 3 copies"),
             "{diagnostics:?}"
+        );
+        // A param that isn't per copy ignores the copy asked for, and an unknown one says so.
+        assert_eq!(copy("copies", 3).unwrap().as_array().map(Vec::len), Some(3));
+        assert_eq!(
+            copy("nothing", 3).unwrap_err()[0].code,
+            "node.unknown_param"
         );
     }
 

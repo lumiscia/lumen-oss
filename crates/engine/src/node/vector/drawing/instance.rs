@@ -238,6 +238,14 @@ impl Instance2d {
         }
     }
 
+    /// Whether each copy has a value of its own for `param`.
+    pub(crate) fn is_per_copy(param: &str) -> bool {
+        matches!(
+            param,
+            "position" | "scale" | "rotation" | "anchor" | "opacity" | "tint"
+        )
+    }
+
     /// The per-copy param `param`, if it is an expression or the copies are literal, as it
     /// evaluates for the copy `ctx` is scoped to, in the JSON that sets it. Placing evaluates it
     /// the same way, so it reads `data`.
