@@ -639,11 +639,22 @@ fn replaced_params_json(properties: &[PropertyDef]) -> Option<Value> {
 
 /// `output`, then the outputs the kind names beside it, in the order their ports count.
 fn output_ports_json(schema: &NodeSchemaDef) -> Vec<Value> {
-    let default = json!({ "name": DEFAULT_OUTPUT, "kind": schema.output.name() });
+    let port = |name: &str, kind: PortKind| {
+        let mut spec = json!({ "name": name, "kind": kind.name() });
+        if kind == PortKind::Raster {
+            spec["semantic"] = json!(match name {
+                DEFAULT_OUTPUT => "color",
+                "matte" => "packed_mattes",
+                other => other,
+            });
+        }
+        spec
+    };
+    let default = port(DEFAULT_OUTPUT, schema.output);
     let named = schema
         .outputs
         .iter()
-        .map(|output| json!({ "name": output.name, "kind": output.kind.name() }));
+        .map(|output| port(output.name, output.kind));
     std::iter::once(default).chain(named).collect()
 }
 
@@ -657,7 +668,18 @@ fn input_port_json(input: &InputPortDef) -> Value {
 }
 
 fn property_schema_json(property: &PropertyDef, default: Option<Value>) -> Value {
-    field_schema_json(property, default, value_schema_json(property))
+    let mut schema = field_schema_json(property, default, value_schema_json(property));
+    // An enum reads as its numeric index rather than the declared value.
+    let read = match property.expected {
+        PropertyKind::Int | PropertyKind::Float => "number",
+        PropertyKind::Bool => "boolean",
+        PropertyKind::Color | PropertyKind::String | PropertyKind::Vec2 | PropertyKind::Vec3 => {
+            property_kind_name(property.expected)
+        }
+        PropertyKind::Enum | PropertyKind::Custom(_) => return schema,
+    };
+    schema["x-lumen-readType"] = json!(read);
+    schema
 }
 
 fn value_schema_json(property: &PropertyDef) -> Value {

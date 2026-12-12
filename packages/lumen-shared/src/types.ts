@@ -18,6 +18,7 @@ import type {
   NodeOutputKind,
   NodeOutputName,
   NodeOutputPortKind,
+  NodeParamExclusions,
   NodePortKind,
   NodeRequiredInputPortName,
   NodeVariadicInputPortName,
@@ -310,7 +311,13 @@ type NodeParamProps<TKind extends NodeKind> =
   NonNullable<NodeInput<TKind>["params"]> extends infer TParams
     ? string extends keyof TParams
       ? unknown
-      : TParams
+      : TKind extends keyof NodeParamExclusions
+        ? TParams &
+            (
+              | { readonly [K in NodeParamExclusions[TKind]["list"]]?: readonly [] }
+              | { readonly [K in NodeParamExclusions[TKind]["excludes"]]?: never }
+            )
+        : TParams
     : never;
 
 /**

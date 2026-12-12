@@ -293,6 +293,24 @@ function renderMetaTypes(schema: JsonSchema, context: TypeContext): string {
 export type NodeCategory = ${union(categories)};
 export type NodePortKind = ${union(portKinds)};
 export type NodeParamKind = ${union(paramKinds)};
+
+/** Params excluded by nonempty lists, by node kind. */
+export interface NodeParamExclusions {
+${nodes
+  .flatMap((node) =>
+    node.paramKinds.flatMap(([id, , param]) => {
+      const excluded = array(param["x-lumen-replaces"]).map((key) =>
+        requireString(key, "replaced param"),
+      );
+      return excluded.length
+        ? [
+            `  readonly ${node.kind}: { readonly list: "${id}"; readonly excludes: ${union(excluded)} };`,
+          ]
+        : [];
+    }),
+  )
+  .join("\n")}
+}
 export type NodeKind = ${union(uniqueSorted(nodes.map((node) => node.kind)))};
 /** A kind of media a source can hold. */
 export type MediaSourceKind = ${union(mediaKinds)};

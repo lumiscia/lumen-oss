@@ -6,6 +6,12 @@ import type { Color, ExpressionValue, HexColor, TextString, Vec2, Vec3 } from ".
 export type NodeCategory = "compositing" | "output" | "processing" | "scene" | "source" | "vector";
 export type NodePortKind = "drawing" | "geometry" | "material" | "raster" | "scene";
 export type NodeParamKind = "bool" | "clip_props" | "color" | "color_curves" | "dash_pattern" | "enum" | "float" | "font_features" | "instance_2d_copies" | "instance_2d_data" | "instance_copies" | "int" | "matte_names" | "paint" | "palette" | "region" | "shader_uniforms" | "shadows" | "string" | "text_content" | "text_highlight" | "text_line" | "text_stroke" | "vec2" | "vec3";
+
+/** Params excluded by nonempty lists, by node kind. */
+export interface NodeParamExclusions {
+  readonly instance_2d: { readonly list: "copies"; readonly excludes: "count" | "position" | "scale" | "rotation" | "anchor" | "opacity" | "tint" | "data" };
+  readonly instance_3d: { readonly list: "copies"; readonly excludes: "count" | "position" | "rotation" | "scale" | "tint" };
+}
 export type NodeKind = "background" | "blur" | "boolean" | "camera_3d" | "channels" | "chroma_key" | "clip" | "color_correct" | "color_grade" | "corner_pin" | "crop" | "directional_blur" | "displacement_map" | "erode_dilate" | "exposure" | "extrude_3d" | "fill_2d" | "film_grain" | "fractal_noise" | "glow" | "halftone" | "hue_saturation" | "image_plane_3d" | "instance_2d" | "instance_3d" | "lathe_3d" | "lens_blur" | "lens_distortion" | "levels" | "light_3d" | "material_3d" | "media_in" | "media_output" | "merge" | "merge_2d" | "merge_3d" | "model_3d" | "motion_blur" | "multimerge" | "offset_2d" | "opacity" | "ordered_dither" | "particles_3d" | "path_2d" | "pixel_sort" | "posterize" | "radial_blur" | "render_2d" | "render_3d" | "resize" | "shadow" | "shadow_2d" | "shape_2d" | "shape_3d" | "sharpen" | "stroke_2d" | "switch" | "switch_2d" | "text" | "text_2d" | "text_3d" | "time_remap" | "transform" | "wgsl_shader" | "zoom_blur";
 /** A kind of media a source can hold. */
 export type MediaSourceKind = "audio" | "environment" | "image" | "lut" | "model" | "video";

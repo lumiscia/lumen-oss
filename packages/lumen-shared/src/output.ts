@@ -1,26 +1,7 @@
-import {
-  nodeNamedOutputs,
-  nodeSpecByKind,
-  type NodeKind,
-  type NodeParamKind,
-} from "@lumiscia/lumen-types";
+import { nodeNamedOutputs, nodeSpecByKind, type NodeKind } from "@lumiscia/lumen-types";
 
 import { readNode, type Expr } from "./expression-core.js";
 import type { NodeMatteOf, TypedNode } from "./types.js";
-
-/**
- * The param kinds `node(id, 'param')` reads as a value of the param's own type. An enum reads as
- * its index and a paint, text content or structured param as nothing, so they are left out.
- */
-const readableKinds: ReadonlySet<NodeParamKind> = new Set([
-  "bool",
-  "color",
-  "float",
-  "int",
-  "string",
-  "vec2",
-  "vec3",
-]);
 
 /** The params `props` reads, by node kind. */
 const readableParams = new Map<string, readonly string[]>();
@@ -75,7 +56,7 @@ function paramsRead(type: string): readonly string[] {
   if (params === undefined) {
     const spec = Object.hasOwn(nodeSpecByKind, type) ? nodeSpecByKind[type as NodeKind] : undefined;
     params = (spec?.params ?? [])
-      .filter((param) => readableKinds.has(param.kind))
+      .filter((param) => param.readType !== undefined)
       .map((param) => param.id);
     readableParams.set(type, params);
   }
