@@ -85,7 +85,9 @@ Bind the composition's names to [uploaded media](#media-uploads) in the request.
 }
 ```
 
-Each name is one the composition declares in its root `assets`, as `{ "interview": "video" }`, and every media source it reads must be declared. The server never reads a source from its own filesystem: a declared name that neither `assets` nor `media` binds is refused with `422` and `media.not_found`, except a font, which is looked up by family as below. A video node can read `interview` and an audio clip can use that name for the same video's sound. The server checks the upload's kind and whether the video contains audio. A job holds only the media it reads. A name may occur in either `assets` or the remote URL map `media`. The two maps share a limit of 256 entries. A composition can't name an upload by its id: a source or font family written `asset:<id>` fails to parse as `node.invalid_param`.
+Each name is one the composition declares in its root `assets`, as `{ "interview": "video" }`, and every media source it reads must be declared. The server checks what the composition reads, not every declaration: a name the composition reads that neither `assets` nor `media` binds is refused with `422` and `media.not_found`, except a font, which is looked up by family as below. A declared name nothing reads needs no binding and is only an `asset.unused` warning. An `assets` entry for a name the composition doesn't read is never looked up, and the files the `media` map names are downloaded and staged for the job whether or not it reads them. The server never reads a source from its own filesystem. A video node can read `interview` and an audio clip can use that name for the same video's sound. The server checks the upload's kind and whether the video contains audio. A job holds only the uploads it reads. A name may occur in either `assets` or the remote URL map `media`. The two maps share a limit of 256 entries. A composition can't name an upload by its id: a source or font family written `asset:<id>` fails to parse as `node.invalid_param`.
+
+Metadata expressions such as `media_duration('interview')` read an upload's metadata when the render is requested. A name that `media` binds to a URL has no metadata until it is downloaded, so a composition that reads its metadata fails with `media.not_found`; bind it to an upload instead.
 
 The self-hosted server does not implement artifact staging, provider progress callbacks, billing, accounts, durable queueing, or durable artifact storage; it renders in a local background task, stores the artifact (a video, an image or a ZIP of images) as a file on local disk, and streams it from `GET /renders/:id/artifact`.
 
@@ -239,7 +241,7 @@ Video and audio are only read from containers that keep their data inside the fi
 
 - **Video:** MP4 and MOV, plus Matroska and WebM, MPEG-TS, AVI, FLV, ASF/WMV, Ogg, MXF, and IVF. MPEG-PS files and raw H.264 and HEVC streams are refused as `media.unsupported`, because they don't carry a timestamp for every frame. Remux or re-encode them into MP4 or MKV first.
 - **Audio:** MP3, AAC, WAV, W64, FLAC, AIFF, CAF, AC-3, E-AC-3, DTS, AMR, and WavPack, plus the audio forms of the containers above and of MPEG-PS.
-- **Stills read as video:** PNG, JPEG, WebP, BMP, and TIFF hold one frame for the whole clip. GIF and APNG play their animation. Other image formats, such as TGA, EXR, and SVG, are refused.
+- **Images are not video:** a still image, GIF or APNG bound to a name declared `video` is refused as `media.wrong_kind`. Declare it `image` instead.
 
 Formats that point at other files or hosts are refused, including HLS, DASH, concat lists, image sequences, and SDP, because they could read outside the job directory. Assets declared as `image` are decoded from their bytes without FFmpeg.
 
@@ -249,11 +251,11 @@ Downloads refuse hosts that resolve to private, loopback, link-local, and other 
 
 Fonts are found by the family name inside each font file, not by file name, in the same order as `lumen`:
 
-- a font staged in the job's manifest, named by its alias (`"font_family": "<alias>"`).
+- an upload `assets` binds to the family's name, or a font the job's `media` map stages under that name. Either wins over every source below, including the bundled font.
 - the directory `--font-dir` or `LUMEN_FONT_DIR` names, if set. The server refuses to start if it isn't a directory. It is scanned once per render.
-- the installed system fonts, scanned the first time a family isn't found above and then kept for the life of the process. The family `Roboto` skips this step, so it is always the bundled font unless the directory has one. `--system-fonts false` or `LUMEN_SERVER_SYSTEM_FONTS=false` skips it for every family.
+- the installed system fonts, scanned the first time a family isn't found above and then kept for the life of the process. The family `Roboto` skips this step, so it is always the bundled font unless the directory has one. `--system-fonts false` or `LUMEN_SERVER_SYSTEM_FONTS=false` skips it for every family and leaves the sources above it in use.
 
-A family that none of them has is logged once per render as a warning, and text using it falls back to the bundled font. A family that names a `font` the composition declares in `assets` must resolve: one that doesn't fails the render with `media.not_found`. A composition can only read fonts that are in the font directory or the system fonts, never other files on the server. A font directory is trusted, so it follows symlinks.
+A family that none of them has is logged once per render as a warning, and text using it falls back to the bundled font. A family that names a `font` the composition declares in `assets` must resolve: one that doesn't fails the render with `media.not_found`. A composition can only read fonts it binds, the font directory and the system fonts, never other files on the server. A font directory is trusted, so it follows symlinks.
 
 `GET /renders/:id/progress` answers with the same `{ "render": ... }` as `GET /renders/:id`. The WebSocket at `GET /renders/:id/socket` sends the render's current status when it connects, then each change, and closes after the render succeeds, fails or is cancelled. It sends SDK render events like:
 

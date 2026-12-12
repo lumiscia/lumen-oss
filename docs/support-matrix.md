@@ -107,6 +107,18 @@ What they all need:
 
 `LUMEN_HARDWARE_DECODE=1` asks for hardware video decode. On Linux with `--features vulkan`, H.264, HEVC and AV1 decode through FFmpeg Vulkan on the renderer's own device, which needs FFmpeg 8.0 or newer, in every profile the device's driver reports it can decode: for example 10-bit HEVC as iPhones record it, 10-bit AV1, and 4:2:2 or 4:4:4 HEVC where the hardware has them. A source moves to CPU decode for the whole render, with one warning, if its hardware decoder won't open, or fails or delivers a frame the renderer can't import before any of its frames were drawn. That covers older FFmpeg, VP9, profiles the device can't decode and hardware without the codec. Once frames from the GPU were drawn, a failure stops the render with an error, because moving to the CPU then would change the source's pixels partway through. Decoded frames convert to RGBA on the GPU, following the stream's colour tags and display rotation: BT.2020 and P3 primaries convert to BT.709, and PQ and HLG (HDR) sources are tone-mapped to SDR, on every decode path (see the [engine README](../crates/engine/README.md#colour)). Sources with an alpha channel always decode on the CPU, also with one warning.
 
+## Browser preview
+
+`@lumiscia/lumen-preview` renders with WebGPU and decodes media with the browser's WebCodecs, so it reads fewer formats than a native render:
+
+| Media  | Supported                                                                                                                                                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Video  | Non-fragmented MP4 or QuickTime whose first enabled video track is H.264 Baseline, Main or High (8-bit 4:2:0), with optional AAC-LC sound; or WebM or Matroska whose first enabled video track is VP9 profile 0 (8-bit 4:2:0), alpha included, with optional Opus sound. Sound is mono or stereo. |
+| Audio  | Whatever the browser's `decodeAudioData` reads.                                                                                                                                                                                                                                                   |
+| Images | Whatever the browser's `createImageBitmap` reads.                                                                                                                                                                                                                                                 |
+
+Anything else fails to load, such as other video codecs or profiles, fragmented MP4 and MPEG-TS. An MP4 sound track in another codec is skipped, so the file plays as a silent picture; a WebM audio track that isn't Opus fails the whole file. Only Chromium has been measured. The [preview README](../packages/lumen-preview/README.md) covers bindings, errors and range requests.
+
 ## CI Coverage
 
 The current repository CI covers:

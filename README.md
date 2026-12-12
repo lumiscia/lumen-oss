@@ -48,29 +48,30 @@ pnpm add @lumiscia/lumen-shared @lumiscia/lumen-sdk
 **1. Write it.** This is the graph drawn above.
 
 ```ts
-import { Composition } from "@lumiscia/lumen-shared";
+import { composition, nodes as n } from "@lumiscia/lumen-shared";
 
-export const composition = new Composition({ timeline: { duration_seconds: 3 } });
-const bg = composition.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
-const title = composition.addNode({
-  type: "text",
-  params: { content: "Hello, Lumen", font_size: 120, position: [96, 480] },
-});
-const merged = composition.addNode({ type: "merge", inputs: { base: bg, overlay: title } });
-composition.addNode({ type: "media_output", inputs: { source: merged } });
-```
-
-Or as nested node values, with the same node names, ports and JSON:
-
-```ts
-import { Composition, nodes as n } from "@lumiscia/lumen-shared";
-
-export const composition = new Composition({ timeline: { duration_seconds: 3 } }).addOutput(
-  n.merge({
+export const film = composition({
+  timeline: { fps: 30, duration_seconds: 3 },
+  root: n.merge({
     base: n.background({ paint: [24, 28, 36, 255] }),
     overlay: n.text({ content: "Hello, Lumen", font_size: 120, position: [96, 480] }),
   }),
-);
+});
+```
+
+Each node function takes the node's params and input ports, and `root` is what `media_output` shows. Parts of a picture are plain functions that return node values, and media, audio, precompositions and props are covered in the [`lumen-shared` README](packages/lumen-shared/README.md). The same graph, one node at a time:
+
+```ts
+import { Composition } from "@lumiscia/lumen-shared";
+
+export const film = new Composition({ timeline: { fps: 30, duration_seconds: 3 } });
+const bg = film.addNode({ type: "background", params: { paint: [24, 28, 36, 255] } });
+const title = film.addNode({
+  type: "text",
+  params: { content: "Hello, Lumen", font_size: 120, position: [96, 480] },
+});
+const merged = film.addNode({ type: "merge", inputs: { base: bg, overlay: title } });
+film.addNode({ type: "media_output", inputs: { source: merged } });
 ```
 
 **2. Render it.** Start a [`lumen-server`](crates/server/README.md) on your GPU machine:
@@ -83,10 +84,10 @@ Then send it the composition and print the URL of the MP4. A server on loopback 
 
 ```ts
 import { Lumen } from "@lumiscia/lumen-sdk";
-import { composition } from "./composition.js";
+import { film } from "./film.js";
 
 const lumen = new Lumen({ apiKey: "local", baseUrl: "http://127.0.0.1:8080" });
-const render = await lumen.render(composition);
+const render = await lumen.render(film);
 console.log((await lumen.waitForRender(render)).url);
 ```
 
@@ -103,19 +104,19 @@ lumen render composition.json -o out.mp4
 
 ```tsx
 import { Player, createLumenPreview } from "@lumiscia/lumen-react";
-import { composition } from "./composition.js";
+import { film } from "./film.js";
 
 const preview = createLumenPreview();
 
 export const App = () => (
   <>
-    <Player preview={preview} composition={composition} style={{ width: 640 }} />
+    <Player preview={preview} composition={film} style={{ width: 640 }} />
     <button onClick={() => preview.play()}>Play</button>
   </>
 );
 ```
 
-The [documentation](https://github.com/lumiscia/docs) covers every node, media, audio and fonts. The [3D guide](docs/3d.md) covers scenes, cameras, lights and glTF models, and the [node reference](docs/node-reference.md) lists every node and param. [`examples/`](examples/README.md) has complete apps and 3D compositions.
+Coming from 0.7? [Migrating to 0.8](docs/migrating-to-0.8.md) lists every breaking change with before and after examples. The [documentation](https://github.com/lumiscia/docs) covers every node, media, audio and fonts. The [3D guide](docs/3d.md) covers scenes, cameras, lights and glTF models, and the [node reference](docs/node-reference.md) lists every node and param. [`examples/`](examples/README.md) has complete apps and 3D compositions.
 
 ## Where it runs
 

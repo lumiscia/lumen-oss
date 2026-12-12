@@ -36,7 +36,7 @@ document.querySelector("button")?.addEventListener("click", () => {
 Pass `assets` when the composition declares assets. It binds each name the composition declares in its `assets` to a URL, a `Blob` or bytes, read as the declared kind: images, videos, audio, binary glTF (`.glb`) models, Radiance `.hdr` or OpenEXR `.exr` environment maps, `.cube` 3D LUTs and fonts. An entry can also be an object with the `source` and, for a video, `fps`, `formats` and `track`.
 
 ```ts
-import { Composition, defineAssets } from "@lumiscia/lumen-shared";
+import { composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
 
 const assets = defineAssets({
   intro: "video",
@@ -47,8 +47,30 @@ const assets = defineAssets({
   warm: "lut",
   Inter: "font",
 });
-// Nodes read these as `assets.intro`, `assets.logo` and so on, and text as `font_family: "Inter"`.
-const film = new Composition({ assets, timeline: { duration_seconds: 10 } });
+const film = composition({
+  assets,
+  timeline: { fps: 30, duration_seconds: 10 },
+  root: n.color_grade({
+    lut_source: assets.warm,
+    source: n.multimerge({
+      layers: [
+        n.media_in({ source: assets.intro }),
+        n.media_in({ source: assets.outro }),
+        n.render_3d({
+          environment_map: assets.studio,
+          scene: n.merge_3d({
+            objects: [
+              n.model_3d({ source: assets.fox }),
+              n.camera_3d({ position: [0, 1, 4], look_at: true }),
+            ],
+          }),
+        }),
+        n.media_in({ source: assets.logo }),
+        n.text({ content: "Hello", font_family: assets.Inter }),
+      ],
+    }),
+  }),
+});
 
 mountPreview(document.body, {
   preview,
@@ -66,14 +88,16 @@ mountPreview(document.body, {
 });
 ```
 
-Every declared asset needs a binding, fonts included, since the browser can't look fonts up: one with no binding fails to load as `media.not_found`. A binding for a name the composition doesn't declare fails to load as `load_failed`. A `font_family` that names no declared asset renders in the bundled font.
+Every declared asset needs a binding, fonts included, since the browser can't look fonts up: one with no binding fails to load as `media.not_found`. That includes `Roboto` when the composition declares it, though native hosts fall back to the bundled face for it. A binding for a name the composition doesn't declare fails to load as `load_failed`. A `font_family` that names no declared asset renders in the bundled font.
 
-Browser video uses the Rust container index and WebCodecs. A video's optional `formats` list can restrict it to `"mp4"` or `"webm"`. Unknown format IDs fail before fetching. Support also depends on the browser's installed decoders.
+Browser video uses the Rust container index and WebCodecs. A video's optional `formats` list can restrict it to `"mp4"` or `"webm"`. Unknown format IDs fail before fetching. Support also depends on the browser's installed decoders. The index accepts:
 
-| Video container    | Picture        | Sound                  |
-| ------------------ | -------------- | ---------------------- |
-| Non-fragmented MP4 | H.264 (`avc1`) | AAC-LC, mono or stereo |
-| WebM               | VP9 profile 0  | Opus, mono or stereo   |
+| Container                        | Picture                                                                              | Sound                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| MP4 or QuickTime, not fragmented | H.264 Baseline, Main or High, 8-bit 4:2:0, in the first enabled video track          | AAC-LC, mono or stereo, in the first enabled sound track |
+| WebM or Matroska                 | VP9 profile 0 (8-bit 4:2:0), optionally with alpha, in the first enabled video track | Opus, mono or stereo, in the first enabled audio track   |
+
+Sound is optional in both. In an MP4, a sound track in another codec is skipped, so the file still plays as a picture but has no sound. In a WebM, an audio track that isn't Opus fails the whole file at indexing. Tracks with ContentEncodings, laced video, and MP4 edit lists other than one normal edit at rate 1, optionally after one empty edit, are refused.
 
 Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
 
@@ -83,7 +107,7 @@ Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDe
 
 URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once. Audio loads the whole source.
 
-The engine lists what the composition reads, including template asset bindings. Only those entries are fetched. To vary the picture over time, use a switch between nodes with fixed sources.
+The preview loads every declared asset as its declared kind, whether or not the output reaches it, and also each kind a node or audio clip reads a name as, such as a video's sound. To vary the picture over time, use a `switch` between nodes with fixed sources.
 
 Each source is `pending` until it is fetched, read and handed to the renderer, then `ready` or `failed`. An image is decoded and a model, environment map or LUT read in full first, so a file that isn't one fails here, with the code a render would give. A video is ready once its stream is opened and its length and size read; its frames decode as playback reaches them, so a corrupt frame later in a video fails the render that needs it. The state's `media` counts the sources, and `whenReady()` resolves once a frame of the current composition is drawn and nothing it needs is pending:
 
@@ -101,15 +125,7 @@ A source the composition stops naming is released: a read still in flight is can
 
 ### Source names
 
-A source is found by its exact name in `assets`. These rules match `lumen-server`, which reads sources as paths under its media root, so a composition that loads in one fails the same way in the other:
-
-| Source                                     | Preview                                    | `lumen-server`                     |
-| ------------------------------------------ | ------------------------------------------ | ---------------------------------- |
-| A name or path, such as `clips/a.mp4`      | the entry under that name                  | that path under the media root     |
-| `file://clips/a.mp4`                       | the entry under `file://clips/a.mp4`       | `clips/a.mp4` under the media root |
-| `https://…`, `http://…`, other `scheme://` | `media.not_found`, even with such an entry | `media.not_found`                  |
-| an empty path, or one with a `..` part     | `media.not_found`, even with such an entry | `media.not_found`                  |
-| a name with no entry                       | `media.not_found`                          | `media.not_found`                  |
+A source is found by its exact name in `assets`, whatever the name looks like: `clips/a.mp4`, `file://clips/a.mp4` and `https://example.com/a.mp4` are names like any other, and each loads the entry under that name. A declared name with no entry fails to load as `media.not_found`. The preview never reads a name as a path or URL by itself. The `lumen` CLI reads a name nothing binds as a path under its media root, and `lumen-server` refuses one; the [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#assets) compares the hosts.
 
 A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`.
 
@@ -165,7 +181,7 @@ mountPreview(document.body, {
 });
 ```
 
-A media source that can't be used (an image, video, audio, font, model, environment map or LUT that is missing, of another kind, unsupported, too large or corrupt) is reported the same way for every kind. `media` on the error says which source, what was wanted, why and where the composition uses it, and its `code` is one of `media.not_found`, `media.wrong_kind`, `media.unsupported`, `media.too_large` or `media.decode`. It is `null` for any other failure:
+A media source that can't be used (an image, video, audio, font, model, environment map or LUT that is missing, of another kind, unsupported, too large or corrupt) is reported the same way for every kind. A WAV, MP3, FLAC or Ogg file, or an MP4 or WebM with sound and no video track, bound to a name declared `video` is `media.wrong_kind` with `found: "audio"`, and a video without sound bound to a name declared `audio` is `media.wrong_kind` with `found: "video"`. A font binding whose bytes hold no font face is `media.wrong_kind` when they are another kind of file, and `media.decode` otherwise. An image bound to a name declared `video`, or a video bound to one declared `image`, fails as `media.decode`. `media` on the error says which source, what was wanted, why and where the composition uses it, and its `code` is one of `media.not_found`, `media.wrong_kind`, `media.unsupported`, `media.too_large` or `media.decode`. It is `null` for any other failure:
 
 ```ts
 onError: ({ media }) => {
