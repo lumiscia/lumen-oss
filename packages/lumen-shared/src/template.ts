@@ -192,13 +192,13 @@ export function defineComposition<
       );
     }
     const lowered = values === undefined ? {} : { props: literalProps(values, props) };
-    const node: NodeInput<"clip"> = {
+    // A symbol key stays out of the JSON and survives a spread of the node.
+    const node: NodeInput<"clip"> & { [clipDefinition]: unknown } = {
       ...(id === undefined ? {} : { id }),
       type: "clip",
       params: { composition: name, ...timing, ...lowered },
+      [clipDefinition]: definition,
     };
-    // Non-enumerable, so it never reaches the JSON.
-    Object.defineProperty(node, clipDefinition, { value: definition });
     const { reverse, on_end, ...range } = timing;
     const mix = Object.fromEntries(
       Object.entries({
@@ -215,14 +215,14 @@ export function defineComposition<
       if (reverse === true || on_end === "ping_pong") {
         throw new Error("precomposition audio cannot play reversed or ping-pong yet");
       }
-      const value = {
+      const value: CompositionAudioOptions & { [clipDefinition]: unknown } = {
         composition: name,
         ...range,
         ...(on_end === undefined ? {} : { on_end }),
         ...lowered,
         ...mix,
+        [clipDefinition]: definition,
       };
-      Object.defineProperty(value, clipDefinition, { value: definition });
       return value;
     };
     const { start_frame = 0, duration_frames } = timing;

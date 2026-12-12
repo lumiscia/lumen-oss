@@ -9,9 +9,9 @@ export type CompositionSource = LumenComposition | { toJSON(): LumenComposition 
 export type AssetRefRecord = { readonly [name: string]: AssetRef };
 
 /**
- * The asset names a composition declared with `composition({ assets })` as one of the kinds
- * `Kind`, or `string` for one that declared none, such as JSON or a composition built without
- * `assets`.
+ * The asset names a composition from `composition()` declares as one of the kinds `Kind`: those of
+ * its `assets` and of its definitions. `string` for a source whose names are not typed, such as
+ * JSON or `new Composition()` without `assets`.
  */
 export type DeclaredAssetName<Source, Kind extends AssetKind = AssetKind> = Source extends {
   readonly assets: infer Refs extends AssetRefRecord;
