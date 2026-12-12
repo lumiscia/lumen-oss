@@ -3,8 +3,10 @@ struct ChannelsParams {
     // the source's red, green, blue, alpha and luma, 5 to 9 the other raster's, 10 is 0 and 11
     // is 1.
     picks: vec4<u32>,
-    // Canvas pixels of the first texels of the output in `xy` and of the other raster in `zw`.
+    // Canvas pixels of the first texels of the source in `xy` and of the other raster in `zw`.
     origins: vec4<i32>,
+    // Canvas pixel of the output's first texel.
+    output_origin: vec2<i32>,
     // 1 reads the other raster as stored, as a packed matte, rather than as straight colour.
     other_is_matte: u32,
 }
@@ -40,8 +42,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= size.x || id.y >= size.y) {
         return;
     }
-    let source = channels_straight(textureLoad(source_tex, vec2<i32>(id.xy), 0));
-    let pixel = vec2<i32>(id.xy) + params.origins.xy;
+    let pixel = vec2<i32>(id.xy) + params.output_origin;
+    let source = channels_straight(sample_or_transparent(source_tex, pixel, params.origins.xy));
     var other = sample_or_transparent(other_tex, pixel, params.origins.zw);
     if (params.other_is_matte == 0u) {
         other = channels_straight(other);
