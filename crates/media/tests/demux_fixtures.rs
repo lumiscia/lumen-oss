@@ -49,11 +49,15 @@ fn probed(name: &str, stream: char) -> Vec<Row> {
         .collect()
 }
 
-/// Compares every packet's byte range, key flag and time, allowing `slack` µs.
-fn check_packets(name: &str, track: &Track, stream: char, origin: f64, slack: i64) {
+/// Compares every packet's byte range, key flag and time. `origin` is the picture start in
+/// ffprobe's seconds, and `lead` the ticks the index puts before it that FFmpeg does not.
+fn check_packets(name: &str, track: &Track, stream: char, origin: f64, lead: i64) {
     let rows = probed(name, stream);
     assert_eq!(rows.len(), track.packets.len(), "{name} {stream}");
     let block_header = if name.ends_with(".webm") { 4 } else { 0 };
+    let scale = f64::from(track.timescale);
+    // ffprobe prints whole microseconds, which snap back to the track's ticks.
+    let ticks = |seconds: f64| (seconds * scale).round() as i64;
     for (i, (row, p)) in rows.into_iter().zip(&track.packets).enumerate() {
         assert_eq!(
             (p.bytes.start, p.bytes.end - p.bytes.start),
@@ -61,12 +65,19 @@ fn check_packets(name: &str, track: &Track, stream: char, origin: f64, slack: i6
             "{name} {stream} range {i}"
         );
         assert_eq!(row.key, p.key, "{name} {stream} key {i}");
-        let micros = ((row.seconds - origin) * 1e6).round() as i64;
-        assert!(
-            (track.micros(p.pts) - micros).abs() <= slack,
-            "{name} {stream} pts {i}: {} µs, ffprobe {micros} µs",
-            track.micros(p.pts)
-        );
+        let micros = track.micros(p.pts);
+        if name.ends_with(".webm") && stream == 'a' {
+            // WebM keeps whole milliseconds, and FFmpeg rounded each Opus time (20k - 6.5 ms)
+            // half away from zero.
+            assert_eq!(
+                (micros as f64 / 1000.0).round() as i64 * 1000,
+                ((row.seconds - origin) * 1e6).round() as i64,
+                "{name} {stream} pts {i}: {micros} µs"
+            );
+        } else {
+            let exact = (ticks(row.seconds) - ticks(origin) + lead) as f64 * 1e6 / scale;
+            assert_eq!(micros, exact.round() as i64, "{name} {stream} pts {i}");
+        }
     }
 }
 
@@ -99,17 +110,11 @@ fn every_packet_matches_ffprobe() {
             .fold(f64::INFINITY, f64::min);
         // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps.
         // FFmpeg moves that picture to zero and leaves the sound where the edit puts it.
-        let lead = if name == "short.mp4" {
-            138.0 / 15360.0
-        } else {
-            0.0
-        };
-        check_packets(name, &movie.video, 'v', origin - lead, 1);
+        let lead = if name == "short.mp4" { 138 } else { 0 };
+        check_packets(name, &movie.video, 'v', origin, lead);
         compared.push(format!("{name}.v.csv"));
         if let Some(audio) = &movie.audio {
-            // WebM block times are whole milliseconds; the index counts Opus samples.
-            let slack = if name.ends_with(".webm") { 500 } else { 1 };
-            check_packets(name, audio, 'a', origin, slack);
+            check_packets(name, audio, 'a', origin, 0);
             compared.push(format!("{name}.a.csv"));
         }
     }

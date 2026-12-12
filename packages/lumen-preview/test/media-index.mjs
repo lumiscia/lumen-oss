@@ -22,20 +22,14 @@ function indexFile(MediaIndexer, bytes, chunk) {
   }
 }
 
-/** [pts in µs, size, pos, key, discard] per packet, in file order. */
+/** [pts in seconds, size, pos, key, discard] per packet, in file order. */
 function probed(name, stream) {
   return readFileSync(new URL(`${name}.${stream}.csv`, fixtures), "utf8")
     .trim()
     .split("\n")
     .map((line) => {
       const [pts, size, pos, flags] = line.split(",");
-      return [
-        Math.round(Number(pts) * 1e6),
-        Number(size),
-        Number(pos),
-        flags[0] === "K",
-        flags[1] === "D",
-      ];
+      return [Number(pts), Number(size), Number(pos), flags[0] === "K", flags[1] === "D"];
     });
 }
 
@@ -47,7 +41,8 @@ const aac = { ...fourSeconds, codec: "mp4a.40.2" };
 const primedAac = { ...aac, first: -21_333 };
 const opus = { ...fourSeconds, codec: "opus", first: -6_500 };
 // frames, fps, coded and display size, rotation, colour, audio. A dropped frame holds the one
-// before it.
+// before it. Video ticks are 1/15360 s in MP4 and 1 ms in WebM unless `timescale` says
+// otherwise; audio ticks are samples.
 const expected = {
   // The cut keeps pictures at 9, 76 and 142 ms; a frame between them holds the earlier one.
   "short.mp4": {
@@ -83,6 +78,7 @@ const expected = {
     size: [64, 36, 64, 36],
     color: untagged,
     dropped: (frame) => frame % 20 === 10,
+    timescale: 16_000,
   },
   "rotated.mp4": {
     frames: 120,
@@ -91,7 +87,13 @@ const expected = {
     rotation: 270,
     color: untagged,
   },
-  "ntsc.mp4": { frames: 60, fps: 30000 / 1001, size: [64, 36, 85, 36], color: bt709 },
+  "ntsc.mp4": {
+    frames: 60,
+    fps: 30000 / 1001,
+    size: [64, 36, 85, 36],
+    color: bt709,
+    timescale: 30_000,
+  },
   "vp9.webm": { frames: 120, fps: 30, size: [64, 36, 64, 36], color: bt709, audio: opus },
   "alpha.webm": {
     frames: 120,
@@ -104,11 +106,20 @@ const expected = {
   "long.webm": { frames: 1800, fps: 30, size: [64, 36, 64, 36], color: bt709 },
 };
 
-/** Compares every packet's byte range, sync flag and time, allowing `slack` µs. */
-function checkPackets(name, packets, stream, origin, slack) {
+/** Rounds half away from zero, as the index does. */
+const round = (value) => Math.sign(value) * Math.round(Math.abs(value));
+
+/**
+ * Compares every packet's byte range, sync flag and time. `origin` is the picture start in
+ * ffprobe's seconds, `lead` the ticks the index puts before it that FFmpeg does not, and
+ * `timescale` the track's ticks per second.
+ */
+function checkPackets(name, packets, stream, origin, lead, timescale) {
   const rows = probed(name, stream);
   assert.equal(packets.length, rows.length * STRIDE, `${name} ${stream} packet count`);
   const blockHeader = name.endsWith(".webm") ? 4 : 0;
+  // ffprobe prints whole microseconds, which snap back to the track's ticks.
+  const ticks = (seconds) => Math.round(seconds * timescale);
   rows.forEach(([pts, size, pos, key], i) => {
     const [start, end, time, , sync] = packets.slice(i * STRIDE, (i + 1) * STRIDE);
     assert.deepEqual(
@@ -117,10 +128,14 @@ function checkPackets(name, packets, stream, origin, slack) {
       `${name} ${stream} packet ${i} range`,
     );
     assert.equal(sync === 1, key, `${name} ${stream} packet ${i} sync`);
-    assert.ok(
-      Math.abs(time - (pts - origin)) <= slack,
-      `${name} ${stream} packet ${i} at ${time} µs, ffprobe ${pts - origin} µs`,
-    );
+    if (name.endsWith(".webm") && stream === "a") {
+      // WebM keeps whole milliseconds, and FFmpeg rounded each Opus time (20k - 6.5 ms) half
+      // away from zero.
+      assert.equal(round(time / 1000) * 1000, round((pts - origin) * 1e6), `${name} a ${i}`);
+    } else {
+      const exact = ((ticks(pts) - ticks(origin) + lead) * 1e6) / timescale;
+      assert.equal(time, round(exact), `${name} ${stream} packet ${i}`);
+    }
   });
 }
 
@@ -143,6 +158,7 @@ function checkMovie(name, index, whole) {
   assert.equal(index.codec(false).slice(0, 4), name.endsWith(".mp4") ? "avc1" : "vp09", name);
 
   const count = index.packetCount(false);
+  assert.equal(count, whole.packetCount(false), `${name} video packets against whole file`);
   const video = index.writeBatch(false, 0, count);
   assert.deepEqual(video, whole.writeBatch(false, 0, count), `${name} video against whole file`);
   // The index starts both tracks at the first picture shown; FFmpeg keeps the container's times.
@@ -153,8 +169,15 @@ function checkMovie(name, index, whole) {
   );
   // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps. FFmpeg
   // moves that picture to zero and leaves the sound where the edit puts it.
-  const lead = name === "short.mp4" ? 1e6 * (138 / 15360) : 0;
-  checkPackets(name, video, "v", origin - lead, 1);
+  const lead = name === "short.mp4" ? 138 : 0;
+  checkPackets(
+    name,
+    video,
+    "v",
+    origin,
+    lead,
+    want.timescale ?? (name.endsWith(".mp4") ? 15360 : 1000),
+  );
   for (let i = 0; i < count; i++) {
     const [alphaStart, alphaEnd] = video.slice(i * STRIDE + 5, (i + 1) * STRIDE);
     assert.equal(alphaEnd > alphaStart, want.alpha ?? false, `${name} packet ${i} alpha`);
@@ -183,10 +206,10 @@ function checkMovie(name, index, whole) {
     return;
   }
   const n = index.packetCount(true);
+  assert.equal(n, whole.packetCount(true), `${name} audio packets against whole file`);
   const audio = index.writeBatch(true, 0, n);
   assert.deepEqual(audio, whole.writeBatch(true, 0, n), `${name} audio against whole file`);
-  // WebM block times are whole milliseconds; the index counts Opus samples.
-  checkPackets(name, audio, "a", origin, name.endsWith(".webm") ? 500 : 1);
+  checkPackets(name, audio, "a", origin, 0, want.audio.sampleRate);
   assert.equal(index.codec(true), want.audio.codec, name);
   assert.equal(index.channels(), want.audio.channels, name);
   assert.equal(index.sampleRate(), want.audio.sampleRate, name);
