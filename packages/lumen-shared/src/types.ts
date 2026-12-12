@@ -25,6 +25,7 @@ import type {
 } from "@lumiscia/lumen-types";
 
 import type { Composition } from "./composition.js";
+import type { DefinedProps } from "./template.js";
 import type { Expr, Vec3Value } from "./expression.js";
 
 export interface CompositionOptions {
@@ -480,10 +481,10 @@ export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource]
       ? "scene"
       : TemplateOutput;
 
-export interface CompositionDefinitionOptions<
+export type CompositionDefinitionOptions<
   TProps extends PropDeclarations,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> {
+> = {
   /** The template's key in `compositions`. */
   readonly name: string;
   /** Defaults to the size of the composition the template is used in. */
@@ -492,14 +493,20 @@ export interface CompositionDefinitionOptions<
   readonly fps?: number;
   /** In frames. Defaults to the timeline of the composition the template is used in. */
   readonly duration?: number;
-  readonly props?: TProps;
-  /**
-   * Returns the node the template outputs: a node value, or a node it added to `composition`.
-   * A raster makes an image template; a scene, such as a `merge_3d`, makes a scene template,
-   * whose clips go in a `merge_3d`'s `objects` or a `render_3d`'s `scene`.
-   */
-  readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
-}
+  readonly audio?: readonly AudioClipOptions[];
+} & (
+  | {
+      readonly props?: DefinedProps<TProps>;
+      readonly root: TSource;
+      readonly build?: never;
+    }
+  | {
+      readonly props?: TProps;
+      readonly root?: never;
+      /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
+      readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
+    }
+);
 
 /** Where a clip plays its template. `start` and `duration` count the parent's frames. */
 export type ClipOptions<TProps extends PropDeclarations> = Omit<

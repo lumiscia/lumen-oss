@@ -1,8 +1,9 @@
+export { composition, type RootOptions } from "./root.js";
 export { Composition } from "./composition.js";
 export * from "./expression.js";
 export { nodes } from "./nodes.js";
 export { wgslShader } from "./shader.js";
-export { defineComposition, prop } from "./template.js";
+export { defineComposition, defineProps, prop, type DefinedProps } from "./template.js";
 export type * from "@lumiscia/lumen-types";
 export type {
   AudioClipOptions,

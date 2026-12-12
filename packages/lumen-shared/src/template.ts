@@ -54,12 +54,21 @@ function declaration<TType extends PropType>(
   ) as PropDeclaration<TType>;
 }
 
-/**
- * Defines a reusable composition. `build` returns the node it outputs, reading props through its
- * second argument: a node value, or a node it added to the fresh composition it is given. Each
- * `clip` plays it with its own timing and props, and outputs what `build` returns: a raster, or
- * a scene for a `merge_3d` or `render_3d`.
- */
+const declarations = Symbol("declarations");
+
+export type DefinedProps<TProps extends PropDeclarations> = PropReads<TProps> & {
+  readonly [declarations]: TProps;
+};
+
+/** Typed reads for a template's root and the declarations to register with it. */
+export function defineProps<TProps extends PropDeclarations>(props: TProps): DefinedProps<TProps> {
+  const reads = Object.fromEntries(
+    Object.keys(props).map((name) => [name, readProp(name)]),
+  ) as PropReads<TProps>;
+  return Object.assign(reads, { [declarations]: props });
+}
+
+/** Define a raster or scene once. Each clip supplies its own timing and prop values. */
 export function defineComposition<
   TProps extends PropDeclarations = Record<never, never>,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
@@ -79,13 +88,25 @@ export function defineComposition<
     throw new TypeError(`Composition \`${name}\`'s \`fps\` must be ${frameRates}, got ${fps}.`);
   }
 
-  const props: PropDeclarations = options.props ?? {};
-  const reads = Object.fromEntries(
-    Object.keys(props).map((prop) => [prop, readProp(prop)]),
-  ) as PropReads<TProps>;
+  if ((options.root === undefined) === (options.build === undefined)) {
+    throw new TypeError("A template takes exactly one of `root` and `build`.");
+  }
   const composition = new Composition();
+  for (const clip of options.audio ?? []) composition.addAudio(clip);
+  let props: PropDeclarations;
+  let root: TSource;
+  if (options.build !== undefined) {
+    props = options.props ?? {};
+    root = options.build(composition, defineProps(props) as PropReads<TProps>);
+  } else {
+    if (options.props && !(declarations in options.props)) {
+      throw new TypeError("Pass props from `defineProps` with a template root.");
+    }
+    props = options.props?.[declarations] ?? {};
+    root = options.root;
+  }
   // A template's `media_output` may read a scene too.
-  composition.addOutput(options.build(composition, reads) as NodeSource<"raster">);
+  composition.addOutput(root as NodeSource<"raster">);
 
   const { audio, connections, nodes } = templateJSON(composition);
   const template: CompositionTemplate = {
