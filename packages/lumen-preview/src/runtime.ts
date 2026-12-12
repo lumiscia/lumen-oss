@@ -28,6 +28,7 @@ export interface LumenPreviewControllerBinding extends LumenMediaTarget {
   fps(): number;
   height(): number;
   loadComposition(compositionJson: string): void;
+  loadCompositionWithAudio?(compositionJson: string, durationsJson: string): void;
   outputHeight(): number;
   outputWidth(): number;
   renderNow(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<void>;
@@ -56,7 +57,7 @@ export interface LumenPreviewBindings {
    * the kinds each reads and where it is used, and the font families its text uses. Throws, with
    * `diagnostics`, on a composition the engine rejects.
    */
-  mediaDependencies(compositionJson: string): MediaInventory;
+  mediaDependencies(compositionJson: string): MediaInventory & { timingAudio?: readonly string[] };
   /**
    * The animation clips and materials of a binary glTF (`.glb`), which a `model_3d` selects with
    * `animation` and `texture_material`. Reads the file as a render would and throws on one it
@@ -73,7 +74,7 @@ export interface LumenPreviewController {
   durationFrames(): number;
   fps(): number;
   height(): number;
-  loadComposition(compositionJson: string): void;
+  loadComposition(compositionJson: string, audioDurations?: ReadonlyMap<string, number>): void;
   /** The height of rendered frames: the composition's at the render scale, rounded up. */
   outputHeight(): number;
   /** The width of rendered frames: the composition's at the render scale, rounded up. */
@@ -140,8 +141,15 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       return this.controller.height();
     }
 
-    loadComposition(compositionJson: string): void {
-      this.controller.loadComposition(compositionJson);
+    loadComposition(compositionJson: string, audioDurations?: ReadonlyMap<string, number>): void {
+      if (audioDurations && this.controller.loadCompositionWithAudio) {
+        this.controller.loadCompositionWithAudio(
+          compositionJson,
+          JSON.stringify(Object.fromEntries(audioDurations)),
+        );
+      } else {
+        this.controller.loadComposition(compositionJson);
+      }
       this.requirements.reset();
     }
 

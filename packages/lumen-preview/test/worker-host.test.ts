@@ -155,6 +155,10 @@ class FakeController {
   width() {
     return this.#composition === "B" ? 2 : 1;
   }
+  loadCompositionWithAudio(json: string, durations: string) {
+    calls.push(`durations ${durations}`);
+    this.loadComposition(json);
+  }
   loadComposition(json: string) {
     if (loadTraps) {
       throw new WebAssembly.RuntimeError("unreachable");
@@ -688,6 +692,33 @@ describe("createLumenPreviewWorkerHost", () => {
       lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
     ).toEqual(["image logo ready", "font Brand ready"]);
     expect(drawn).toEqual(["A"]);
+  });
+
+  it("waits only for sound used to calculate duration and reuses a settled source", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [
+      ["song", "audio"],
+      ["other", "audio"],
+    ]);
+    Object.assign(inventories.get("A")!, { timingAudio: ["song"] });
+    load(1, "A", ["song", "other"]);
+    await settle();
+    expect(drawn).toEqual([]);
+    const request = sent.find((event) => event.type === "audio-source" && event.source === "song");
+    if (request?.type !== "audio-source") throw new Error("missing song");
+    receive({
+      failure: null,
+      durationSeconds: 2.5,
+      requestId: request.requestId,
+      type: "audio-source-settled",
+    });
+    await settle();
+    expect(drawn).toEqual(["A"]);
+    load(2, "A", ["song", "other"]);
+    await settle();
+    expect(calls.filter((call) => call === 'durations {"song":2.5}')).toHaveLength(2);
+    expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(2);
   });
 
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {

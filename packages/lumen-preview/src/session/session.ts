@@ -706,9 +706,14 @@ export class LumenPreviewSession {
     }
     // Request ids restart with each worker, so only the worker that asked may hear the answer.
     audio.loadSource(source, input).then(
-      () => {
+      (durationSeconds) => {
         if (live === this.#live) {
-          live.post({ failure: null, requestId, type: "audio-source-settled" });
+          live.post({
+            failure: null,
+            requestId,
+            type: "audio-source-settled",
+            ...(durationSeconds !== undefined && { durationSeconds }),
+          });
         }
       },
       (error: unknown) => {

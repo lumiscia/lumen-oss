@@ -420,7 +420,7 @@ describe("LumenAudioEngine", () => {
     const engine = createEngine();
     engine.loadAudioTimeline(timelineJson("offline", "corrupt", "music"), LENGTH);
     const offline = { kind: "url", url: "https://a.test/offline.wav" } as const;
-    const failure = (load: Promise<void>) =>
+    const failure = (load: Promise<unknown>) =>
       load.then(
         () => null,
         (error: unknown) => errorMediaFailure(error),
