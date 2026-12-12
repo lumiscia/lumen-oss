@@ -30,6 +30,7 @@ export type {
   LumenOptions,
   QualityPreset,
   Render,
+  RenderAssetBindings,
   RenderMediaManifest,
   RenderOptions,
   RenderProgress,

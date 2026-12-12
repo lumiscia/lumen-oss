@@ -14,7 +14,7 @@ use std::{
 use futures_util::{TryStreamExt, stream};
 use lumen_engine::{
     composition::Composition,
-    media::{AssetKind, MAX_LUT_BYTES},
+    media::{AssetKind, MAX_LUT_BYTES, MediaBinding, MediaBindings},
 };
 use reqwest::{
     Url,
@@ -24,7 +24,7 @@ use reqwest::{
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
-use lumen_server_api::ErrorCode as ApiErrorCode;
+use lumen_server_api::{AssetBinding, ErrorCode as ApiErrorCode};
 
 use super::RenderJobError;
 
@@ -340,6 +340,44 @@ pub(crate) fn validate_media_manifest(
             false,
         ))
     }
+}
+
+/// The bindings a request's `assets` makes, each to uploaded media by id. A name may not also be a
+/// `media` alias, and the two together hold at most as many entries as a manifest may.
+pub(crate) fn asset_bindings(
+    assets: &HashMap<String, AssetBinding>,
+    media: &HashMap<String, String>,
+) -> Result<MediaBindings, RenderJobError> {
+    if media.len() + assets.len() > MAX_MEDIA_ENTRIES {
+        return Err(RenderJobError::new(
+            ApiErrorCode::MediaManifestTooLarge,
+            &format!("media and assets together exceed the {MAX_MEDIA_ENTRIES} entry limit"),
+            false,
+        ));
+    }
+    let mut both: Vec<&str> = assets
+        .keys()
+        .filter(|name| media.contains_key(*name))
+        .map(String::as_str)
+        .collect();
+    if !both.is_empty() {
+        both.sort_unstable();
+        return Err(RenderJobError::new(
+            ApiErrorCode::InvalidMediaAlias,
+            &format!(
+                "a name can be a media alias or an asset, not both: `{}`",
+                both.join("`, `")
+            ),
+            false,
+        ));
+    }
+    let bindings: HashMap<String, MediaBinding> = assets
+        .iter()
+        .map(|(name, binding)| (name.clone(), MediaBinding::Asset(binding.media.clone())))
+        .collect();
+    MediaBindings::try_from(bindings).map_err(|error| {
+        RenderJobError::new(ApiErrorCode::InvalidMediaAlias, &error.to_string(), false)
+    })
 }
 
 /// Aliases become file names in the staging directory, so they cannot name a subdirectory, a parent

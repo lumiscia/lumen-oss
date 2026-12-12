@@ -102,7 +102,8 @@ pub fn render_project_to_path(
             false,
         ));
     }
-    let mut media_store = LocalMediaStore::new(media_root, &options.config);
+    let mut media_store =
+        LocalMediaStore::new(media_root, &options.config).with_bindings(options.bindings.clone());
     if let Some(assets) = &options.assets {
         media_store = media_store.with_assets(Arc::clone(assets));
     }

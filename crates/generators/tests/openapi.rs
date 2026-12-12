@@ -4,9 +4,9 @@ use lumen_engine::{
     media::AssetKind,
 };
 use lumen_server_api::{
-    ErrorBody, ErrorCode, FontFace, FrameRange, Media, MediaKind, MediaMetadata, MediaSource,
-    MediaStatus, OutputFormat, Render, RenderEvent, RenderFailure, RenderOutput, RenderRequest,
-    RenderStatus, VideoBitDepth, VideoCodec,
+    AssetBinding, ErrorBody, ErrorCode, FontFace, FrameRange, Media, MediaKind, MediaMetadata,
+    MediaSource, MediaStatus, OutputFormat, Render, RenderEvent, RenderFailure, RenderOutput,
+    RenderRequest, RenderStatus, VideoBitDepth, VideoCodec,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -153,6 +153,13 @@ fn requests_and_media_match_the_schema() {
                 "connections": []
             }),
             media: [("hero".to_string(), "https://example.com/a.png".to_string())].into(),
+            assets: [(
+                "interview".to_string(),
+                AssetBinding {
+                    media: "m_1".to_string(),
+                },
+            )]
+            .into(),
             webhook_url: None,
             quality: Some("high".to_string()),
             codec: Some(VideoCodec::Hevc),

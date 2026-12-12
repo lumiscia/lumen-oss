@@ -1,6 +1,18 @@
 {
   "components": {
     "schemas": {
+      "AssetBinding": {
+        "additionalProperties": false,
+        "description": "What a name in a request's `assets` stands for. The composition reads the name as it would\nread `asset:<id>`, except that a video with sound can also be read as audio.",
+        "properties": {
+          "media": {
+            "description": "The id of uploaded media, `m_` and 32 hex digits on `lumen-server`.",
+            "type": "string"
+          }
+        },
+        "required": ["media"],
+        "type": "object"
+      },
       "CheckReport": {
         "description": "The answer to `POST /renders/check`.",
         "properties": {
@@ -22,6 +34,13 @@
       "CheckRequest": {
         "description": "The body of `POST /renders/check`. A render request is one too.",
         "properties": {
+          "assets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AssetBinding"
+            },
+            "description": "The uploaded media a render would bind names to, checked as the render would read it.",
+            "type": "object"
+          },
           "composition": {
             "description": "The composition document to check. Any JSON is taken: what is wrong with it, by\n`composition.schema.json` and beyond, is what the report says."
           },
@@ -893,6 +912,13 @@
           "alpha": {
             "description": "Keeps transparency as an alpha channel, in a MOV or WebM only.",
             "type": "boolean"
+          },
+          "assets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AssetBinding"
+            },
+            "description": "Uploaded media by the name the composition uses for it as a source or font family, such as\n`{ \"interview\": { \"media\": \"m_…\" } }`. A name can't also be a `media` alias.",
+            "type": "object"
           },
           "bitDepth": {
             "$ref": "#/components/schemas/VideoBitDepth",

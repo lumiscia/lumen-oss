@@ -668,6 +668,27 @@ describe("Lumen check and media routes", () => {
     }
   });
 
+  test("check and render send only the selected media IDs outside the document", async () => {
+    const { requests, stub } = recordingFetch((request) =>
+      request.url.endsWith("/check")
+        ? { ok: true, diagnostics: [] }
+        : { render: { id: "r", status: "queued" } },
+    );
+    const lumen = lumenWith(stub);
+    const source = { toJSON: () => ({ nodes: [] }) as never };
+    const assets = { interview: mediaBody({ id: "m_1" }), logo: { media: "m_2" } };
+    await lumen.check(source, { assets });
+    await lumen.render(source, { assets });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(JSON.parse(String(request.init.body))).toEqual({
+        composition: { nodes: [] },
+        media: {},
+        assets: { interview: { media: "m_1" }, logo: { media: "m_2" } },
+      });
+    }
+  });
+
   test("check posts the composition and media and returns the report", async () => {
     const warning = { severity: "warning", code: "font.fallback", path: "/nodes/1", message: "x" };
     const { requests, stub } = recordingFetch(() => ({

@@ -722,6 +722,17 @@ impl AssetResolver for AssetStore {
         let entry = entries.get(id).filter(|entry| entry.visible(now))?;
         asset_of(&entry.media, &self.inner.dir)
     }
+
+    fn video_has_audio(&self, id: &str) -> bool {
+        self.entries().get(id).is_some_and(|entry| {
+            entry.media.kind == Some(MediaKind::Video)
+                && entry
+                    .media
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.has_audio == Some(true))
+        })
+    }
 }
 
 /// The assets one render resolved, which stay on disk until the render is done with them.
@@ -740,6 +751,10 @@ impl AssetResolver for JobAssets {
         let asset = self.store.lease(id)?;
         leased.insert(id.to_string(), asset.clone());
         Some(asset)
+    }
+
+    fn video_has_audio(&self, id: &str) -> bool {
+        self.store.video_has_audio(id)
     }
 }
 

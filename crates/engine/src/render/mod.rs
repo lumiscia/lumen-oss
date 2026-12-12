@@ -19,7 +19,10 @@ use std::{
     },
 };
 
-use crate::{composition::Composition, media::AssetResolver};
+use crate::{
+    composition::Composition,
+    media::{AssetResolver, BoundSources, MediaBindings},
+};
 use lumen_ffmpeg::{
     AudioEncoderConfig, QualityConfig, QualityRequest, VideoEncoderChoice, check_audio_encoder,
 };
@@ -128,6 +131,8 @@ pub struct RenderOptions {
     pub encoder: Option<VideoEncoderChoice>,
     /// Where `asset:` sources resolve. Without one, they don't.
     pub assets: Option<Arc<dyn AssetResolver>>,
+    /// The files and assets names the composition uses as sources are bound to.
+    pub bindings: MediaBindings,
     /// The most glyph, stroke and decoration instances one text node may draw. `None` keeps
     /// [`crate::gpu::DEFAULT_MAX_TEXT_GLYPHS`].
     pub max_text_glyphs: Option<usize>,
@@ -192,19 +197,25 @@ fn resolve_encoder_with(
 
 /// What [`crate::json::check`] finds in `payload`, with fonts resolved as a render with
 /// `config` resolves them: from its font directory, the system, or the media `staged` says the
-/// render will stage under that name. `asset:` references resolve in `assets`.
+/// render will stage under that name. `asset:` references, and names `bindings` binds to assets,
+/// resolve in `assets`.
 pub fn check_composition(
     payload: &serde_json::Value,
     staged: &dyn Fn(&str) -> bool,
     assets: &dyn AssetResolver,
+    bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> CheckReport {
     let fonts = FontCatalog::without_media(config.font_dir());
-    let known_font = |family: &str| staged(family) || fonts.resolve(family, || None).is_some();
+    let known_font = |family: &str| {
+        staged(family)
+            || bindings.asset(family).is_some()
+            || fonts.resolve(family, || None).is_some()
+    };
     CheckReport::new(crate::json::check_value(
         payload,
         Some(&known_font),
-        Some(&crate::media::AssetSources(assets)),
+        Some(&BoundSources { assets, bindings }),
     ))
 }
 

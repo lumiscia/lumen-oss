@@ -26,8 +26,8 @@ pub use media::{
 pub use operation::{ANY_RENDER_FAILURE, Body, Method, OPERATIONS, Operation, PathParam};
 pub use output::{FrameRange, OutputFormat, RenderOutput, VideoBitDepth, VideoCodec};
 pub use render::{
-    CheckReport, CheckRequest, CreateRenderResponse, Render, RenderFailure, RenderRequest,
-    RenderResponse, RenderStatus,
+    AssetBinding, CheckReport, CheckRequest, CreateRenderResponse, Render, RenderFailure,
+    RenderRequest, RenderResponse, RenderStatus,
 };
 pub use webhook::{RenderWebhook, RenderWebhookType};
 
