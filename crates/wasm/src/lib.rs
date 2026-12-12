@@ -1,5 +1,3 @@
-#[cfg(target_arch = "wasm32")]
-mod audio;
 mod demux;
 mod log;
 mod media;
