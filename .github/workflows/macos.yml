@@ -3,6 +3,7 @@ name: macOS
 on:
   workflow_dispatch:
   pull_request:
+    branches-ignore: ["0.7.1", "0.8.0", "integration/*"]
     paths:
       - .github/workflows/macos.yml
       - Cargo.toml
@@ -11,6 +12,9 @@ on:
   push:
     branches:
       - main
+      - "0.7.1"
+      - "0.8.0"
+      - "integration/*"
     paths:
       - .github/workflows/macos.yml
       - Cargo.toml
@@ -19,7 +23,7 @@ on:
 
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name != 'main') }}
 
 jobs:
   metal:
