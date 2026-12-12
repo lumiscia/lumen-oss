@@ -282,6 +282,19 @@ fn print_node_timing(report: &RenderReport) {
         width(|node| node.kind.len()),
         width(|node| node.template.as_deref().map_or(0, str::len)),
     );
+    let graph = &report.frame_graph;
+    let stats = &graph.recorder;
+    println!(
+        "gpu resources peak_frame_bytes={} peak_unshared_bytes={} retained_bytes={} textures_created={} programs_created={} bind_group_hits={} bind_group_misses={} external_copies={}",
+        stats.peak_frame_bytes,
+        stats.peak_unshared_bytes,
+        graph.retained_bytes,
+        stats.textures_created,
+        stats.programs_created,
+        stats.bind_group_hits,
+        stats.bind_group_misses,
+        stats.external_copies,
+    );
     println!("bind by node (ms per frame, top {NODES_PRINTED})");
     for node in shown {
         let template = node.template.as_deref().unwrap_or("");

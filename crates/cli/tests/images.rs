@@ -119,12 +119,17 @@ fn writes_stills_sequences_and_ranged_videos() {
         String::from_utf8(output.stdout).expect("utf-8 stdout")
     };
 
-    run(&[
+    let profile = run(&[
+        "--profile-nodes",
         "--output",
         out.join("early.png").to_str().unwrap(),
         "--frame",
         "3",
     ]);
+    assert!(
+        profile.contains("gpu resources peak_frame_bytes="),
+        "{profile}"
+    );
     run(&[
         "--output",
         out.join("late.png").to_str().unwrap(),
