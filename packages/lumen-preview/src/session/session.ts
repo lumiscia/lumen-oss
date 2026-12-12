@@ -430,7 +430,8 @@ export class LumenPreviewSession {
   #syncInputs(live: Attachment): void {
     let next: ResolvedPreviewInputs;
     try {
-      next = resolvePreviewInputs(this.#inputs.composition, this.#inputs.media, this.#inputs.fonts);
+      const { assets, composition, fonts, media } = this.#inputs;
+      next = resolvePreviewInputs(composition, media, fonts, assets);
     } catch (error) {
       const message = describeError(error);
       if (message !== live.resolveFailure) {
@@ -452,6 +453,7 @@ export class LumenPreviewSession {
       previous &&
       previous.compositionJson === next.compositionJson &&
       sameEntries(previous.media, next.media, sameMediaEntry) &&
+      sameEntries(previous.assets, next.assets, sameMediaEntry) &&
       sameEntries(previous.fonts, next.fonts, sameMediaInput)
     ) {
       live.load.inputs = next;
@@ -473,6 +475,7 @@ export class LumenPreviewSession {
       live.transport.unload();
       live.post({ loadId: load.id, type: "unload" });
       // The worker drops every source on unload, so the next load sends them all again.
+      live.sentAssets = new Map();
       live.sentFonts = new Map();
       live.sentMedia = new Map();
       this.#previewInternals.update({
@@ -489,25 +492,20 @@ export class LumenPreviewSession {
       return;
     }
 
-    const media = [...next.media].filter(([source, entry]) => {
-      const sent = live.sentMedia.get(source);
-      return !sent || !sameMediaEntry(sent, entry);
-    });
-    const fonts = [...next.fonts].filter(([family, source]) => {
-      const sent = live.sentFonts.get(family);
-      return !sent || !sameMediaInput(sent, source);
-    });
     try {
       live.post({
+        assets: changedEntries(next.assets, live.sentAssets, sameMediaEntry),
         clock: live.transport.clock,
         compositionJson,
-        fonts,
+        fonts: changedEntries(next.fonts, live.sentFonts, sameMediaInput),
+        keepAssets: [...next.assets.keys()],
         keepFonts: [...next.fonts.keys()],
         keepMedia: [...next.media.keys()],
         loadId: load.id,
-        media,
+        media: changedEntries(next.media, live.sentMedia, sameMediaEntry),
         type: "load",
       });
+      live.sentAssets = next.assets;
       live.sentFonts = next.fonts;
       live.sentMedia = next.media;
     } catch (error) {
@@ -934,6 +932,18 @@ function startWorker(
       failed("a message could not be read");
     };
     worker.postMessage(start);
+  });
+}
+
+/** The entries of `next` that `sent` doesn't already hold, as a source can be large. */
+function changedEntries<T>(
+  next: ReadonlyMap<string, T>,
+  sent: ReadonlyMap<string, T>,
+  same: (left: T, right: T) => boolean,
+): [string, T][] {
+  return [...next].filter(([key, value]) => {
+    const previous = sent.get(key);
+    return previous === undefined || !same(previous, value);
   });
 }
 

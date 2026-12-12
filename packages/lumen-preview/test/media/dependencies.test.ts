@@ -1,7 +1,11 @@
 import type { MediaInventory, MediaSourceKind } from "@lumiscia/lumen-types";
 import { describe, expect, it } from "vitest";
 
-import { previewDependencies, type PreviewMediaEntry } from "../../src/media/dependencies.js";
+import {
+  bindAssets,
+  previewDependencies,
+  type PreviewMediaEntry,
+} from "../../src/media/dependencies.js";
 // lumen-server checks the same cases against its media root and asset store.
 import rulesSource from "../../../../crates/engine/tests/fixtures/source-rules.json?raw";
 
@@ -157,5 +161,34 @@ describe("previewDependencies", () => {
     );
 
     expect(dependencies.map(({ key }) => key)).toEqual(["audio:clip.mp4", "video:clip.mp4"]);
+  });
+});
+
+describe("bindAssets", () => {
+  it("binds a name the composition uses as a font family as a font, and any other as media", () => {
+    const used = {
+      ...inventory([{ kinds: ["image"], source: "Brand" }]),
+      fonts: [
+        { family: "Brand", uses: [] },
+        { family: "Body", uses: [] },
+      ],
+    };
+    const { fonts, media } = bindAssets(
+      used,
+      entries({
+        Body: { source: "https://a.test/body.ttf" },
+        Brand: { source: "https://a.test/brand" },
+        logo: { kind: "image", source: "https://a.test/logo" },
+      }),
+      entries({ clip: { source: "https://a.test/clip" } }),
+      new Map([["Inter", "https://a.test/inter.ttf"]]),
+    );
+
+    expect(Object.fromEntries(fonts)).toEqual({
+      Body: "https://a.test/body.ttf",
+      Brand: "https://a.test/brand",
+      Inter: "https://a.test/inter.ttf",
+    });
+    expect([...media.keys()]).toEqual(["clip", "Brand", "logo"]);
   });
 });

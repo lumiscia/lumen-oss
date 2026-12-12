@@ -124,6 +124,34 @@ export function previewDependencies(
   return [...dependencies.values()];
 }
 
+/**
+ * `media` and `fonts` with each entry of `assets` added: as a font for a family the composition
+ * names, and as media otherwise or when it also names it as a source.
+ */
+export function bindAssets(
+  inventory: MediaInventory,
+  assets: ReadonlyMap<string, PreviewMediaEntry>,
+  media: ReadonlyMap<string, PreviewMediaEntry>,
+  fonts: ReadonlyMap<string, MediaSourceInput>,
+): { fonts: ReadonlyMap<string, MediaSourceInput>; media: ReadonlyMap<string, PreviewMediaEntry> } {
+  if (assets.size === 0) {
+    return { fonts, media };
+  }
+  const families = new Set(inventory.fonts.map(({ family }) => family));
+  const sources = new Set(inventory.media.map(({ source }) => source));
+  const boundMedia = new Map(media);
+  const boundFonts = new Map(fonts);
+  for (const [name, entry] of assets) {
+    if (families.has(name)) {
+      boundFonts.set(name, entry.source);
+    }
+    if (!families.has(name) || sources.has(name)) {
+      boundMedia.set(name, entry);
+    }
+  }
+  return { fonts: boundFonts, media: boundMedia };
+}
+
 export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMediaInput): boolean {
   return (
     sameMediaInput(left.source, right.source) &&

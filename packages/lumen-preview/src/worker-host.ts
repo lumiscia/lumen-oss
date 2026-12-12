@@ -6,6 +6,7 @@ import type {
 } from "@lumiscia/lumen-types";
 import { epochNow, type PreviewClock } from "./clock.js";
 import {
+  bindAssets,
   previewDependencies,
   samePreviewMediaInput,
   type PreviewMediaEntry,
@@ -66,11 +67,14 @@ export type LumenPreviewWorkerCommand =
     }
   | {
       /** Where playback is. The first render follows it, and so do clock changes during the load. */
+      /** New or changed assets, which the worker reads as fonts or media by the composition's use. */
+      assets: readonly (readonly [name: string, entry: PreviewMediaEntry])[];
       clock: PreviewClock;
       compositionJson: string;
       /** New or changed fonts. A source can be large, so one the worker has isn't sent again. */
       fonts: readonly (readonly [family: string, source: MediaSourceInput])[];
-      /** Every family and id this load uses, including those sent by earlier loads. */
+      /** Every name, family and id this load uses, including those sent by earlier loads. */
+      keepAssets: readonly string[];
       keepFonts: readonly string[];
       keepMedia: readonly string[];
       loadId: number;
@@ -230,6 +234,7 @@ export function createLumenPreviewWorkerHost({
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
   const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
+  const assets = new Map<string, PreviewMediaEntry>();
   const fonts = new Map<string, MediaSourceInput>();
   const media = new Map<string, PreviewMediaEntry>();
   const playbackFps = new PlaybackFpsMeter();
@@ -370,6 +375,7 @@ export function createLumenPreviewWorkerHost({
         requireLifecycle().clear();
         requireController().clear();
         // The page sends every source again for its next load.
+        assets.clear();
         fonts.clear();
         media.clear();
         break;
@@ -587,6 +593,7 @@ export function createLumenPreviewWorkerHost({
     followClock(message.clock);
     composition.lastRenderMs = 0;
     playbackFps.reset();
+    replaceEntries(assets, message.keepAssets, message.assets);
     replaceEntries(fonts, message.keepFonts, message.fonts);
     replaceEntries(media, message.keepMedia, message.media);
 
@@ -595,7 +602,8 @@ export function createLumenPreviewWorkerHost({
       // renders draw only once everything but its audio is in, as a render still in flight draws
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
-      activeLifecycle.sync(previewDependencies(inventory, media, fonts));
+      const bound = bindAssets(inventory, assets, media, fonts);
+      activeLifecycle.sync(previewDependencies(inventory, bound.media, bound.fonts));
       const failure = await activeLifecycle.settled(({ kind }) => kind !== "audio");
       if (!isCurrent()) {
         return;

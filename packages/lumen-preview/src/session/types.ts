@@ -39,10 +39,21 @@ export interface LumenPreviewMediaEntry {
  */
 export type LumenPreviewMedia = Readonly<Record<string, MediaSourceInput | LumenPreviewMediaEntry>>;
 
+/**
+ * The file each name the composition uses binds to, kept outside the composition: a source such as
+ * `media_in.source` holds, or a font family. The composition says which: a name it uses as a font
+ * family is read as a font, and any other as media. Each value is what `media` takes. A name may not
+ * also be in `media` or `fonts`, nor be empty, an `asset:` or `lumen:` reference or start with `=`.
+ */
+export type LumenPreviewAssets = Readonly<
+  Record<string, MediaSourceInput | LumenPreviewMediaEntry>
+>;
+
 /** Bytes or a URL for each font family the composition names. */
 export type LumenPreviewFonts = Readonly<Record<string, MediaSourceInput>>;
 
 export interface LumenPreviewSessionInputs {
+  assets?: LumenPreviewAssets | undefined;
   composition?: LumenPreviewComposition | null | undefined;
   fonts?: LumenPreviewFonts | undefined;
   /**

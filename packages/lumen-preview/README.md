@@ -52,7 +52,18 @@ mountPreview(document.body, {
 });
 ```
 
-A video's `formats` lists the container formats to try, in order, out of `"mp4"`, `"quicktime"`, `"webm"`, `"matroska"`, `"mpeg-ts"`, `"hls"`, `"wave"`, `"ogg"`, `"flac"`, `"mp3"` and `"adts"`; without it, every one is tried. A format the preview doesn't know fails the load as `load_failed` before anything is fetched. A source can also be `{ kind: "url", url, options }` or `{ kind: "blob", blob, options }`, whose options set how much of the file is cached and, for a URL, how many requests read it at once and a `requestInit` with fields that can be copied to the worker, such as `credentials` and `headers` as an object or pairs.
+`assets` is one map for both, as `lumen render --assets` and `lumen-server` take it: each name the composition uses binds to what `media` takes, and the composition decides how it is read. A name it uses as a font family loads as a font, and any other name as media. A name can't also be in `media` or `fonts`, and can't be empty, start with `=` or be an `asset:` or `lumen:` reference; such inputs fail to load as `load_failed`.
+
+```ts
+mountPreview(document.body, {
+  preview,
+  composition,
+  runtime,
+  assets: { interview: "/media/interview.mp4", Brand: brandFontBlob },
+});
+```
+
+A video’s `formats` option limits the allowed containers. Unknown format IDs fail the load before fetching. URL entries can include `requestInit` with credentials and headers.
 
 Every kind, fonts included, loads the same way. The engine lists what the composition reads, and only those entries are fetched; the rest of `media` is left alone. When an expression computes a source, any entry could be read, so every entry is also read as the kind that expression reads, unless its `kind` or blob type says it holds another, or a node already reads it as one of them. An entry that could be either of several kinds says which with `kind` or its blob's type; a `File` named `*.cube`, or a URL or path ending in `.cube`, is a LUT without one.
 
@@ -64,7 +75,7 @@ if (error) console.warn(error.code, error.media?.source, error.message);
 const { pending, ready, failed } = preview.getSnapshot().media;
 ```
 
-`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition, `media` or `fonts` starts again, and a call made before then resolves for the newest composition.
+`whenReady()` never rejects, so check what it resolves with: the error that stopped the composition loading, the `render_failed` error of a first frame that couldn't be drawn, the `audio_failed` error of an audio source that failed while the picture plays on, or `null`. Changing the composition, `media`, `fonts` or `assets` starts again, and a call made before then resolves for the newest composition.
 
 While anything the composition needs is pending, the preview holds the last frame it showed, at its size. A new composition appears once its images, videos, models, environment maps, LUTs and fonts are ready and its first frame is drawn. It fails to load with the media error of the first that failed, as soon as one does, and what was still loading for it is cancelled. Playback holds too: while any source, audio included, is pending, or the frame playback is on has spent 100 ms decoding its video frames, the playhead stops where it is and the audio pauses. Both start again together once nothing is pending and that frame is drawn, so the sound can't run ahead of the picture.
 
@@ -273,7 +284,7 @@ session.rate; // 1.5: the options in effect are readable as loop, rate, volume, 
 
 `setInputs()` replaces every input, so pass the ones that should stay, and it does nothing for inputs that are unchanged, so it is safe to call whenever one may have changed. It reads the composition again each time, so a composition edited in place is picked up, at the cost of serializing it: a UI that renders often should call it only when an input changed. Some details:
 
-- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
+- A value that can't be used (a `rate` outside `0.25` to `4`, a `volume` outside `0` to `1`, a `range` that isn't whole frames with `0 <= start < end`, or any of them not finite) is reported through `onError` with the code `"invalid_option"` and the state's `error`. The whole call is rejected: none of its inputs (composition, media, fonts, assets, callbacks or other options) are applied, and the earlier ones stay in effect, also while the worker is still starting. Options that are invalid when the session is created are reported the same way and start from their defaults, with the other inputs used as given.
 - A `range` with `end` past the end of the composition is cut to it, with a console warning. A `start` past the end is ignored with a warning, which plays the whole composition. The range is checked again when a different composition loads.
 - Seeks land inside the range, whether or not it loops, and a playhead outside a new range moves to its `start`. Clearing the range restores the whole timeline without moving the playhead. Changing `loop` or `range` keeps the position playback had reached, also when a looping playback has already wrapped round and when the audio has stopped arriving.
 - Playback that reached the end of the range stops on its last frame and calls `onEnded` once. A pause, a seek or a change of `rate`, `loop` or `range` just before the end doesn't. Playing from the last frame of a range that doesn't loop starts it from `start` again.

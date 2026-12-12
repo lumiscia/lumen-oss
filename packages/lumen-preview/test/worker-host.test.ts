@@ -199,9 +199,11 @@ let receive: (data: LumenPreviewWorkerCommand) => void = () => {};
 
 function load(loadId: number, compositionJson: string, media: string[] = []) {
   receive({
+    assets: [],
     clock: { atEpochMs: 0, originMs: 0, rate: 0 },
     compositionJson,
     fonts: [],
+    keepAssets: [],
     keepFonts: [],
     keepMedia: media,
     loadId,
@@ -490,9 +492,11 @@ describe("createLumenPreviewWorkerHost", () => {
     needs("B", [["clip", "video"]]);
     framesOf.set("B", ["clip"]);
     receive({
+      assets: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: 0, rate: 1 },
       compositionJson: "B",
       fonts: [],
+      keepAssets: [],
       keepFonts: [],
       keepMedia: ["clip"],
       loadId: 2,
@@ -582,9 +586,11 @@ describe("createLumenPreviewWorkerHost", () => {
     await startWorker();
     needs("A", [["logo", "image"]]);
     receive({
+      assets: [],
       clock: { atEpochMs: 0, originMs: 0, rate: 0 },
       compositionJson: "A",
       fonts: [["Inter", "https://a.test/inter.ttf"]],
+      keepAssets: [],
       keepFonts: ["Inter"],
       keepMedia: ["logo"],
       loadId: 1,
@@ -601,9 +607,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // Loads that count on the worker still having what it was sent before the unload.
     const reload = (loadId: number, compositionJson: string) =>
       receive({
+        assets: [],
         clock: { atEpochMs: 0, originMs: 0, rate: 0 },
         compositionJson,
         fonts: [],
+        keepAssets: [],
         keepFonts: ["Inter"],
         keepMedia: ["logo"],
         loadId,
@@ -620,6 +628,44 @@ describe("createLumenPreviewWorkerHost", () => {
       loadId: 4,
       media: { code: "media.not_found", source: "logo" },
     });
+  });
+
+  it("reads each asset as a font or as media by how the composition uses its name", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    inventories.set("A", {
+      dynamic: [],
+      fonts: [{ family: "Brand", uses: [] }],
+      media: [
+        {
+          kinds: ["image"],
+          source: "logo",
+          uses: [{ at: { node: 1, param: "source", type: "node" }, kinds: ["image"] }],
+        },
+      ],
+    });
+    receive({
+      assets: [
+        ["Brand", { source: "https://a.test/brand.ttf" }],
+        ["logo", { source: "https://a.test/logo" }],
+        ["unused", { source: "https://a.test/unused" }],
+      ],
+      clock: { atEpochMs: 0, originMs: 0, rate: 0 },
+      compositionJson: "A",
+      fonts: [],
+      keepAssets: ["Brand", "logo", "unused"],
+      keepFonts: [],
+      keepMedia: [],
+      loadId: 1,
+      media: [],
+      type: "load",
+    });
+    await settle();
+
+    expect(
+      lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
+    ).toEqual(["image logo ready", "font Brand ready"]);
+    expect(drawn).toEqual(["A"]);
   });
 
   it("asks the page for audio, shows the composition without waiting for it, and releases it", async () => {
@@ -665,9 +711,11 @@ describe("createLumenPreviewWorkerHost", () => {
     // 30 fps: frame 10 starts at 333 ms.
     const startMs = (10 * 1_000) / 30;
     receive({
+      assets: [],
       clock: { atEpochMs: performance.timeOrigin + performance.now(), originMs: startMs, rate: 1 },
       compositionJson: "A",
       fonts: [],
+      keepAssets: [],
       keepFonts: [],
       keepMedia: [],
       loadId: 1,

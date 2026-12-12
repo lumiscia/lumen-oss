@@ -108,6 +108,22 @@ describe("Player", () => {
     await unmount(component);
   });
 
+  it("sends assets to the current session", async () => {
+    const component = mount(Harness, {
+      target: document.body,
+      props: { initialPreview: createLumenPreview() },
+    });
+    flushSync();
+    const assets = { Brand: "brand.ttf", logo: new Blob(["i"]) };
+
+    component.setOptions({ assets });
+    flushSync();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.setInputs).toHaveBeenLastCalledWith(expect.objectContaining({ assets }));
+
+    await unmount(component);
+  });
+
   it("updates the playback options of the current session without mounting again", async () => {
     const component = mount(Harness, {
       target: document.body,

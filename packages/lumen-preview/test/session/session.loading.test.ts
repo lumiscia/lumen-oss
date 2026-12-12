@@ -207,6 +207,47 @@ describe("LumenPreviewSession: loading", () => {
     expect(load?.keepFonts).toEqual(["Inter"]);
   });
 
+  it("sends assets like media, only when they change, and refuses a name passed twice", async () => {
+    const logo = new Blob(["i"], { type: "image/png" });
+    const onError = vi.fn();
+    const { session, worker } = await playable({
+      assets: { Brand: "fonts/brand.ttf", logo },
+      onError,
+    });
+    expect(worker.ofType("load").at(-1)?.assets).toEqual([
+      ["Brand", { source: "https://a.test/fonts/brand.ttf" }],
+      ["logo", { source: logo }],
+    ]);
+
+    const first = composition("first");
+    session.setInputs({
+      assets: { Brand: "fonts/brand.ttf", logo: { source: logo } },
+      composition: first,
+      onError,
+    });
+    expect(worker.ofType("load")).toHaveLength(1);
+
+    session.setInputs({
+      assets: { logo },
+      composition: first,
+      fonts: { Brand: "fonts/brand.ttf" },
+      onError,
+    });
+    const load = worker.ofType("load").at(-1);
+    expect(load?.assets).toEqual([]);
+    expect(load?.keepAssets).toEqual(["logo"]);
+    expect(load?.fonts).toEqual([["Brand", "https://a.test/fonts/brand.ttf"]]);
+
+    session.setInputs({ assets: { logo }, composition: first, media: { logo }, onError });
+    expect(worker.ofType("load")).toHaveLength(2);
+    expect(onError).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: "load_failed",
+        message: "`logo` is in both `assets` and `media`: pass it in one",
+      }),
+    );
+  });
+
   it("sends each media entry as given, with its URL made absolute, for the worker to match", async () => {
     const fox = new Blob(["glTF"]);
     const { worker } = await playable({

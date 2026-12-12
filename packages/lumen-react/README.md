@@ -54,7 +54,7 @@ export const App = () => {
 
 [`@lumiscia/lumen-preview`](https://github.com/lumiscia/lumen-oss/tree/main/packages/lumen-preview#playback-controls) lists what each does and what is rejected.
 
-Pass `media` and `fonts` (name to URL) to `Player` when the composition uses them. `examples/vite-react` is a complete app.
+Pass `media` and `fonts` (name to URL) to `Player` when the composition uses them, or both in one `assets` map, such as `assets={{ interview: "/media/interview.mp4", Brand: "/fonts/Brand.ttf" }}`, where a name the composition uses as a font family loads as a font. `examples/vite-react` is a complete app.
 
 `Player` from `@lumiscia/lumen-react` loads the wasm that renders 2D and 3D nodes. A page that only shows 2D compositions can import `Player` from `@lumiscia/lumen-react/2d` instead: its wasm has no 3D and is about a quarter smaller to download, and it reports each 3D node as a `node.unsupported` error. Its runtime is `runtime2d` from `@lumiscia/lumen-preview/urls-2d`, whose wasm runs only in its own worker. The rest of the package is the same from either entry point.
 

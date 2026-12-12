@@ -25,6 +25,7 @@ export class Attachment {
   // Why the inputs last failed to resolve. The same failure isn't reported again, so a callback that
   // re-renders with the same inputs can't loop.
   resolveFailure: string | null = null;
+  sentAssets: ReadonlyMap<string, PreviewMediaEntry> = new Map();
   sentFonts: ReadonlyMap<string, MediaSourceInput> = new Map();
   sentMedia: ReadonlyMap<string, PreviewMediaEntry> = new Map();
   worker: Worker | null = null;
