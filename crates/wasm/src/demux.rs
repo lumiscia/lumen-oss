@@ -288,6 +288,11 @@ impl MediaIndex {
         self.0.video.alpha
     }
 
+    #[wasm_bindgen(js_name = unsupportedAudio)]
+    pub fn unsupported_audio(&self) -> Option<String> {
+        self.0.unsupported_audio.map(str::to_owned)
+    }
+
     #[wasm_bindgen(js_name = hasAudio)]
     pub fn has_audio(&self) -> bool {
         self.0.audio.is_some()

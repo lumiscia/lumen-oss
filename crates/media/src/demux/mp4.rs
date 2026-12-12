@@ -67,6 +67,7 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
     let movie_scale = timescale(get(moov, b"mvhd")?)?;
     let (mut video, mut audio) = (None, None);
     let mut origin = 0;
+    let mut unsupported_audio = None;
     for child in children(moov) {
         let (kind, trak) = child?;
         if &kind != b"trak" {
@@ -78,12 +79,18 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
         let enabled = array::<4>(header, 0)?[3] & 1 == 1;
         let is_video = match &handler {
             b"vide" if enabled && video.is_none() => true,
-            b"soun" if enabled && audio.is_none() => false,
+            b"soun" if enabled && audio.is_none() && unsupported_audio.is_none() => false,
             _ => continue,
         };
         let scale = timescale(get(mdia, b"mdhd")?)?;
         let table = get(get(mdia, b"minf")?, b"stbl")?;
-        let mut track = describe(get(table, b"stsd")?, is_video, scale)?;
+        let mut track = match describe(get(table, b"stsd")?, is_video, scale) {
+            Err(Error::Unsupported(reason)) if !is_video => {
+                unsupported_audio = Some(reason);
+                continue;
+            }
+            result => result?,
+        };
         if is_video {
             track.rotation = rotation(header)?;
         }
@@ -127,7 +134,9 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
             audio = None;
         }
     }
-    Movie::new(video, audio)
+    let mut movie = Movie::new(video, audio)?;
+    movie.unsupported_audio = unsupported_audio;
+    Ok(movie)
 }
 
 fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {

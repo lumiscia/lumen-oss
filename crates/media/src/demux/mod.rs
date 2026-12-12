@@ -350,6 +350,8 @@ impl Track {
 pub struct Movie {
     pub video: Track,
     pub audio: Option<Track>,
+    /// The movie can still supply picture when its sound codec is unsupported.
+    pub unsupported_audio: Option<&'static str>,
     playback: playback::Playback,
 }
 
@@ -359,6 +361,7 @@ impl Movie {
         Ok(Self {
             playback: playback::Playback::new(&video),
             video,
+            unsupported_audio: None,
             audio: audio.map(Track::finish).transpose()?,
         })
     }

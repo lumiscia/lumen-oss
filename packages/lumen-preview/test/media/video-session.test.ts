@@ -48,7 +48,8 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
     packetCount: () => packets.length,
     rotation: () => 0,
     previousSync(before: number) {
-      return packets.slice(0, before).findLastIndex((packet) => packet.key);
+      for (let i = before - 1; i >= 0; i--) if (packets[i]!.key) return i;
+      return undefined;
     },
     seekFrame(frame: number) {
       const target = presentation[frame];

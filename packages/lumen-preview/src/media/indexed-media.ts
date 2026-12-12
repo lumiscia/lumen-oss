@@ -33,6 +33,7 @@ export interface MediaIndex {
   frames(): number;
   alpha(): boolean;
   hasAudio(): boolean;
+  unsupportedAudio(): string | undefined;
   audioStart(): number;
   channels(): number;
   sampleRate(): number;
@@ -119,7 +120,11 @@ export async function probeAudio(
   if (!media) return null;
   const { index } = media;
   try {
-    if (!index.hasAudio()) throw new Error("This video has no audio track.");
+    if (!index.hasAudio()) {
+      const reason = index.unsupportedAudio();
+      if (reason) throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
+      throw new Error("This video has no audio track.");
+    }
     return {
       channels: index.channels(),
       codec: index.codec(true),

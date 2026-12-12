@@ -689,7 +689,10 @@ fn mp4_rejects_unsupported_input_explicitly() {
         audio.audio = true;
         audio.entry = iso::aac_entry(&config);
         let file = iso::file(&[video, audio]);
-        assert_eq!(mp4::open(&file).unwrap_err(), Error::Unsupported(error));
+        let movie = mp4::open(&file).unwrap();
+        assert!(movie.audio.is_none());
+        assert_eq!(movie.unsupported_audio, Some(error));
+        assert!(movie.seek_frame(0).is_some());
     }
 
     let file = iso::file(&[one()]);
