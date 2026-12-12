@@ -155,9 +155,11 @@ fn video_blurs_across_the_source_frames_its_sub_frames_show() {
     let switching = scene(
         (1, 1),
         json!([
-            { "id": 1, "type": "media_in", "params": {
-                "kind": "video", "source": "=if(frame < 1, 'a', 'b')", "speed": 0 } },
-            motion_blur(2, 1, 8, 180.0),
+            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "a", "speed": 0 } },
+            { "id": 3, "type": "media_in", "params": { "kind": "video", "source": "b", "speed": 0 } },
+            { "id": 4, "type": "switch", "params": { "selected_layer": "=if(frame < 1, 0, 1)" },
+              "in": { "layers": [1, 3] } },
+            motion_blur(2, 4, 8, 180.0),
         ]),
     )
     .frames(4);

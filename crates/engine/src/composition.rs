@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod asset_prop_tests;
 mod expressions;
 mod nesting;
 
@@ -8,8 +10,9 @@ use crate::{
     error::{At, DocumentError, GraphValidationError, LumenError},
     expr::{BuiltinFn, ExprNode, ExpressionValue},
     graph::{Graph, TemplateOutputs},
+    media::AssetKind,
     node::{
-        ClipPropValue, Node, NodeId, NodeKind, OutputPort, PortKind,
+        ClipPropValue, MediaValue, Node, NodeId, NodeKind, OutputPort, PortKind,
         compositing::{clip::Clip, switch::selectable_layers},
         processing::wgsl_shader::{
             ShaderSources, ShaderTable, SharedShader, compile_recorded_shaders, resolve_shaders,
@@ -122,15 +125,27 @@ pub struct PropDef {
     pub default: ExpressionValue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, lumen_macros::StructuralHash)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, lumen_macros::StructuralHash)]
 pub enum PropKind {
     String,
     Number,
     Color,
     Vec2,
     Vec3,
+    /// The name of a media file of this kind, which the template's media sources read with a bare
+    /// `=prop('name')`. It has no default: every clip that plays the template binds it.
+    Asset(AssetKind),
 }
+
+/// The kinds of media an asset prop can hold.
+pub const ASSET_PROP_KINDS: [AssetKind; 6] = [
+    AssetKind::Image,
+    AssetKind::Video,
+    AssetKind::Audio,
+    AssetKind::Model,
+    AssetKind::Environment,
+    AssetKind::Lut,
+];
 
 impl PropKind {
     pub fn name(self) -> &'static str {
@@ -140,13 +155,14 @@ impl PropKind {
             Self::Color => "color",
             Self::Vec2 => "vec2",
             Self::Vec3 => "vec3",
+            Self::Asset(_) => "asset",
         }
     }
 
     /// The value of this kind a prop without a default holds.
     pub fn zero(self) -> ExpressionValue {
         match self {
-            Self::String => ExpressionValue::String("".into()),
+            Self::String | Self::Asset(_) => ExpressionValue::String("".into()),
             Self::Number => ExpressionValue::Number(0.0),
             Self::Color => ExpressionValue::Color([0.0; 4]),
             Self::Vec2 => ExpressionValue::Vec2((0.0, 0.0)),
@@ -158,7 +174,7 @@ impl PropKind {
     pub fn check(self, value: ExpressionValue) -> Result<ExpressionValue, String> {
         let matches = matches!(
             (self, &value),
-            (Self::String, ExpressionValue::String(_))
+            (Self::String | Self::Asset(_), ExpressionValue::String(_))
                 | (Self::Number, ExpressionValue::Number(_))
                 | (Self::Color, ExpressionValue::Color(_))
                 | (Self::Vec2, ExpressionValue::Vec2(_))
@@ -176,7 +192,8 @@ impl PropKind {
     }
 
     /// Reads a JSON literal of this kind: a string, a number, a `[r, g, b(, a)]` array or
-    /// `#rrggbb(aa)` string, or a `[x, y]` or `[x, y, z]` array.
+    /// `#rrggbb(aa)` string, a `[x, y]` or `[x, y, z]` array, or an asset's name, which is not
+    /// empty.
     pub fn literal(self, value: &serde_json::Value) -> Result<ExpressionValue, String> {
         let invalid = || format!("expected a {}, got {value}", self.name());
         match self {
@@ -184,6 +201,10 @@ impl PropKind {
                 .as_str()
                 .map(|text| ExpressionValue::String(text.into()))
                 .ok_or_else(invalid),
+            Self::Asset(kind) => match value.as_str() {
+                Some(name) if !name.is_empty() => Ok(ExpressionValue::String(name.into())),
+                _ => Err(format!("expected the name of {kind}, got {value}")),
+            },
             Self::Number => value
                 .as_f64()
                 .map(ExpressionValue::Number)
@@ -208,6 +229,115 @@ impl PropKind {
             },
         }
     }
+}
+
+impl PropDef {
+    /// Why this declaration can't be used: a default of another kind, or an asset prop with a
+    /// default or of a kind no source reads.
+    fn problem(&self) -> Option<String> {
+        if let PropKind::Asset(kind) = self.kind {
+            if !ASSET_PROP_KINDS.contains(&kind) {
+                return Some(format!(
+                    "an asset prop can't hold {kind}; it holds {}",
+                    asset_kind_list(&ASSET_PROP_KINDS)
+                ));
+            }
+            return match &self.default {
+                ExpressionValue::String(name) if name.is_empty() => None,
+                _ => Some(
+                    "an asset prop has no default; each clip that plays the template binds it"
+                        .to_string(),
+                ),
+            };
+        }
+        self.kind.check(self.default.clone()).err()
+    }
+}
+
+/// The kinds among `reads` that an asset of `kind` is read as: its own, and the sound of a
+/// video where audio is read, since a video file can carry an audio stream.
+pub(crate) fn asset_reads(kind: AssetKind, reads: &[AssetKind]) -> Vec<AssetKind> {
+    reads
+        .iter()
+        .copied()
+        .filter(|read| *read == kind || (kind == AssetKind::Video && *read == AssetKind::Audio))
+        .collect()
+}
+
+/// The prop `expression` reads when it is exactly `prop('name')`.
+pub(crate) fn bare_prop_read(expression: &crate::expr::Expression) -> Option<&str> {
+    match expression.ast() {
+        ExprNode::Builtin(BuiltinFn::Prop, args) => match args.as_slice() {
+            [ExprNode::Literal(ExpressionValue::String(name))] => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `kinds` for messages: `an image or a video`.
+fn asset_kind_list(kinds: &[AssetKind]) -> String {
+    kinds
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// What's wrong with a media param that `expression` sets, in a scene whose template declares
+/// `props` (`None` at the root): only a bare `prop('name')` of an asset prop of a kind the param
+/// reads names media before frames render. A read of a prop that isn't declared, or outside a
+/// template, is left to [`prop_problem`].
+pub(crate) fn media_expression_problem(
+    expression: &crate::expr::Expression,
+    reads: &[AssetKind],
+    props: Option<&BTreeMap<String, PropDef>>,
+) -> Option<String> {
+    let source = &expression.source;
+    let Some(name) = bare_prop_read(expression) else {
+        let bind = if props.is_some() {
+            ", or a bare `=prop('name')` of an asset prop of the template"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "`={source}` would pick the media as frames render, but media is named before the \
+             render starts: write the name{bind}. To change media over time, give each source a \
+             node of its own and choose between them with a `switch`"
+        ));
+    };
+    let def = props?.get(name)?;
+    let wanted = reads.first().map_or("image", |kind| kind.name());
+    match def.kind {
+        PropKind::Asset(kind) if asset_reads(kind, reads).is_empty() => Some(format!(
+            "asset prop `{name}` holds {kind}, and this param reads {}",
+            asset_kind_list(reads)
+        )),
+        PropKind::Asset(_) => None,
+        other => Some(format!(
+            "`={source}` reads {} prop `{name}`; media is read from an asset prop, declared as \
+             `{{ \"type\": \"asset\", \"kind\": \"{wanted}\" }}`",
+            other.name()
+        )),
+    }
+}
+
+/// What's wrong with the first media param of `node`, located at the param.
+fn media_source_problem(
+    node: &NodeKind,
+    props: Option<&BTreeMap<String, PropDef>>,
+) -> Option<(&'static str, String)> {
+    let mut problem = None;
+    node.for_each_media_source(&mut |media| {
+        if problem.is_some() {
+            return;
+        }
+        if let MediaValue::Expression(expression) = media.value {
+            problem = media_expression_problem(expression, &media.kinds, props)
+                .map(|details| (media.param, format!("`{}`: {details}", media.param)));
+        }
+    });
+    problem
 }
 
 impl Composition {
@@ -435,7 +565,7 @@ impl CompositionBuilder {
                     && setting(&template.scene, field) == setting(&self.scene, field)
             };
             let defaults = template.props.iter().filter_map(|(prop, def)| {
-                let error = def.kind.check(def.default.clone()).err()?;
+                let error = def.problem()?;
                 Some((
                     format!("/props/{}/default", crate::diagnostic::escape(prop)),
                     format!("prop `{prop}` default: {error}"),
@@ -470,10 +600,11 @@ impl CompositionBuilder {
         );
         for (template, scene) in scenes {
             let graph = &scene.graph;
+            let props = template.map(|name| &self.compositions[name].props);
             let mut clips = graph.nodes.values().filter_map(as_clip).collect::<Vec<_>>();
             clips.sort_unstable_by_key(|clip| clip.id);
             for clip in clips {
-                if let Err(details) = self.check_clip(clip) {
+                if let Err(details) = self.check_clip(clip, props) {
                     errors.push(
                         GraphValidationError::InvalidClip {
                             at: At::param(clip.id, "").in_template(template.map(String::as_str)),
@@ -483,7 +614,6 @@ impl CompositionBuilder {
                     );
                 }
             }
-            let props = template.map(|name| &self.compositions[name].props);
             let mut nodes = graph.nodes.values().collect::<Vec<_>>();
             NodeKind::sort_by_id(&mut nodes);
             for node in nodes {
@@ -491,6 +621,16 @@ impl CompositionBuilder {
                     errors.push(
                         GraphValidationError::InvalidPropRead {
                             at: At::param(node.id(), "").in_template(template.map(String::as_str)),
+                            details,
+                        }
+                        .into(),
+                    );
+                }
+                if let Some((param, details)) = media_source_problem(node, props) {
+                    errors.push(
+                        DocumentError::InvalidParam {
+                            at: At::param(node.id(), param)
+                                .in_template(template.map(String::as_str)),
                             details,
                         }
                         .into(),
@@ -572,8 +712,12 @@ impl CompositionBuilder {
     }
 
     /// Checks a clip against the template it names: the template exists, the clip doesn't also
-    /// take a source, and its props are declared with literals of the right kind.
-    fn check_clip(&self, clip: &Clip) -> Result<(), String> {
+    /// take a source, and its props bind literal values or forward compatible asset props.
+    fn check_clip(
+        &self,
+        clip: &Clip,
+        outer: Option<&BTreeMap<String, PropDef>>,
+    ) -> Result<(), String> {
         let Some(name) = clip.template_name() else {
             return match clip.props().0.keys().next() {
                 Some(prop) => Err(format!(
@@ -609,11 +753,32 @@ impl CompositionBuilder {
                     declared_props(&template.props)
                 ));
             };
-            if let ClipPropValue::Literal(value) = value {
-                def.kind
-                    .literal(value)
-                    .map_err(|error| format!("prop `{prop}` of `{name}`: {error}"))?;
+            match value {
+                ClipPropValue::Literal(value) => {
+                    def.kind
+                        .literal(value)
+                        .map_err(|error| format!("prop `{prop}` of `{name}`: {error}"))?;
+                }
+                ClipPropValue::Expr(expression) => {
+                    if let PropKind::Asset(kind) = def.kind
+                        && let Some(error) = forwarded_asset_problem(expression, kind, outer)
+                    {
+                        return Err(format!("asset prop `{prop}` of `{name}`: {error}"));
+                    }
+                }
             }
+        }
+        let unbound = template
+            .props
+            .iter()
+            .find_map(|(prop, def)| match def.kind {
+                PropKind::Asset(kind) if !clip.props().0.contains_key(prop) => Some((prop, kind)),
+                _ => None,
+            });
+        if let Some((prop, kind)) = unbound {
+            return Err(format!(
+                "asset prop `{prop}` of `{name}` is not set; bind it to the name of {kind}"
+            ));
         }
         Ok(())
     }
@@ -870,6 +1035,34 @@ pub(crate) fn prop_problem(
         }
     });
     problem
+}
+
+/// What's wrong with `expression` binding an asset prop of `kind`: it must forward an asset prop
+/// of the same kind that `outer`, the template the clip is in, declares.
+fn forwarded_asset_problem(
+    expression: &crate::expr::Expression,
+    kind: AssetKind,
+    outer: Option<&BTreeMap<String, PropDef>>,
+) -> Option<String> {
+    let source = &expression.source;
+    let Some(name) = bare_prop_read(expression) else {
+        return Some(format!(
+            "`={source}` would pick the media as frames render; bind the name of {kind}, or forward \
+             an asset prop with a bare `=prop('name')`"
+        ));
+    };
+    // A read outside a template, or of an undeclared prop, is reported as a prop read.
+    let def = outer?.get(name)?;
+    match def.kind {
+        PropKind::Asset(outer) if outer == kind => None,
+        PropKind::Asset(outer) => Some(format!(
+            "it holds {kind}, and `={source}` forwards asset prop `{name}`, which holds {outer}"
+        )),
+        other => Some(format!(
+            "`={source}` forwards {} prop `{name}`; forward an asset prop that holds {kind}",
+            other.name()
+        )),
+    }
 }
 
 /// The props a template declares, for error messages.

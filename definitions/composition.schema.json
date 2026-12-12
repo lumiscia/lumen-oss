@@ -58,6 +58,7 @@
           "type": "string"
         },
         "source_id": {
+          "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
           "type": "string",
           "x-lumen-media": {
             "kinds": ["audio"]
@@ -325,7 +326,7 @@
       "x-lumen-type": "ColorCurves"
     },
     "compositionProp": {
-      "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0].",
+      "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -390,6 +391,24 @@
             }
           },
           "required": ["type"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "description": "An asset prop has no default; each clip that plays the template binds it.",
+              "not": {}
+            },
+            "kind": {
+              "enum": ["image", "video", "audio", "model", "environment", "lut"],
+              "type": "string"
+            },
+            "type": {
+              "const": "asset"
+            }
+          },
+          "required": ["type", "kind"],
           "type": "object"
         }
       ],

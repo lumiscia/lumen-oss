@@ -143,7 +143,10 @@ fn expression_support_matches_engine_parsing() {
             }
             let expression = composition_with_node(&node, params);
             let engine_accepts = lumen_engine::json::parse_value(&expression).is_ok();
-            assert_eq!(engine_accepts, param.accepts_expressions, "{label} engine");
+            // Media is named before rendering, so a media param takes no expression but a
+            // template's bare read of an asset prop, which the schema's strings can't tell apart.
+            let frame_accepted = param.accepts_expressions && param.media.is_none();
+            assert_eq!(engine_accepts, frame_accepted, "{label} engine");
             assert_eq!(
                 validator.is_valid(&expression),
                 param.accepts_expressions,
