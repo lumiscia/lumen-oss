@@ -131,7 +131,7 @@ const film = composition({
 });
 ```
 
-The document contains `opening` and `closing`. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
+Pass `assets` to `composition` as well, `composition({ assets, timeline, root })`, and the result keeps their names in `film.assets` so the SDK's `render` and `check` and the preview players ask for a binding for each. The declarations never reach the JSON. The document contains `opening` and `closing`. Bind them to files with `--assets`, to URLs or Blobs in preview, or to upload records in the SDK. To change which source appears during playback, use a switch between nodes. Media names are fixed before the first frame.
 
 ## Audio
 

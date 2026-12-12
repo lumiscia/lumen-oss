@@ -1,6 +1,7 @@
 import type {
   AssetKind,
   AssetRef,
+  AssetRefRecord,
   BlendSpace,
   Color,
   CompositionNodeInput,
@@ -32,7 +33,12 @@ import type { Composition } from "./composition.js";
 import type { DefinedProps } from "./template.js";
 import type { Expr, Vec3Value } from "./expression.js";
 
-export interface CompositionOptions {
+export interface CompositionOptions<Assets extends AssetRefRecord = AssetRefRecord> {
+  /**
+   * The assets the composition reads, as `defineAssets` returns them. They stay out of its JSON;
+   * `render`, `check` and the preview then take a binding for each of their names.
+   */
+  readonly assets?: Assets;
   readonly audio?: LumenComposition["audio"];
   /**
    * The space every blend, fade, blur and shadow works in: `linear` light, the default, or `srgb`

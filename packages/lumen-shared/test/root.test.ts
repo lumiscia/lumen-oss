@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   Composition,
   composition,
+  defineAssets,
   defineComposition,
   defineProps,
   nodes as n,
@@ -51,4 +52,26 @@ test("a template can configure a track before applying its audio placements", ()
     },
   });
   expect(card.template.audio?.tracks).toEqual([{ id: "music", gain: 0.5 }]);
+});
+
+test("declared assets stay out of the JSON and keep their references", () => {
+  const assets = defineAssets({ opening: "video" });
+  const root = n.media_in({ source: assets.opening });
+  const film = composition({ assets, root });
+  expect(film.assets.opening).toBe(assets.opening);
+  expect(Object.isFrozen(film.assets)).toBe(true);
+  expect(film.toJSON()).toEqual(composition({ root }).toJSON());
+  expect(JSON.stringify(film)).not.toContain('"assets"');
+  expect(Object.keys(composition({ root }).assets)).toEqual([]);
+});
+
+test("declared assets must be references under their own names", () => {
+  const { opening } = defineAssets({ opening: "video" });
+  const root = n.text();
+  expect(() => composition({ assets: { closing: opening }, root })).toThrow(
+    'is the asset "opening"',
+  );
+  expect(() => composition({ assets: { opening: "video" } as never, root })).toThrow(
+    "must be a reference from `defineAssets`",
+  );
 });
