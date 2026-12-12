@@ -1408,9 +1408,17 @@ export type AudioClip = {
   /** Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props. */
   readonly gain?: ExpressionValue<number>;
   readonly id: string;
+  /** Milliseconds of source from `source_start_ms` that repeat until the clip ends. */
+  readonly loop_ms?: number;
   readonly name?: string;
+  /** Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in. */
+  readonly pan?: number;
+  /** Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set. */
+  readonly reverse?: boolean;
   readonly source_id: string;
   readonly source_start_ms?: number;
+  /** Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed. */
+  readonly speed?: number;
   readonly start_ms: number;
   readonly track_id: string;
 };

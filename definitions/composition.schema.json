@@ -54,8 +54,23 @@
         "id": {
           "type": "string"
         },
+        "loop_ms": {
+          "description": "Milliseconds of source from `source_start_ms` that repeat until the clip ends.",
+          "minimum": 1,
+          "type": "integer"
+        },
         "name": {
           "type": "string"
+        },
+        "pan": {
+          "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "reverse": {
+          "description": "Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set.",
+          "type": "boolean"
         },
         "source_id": {
           "type": "string",
@@ -66,6 +81,11 @@
         "source_start_ms": {
           "minimum": 0,
           "type": "integer"
+        },
+        "speed": {
+          "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
+          "exclusiveMinimum": 0,
+          "type": "number"
         },
         "start_ms": {
           "minimum": 0,

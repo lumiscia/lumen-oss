@@ -79,6 +79,15 @@ pub struct AudioVoice {
     pub duration: f64,
     pub fade_in: f64,
     pub fade_out: f64,
+    /// Source samples the clip moves through per sample of its own.
+    pub speed: f64,
+    /// Whether the clip plays its source range, or its loop, backwards.
+    pub reverse: bool,
+    /// Source samples from `source_start` that repeat, when the clip loops its source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_length: Option<f64>,
+    /// Equal-power stereo pan, from -1, left, to 1, right.
+    pub pan: f64,
     /// Where the composition has the clip, for the failure of a source that can't be read.
     #[serde(skip)]
     pub at: MediaLocation,
@@ -1064,6 +1073,12 @@ impl<'a> Planner<'a> {
                     duration,
                     fade_in: (ms_to_sample(clip.fade_in_ms) as f64).min(duration),
                     fade_out: (ms_to_sample(clip.fade_out_ms) as f64).min(duration),
+                    speed: clip.speed,
+                    reverse: clip.reverse,
+                    loop_length: clip
+                        .loop_ms
+                        .map(|loop_ms| ms_to_sample(loop_ms).max(1) as f64),
+                    pan: clip.pan,
                     at: MediaLocation::AudioClip {
                         template: instance.scope.template_name().map(str::to_string),
                         track: clip.track_id.clone(),

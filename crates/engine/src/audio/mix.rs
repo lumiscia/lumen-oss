@@ -23,8 +23,6 @@ const CLIP_EDGE_FADE_SAMPLES: f64 = 384.0;
 const BLOCK_FRAMES: u64 = 4_096;
 /// Blocks kept between reads, a few seconds of audio.
 const MAX_BLOCKS: usize = 64;
-/// Most source samples read at once for one segment, so a fast clip reads in bounded pieces.
-const MAX_SOURCE_SPAN: u64 = 1 << 16;
 
 pub struct AudioMixer<'a, P: MediaStore> {
     composition: &'a Composition,
@@ -68,18 +66,30 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 .min(segment.start.saturating_add(segment.frames))
                 .saturating_sub(segment.start);
             let voice = &plan.voices[segment.voice];
-            let per_piece = ((MAX_SOURCE_SPAN as f64 / segment.step) as u64).max(1);
-            let mut piece = first;
-            while piece < last {
-                let piece_end = last.min(piece.saturating_add(per_piece));
-                self.mix_piece(
-                    voice,
-                    segment,
-                    piece..piece_end,
-                    &mut output,
-                    segment.start + piece - start_sample,
-                )?;
-                piece = piece_end;
+            let pan = Pan::new(voice.pan);
+            let mut cursor = None;
+            for i in first..last {
+                let Some((position, gain)) = voice_sample(voice, segment, i) else {
+                    continue;
+                };
+                let (whole, next, fraction) = source_taps(voice, position);
+                let mut frame = |at| {
+                    self.frame(&voice.source_id, &mut cursor, at)
+                        .map_err(|error| {
+                            error.media_used_as(&[AssetKind::Audio], || voice.at.clone())
+                        })
+                };
+                let at = frame(whole)?;
+                let value = if fraction == 0.0 {
+                    at
+                } else {
+                    let after = frame(next)?;
+                    [0, 1].map(|channel| at[channel] * (1.0 - fraction) + after[channel] * fraction)
+                };
+                let index = (segment.start + i - start_sample) as usize;
+                for (channel, value) in pan.apply(value).into_iter().enumerate() {
+                    output[channel][index] += (value * gain) as f32;
+                }
             }
         }
         for sample in output.iter_mut().flatten() {
@@ -92,66 +102,30 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
         Ok(AudioBuffer::from_channels(output))
     }
 
-    /// Adds samples `range` of `segment` to `output` from `offset` on.
-    fn mix_piece(
+    /// Source sample `at` of `source` on each channel, silent before its start and past its end.
+    /// `cursor` keeps the block last read, so reading on through it looks nothing up.
+    fn frame(
         &mut self,
-        voice: &AudioVoice,
-        segment: &AudioSegment,
-        range: std::ops::Range<u64>,
-        output: &mut [Vec<f32>],
-        offset: u64,
-    ) -> crate::Result<()> {
-        let source_position =
-            |i: u64| voice.source_start + segment.position + segment.step * i as f64;
-        let read_start = source_position(range.start).floor().max(0.0) as u64;
-        let read_end = (source_position(range.end - 1).floor().max(0.0) as u64).saturating_add(2);
-        let source = self
-            .read(&voice.source_id, read_start, read_end - read_start)
-            .map_err(|error| error.media_used_as(&[AssetKind::Audio], || voice.at.clone()))?;
-        for (index, i) in range.enumerate() {
-            let Some((position, gain)) = voice_sample(voice, segment, i) else {
-                continue;
-            };
-            let whole = position.floor();
-            let fraction = position - whole;
-            let at = (whole as u64).saturating_sub(read_start) as usize;
-            for (channel, samples) in source.iter().enumerate() {
-                let value = if fraction == 0.0 {
-                    f64::from(samples[at])
-                } else {
-                    f64::from(samples[at]) * (1.0 - fraction)
-                        + f64::from(samples[at + 1]) * fraction
-                };
-                output[channel][offset as usize + index] += (value * gain) as f32;
-            }
+        source: &str,
+        cursor: &mut Option<(u64, Arc<AudioBuffer>)>,
+        at: i64,
+    ) -> crate::Result<[f64; AUDIO_CHANNELS]> {
+        let Ok(at) = u64::try_from(at) else {
+            return Ok([0.0; AUDIO_CHANNELS]);
+        };
+        let block = at / BLOCK_FRAMES;
+        if cursor.as_ref().is_none_or(|(read, _)| *read != block) {
+            *cursor = Some((block, self.block(source, block)?));
         }
-        Ok(())
-    }
-
-    /// Source samples `[start, start + frames)` of `source` per channel, silent past its end.
-    fn read(&mut self, source: &str, start: u64, frames: u64) -> crate::Result<Vec<Vec<f32>>> {
-        let mut channels = vec![vec![0.0; frames as usize]; AUDIO_CHANNELS];
-        let end = start + frames;
-        for block in start / BLOCK_FRAMES..=(end - 1) / BLOCK_FRAMES {
-            let buffer = self.block(source, block)?;
-            if buffer.channel_count() == 0 {
-                continue;
-            }
-            let block_start = block * BLOCK_FRAMES;
-            let from = start.max(block_start);
-            let to = end.min(block_start + buffer.frames() as u64);
-            if from >= to {
-                continue;
-            }
-            let (from_block, to_block) =
-                ((from - block_start) as usize, (to - block_start) as usize);
-            for (channel, samples) in channels.iter_mut().enumerate() {
-                let source = &buffer.channels()[channel.min(buffer.channel_count() - 1)];
-                samples[(from - start) as usize..(to - start) as usize]
-                    .copy_from_slice(&source[from_block..to_block]);
-            }
+        let (_, buffer) = cursor.as_ref().expect("the block was read above");
+        let offset = (at - block * BLOCK_FRAMES) as usize;
+        if buffer.channel_count() == 0 || offset >= buffer.frames() {
+            return Ok([0.0; AUDIO_CHANNELS]);
         }
-        Ok(channels)
+        let channels = buffer.channels();
+        Ok(std::array::from_fn(|channel| {
+            f64::from(channels[channel.min(channels.len() - 1)][offset])
+        }))
     }
 
     /// Resolves `source` again, and forgets what was read of it if its identity changed.
@@ -192,7 +166,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
     }
 }
 
-/// The source position sample `i` of `segment` plays and its gain, or `None` where it is silent.
+/// The clip position sample `i` of `segment` plays and its gain, or `None` where it is silent.
 fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f64, f64)> {
     let position = segment.position + segment.step * i as f64;
     if !(position >= segment.from && position < segment.to) {
@@ -203,7 +177,64 @@ fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f
     let envelope = edge_fade(position - segment.from, segment.to - segment.from)
         * fade(position, voice.fade_in)
         * fade(voice.duration - position, voice.fade_out);
-    Some((voice.source_start + position, gain * envelope))
+    Some((position, gain * envelope))
+}
+
+/// The two source samples clip position `position` reads between, and how far it is from the
+/// first to the second. A loop wraps both into its range, so its end reads on into its start.
+/// Played backwards, source sample `n` of the range plays where `length - 1 - n` would.
+fn source_taps(voice: &AudioVoice, position: f64) -> (i64, i64, f64) {
+    let along = position * voice.speed;
+    let Some(length) = voice.loop_length else {
+        let offset = if voice.reverse {
+            voice.duration * voice.speed - 1.0 - along
+        } else {
+            along
+        };
+        let position = voice.source_start + offset;
+        let whole = position.floor();
+        return (whole as i64, whole as i64 + 1, position - whole);
+    };
+    let along = along % length;
+    let offset = if voice.reverse {
+        length - 1.0 - along
+    } else {
+        along
+    };
+    let whole = offset.floor();
+    let tap = |at: f64| (voice.source_start + at.rem_euclid(length)) as i64;
+    (tap(whole), tap(whole + 1.0), offset - whole)
+}
+
+/// Equal-power stereo panning as the Web Audio stereo panner pans a stereo source: panned by
+/// `p` towards one side, the far channel keeps `cos(p · π/2)` of itself and the near channel takes
+/// in the rest, `sin(p · π/2)` of it.
+#[derive(Clone, Copy)]
+struct Pan {
+    pan: f64,
+    keep: f64,
+    give: f64,
+}
+
+impl Pan {
+    fn new(pan: f64) -> Self {
+        let angle = pan.abs() * FRAC_PI_2;
+        Self {
+            pan,
+            keep: angle.cos(),
+            give: angle.sin(),
+        }
+    }
+
+    fn apply(&self, [left, right]: [f64; 2]) -> [f64; 2] {
+        if self.pan < 0.0 {
+            [left + right * self.give, right * self.keep]
+        } else if self.pan > 0.0 {
+            [left * self.keep, right + left * self.give]
+        } else {
+            [left, right]
+        }
+    }
 }
 
 /// A linear ramp over the first and last [`CLIP_EDGE_FADE_SAMPLES`] of `length`, or half of it.

@@ -107,7 +107,8 @@ pub struct AudioTimeline {
 impl AudioTimeline {
     /// What stops the timeline from playing as written: repeated ids, clips on tracks it doesn't
     /// declare, fixed gains that aren't finite and at least 0, gain expressions that read what
-    /// audio has no value for, and clips without a duration. `props` are the props of the
+    /// audio has no value for, clips without a duration or loop length, speeds that aren't
+    /// finite and positive, and pans outside -1 to 1. `props` are the props of the
     /// template the timeline is in, or `None` at the root. Each problem comes with a JSON pointer,
     /// from the timeline, to the entry at fault.
     pub(crate) fn problems(
@@ -185,6 +186,30 @@ impl AudioTimeline {
                     format!("clip `{}` duration must be greater than zero", clip.id),
                 ));
             }
+            if !(clip.speed.is_finite() && clip.speed > 0.0) {
+                problems.push((
+                    format!("/clips/{index}/speed"),
+                    format!(
+                        "clip `{}` speed must be a finite number greater than 0, got {}",
+                        clip.id, clip.speed
+                    ),
+                ));
+            }
+            if clip.loop_ms == Some(0) {
+                problems.push((
+                    format!("/clips/{index}/loop_ms"),
+                    format!("clip `{}` loop must be greater than zero", clip.id),
+                ));
+            }
+            if !(-1.0..=1.0).contains(&clip.pan) {
+                problems.push((
+                    format!("/clips/{index}/pan"),
+                    format!(
+                        "clip `{}` pan must be from -1 to 1, got {}",
+                        clip.id, clip.pan
+                    ),
+                ));
+            }
         }
         problems
     }
@@ -214,6 +239,17 @@ pub struct AudioClip {
     /// overlap their gains multiply.
     pub fade_in_ms: u64,
     pub fade_out_ms: u64,
+    /// Source time played per second of the clip, resampling so pitch follows. Finite and
+    /// greater than 0.
+    pub speed: f64,
+    /// Plays the source range backwards: the range the clip covers, or the loop.
+    pub reverse: bool,
+    /// Milliseconds of source, from `source_start_ms`, that repeat until the clip ends.
+    pub loop_ms: Option<u64>,
+    /// Equal-power stereo pan from -1, left, to 1, right, as the Web Audio stereo panner places
+    /// a stereo source: 0 leaves both channels as they are, and panning one way folds the other
+    /// channel in.
+    pub pan: f64,
 }
 
 /// A gain: a fixed number, or an expression evaluated at the frame of the composition the
