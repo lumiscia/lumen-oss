@@ -21,7 +21,7 @@ mod tests;
 
 use std::{fmt, ops::Range};
 
-/// The most packets one track may hold. Index memory stays below about 60 MB per track.
+/// The most packets one track may hold.
 pub const MAX_PACKETS: usize = 1 << 20;
 
 /// `f64` values per packet written by [`Track::write_batch`].
@@ -212,16 +212,20 @@ impl Track {
                 .saturating_sub(1);
             return Some(Seek { first, target });
         }
-        let pts_at = |n: usize| packets[self.order[n] as usize].pts;
         let at = self
             .order
             .partition_point(|&i| packets[i as usize].pts <= time);
-        let pts = pts_at(at.saturating_sub(1));
-        let target = self.order[self
-            .order
-            .partition_point(|&i| packets[i as usize].pts < pts)];
-        let target = target as usize;
-        let first = packets[..=target]
+        self.video_seek(at)
+    }
+
+    /// Both timestamp and frame seeks choose the first decoded picture at a repeated PTS.
+    fn video_seek(&self, at: usize) -> Option<Seek> {
+        let i = *self.order.get(at.saturating_sub(1))? as usize;
+        let pts = self.packets[i].pts;
+        let first_at_pts =
+            self.order[..at].partition_point(|&i| self.packets[i as usize].pts < pts);
+        let target = self.order[first_at_pts] as usize;
+        let first = self.packets[..=target]
             .iter()
             .rposition(|p| p.key && p.pts <= pts)?;
         Some(Seek { first, target })

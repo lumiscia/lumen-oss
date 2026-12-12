@@ -29,7 +29,8 @@ impl Playback {
         let starts = track
             .presentation()
             .map(|i| {
-                let at = grid.place(Some(track.packets[i].pts), 0, held);
+                let pts = track.packets[i].pts;
+                let at = grid.place(Some(pts), 0, held);
                 held = Some(at);
                 at.0
             })
@@ -61,8 +62,7 @@ impl Movie {
             .playback
             .starts
             .partition_point(|&start| start <= frame);
-        let index = self.video.order[at.saturating_sub(1)] as usize;
-        self.video.seek(self.video.packets[index].pts)
+        self.video.video_seek(at)
     }
 }
 
