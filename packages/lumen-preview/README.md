@@ -101,15 +101,7 @@ A source the composition stops naming is released: a read still in flight is can
 
 ### Source names
 
-A source is found by its exact name in `assets`. These rules match `lumen-server`, which reads sources as paths under its media root, so a composition that loads in one fails the same way in the other:
-
-| Source                                     | Preview                                    | `lumen-server`                     |
-| ------------------------------------------ | ------------------------------------------ | ---------------------------------- |
-| A name or path, such as `clips/a.mp4`      | the entry under that name                  | that path under the media root     |
-| `file://clips/a.mp4`                       | the entry under `file://clips/a.mp4`       | `clips/a.mp4` under the media root |
-| `https://…`, `http://…`, other `scheme://` | `media.not_found`, even with such an entry | `media.not_found`                  |
-| an empty path, or one with a `..` part     | `media.not_found`, even with such an entry | `media.not_found`                  |
-| a name with no entry                       | `media.not_found`                          | `media.not_found`                  |
+A source is found by its exact name in `assets`, whatever the name looks like: `clips/a.mp4`, `file://clips/a.mp4` and `https://example.com/a.mp4` are names like any other, and each loads the entry under that name. A declared name with no entry fails to load as `media.not_found`. The preview never reads a name as a path or URL by itself. The `lumen` CLI reads a name nothing binds as a path under its media root, and `lumen-server` refuses one; the [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#assets) compares the hosts.
 
 A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`.
 
@@ -165,7 +157,7 @@ mountPreview(document.body, {
 });
 ```
 
-A media source that can't be used (an image, video, audio, font, model, environment map or LUT that is missing, of another kind, unsupported, too large or corrupt) is reported the same way for every kind. `media` on the error says which source, what was wanted, why and where the composition uses it, and its `code` is one of `media.not_found`, `media.wrong_kind`, `media.unsupported`, `media.too_large` or `media.decode`. It is `null` for any other failure:
+A media source that can't be used (an image, video, audio, font, model, environment map or LUT that is missing, of another kind, unsupported, too large or corrupt) is reported the same way for every kind. A WAV, MP3, FLAC or Ogg file, or an MP4 or WebM with sound and no video track, bound to a name declared `video` is `media.wrong_kind` with `found: "audio"`, and a video without sound bound to a name declared `audio` is `media.wrong_kind` with `found: "video"`. A font binding whose bytes hold no font face is `media.wrong_kind` when they are another kind of file, and `media.decode` otherwise. An image bound to a name declared `video`, or a video bound to one declared `image`, fails as `media.decode`. `media` on the error says which source, what was wanted, why and where the composition uses it, and its `code` is one of `media.not_found`, `media.wrong_kind`, `media.unsupported`, `media.too_large` or `media.decode`. It is `null` for any other failure:
 
 ```ts
 onError: ({ media }) => {

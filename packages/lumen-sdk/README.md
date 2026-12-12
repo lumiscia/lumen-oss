@@ -108,7 +108,7 @@ Pass the result to `await lumen.check(film, { assets: uploaded })` and `await lu
 
 Pass `onProgress` in the third argument to hear as each asset starts uploading, waits for validation, and is `validated` or `failed`, with how many of the batch have settled.
 
-Every media source a composition reads must be declared: `composition({ assets, root })` writes each name and kind into the JSON's `assets`, which the host checks the composition against. `render` and `check` then require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. Fonts are the exception: a declared font with no binding is looked up by its family on the host, and the render fails if the host has no such font. A composition without `assets` in TypeScript, or plain JSON, takes any names.
+Every media source a composition reads must be declared: `composition({ assets, root })` writes each name and kind into the JSON's `assets`, which the host checks the composition against. `render` and `check` then require a binding for each declared name, in `assets` or as a URL in `media`, and refuse undeclared names. Fonts are the exception: a declared font with no binding is looked up by its family on the host, and the render fails if the host has no such font. For a composition whose TypeScript type doesn't carry its declarations, such as plain JSON, the options take any names, and the host reports a source the composition doesn't declare as `asset.undeclared`.
 
 Bind a single upload by passing its name and uploaded media to the render.
 

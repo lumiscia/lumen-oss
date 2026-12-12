@@ -19,7 +19,7 @@ JSON composition parsing is always available. In JSON params, a string starting 
 
 ## Document format
 
-A composition may declare `"lumenSchemaVersion": "0.7"`. It equals the Lumen `major.minor` the
+A composition may declare `"lumenSchemaVersion": "0.8"`. It equals the Lumen `major.minor` the
 document was written for, and an engine reads only its own line: `lumen_engine::SCHEMA_VERSION`
 is that value, and a full `major.minor.patch` of the same line is read too. A document from
 another line fails with `document.schema_version`, naming both versions. 0.x minor releases are
@@ -84,19 +84,52 @@ space holds per render: templates follow the root.
   `lumen_srgb_to_linear` and `lumen_linear_to_srgb`. Its colour uniforms arrive in the working
   space.
 
-## Asset names
+## Assets
 
-A composition names the media it reads and leaves the host to bind each name: `media_in`'s
-`source`, `model_3d`'s `source`, `render_3d`'s `environment_map`, `color_grade`'s `lut_source`,
-an audio clip's `source`, and a text node's or span's `font_family`. A name the host doesn't
-bind is a path, or a family, as usual. The bindings stay outside the composition, as
-`MediaBindings`: `lumen --assets` binds names to files, and `lumen-server`'s `assets` binds them to
-uploaded media by id, so the same composition renders on every host.
+A composition declares the media it reads at its root, as `"assets": { "<name>": "<kind>" }`. The
+kinds are `video`, `audio`, `image`, `font`, `model`, `environment` and `lut`. The registry is one
+flat map: templates under `compositions` read the root's names, or the asset props a clip binds.
 
-A composition never holds a host's stored media id. A source or font family written `asset:<id>`,
-or starting with the reserved `lumen:`, fails to build as `node.invalid_param` (or `audio.invalid`
-for an audio clip), and `media::source_name_problem` says why. `media::binding_name_problem` is
-the rule every host applies to the names it binds: not empty, not an expression and not reserved.
+```json
+{
+  "assets": { "interview": "video", "Inter": "font" },
+  "nodes": [
+    { "id": 1, "type": "media_in", "params": { "source": "interview" } },
+    { "id": 2, "type": "text", "params": { "content": "Hello", "font_family": "Inter" } }
+  ]
+}
+```
+
+Every media source a composition reads must be declared: `media_in`'s `source`, `model_3d`'s
+`source`, `render_3d`'s `environment_map`, `color_grade`'s `lut_source`, an audio clip's `source`,
+a media metadata expression, and a template asset prop a clip binds. Checking reports
+`asset.undeclared` at the place that reads a name `assets` doesn't declare, and `asset.wrong_kind`
+where a declared asset is read as a kind it can't give, such as an image in an audio clip; a video
+can be read for its sound. A declared asset nothing reads is an `asset.unused` warning at
+`/assets/<name>`. A name can't be empty, an expression, or start with `asset:` or `lumen:`
+(`document.invalid`). `media_in` takes its kind from the declaration, and a playback param
+(`range_start_frame`, `range_end_frame`, `reverse` or `on_end`) on a `media_in` of an image is
+`node.invalid_param`.
+
+A `font_family` stays a plain string. One that names a declared `font` is required: a family the
+host can't resolve fails the render with `media.not_found` on every host, and so does a literal
+family that `text_width` or `text_height` measures in. A family that names nothing declared is
+looked up as usual, and one that isn't found renders in the bundled font with a `font.fallback`
+warning.
+
+The bindings stay outside the composition, so the same document renders on every host. Each host
+resolves a declared name its own way:
+
+| Host            | Bound name                                                                       | Name nothing binds                                                                                     |
+| --------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `lumen` CLI     | the file `--assets` binds it to, under `--media-root`                            | a path under `--media-root`; a URL, an empty path or a `..` part is `media.not_found`                  |
+| `lumen-server`  | the upload `assets` binds it to by id, or the file its `media` URL map downloads | `422` with `media.not_found` when the render is requested, except a font, which is looked up by family |
+| Browser preview | the URL, `Blob` or bytes its `assets` option binds it to                         | `media.not_found` when the composition loads                                                           |
+
+Bound media must be the declared kind however it is read. On native hosts a still image, GIF or
+APNG bound to a name declared `video` is `media.wrong_kind`, as is a video bound to a declared
+`image`; the browser refuses them as `media.decode`. A name that is both shown and heard needs a
+video with sound.
 
 A host gives the engine its store as an `AssetResolver`, and binds names to it with
 `MediaBinding::Asset(id)`:
@@ -126,6 +159,158 @@ Fonts load into the text session of the job's store, under the name the composit
 as a bound name or a `media` alias. Faces that don't carry that name answer to it in place of
 their own, so a bound font or a renamed file shapes as asked, and can't be picked by its internal
 family name instead of another font of that name.
+
+## Media metadata
+
+The expression builtins `media_duration`, `media_width`, `media_height`, `media_fps` and
+`media_frames` read a declared asset's metadata, by name or through an asset prop, as
+`media_width(prop('shot'))`. They work in any expression: the root's `timeline.duration_frames`,
+node params, template params, the props a clip binds, and audio durations and gains. Each call is
+found once when the composition loads, after document `functions` are expanded, and only the
+assets they read are read, each as its declared kind.
+
+```json
+{
+  "assets": { "interview": "video" },
+  "timeline": { "fps": 30, "duration_frames": "=ceil(media_duration('interview') * fps)" }
+}
+```
+
+A read of a name that isn't declared is `asset.undeclared`, and a value the declared kind doesn't
+have, such as the frames of an image, is `asset.wrong_kind`. Metadata that isn't available fails
+the load naming the asset and the param: there is no placeholder value. `json::parse_value` fails
+any such read; a host that has media loads with `json::parse_value_with_store(root, &store)` or
+`json::parse_value_with_metadata`. The browser's `check` and `mediaDependencies`, which run before
+the page has fetched anything, evaluate no metadata call.
+
+`ceil` and `floor` take a number within 1e-9 of a whole number as that number, in every
+expression, so `ceil(media_duration('interview') * fps)` gives the same frame count in the
+timeline, a timing param or any other param. Only the root's timeline can be an expression; a
+template's timeline is a number.
+
+## Playback ranges
+
+`media_in` and `clip` share one playback model:
+
+| Param                                  | `media_in`                                               | `clip`                                             |
+| -------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
+| `source`                               | a declared `image` or `video` asset, or an asset prop    | the `source` input, when `composition` is empty    |
+| `composition`, `props`                 | no                                                       | a template from `compositions` and its prop values |
+| `range_start_frame`, `range_end_frame` | source frames                                            | content frames                                     |
+| `reverse`                              | boolean                                                  | boolean                                            |
+| `start_frame`, `duration_frames`       | no                                                       | parent frames                                      |
+| `on_end`                               | `hide`, `hold`, `loop` or `ping_pong`; `hold` by default | the same; `hide` by default                        |
+| `alpha`                                | yes                                                      | no                                                 |
+
+- The range is half-open, `[range_start_frame, range_end_frame)`. Without `range_end_frame` it
+  runs to the video's end, or the template's.
+- `on_end` says what fills the time once the range runs out. A clip shows only from `start_frame`
+  for `duration_frames` (-1, the default, is to the end of the parent): outside that, nothing
+  shows, whatever `on_end` is. `media_in` has no such window, so `on_end` applies whenever time is
+  past the range.
+- `reverse` shows the frames forward play shows, last first: over `[30, 35)` at matching rates,
+  34, 33, 32, 31 and 30.
+- `reverse`, `loop` and `ping_pong` need the content's length: `range_end_frame`, or else the
+  video's frame count or the template's own `timeline` duration. A clip of its `source` input, or
+  of a template without a timeline, has none, which is `timing.unknown_length` until
+  `range_end_frame` is set.
+- Timing is static. `source`, the range params, `start_frame` and `duration_frames` take literals
+  and values known before the first frame: `fps`, `width`, `height`, media metadata, template
+  props bound to such values, and arithmetic on them. A read of `frame`, `time` or a node's
+  properties there is `timing.not_static` at the param, and so is an animated value bound to a
+  prop a template's timing reads. `reverse` and `on_end` take literals only.
+- There is no `speed`. `time_remap` shows its input, a raster or a scene, at the frame its `frame`
+  expression gives, so `"=frame * 2"` plays twice as fast. A loop is a range with
+  `on_end: "loop"`, or a `mod()` in `frame`.
+
+```json
+{
+  "nodes": [
+    {
+      "id": 1,
+      "type": "media_in",
+      "params": {
+        "source": "interview",
+        "range_start_frame": 30,
+        "range_end_frame": 90,
+        "on_end": "ping_pong"
+      }
+    },
+    { "id": 2, "type": "time_remap", "params": { "frame": "=frame * 2" } },
+    {
+      "id": 3,
+      "type": "clip",
+      "params": {
+        "composition": "card",
+        "start_frame": 30,
+        "duration_frames": 60,
+        "range_end_frame": 15,
+        "on_end": "loop"
+      }
+    }
+  ]
+}
+```
+
+Content advances `s` content frames per frame of the timeline playing it: the video's rate over
+the timeline's for `media_in`, and the template's over the parent's for a clip. With `u` the time
+since the range started, in content frames, and `L` the range's length:
+
+- A pass plays the range once. Forward play shows `range_start + w`, where `w = u` while `u < L`,
+  and `w = u mod L` for `loop`.
+- Reverse shows the samples of the same pass in the opposite order. With `phase = w mod s` and
+  `last = phase + (ceil((L - phase) / s) - 1) × s`, it shows `range_start + phase + last - w`. It
+  never shows a frame forward play doesn't, and never the excluded end.
+- Ping-pong is forward play while `u < L`, then the pass's samples back and forth, showing the
+  first and last once a turn. With `reverse` the reverse leg comes first. A pass of one sample
+  shows it throughout.
+- `hold` shows the pass's last sample (its first when reversed), and `hide` nothing once `u ≥ L`.
+
+For example, a 60 fps video on a 30 fps timeline has `s = 2`. Over `[30, 35)`, `L = 5`, forward
+play shows 30, 32 and 34. Reversed, it shows 34, 32 and 30, not 33, 31 and 29, which stepping back
+from the end would give. `ping_pong` shows 30, 32, 34, 32, 30, 32 and so on.
+
+Times stay exact fractions, and a whole frame is taken only where a video frame is read. Where a
+float enters, at the frame a `time_remap` evaluates or a rate conversion that can't be exact, a
+value within 1e-9 of a whole frame is that frame. A timeline `fps` within 1.5 millionths of an
+NTSC rate, such as 29.97 or 23.976, is the exact `n/1001` rate everywhere it is read.
+
+## Precompositions
+
+`compositions` maps names to templates. A template is a graph with its own `nodes` and
+`connections`, and optionally its own `timeline`, `render_settings`, `props` and `audio`. Without
+`render_settings` it takes the root's size, and without `timeline` the root's timeline. A `clip`
+node places a template's picture, and an audio clip with `composition` places its sound:
+
+```json
+{
+  "compositions": {
+    "card": {
+      "timeline": { "duration_frames": 30 },
+      "props": { "title": { "type": "string", "default": "Untitled" } },
+      "nodes": [
+        { "id": 0, "type": "text", "params": { "content": "=prop('title')", "font_size": 96 } },
+        { "id": 1, "type": "media_output" }
+      ],
+      "connections": [{ "from_node": 0, "to_node": 1, "to_port": "source" }]
+    }
+  },
+  "nodes": [
+    {
+      "id": 0,
+      "type": "clip",
+      "params": { "composition": "card", "start_frame": 30, "props": { "title": "Second" } }
+    }
+  ]
+}
+```
+
+A clip of a name `compositions` doesn't have is `clip.invalid`, and templates that place
+themselves are `composition.cycle`. A template that no clip or audio clip in the root or another
+template places is a `composition.unused` warning at `/compositions/<name>`. A template whose
+`media_output` reads a scene makes its clips output that scene. A template's `props` are values or
+`asset` props of a kind; an asset prop has no default, so every clip binds it to a declared asset
+or forwards an asset prop of its own.
 
 ## Shaders
 
@@ -387,7 +572,11 @@ pub struct Diagnostic {
 
 ```rust
 let fonts = |family: &str| my_fonts.contains(family);
-let sources = lumen_engine::media::BoundSources { assets: &my_assets, bindings: &my_bindings };
+let sources = lumen_engine::media::BoundSources {
+    assets: &my_assets,
+    bindings: &my_bindings,
+    staged: &|_| false,
+};
 for diagnostic in lumen_engine::json::check(&json, Some(&fonts), Some(&sources)) {
     eprintln!("{} at {}: {}", diagnostic.code, diagnostic.path, diagnostic.message);
 }
@@ -418,8 +607,8 @@ a render raises at most 32 warnings per composition.
 ### What a composition needs
 
 `Composition::media_dependencies()` lists what a parsed composition needs from its host before it
-renders, without rendering it: every distinct source its nodes and audio clips name as written (a
-path, a URL or a name the host binds), the kinds of media each use reads, and where it is used,
+renders, without rendering it: every distinct declared source its nodes and audio clips name, the
+kinds of media each use reads, and where it is used,
 in the root or in a template, and the font families text nodes name as literals under `fonts`.
 
 Every source is named before the render starts: a media param or audio clip `source` holds a
@@ -429,8 +618,7 @@ rejected; a `switch` between nodes that each name one source does that instead. 
 no default, so every clip that plays the template binds each one to a name or forwards an asset
 prop of the same kind. The inventory lists a bound name at the clip, at `props.<name>`, read as
 the kinds the template's uses read it, and lists each clip once however often it plays. A
-`video` prop can also be an audio clip's source, read as audio. `dynamic` stays in the inventory
-for compatibility and is always empty.
+`video` prop can also be an audio clip's source, read as audio.
 
 ```rust
 let composition = lumen_engine::json::parse(&json)?;
@@ -599,7 +787,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 The `render` feature adds `lumen_engine::render`: a composition to an MP4, MOV or WebM, a still or an image sequence on a GPU with FFmpeg, with media read from a directory on disk (`LocalMediaStore`) and fonts from a font directory and the system (`FontCatalog`). The `lumen` CLI and `lumen-server` render with it.
 
 ```toml
-lumen-engine = { version = "0.6", features = ["render", "vulkan"] }
+lumen-engine = { version = "0.8", features = ["render", "vulkan"] }
 ```
 
 The library reads no environment variables. A `RenderConfig` holds what renders take from the host, and `lumen` and `lumen-server` build it from their flags and environment: `font_dir` from `--font-dir` or `LUMEN_FONT_DIR`, `hardware_decode` from `LUMEN_HARDWARE_DECODE`, `gpu` (a `GpuSettings`) from `GpuSettings::from_env()`, which reads `WGPU_BACKEND`, `WGPU_POWER_PREF`, `LUMEN_GPU_FORCE_FALLBACK_ADAPTER` and the other wgpu variables, and `temp_dir`, where `render_project` keeps its output while encoding, from `std::env::temp_dir()`. Its default has no font directory, decodes video on the CPU, picks the high-performance adapter on any backend and leaves the temporary directory to the system, which reads `TMPDIR`. `RenderOptions::media_root` defaults to the current directory.
