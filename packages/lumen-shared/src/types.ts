@@ -1,4 +1,6 @@
 import type {
+  AssetKind,
+  AssetRef,
   BlendSpace,
   Color,
   CompositionNodeInput,
@@ -23,6 +25,7 @@ import type {
   Vec2,
   Vec3,
   nodeInputPorts,
+  nodeMediaSources,
 } from "@lumiscia/lumen-types";
 
 import type { Composition } from "./composition.js";
@@ -44,7 +47,7 @@ export interface CompositionOptions {
 export type NodeInput<TKind extends NodeKind = NodeKind> = NodeInputByKind[TKind];
 
 type NodeInputByKind = {
-  readonly [TKind in NodeKind]: WithExpressionParams<CompositionNodeInput<TKind>> & {
+  readonly [TKind in NodeKind]: WithExpressionParams<TKind, CompositionNodeInput<TKind>> & {
     /** The nodes that feed the ports, connected in order. */
     readonly inputs?: NodeInputs<TKind>;
   };
@@ -93,7 +96,7 @@ type ConnectedNodeInput<TKind extends NodeKind = NodeKind> = ConnectedNodeInputB
 type ConnectedNodeInputByKind = {
   readonly [TKind in NodeKind]: [NodeRequiredInputPortName<TKind>] extends [never]
     ? NodeInput<TKind>
-    : WithExpressionParams<CompositionNodeInput<TKind>> & {
+    : WithExpressionParams<TKind, CompositionNodeInput<TKind>> & {
         readonly inputs: ConnectedPorts<TKind>;
       };
 };
@@ -266,14 +269,29 @@ export type NodeFunctions = {
   ) => WithOuts<TKind, ConnectedNodeInput<TKind>>;
 };
 
-/** Lets each param that takes `=...` strings take an `Expr` of the matching type too. */
-type WithExpressionParams<TNode extends { readonly params?: object }> = Omit<TNode, "params"> & {
+/**
+ * Lets each param that takes `=...` strings take an `Expr` of the matching type too, and each
+ * param that reads media or a font take a reference to an asset of a kind it reads.
+ */
+type WithExpressionParams<
+  TKind extends NodeKind,
+  TNode extends { readonly params?: object },
+> = Omit<TNode, "params"> & {
   readonly params?: {
-    readonly [K in keyof NonNullable<TNode["params"]>]: ExpressionInput<
-      NonNullable<TNode["params"]>[K]
-    >;
+    readonly [K in keyof NonNullable<TNode["params"]>]:
+      | ExpressionInput<NonNullable<TNode["params"]>[K]>
+      | AssetParamInput<TKind, K>;
   };
 };
+
+/** The asset reference a `TKind` node's param `K` takes, if it reads media or a font. */
+type AssetParamInput<TKind extends NodeKind, K> = K extends keyof (typeof nodeMediaSources)[TKind]
+  ? (typeof nodeMediaSources)[TKind][K] extends { readonly kinds: readonly (infer TAsset)[] }
+    ? AssetRef<string, TAsset & AssetKind>
+    : never
+  : K extends "font_family"
+    ? AssetRef<string, "font">
+    : never;
 
 /**
  * `T`, where every field that takes `=...` strings, at any depth of objects and arrays, also
@@ -297,11 +315,13 @@ type NestedInput<T> = T extends ExpressionString
 /** A number shows as text, so text takes a numeric expression as well as a string one. */
 type TextExpr = Expr<string> | Expr<number>;
 
-/** A span whose `text` also takes a numeric expression. */
+/** A span whose `text` also takes a numeric expression, and `font_family` a font asset. */
 type TextSpanInput = {
   readonly [K in keyof TextSpan]: K extends "text"
     ? TextSpan[K] | TextExpr
-    : ExpressionInput<TextSpan[K]>;
+    : K extends "font_family"
+      ? ExpressionInput<TextSpan[K]> | AssetRef<string, "font">
+      : ExpressionInput<TextSpan[K]>;
 };
 
 /** Whether `T` carries `TextString`'s brand, which any string is assignable to both ways. */
@@ -396,8 +416,8 @@ export interface AudioTrackOptions {
 
 /** A clip of an audio source, with every time in seconds. */
 export interface AudioClipOptions {
-  /** The audio source's id, as registered with the host. */
-  readonly source: string;
+  /** The audio source's id, as registered with the host, or an audio or video asset. */
+  readonly source: string | AssetRef<string, "audio" | "video">;
   /** Where the clip starts on the timeline, in seconds. */
   readonly startSeconds: number;
   readonly durationSeconds: number;

@@ -10,6 +10,8 @@ import {
   type NodeKind,
 } from "@lumiscia/lumen-types";
 
+import { assetAlias, lowerAssetParams } from "./asset-params.js";
+import { isAssetRef } from "./assets.js";
 import { nodesRead, resolve } from "./expression-core.js";
 import { Expr, type FunctionDefinition } from "./expression.js";
 import { literalOf } from "./literal.js";
@@ -318,7 +320,9 @@ export class Composition {
     const nextNode = withAccessors({
       ...input,
       id,
-      ...(input.params === undefined ? {} : { params: this.#lower(input.params) }),
+      ...(input.params === undefined
+        ? {}
+        : { params: this.#lower(lowerAssetParams(input.type, input.params)) }),
     } as CompositionNode);
 
     // Everything that can throw is above, so a failed addition adds nothing for this node.
@@ -429,6 +433,9 @@ export class Composition {
    * into the literal a `vec2(..)` or `vec3(..)` of plain numbers stands for.
    */
   #lower(value: unknown): unknown {
+    if (isAssetRef(value)) {
+      throw new TypeError(`Asset "${value.name}" is in a param that doesn't read assets.`);
+    }
     if (value instanceof Expr) {
       return literalOf(value) ?? resolve(value, this.#readId);
     }
@@ -531,7 +538,9 @@ export class Composition {
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
           id: id ?? `${trackId}-clip-${number}`,
           ...(name === undefined ? {} : { name }),
-          source_id: source,
+          source_id: isAssetRef(source)
+            ? assetAlias(source, ["audio", "video"], "An audio clip")
+            : source,
           ...(offsetSeconds === undefined ? {} : { source_start_ms: milliseconds(offsetSeconds) }),
           start_ms: milliseconds(startSeconds),
           track_id: trackId,

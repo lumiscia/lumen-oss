@@ -1,25 +1,40 @@
 import { apiOperations } from "@lumiscia/lumen-types";
 import type {
   ApiOperationId,
+  AssetRef,
   CheckReport,
   CompositionSource,
   LumenComposition,
   Media,
 } from "@lumiscia/lumen-types";
 
+import {
+  AssetUploadError,
+  defaultAssetConcurrency,
+  eachBounded,
+  isReadyAs,
+  uploadOptionsOf,
+} from "./assets.js";
 import { LumenError, errorFromResponse, isRecord, readDiagnostics } from "./errors.js";
 import { parseMedia, parsePart, parseUploadId, parseUploadTarget } from "./media.js";
 import { isTerminal, parseRender, renderError, resolveUrl } from "./render.js";
 import { watchRender, type SocketUpdate } from "./socket.js";
 import type {
+  AssetRefSet,
   AssetSource,
   CreateUrlMediaOptions,
+  FailedAssetUpload,
   LumenOptions,
   Render,
   RenderMediaManifest,
   RenderOptions,
   RenderStatus,
   SucceededRender,
+  UploadAssetFile,
+  UploadAssetFiles,
+  UploadAssetsOptions,
+  UploadAssetsResult,
+  UploadedAsset,
   UploadMediaOptions,
   WaitForRenderOptions,
 } from "./types.js";
@@ -39,6 +54,11 @@ const maxRateLimitBackoffMs = 60_000;
 /** A multipart upload sends each part this many times before giving up on it. */
 const maxPartAttempts = 3;
 const partRetryBaseMs = 500;
+/** Media is read again this long after an upload while the host checks it, doubling to the maximum. */
+const readyPollBaseMs = 250;
+const maxReadyPollMs = 5_000;
+/** Waiting for media to be checked gives up after this many server or network errors in a row. */
+const maxReadyPollFailures = 5;
 /** Spreads waits that started together: a delay grows by up to this fraction. */
 const jitter = 0.25;
 
@@ -308,6 +328,76 @@ export class Lumen {
       signal,
     });
     return parseMedia((await readJson(response, signal)).media);
+  }
+
+  /**
+   * Uploads a file for each declared asset, `concurrency` at a time, and waits until the host has
+   * validated each as its declared kind. An `AssetUploadError` retains the completed media and
+   * individual failures. Nothing here starts a render.
+   *
+   * ```ts
+   * const assets = defineAssets({ interview: "video", logo: "image" });
+   * const uploaded = await lumen.uploadAssets(assets, { interview: file, logo: { body, fileName } });
+   * const id = uploaded.interview.id;
+   * ```
+   */
+  async uploadAssets<Refs extends AssetRefSet>(
+    assets: Refs,
+    files: UploadAssetFiles<Refs>,
+    options: UploadAssetsOptions = {},
+  ): Promise<UploadAssetsResult<Refs>> {
+    const { concurrency = defaultAssetConcurrency, signal } = options;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new LumenError(
+        "invalid_upload",
+        `concurrency must be a whole number of at least 1, got ${concurrency}.`,
+      );
+    }
+    const refs: Readonly<Record<string, AssetRef>> = assets;
+    const fileOf = files as Readonly<Record<string, UploadAssetFile | undefined>>;
+    const keys = Object.keys(refs);
+    signal?.throwIfAborted();
+    for (const key of keys) {
+      if (!Object.hasOwn(fileOf, key) || fileOf[key] === undefined) {
+        throw new LumenError("invalid_upload", `No file was given for asset "${key}".`);
+      }
+      if (refs[key]?.name !== key || refs[key]?.kind === "lut") {
+        throw new LumenError("invalid_upload", `Expected an uploadable asset named "${key}".`);
+      }
+    }
+
+    const uploaded: Record<string, UploadedAsset> = Object.create(null);
+    const failed: Record<string, FailedAssetUpload> = Object.create(null);
+    await eachBounded(keys, concurrency, async (key) => {
+      const ref = refs[key] as AssetRef;
+      let media: Media | undefined;
+      try {
+        signal?.throwIfAborted();
+        media = await this.uploadMedia(uploadOptionsOf(fileOf[key] as UploadAssetFile, signal));
+        for (let delayMs = readyPollBaseMs, failures = 0; !isReadyAs(media, ref);) {
+          await sleep(jittered(delayMs), signal);
+          try {
+            media = await this.getMedia(media, signal === undefined ? {} : { signal });
+            failures = 0;
+            delayMs = Math.min(delayMs * 2, maxReadyPollMs);
+          } catch (error) {
+            failures += 1;
+            if (!isTransient(error) || failures >= maxReadyPollFailures) {
+              throw error;
+            }
+            delayMs = error.retryAfterMs ?? Math.min(delayMs * 2, maxReadyPollMs);
+          }
+        }
+        uploaded[key] = media;
+      } catch (error) {
+        failed[key] = { ref, error, ...(media !== undefined ? { media } : {}) };
+      }
+    });
+    signal?.throwIfAborted();
+    if (Object.keys(failed).length > 0) {
+      throw new AssetUploadError(uploaded, failed);
+    }
+    return uploaded as UploadAssetsResult<Refs>;
   }
 
   /** Has the API fetch a file from a public URL, for renders to use. */
