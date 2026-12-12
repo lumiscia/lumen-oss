@@ -42,6 +42,7 @@ mountPreview(document.body, {
   runtime,
   media: {
     "clips/intro.mp4": "/media/intro.mp4",
+    "clips/outro.webm": { source: "/media/outro.webm", formats: ["webm"] },
     logo: { source: logoBlob, kind: "image" },
     fox: "/models/Fox.glb",
     "studio.hdr": "/env/studio.hdr",
@@ -50,6 +51,8 @@ mountPreview(document.body, {
   fonts: { Inter: "/fonts/Inter.ttf" },
 });
 ```
+
+A video's `formats` lists the container formats to try, in order, out of `"mp4"`, `"quicktime"`, `"webm"`, `"matroska"`, `"mpeg-ts"`, `"hls"`, `"wave"`, `"ogg"`, `"flac"`, `"mp3"` and `"adts"`; without it, every one is tried. A format the preview doesn't know fails the load as `load_failed` before anything is fetched. A source can also be `{ kind: "url", url, options }` or `{ kind: "blob", blob, options }`, whose options set how much of the file is cached and, for a URL, how many requests read it at once and a `requestInit` with fields that can be copied to the worker, such as `credentials` and `headers` as an object or pairs.
 
 Every kind, fonts included, loads the same way. The engine lists what the composition reads, and only those entries are fetched; the rest of `media` is left alone. When an expression computes a source, any entry could be read, so every entry is also read as the kind that expression reads, unless its `kind` or blob type says it holds another, or a node already reads it as one of them. An entry that could be either of several kinds says which with `kind` or its blob's type; a `File` named `*.cube`, or a URL or path ending in `.cube`, is a LUT without one.
 

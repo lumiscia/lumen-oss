@@ -2,7 +2,6 @@ import type { AudioPlan } from "@lumiscia/lumen-types";
 
 import { toMediaError, type LumenMediaError } from "./media/errors.js";
 import type { MediaSourceInput } from "./media/types.js";
-import { decodeStereo } from "./audio-decode.js";
 import { assetHint } from "./asset-hint.js";
 import { createModuleWorker } from "./module-worker.js";
 import {
@@ -179,6 +178,8 @@ export class LumenAudioEngine {
 
   async #loadSource(id: string, entry: AudioSourceEntry): Promise<LumenMediaError | null> {
     try {
+      const { decodeStereo } = await import("./audio-decode.js");
+      if (entry.abort.signal.aborted) return null;
       const samples = await decodeStereo(entry.source, entry.abort.signal);
       if (this.#sources.get(id) !== entry) {
         return null;

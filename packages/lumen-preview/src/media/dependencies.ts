@@ -5,16 +5,15 @@ import type {
   MediaLocation,
   MediaSourceKind,
 } from "@lumiscia/lumen-types";
-import type { InputFormat } from "mediabunny";
-
+import { sameFormats } from "./formats.js";
 import type { MediaDependency } from "./lifecycle.js";
 import { sameMediaInput } from "./source.js";
-import type { MediaSourceInput } from "./types.js";
+import type { MediaInputFormat, MediaSourceInput } from "./types.js";
 
 /** What the host passes for a source in `media`, with its source made absolute. */
 export interface PreviewMediaEntry {
   fps?: number | null;
-  formats?: InputFormat[];
+  formats?: readonly MediaInputFormat[];
   kind?: MediaSourceKind;
   source: MediaSourceInput;
   track?: number | "primary";
@@ -23,7 +22,7 @@ export interface PreviewMediaEntry {
 /** What a dependency loads: the host's source, with how to read it for a video. */
 export interface PreviewMediaInput {
   fps?: number | null;
-  formats?: InputFormat[];
+  formats?: readonly MediaInputFormat[];
   source: MediaSourceInput;
   track?: number | "primary";
 }
@@ -233,14 +232,4 @@ function sourceName(source: MediaSourceInput): string {
         : "";
   }
   return "";
-}
-
-function sameFormats(left: InputFormat[] | undefined, right: InputFormat[] | undefined): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (!left || !right || left.length !== right.length) {
-    return false;
-  }
-  return left.every((format, index) => format === right[index]);
 }

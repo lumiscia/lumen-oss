@@ -1,5 +1,4 @@
 import type { MediaSourceKind } from "@lumiscia/lumen-types";
-import type { BlobSourceOptions, InputFormat, UrlSourceOptions } from "mediabunny";
 
 export type MediaSourceInput =
   | string
@@ -11,10 +10,56 @@ export type MediaSourceInput =
   | BufferMediaSourceInput
   | UrlMediaSourceInput;
 
+/**
+ * A container format a video can be read as. A video's `formats` lists the ones to try, in order;
+ * without it, every one is tried.
+ */
+export type MediaInputFormat =
+  | "adts"
+  | "flac"
+  | "hls"
+  | "matroska"
+  | "mp3"
+  | "mp4"
+  | "mpeg-ts"
+  | "ogg"
+  | "quicktime"
+  | "wave"
+  | "webm";
+
+export interface BlobMediaSourceOptions {
+  /** The most bytes of the blob kept in memory while reading it. Defaults to 8 MiB. */
+  maxCacheSize?: number;
+  /** Reads the blob with a stream reader. Defaults to true; false reads it slower but steadier. */
+  useStreamReader?: boolean;
+}
+
+/** The fields of a `RequestInit` that can be copied to the preview's worker. */
+export interface MediaRequestInit {
+  cache?: RequestCache;
+  credentials?: RequestCredentials;
+  headers?: Record<string, string> | [name: string, value: string][];
+  integrity?: string;
+  keepalive?: boolean;
+  mode?: RequestMode;
+  priority?: RequestPriority;
+  redirect?: RequestRedirect;
+  referrer?: string;
+  referrerPolicy?: ReferrerPolicy;
+}
+
+export interface UrlMediaSourceOptions {
+  /** The most bytes of the file kept in memory while reading it. Defaults to 64 MiB. */
+  maxCacheSize?: number;
+  /** How many requests read the file at once. Defaults to 2. */
+  parallelism?: number;
+  requestInit?: MediaRequestInit;
+}
+
 export interface BlobMediaSourceInput {
   kind: "blob";
   blob: Blob;
-  options?: BlobSourceOptions;
+  options?: BlobMediaSourceOptions;
 }
 
 export interface BufferMediaSourceInput {
@@ -25,14 +70,14 @@ export interface BufferMediaSourceInput {
 export interface UrlMediaSourceInput {
   kind: "url";
   url: string | URL | Request;
-  options?: UrlSourceOptions;
+  options?: UrlMediaSourceOptions;
 }
 
 export interface VideoSourceRegistration {
   source: MediaSourceInput;
   /** The rate source frames are numbered at. Defaults to the stream's own rate. */
   fps?: number | null;
-  formats?: InputFormat[];
+  formats?: readonly MediaInputFormat[];
   track?: number | "primary";
 }
 
@@ -148,6 +193,7 @@ export interface LumenMediaBridgeOptions {
   blobCacheBytes?: number;
   /** Byte budget shared by all decoded video frames cached in the wasm media store. */
   frameCacheCapacity?: number;
-  formats?: InputFormat[];
+  /** The formats to try for every video without its own. Defaults to all of them. */
+  formats?: readonly MediaInputFormat[];
   urlCacheBytes?: number;
 }

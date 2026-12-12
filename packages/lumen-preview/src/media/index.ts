@@ -8,11 +8,11 @@ export {
   decodeVideoFramePixels,
   syncVideoFrameToTarget,
 } from "./canvas.js";
+export { createInputSource } from "./decoder-source.js";
 export { toUint8Array } from "./buffer.js";
 export {
   DEFAULT_BLOB_CACHE_BYTES,
   DEFAULT_URL_CACHE_BYTES,
-  createInputSource,
   fetchBlob,
   sourceInputToBlob,
 } from "./source.js";
@@ -29,15 +29,19 @@ export {
 } from "./video-session.js";
 export type {
   BlobMediaSourceInput,
+  BlobMediaSourceOptions,
   BufferMediaSourceInput,
   DecodedImageFrame,
   FileMediaKind,
   ImageSourceRegistration,
   LumenMediaBridgeOptions,
   LumenMediaTarget,
+  MediaInputFormat,
+  MediaRequestInit,
   MediaSourceInput,
   NativeVideoFrameTarget,
   UrlMediaSourceInput,
+  UrlMediaSourceOptions,
   VideoFrameMetadata,
   VideoFramePayload,
   VideoFramePixels,
