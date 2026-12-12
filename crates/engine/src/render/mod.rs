@@ -167,7 +167,8 @@ fn resolve_encoder_with(
             .codec
             .or(output::video_codecs(format).first().copied());
     }
-    output::check_video(format, request.codec, request.alpha.unwrap_or(false))
+    let codec = request.codec.or_else(|| config.codec(&request));
+    output::check_video(format, codec, request.alpha.unwrap_or(false))
         .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
     if encoder::has_audio(composition) {
         audio_encoder(&encoder::audio_config(format == OutputFormat::Webm))

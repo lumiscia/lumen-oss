@@ -1047,6 +1047,52 @@ fn each_container_gets_its_own_codec_without_a_request() {
     assert_eq!(error.code(), ErrorCode::InvalidOutput);
 }
 
+/// A request without a codec is checked against the codec its preset or the host default picks,
+/// so a container that can't hold it is refused while planning.
+#[test]
+fn planning_checks_the_container_against_the_codec_that_will_be_used() {
+    let quality = lumen_ffmpeg::QualityConfig::from_json(
+        &json!({
+            "default_codec": "vp9",
+            "presets": {
+                "master": { "codec": "prores", "encoders": { "prores_ks": {} } },
+                "web": { "codec": "h264", "encoders": { "libx264": {} } }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let plan = |preset: Option<&str>| {
+        super::plan(
+            &transparent(),
+            &super::RenderRequest {
+                output: RenderOutput::of(OutputFormat::Mp4),
+                quality: lumen_ffmpeg::QualityRequest {
+                    preset: preset.map(str::to_string),
+                    ..lumen_ffmpeg::QualityRequest::default()
+                },
+                default_encoder: None,
+            },
+            &quality,
+            None,
+        )
+    };
+
+    for (preset, codec) in [(Some("master"), "prores"), (None, "vp9")] {
+        let error = plan(preset).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidOutput, "{preset:?}");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("a .mp4 holds h264, hevc, av1, not {codec}")),
+            "{preset:?}: {error}"
+        );
+    }
+    if let Err(error) = plan(Some("web")) {
+        assert_eq!(error.code(), ErrorCode::InvalidQuality, "{error}");
+    }
+}
+
 /// A composition with audio is refused while resolving, before any render is queued or GPU work
 /// starts, when this FFmpeg can't encode its container's audio: Opus for WebM, AAC for the rest.
 #[test]

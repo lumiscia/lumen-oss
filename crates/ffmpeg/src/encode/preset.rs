@@ -418,6 +418,25 @@ impl QualityConfig {
         Ok(config)
     }
 
+    /// The codec [`resolve`](Self::resolve) picks for `request`: the request's, else its preset's,
+    /// else this host's default. `None` when the request pins an encoder, whose codec only this
+    /// FFmpeg build knows, or names a preset that isn't defined.
+    pub fn codec(&self, request: &QualityRequest) -> Option<EncodeCodec> {
+        if pinned_encoder(request).is_some() {
+            return None;
+        }
+        let preset = self.presets.get(self.preset_name(request))?;
+        Some(self.codec_with(request, preset))
+    }
+
+    fn preset_name<'a>(&'a self, request: &'a QualityRequest) -> &'a str {
+        request.preset.as_deref().unwrap_or(&self.default_preset)
+    }
+
+    fn codec_with(&self, request: &QualityRequest, preset: &Preset) -> EncodeCodec {
+        request.codec.or(preset.codec).unwrap_or(self.default_codec)
+    }
+
     /// The encoders a render tries for `request`, in order, each with its preset's settings, at
     /// the request's bit depth and with alpha when it asks for it. Errors when the preset isn't
     /// defined, when no encoder of the codec has an entry in it, is in this FFmpeg build or can
@@ -440,12 +459,8 @@ impl QualityConfig {
         codec_of: impl Fn(&Encoder) -> Result<EncodeCodec, String>,
         writes: impl Fn(&Encoder, BitDepth, bool) -> Result<(), String>,
     ) -> Result<VideoEncoderChoice, String> {
-        let pinned = request
-            .encoder
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty());
-        let name = request.preset.as_deref().unwrap_or(&self.default_preset);
+        let pinned = pinned_encoder(request);
+        let name = self.preset_name(request);
         let preset = self.presets.get(name).ok_or_else(|| {
             format!(
                 "quality preset `{name}` isn't defined on this host; built-in: {}",
@@ -484,7 +499,7 @@ impl QualityConfig {
                 .with_alpha(alpha));
         }
 
-        let codec = request.codec.or(preset.codec).unwrap_or(self.default_codec);
+        let codec = self.codec_with(request, preset);
         let bit_depth = bit_depth_for(codec);
         if alpha && !codec.carries_alpha() {
             return Err(format!(
@@ -575,6 +590,14 @@ impl QualityConfig {
                 .collect(),
         }
     }
+}
+
+fn pinned_encoder(request: &QualityRequest) -> Option<&str> {
+    request
+        .encoder
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
 }
 
 /// The codec `encoder` writes, if this build has it and it's one a render can ask for.
