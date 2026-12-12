@@ -2,34 +2,13 @@
 //! byte ranges an index asks for; packets come back as file offsets and microsecond times, so no
 //! decoded pixels or PCM cross the boundary. WebM input can include compressed payloads.
 
-use lumen_media::demux::{BATCH_STRIDE, Error, Movie, Seek, Track, mp4, webm};
+use lumen_media::demux::{BATCH_STRIDE, Error, Indexer, Indexing, Movie, Seek, Track};
 use wasm_bindgen::prelude::*;
-
-/// The first read, enough for an EBML and Segment header or several MP4 box headers.
-const PROBE_BYTES: u64 = 4096;
-/// The longest WebM prefix read before the Segment's contents.
-const MAX_WEBM_PREFIX: u64 = 64 * 1024;
-/// The largest `moov` box read whole. Two full tracks of indexed samples fit well within it.
-const MAX_MOOV_BYTES: u64 = 256 * 1024 * 1024;
-/// MP4 box headers are at most this long.
-const BOX_HEADER_BYTES: u64 = 16;
-const EBML_MAGIC: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
 
 const _: () = assert!(BATCH_STRIDE == 7, "update the MediaIndex::write_batch docs");
 
 enum Stage {
-    /// Nothing read yet.
-    Probe,
-    /// Walking MP4 top-level boxes; the next header starts here.
-    Mp4 {
-        pos: u64,
-    },
-    /// The `moov` box spans `pos..end`.
-    Moov {
-        pos: u64,
-        end: u64,
-    },
-    Webm(Box<webm::Reader>),
+    Indexing(Indexer),
     Done(Box<Movie>),
     Failed,
 }
@@ -46,7 +25,6 @@ enum Stage {
 pub struct MediaIndexer {
     file_len: u64,
     stage: Stage,
-    need: u64,
 }
 
 #[wasm_bindgen]
@@ -57,43 +35,50 @@ impl MediaIndexer {
             .ok_or_else(|| JsError::new("file length must be a safe non-negative integer"))?;
         Ok(Self {
             file_len,
-            stage: Stage::Probe,
-            need: PROBE_BYTES.min(file_len),
+            stage: Stage::Indexing(Indexer::new(file_len)),
         })
     }
 
     /// The file offset where the next `feed` input starts.
     pub fn position(&self) -> f64 {
-        self.pos() as f64
+        match &self.stage {
+            Stage::Indexing(indexer) => indexer.position() as f64,
+            Stage::Done(_) | Stage::Failed => self.file_len as f64,
+        }
     }
 
     /// The fewest bytes the next `feed` accepts. Zero once indexing is done.
     pub fn needed(&self) -> f64 {
-        self.need as f64
+        match &self.stage {
+            Stage::Indexing(indexer) => indexer.needed() as f64,
+            Stage::Done(_) | Stage::Failed => 0.0,
+        }
     }
 
     /// Indexes `data`, the file's bytes from `position()`. Returns true when `finish` is ready.
     pub fn feed(&mut self, data: &[u8]) -> Result<bool, JsError> {
-        let base = match &self.stage {
-            Stage::Done(_) => return Err(JsError::new("the media index is already complete")),
+        let indexer = match std::mem::replace(&mut self.stage, Stage::Failed) {
+            Stage::Indexing(indexer) => indexer,
+            Stage::Done(movie) => {
+                self.stage = Stage::Done(movie);
+                return Err(JsError::new("the media index is already complete"));
+            }
             Stage::Failed => return Err(JsError::new("the media indexer failed earlier")),
-            _ => self.pos(),
         };
-        let available = self.file_len - base;
-        let data = &data[..data
-            .len()
-            .min(usize::try_from(available).unwrap_or(usize::MAX))];
-        if (data.len() as u64) < self.need {
-            return Err(JsError::new(&format!(
-                "expected at least {} bytes at offset {base}, got {}",
-                self.need,
+        if (data.len() as u64) < indexer.needed() {
+            let error = JsError::new(&format!(
+                "expected at least {} bytes at offset {}, got {}",
+                indexer.needed(),
+                indexer.position(),
                 data.len()
-            )));
+            ));
+            self.stage = Stage::Indexing(indexer);
+            return Err(error);
         }
-        let stage = std::mem::replace(&mut self.stage, Stage::Failed);
-        let (stage, need) = self.advance(stage, base, data).map_err(js_error)?;
-        self.stage = stage;
-        self.need = need;
+        self.stage = match indexer.feed(data).map_err(js_error)? {
+            Indexing::More(indexer) => Stage::Indexing(indexer),
+            Indexing::Done(movie) => Stage::Done(movie),
+        };
         Ok(matches!(self.stage, Stage::Done(_)))
     }
 
@@ -102,88 +87,6 @@ impl MediaIndexer {
         match self.stage {
             Stage::Done(movie) => Ok(MediaIndex(*movie)),
             _ => Err(JsError::new("the media index is not complete")),
-        }
-    }
-}
-
-impl MediaIndexer {
-    fn pos(&self) -> u64 {
-        match &self.stage {
-            Stage::Probe => 0,
-            Stage::Mp4 { pos } | Stage::Moov { pos, .. } => *pos,
-            Stage::Webm(reader) => reader.position(),
-            Stage::Done(_) | Stage::Failed => self.file_len,
-        }
-    }
-
-    fn advance(&self, stage: Stage, base: u64, data: &[u8]) -> Result<(Stage, u64), Error> {
-        match stage {
-            Stage::Probe if data.starts_with(&EBML_MAGIC) => {
-                match webm::Reader::new(data, self.file_len) {
-                    Ok(reader) => self.webm(Box::new(reader), base, data),
-                    Err(Error::Truncated)
-                        if (data.len() as u64) < self.file_len.min(MAX_WEBM_PREFIX) =>
-                    {
-                        let need = (self.need * 2).min(self.file_len).min(MAX_WEBM_PREFIX);
-                        Ok((Stage::Probe, need))
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            Stage::Probe => self.mp4(0, base, data),
-            Stage::Mp4 { pos } => self.mp4(pos, base, data),
-            Stage::Moov { pos, end } => self.moov(pos, end, base, data),
-            Stage::Webm(reader) => self.webm(reader, base, data),
-            Stage::Done(_) | Stage::Failed => unreachable!("feed rejects finished indexers"),
-        }
-    }
-
-    /// Walks top-level boxes from `pos` until the `moov` box.
-    fn mp4(&self, mut pos: u64, base: u64, data: &[u8]) -> Result<(Stage, u64), Error> {
-        loop {
-            if pos >= self.file_len {
-                return Err(Error::Missing("moov"));
-            }
-            let need = BOX_HEADER_BYTES.min(self.file_len - pos);
-            let rest = slice_from(data, pos - base);
-            if (rest.len() as u64) < need {
-                return Ok((Stage::Mp4 { pos }, need));
-            }
-            let header = mp4::top_level(rest, pos, self.file_len)?;
-            match &header.kind {
-                b"moov" if header.end - pos > MAX_MOOV_BYTES => {
-                    return Err(Error::Unsupported("moov box larger than 256 MiB"));
-                }
-                b"moov" => return self.moov(pos, header.end, base, data),
-                b"moof" => return Err(Error::Unsupported("fragmented MP4")),
-                _ => pos = header.end,
-            }
-        }
-    }
-
-    fn moov(&self, pos: u64, end: u64, base: u64, data: &[u8]) -> Result<(Stage, u64), Error> {
-        let size = end - pos;
-        match slice_from(data, pos - base).get(..size as usize) {
-            Some(moov) => Ok((
-                Stage::Done(Box::new(mp4::open_movie(moov, self.file_len)?)),
-                0,
-            )),
-            None => Ok((Stage::Moov { pos, end }, size)),
-        }
-    }
-
-    fn webm(
-        &self,
-        mut reader: Box<webm::Reader>,
-        base: u64,
-        data: &[u8],
-    ) -> Result<(Stage, u64), Error> {
-        match reader.feed(slice_from(data, reader.position() - base))? {
-            webm::Progress::Done => Ok((Stage::Done(Box::new(reader.finish()?)), 0)),
-            webm::Progress::Need(need) => {
-                let need = need.min(self.file_len.saturating_sub(reader.position()));
-                Ok((Stage::Webm(reader), need))
-            }
         }
     }
 }
@@ -385,13 +288,6 @@ impl MediaIndex {
 
 fn seek_pair(seek: Seek) -> Vec<u32> {
     vec![seek.first as u32, seek.target as u32]
-}
-
-fn slice_from(data: &[u8], at: u64) -> &[u8] {
-    usize::try_from(at)
-        .ok()
-        .and_then(|at| data.get(at..))
-        .unwrap_or_default()
 }
 
 /// A JS number that is a whole byte offset JS can represent exactly.
