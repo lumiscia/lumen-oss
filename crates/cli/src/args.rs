@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use lumen_engine::gpu::{DEFAULT_MAX_TEXT_GLYPHS, MAX_TEXT_GLYPHS_CEILING};
+use lumen_engine::media::MediaBindings;
 use lumen_engine::render::{
     FONT_DIR_ENV, FrameRange, GpuSettings, HARDWARE_DECODE_ENV, LocalMediaStore, RenderConfig,
     existing_font_dir, is_enabled_flag,
@@ -71,6 +72,13 @@ pub(super) struct SourceArgs {
     /// Directory media sources must stay inside [default: the current directory]
     #[arg(long, value_name = "DIR")]
     media_root: Option<PathBuf>,
+
+    /// JSON file binding names the composition uses as sources or font families to files
+    ///
+    /// As {"interview": {"file": "clips/a.mp4"}}. Each file is found under --media-root as a
+    /// source of that path would be. A name it doesn't bind keeps its usual meaning.
+    #[arg(long, value_name = "PATH")]
+    assets: Option<PathBuf>,
 
     /// Directory of fonts to look in first
     ///
@@ -304,13 +312,26 @@ impl SourceArgs {
 
     /// The media store of a render at `render_scale`.
     pub(super) fn scaled_media_store(&self, render_scale: f32) -> Result<LocalMediaStore> {
+        let bindings = self.bindings()?;
         Ok(LocalMediaStore::new(
             media_root(self.media_root.as_deref())?,
             &RenderConfig {
                 render_scale,
                 ..self.render_config()
             },
-        ))
+        )
+        .with_bindings(bindings))
+    }
+
+    /// The bindings `--assets` names, or none.
+    fn bindings(&self) -> Result<MediaBindings> {
+        let Some(path) = &self.assets else {
+            return Ok(MediaBindings::default());
+        };
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read assets file {}", path.display()))?;
+        MediaBindings::from_json(&raw)
+            .with_context(|| format!("invalid assets file {}", path.display()))
     }
 }
 
