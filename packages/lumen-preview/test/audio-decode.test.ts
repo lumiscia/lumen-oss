@@ -1,49 +1,25 @@
-import {
-  BufferTarget,
-  EncodedAudioPacketSource,
-  EncodedPacket,
-  EncodedPacketSink,
-  EncodedVideoPacketSource,
-  MkvOutputFormat,
-  Output,
-} from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { decodeStereo, pieceTimes, placeRuns } from "../src/audio-decode.js";
-import { matroskaCodecDelay } from "../src/media/matroska.js";
+import { decodeStereo, pieceTimes, placeRuns, type AudioIndex } from "../src/audio-decode.js";
 
 const RATE = 48_000;
 
-/**
- * A Matroska file with a picture from `pictureStart` and a packet of stereo sound of 0.5 at each of
- * `times`, `seconds` long.
- */
-async function movie(
-  pictureStart: number,
-  times: readonly number[],
-  seconds: number | readonly number[],
-  sampleRate = RATE,
-) {
-  const target = new BufferTarget();
-  const output = new Output({ format: new MkvOutputFormat(), target });
-  const video = new EncodedVideoPacketSource("vp8");
-  const audio = new EncodedAudioPacketSource("pcm-f32");
-  output.addVideoTrack(video);
-  output.addAudioTrack(audio);
-  await output.start();
-  const packet = new EncodedPacket(new Uint8Array(8), "key", pictureStart, 0.1);
-  await video.add(packet, {
-    decoderConfig: { codec: "vp8", codedHeight: 2, codedWidth: 2 },
-  });
-  for (const [index, timestamp] of times.entries()) {
-    const length = typeof seconds === "number" ? seconds : (seconds[index] ?? 0);
-    const data = new Float32Array(Math.round(length * sampleRate) * 2).fill(0.5);
-    await audio.add(new EncodedPacket(new Uint8Array(data.buffer), "key", timestamp, length), {
-      decoderConfig: { codec: "pcm-f32", numberOfChannels: 2, sampleRate },
-    });
-  }
-  await output.finalize();
-  return new Blob([target.buffer as ArrayBuffer]);
+/** An index of packets of sound, each `[time, duration]` in microseconds, one byte apiece. */
+function audioIndex(
+  packets: readonly (readonly [number, number])[],
+  duration: number,
+  { codec = "opus", sampleRate = RATE } = {},
+): AudioIndex {
+  return {
+    codec,
+    config: new Uint8Array([1, 2]),
+    sampleRate,
+    channels: 2,
+    duration,
+    packets: Float64Array.from(
+      packets.flatMap(([time, length], at) => [at, at + 1, time, length, 1, 0, 0]),
+    ),
+  };
 }
 
 /** The frames where the sound of `samples` starts and stops. */
@@ -58,8 +34,108 @@ function edges(samples: Float32Array): number[] {
   return found;
 }
 
+/**
+ * Decodes each chunk to its stated length of sound at 0.5, one chunk at a time. The first `trim`
+ * frames are dropped, as a decoder that trims encoder padding does.
+ */
+class FakeDecoder extends EventTarget {
+  static trim = 0;
+  static instances: FakeDecoder[] = [];
+  state: CodecState = "unconfigured";
+  decodeQueueSize = 0;
+  maxQueueSize = 0;
+  #config: AudioDecoderConfig | null = null;
+  #init: AudioDecoderInit;
+  #trim = FakeDecoder.trim;
+  #idle: Promise<void> = Promise.resolve();
+
+  constructor(init: AudioDecoderInit) {
+    super();
+    this.#init = init;
+    FakeDecoder.instances.push(this);
+  }
+
+  static async isConfigSupported(config: AudioDecoderConfig) {
+    return { supported: true, config };
+  }
+
+  configure(config: AudioDecoderConfig) {
+    this.#config = config;
+    this.state = "configured";
+  }
+
+  decode(chunk: EncodedAudioChunk) {
+    if (this.state !== "configured" || !this.#config) {
+      throw new DOMException("not configured", "InvalidStateError");
+    }
+    const { numberOfChannels, sampleRate } = this.#config;
+    this.decodeQueueSize += 1;
+    this.maxQueueSize = Math.max(this.maxQueueSize, this.decodeQueueSize);
+    this.#idle = this.#idle.then(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (this.state === "closed") {
+        return;
+      }
+      this.decodeQueueSize -= 1;
+      this.dispatchEvent(new Event("dequeue"));
+      const frames = Math.round(((chunk.duration ?? 0) * sampleRate) / 1e6);
+      const trimmed = Math.min(frames, this.#trim);
+      this.#trim -= trimmed;
+      if (frames > trimmed) {
+        this.#init.output(fakeAudioData(frames - trimmed, numberOfChannels, sampleRate));
+      }
+    });
+  }
+
+  async flush() {
+    await this.#idle;
+    if (this.state === "closed") {
+      throw new DOMException("closed", "AbortError");
+    }
+  }
+
+  close() {
+    this.state = "closed";
+  }
+}
+
+function fakeAudioData(numberOfFrames: number, numberOfChannels: number, sampleRate: number) {
+  return {
+    numberOfChannels,
+    numberOfFrames,
+    sampleRate,
+    copyTo(destination: Float32Array, { frameCount = 0 }: AudioDataCopyToOptions) {
+      destination.fill(0.5, 0, frameCount);
+    },
+    close() {},
+  } as unknown as AudioData;
+}
+
+/** Resamples by decoding a WAV file, as a browser does, with every frame at 0.5. */
+class ResamplingContext {
+  async decodeAudioData(wav: ArrayBuffer) {
+    const header = new DataView(wav);
+    const frames = header.getUint32(40, true) / 8;
+    const length = Math.round((frames * RATE) / header.getUint32(24, true));
+    const channel = new Float32Array(length).fill(0.5);
+    return { getChannelData: () => channel, length, numberOfChannels: 2 };
+  }
+}
+
 describe("decodeStereo", () => {
   beforeEach(() => {
+    FakeDecoder.trim = 0;
+    FakeDecoder.instances = [];
+    vi.stubGlobal("AudioDecoder", FakeDecoder);
+    vi.stubGlobal(
+      "EncodedAudioChunk",
+      class {
+        readonly duration: number;
+        constructor(init: EncodedAudioChunkInit) {
+          this.duration = init.duration ?? 0;
+        }
+      },
+    );
     vi.stubGlobal(
       "AudioBuffer",
       class {
@@ -88,25 +164,63 @@ describe("decodeStereo", () => {
     vi.unstubAllGlobals();
   });
 
-  const decode = (blob: Blob) => decodeStereo(blob, new AbortController().signal);
+  const file = new Blob([new Uint8Array(4096)]);
+  const decode = (index: AudioIndex | null, signal = new AbortController().signal) =>
+    decodeStereo(file, signal, async () => index);
 
-  it("leaves silence before late sound and across a gap", async () => {
-    const samples = await decode(await movie(0, [0.5, 1.5], 0.5));
-    expect(edges(samples)).toEqual([24_000, 48_000, 72_000, 96_000]);
+  it("drops Opus pre-skip once, whether or not the decoder trims it", async () => {
+    const opus = audioIndex(
+      [
+        [-6_500, 20_000],
+        [13_500, 20_000],
+        [33_500, 20_000],
+      ],
+      53_500,
+    );
+    expect(edges(await decode(opus))).toEqual([0, 2_568]);
+    FakeDecoder.trim = 312;
+    expect(edges(await decode(opus))).toEqual([0, 2_568]);
   });
 
-  it("drops the sound before a late picture", async () => {
-    const samples = await decode(await movie(0.25, [0, 1], 0.5));
-    expect(edges(samples)).toEqual([0, 12_000, 36_000, 60_000]);
+  it("cuts sound outside an AAC edit and leaves silence across a gap", async () => {
+    const aac = audioIndex(
+      [
+        [-10_000, 20_000],
+        [10_000, 20_000],
+        [30_000, 20_000],
+        [100_000, 20_000],
+        [120_000, 20_000],
+      ],
+      130_000,
+      { codec: "mp4a.40.2" },
+    );
+    expect(edges(await decode(aac))).toEqual([0, 2_400, 4_800, 6_240]);
   });
 
-  it("keeps a short first packet of untrimmed sound at its time", async () => {
-    const samples = await decode(await movie(0, [0, 1], [0.1, 0.5]));
-    expect(edges(samples)).toEqual([0, 4_800, 48_000, 72_000]);
+  it("resamples long sound in chunks that meet exactly", async () => {
+    vi.stubGlobal("OfflineAudioContext", ResamplingContext);
+    const aac = audioIndex([[0, 21e6]], 21e6, { codec: "mp4a.40.2", sampleRate: 44_100 });
+    expect(edges(await decode(aac))).toEqual([0, 21 * RATE]);
   });
 
-  it("decodes a file with no picture packets as sound alone", async () => {
-    vi.spyOn(EncodedPacketSink.prototype, "getFirstPacket").mockResolvedValue(null);
+  it("keeps few packets waiting in the decoder", async () => {
+    const packets = Array.from({ length: 200 }, (_, at) => [at * 20_000, 20_000] as const);
+    expect(edges(await decode(audioIndex(packets, 4e6)))).toEqual([0, 4 * RATE]);
+    expect(FakeDecoder.instances[0]?.maxQueueSize).toBeLessThanOrEqual(16);
+    expect(FakeDecoder.instances[0]?.state).toBe("closed");
+  });
+
+  it("stops decoding when aborted", async () => {
+    const abort = new AbortController();
+    const packets = Array.from({ length: 200 }, (_, at) => [at * 20_000, 20_000] as const);
+    const decoding = decode(audioIndex(packets, 4e6), abort.signal);
+    await vi.waitUntil(() => FakeDecoder.instances[0]?.state === "configured");
+    abort.abort();
+    await expect(decoding).rejects.toThrow(/abort/i);
+    expect(FakeDecoder.instances[0]?.state).toBe("closed");
+  });
+
+  it("decodes sound with no index from its first sample", async () => {
     const channel = new Float32Array(100).fill(0.5);
     vi.stubGlobal(
       "OfflineAudioContext",
@@ -116,25 +230,7 @@ describe("decodeStereo", () => {
         }
       },
     );
-    const samples = await decode(await movie(0, [1], 0.5));
-    expect(edges(samples)).toEqual([0, 100]);
-  });
-
-  it("resamples long sound in chunks that meet exactly", async () => {
-    vi.stubGlobal(
-      "OfflineAudioContext",
-      class {
-        async decodeAudioData(wav: ArrayBuffer) {
-          const header = new DataView(wav);
-          const frames = header.getUint32(40, true) / 8;
-          const length = Math.round((frames * RATE) / header.getUint32(24, true));
-          const channel = new Float32Array(length).fill(0.5);
-          return { getChannelData: () => channel, length, numberOfChannels: 2 };
-        }
-      },
-    );
-    const samples = await decode(await movie(0, [0], 21, 44_100));
-    expect(edges(samples)).toEqual([0, 21 * RATE]);
+    expect(edges(await decode(null))).toEqual([0, 100]);
   });
 });
 
@@ -146,22 +242,22 @@ describe("pieceTimes", () => {
   const packets = (...times: number[]) => times.map((time) => ({ time, duration: 960 }));
 
   it("starts a trimmed first piece later by what is missing, whatever follows it", () => {
-    expect(pieceTimes(pieces, packets(-312, 648), true)).toEqual([0, 648]);
+    expect(pieceTimes(pieces, packets(-312, 648))).toEqual([0, 648]);
     const spaced = [{ time: 0, duration: 48_000 }, ...packets(48_000)];
-    expect(pieceTimes(pieces, spaced, true)).toEqual([312, 48_000]);
+    expect(pieceTimes(pieces, spaced)).toEqual([312, 48_000]);
   });
 
   it("leaves a first piece as long as its packet says", () => {
     const short = [{ time: 0, duration: 648 }, ...packets(48_000)];
-    expect(pieceTimes(pieces, short, true)).toEqual([0, 48_000]);
+    expect(pieceTimes(pieces, short)).toEqual([0, 48_000]);
   });
 
   it("matches from the end when the decoder swallows a packet", () => {
-    expect(pieceTimes(pieces, packets(-960, 0, 960), true)).toEqual([312, 960]);
+    expect(pieceTimes(pieces, packets(-960, 0, 960))).toEqual([312, 960]);
   });
 
   it("times only the first piece when the pieces aren't one to a packet", () => {
-    expect(pieceTimes(pieces, packets(0), true)).toEqual([0]);
+    expect(pieceTimes(pieces, packets(0))).toEqual([0]);
   });
 });
 
@@ -181,43 +277,5 @@ describe("placeRuns", () => {
       { from: 0, to: 100, at: 0 },
       { from: 200, to: 300, at: 100 },
     ]);
-  });
-});
-
-describe("matroskaCodecDelay", () => {
-  const element = (id: number[], content: number[]) => [...id, 0x80 | content.length, ...content];
-  const file = new Blob([
-    Uint8Array.from([
-      ...element([0x1a, 0x45, 0xdf, 0xa3], []),
-      0x18,
-      0x53,
-      0x80,
-      0x67,
-      0x01,
-      0xff,
-      0xff,
-      0xff,
-      0xff,
-      0xff,
-      0xff,
-      0xff,
-      ...element([0xec], [0]),
-      ...element(
-        [0x16, 0x54, 0xae, 0x6b],
-        [
-          ...element([0xae], element([0xd7], [1])),
-          ...element(
-            [0xae],
-            [...element([0xd7], [2]), ...element([0x56, 0xaa], [0x63, 0x2e, 0xa0])],
-          ),
-        ],
-      ),
-    ]),
-  ]);
-
-  it("reads the track's encoder padding in seconds", async () => {
-    expect(await matroskaCodecDelay(file, 2)).toBe(0.0065);
-    expect(await matroskaCodecDelay(file, 1)).toBe(0);
-    expect(await matroskaCodecDelay(new Blob(["not a media file"]), 2)).toBe(0);
   });
 });
