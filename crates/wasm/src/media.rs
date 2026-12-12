@@ -194,6 +194,7 @@ struct StoredImage {
 /// A stream, which keeps its identity until it is removed.
 #[derive(Debug, Clone)]
 struct StoredVideo {
+    exact_fps: f64,
     metadata: VideoMetadata,
     frames: VideoFrameCache,
     identity: MediaIdentity,
@@ -204,6 +205,7 @@ struct StoredVideo {
 impl Default for StoredVideo {
     fn default() -> Self {
         Self {
+            exact_fps: 0.0,
             metadata: VideoMetadata::default(),
             frames: VideoFrameCache::default(),
             identity: MediaIdentity::unique(),
@@ -456,6 +458,7 @@ impl WasmMediaStore {
         &self,
         stream_id: String,
         metadata: VideoMetadata,
+        fps: f64,
     ) -> Result<(), &'static str> {
         let mut videos = self
             .inner
@@ -464,6 +467,7 @@ impl WasmMediaStore {
             .map_err(|_| "media store lock poisoned")?;
         let entry = videos.streams.entry(stream_id).or_default();
         entry.metadata = metadata;
+        entry.exact_fps = fps;
         Ok(())
     }
 
@@ -518,6 +522,29 @@ impl WasmMediaStore {
 }
 
 impl WasmMediaStore {
+    /// Layout can use placeholder resolvers before a source arrives. Timing needs real metadata.
+    pub fn timing(&self, name: &str) -> Option<lumen_engine::json::MediaTiming> {
+        use lumen_engine::json::MediaTiming;
+        if let Some(stream) = self.inner.videos.read().ok()?.streams.get(name)
+            && stream.exact_fps > 0.0
+        {
+            let meta = stream.metadata;
+            return Some(MediaTiming {
+                duration_seconds: Some(f64::from(meta.frame_count) / stream.exact_fps),
+                width: Some(meta.width),
+                height: Some(meta.height),
+                fps: Some(stream.exact_fps),
+                frames: Some(u64::from(meta.frame_count)),
+            });
+        }
+        let meta = self.inner.images.read().ok()?.get(name)?.metadata;
+        Some(MediaTiming {
+            width: Some(meta.width),
+            height: Some(meta.height),
+            ..MediaTiming::default()
+        })
+    }
+
     /// An image, which resolves before it is set so that a frame can be laid out while it loads.
     fn image(&self, source: &str) -> Result<ResolvedMedia, MediaError> {
         let identity = self
@@ -682,6 +709,15 @@ struct WasmVideoResolver {
 }
 
 impl VideoFrameResolver for WasmVideoResolver {
+    fn exact_fps(&self) -> f64 {
+        self.store
+            .videos
+            .read()
+            .ok()
+            .and_then(|videos| videos.streams.get(&self.id).map(|entry| entry.exact_fps))
+            .unwrap_or_default()
+    }
+
     fn metadata(&self) -> VideoMetadata {
         self.store
             .videos

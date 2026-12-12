@@ -1,5 +1,4 @@
 use lumen_engine::{
-    composition::Composition,
     diagnostic::{Diagnostic, Severity},
     error::{LumenError, MediaError, MediaFailure},
     json::ParseError,
@@ -127,10 +126,6 @@ pub fn diagnostics_value(diagnostics: &[Diagnostic]) -> JsValue {
         .ok()
         .and_then(|json| js_sys::JSON::parse(&json).ok())
         .unwrap_or_else(|| js_sys::Array::new().into())
-}
-
-pub fn composition_json_to_composition(composition_json: &str) -> Result<Composition, ParseError> {
-    lumen_engine::json::parse(composition_json)
 }
 
 #[cfg(test)]

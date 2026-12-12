@@ -380,6 +380,11 @@ fn rule(builtin: BuiltinFn) -> Rule {
         | BuiltinFn::Spring
         | BuiltinFn::PathPoint
         | BuiltinFn::PathAngle
+        | BuiltinFn::MediaDuration
+        | BuiltinFn::MediaWidth
+        | BuiltinFn::MediaHeight
+        | BuiltinFn::MediaFps
+        | BuiltinFn::MediaFrames
         | easing_builtins!() => Rule::Pure,
     }
 }

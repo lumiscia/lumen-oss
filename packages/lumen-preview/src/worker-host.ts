@@ -669,8 +669,14 @@ export function createLumenPreviewWorkerHost({
       // whichever is loaded.
       const inventory = previewBindings.mediaDependencies(message.compositionJson);
       const { fonts, media } = bindInputs(inventory, inputs.values());
-      activeLifecycle.sync(previewDependencies(inventory, media, fonts));
-      const failure = await activeLifecycle.settled(({ kind }) => kind !== "audio");
+      const required = previewDependencies(inventory, media, fonts);
+      activeLifecycle.sync(required);
+      const timing = new Set(Object.keys(inventory.timing ?? {}));
+      // Picture metadata supplies the duration of a movie even when its sound is still loading.
+      for (const dep of required) if (dep.kind === "video") timing.delete(dep.source);
+      const failure = await activeLifecycle.settled(
+        ({ kind, source }) => kind !== "audio" || timing.has(source),
+      );
       if (!isCurrent()) {
         return;
       }

@@ -228,6 +228,58 @@ impl LocalMediaStore {
     }
 }
 
+/// The media a host has uploaded before a render, under the names its bindings
+/// bind to assets. The media it fetches when the render starts, which `staged` names, and files
+/// under a media root aren't there yet, and fail to resolve.
+pub(super) struct UploadedMedia<'a> {
+    store: LocalMediaStore,
+    staged: &'a (dyn Fn(&str) -> bool + Sync),
+}
+
+impl<'a> UploadedMedia<'a> {
+    pub(super) fn new(
+        staged: &'a (dyn Fn(&str) -> bool + Sync),
+        assets: Arc<dyn AssetResolver>,
+        bindings: MediaBindings,
+        config: &RenderConfig,
+    ) -> Self {
+        let config = RenderConfig {
+            hardware_decode: false,
+            ..config.clone()
+        };
+        // Only uploaded media resolves, so no file under the root is read.
+        let root = config.temp_dir.clone().unwrap_or_else(std::env::temp_dir);
+        let store = LocalMediaStore::new(root, &config)
+            .with_assets(assets)
+            .with_bindings(bindings);
+        Self { store, staged }
+    }
+}
+
+impl std::fmt::Debug for UploadedMedia<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadedMedia")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MediaStore for UploadedMedia<'_> {
+    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
+        let details = if (self.staged)(source) {
+            "media from the manifest is fetched when the render starts, after its timing is \
+             read; upload it as an asset to read it in a timing expression"
+        } else if self.store.bindings.asset(source).is_none() {
+            "only uploaded assets can be read before the render starts"
+        } else {
+            return self.store.resolve(source, kind);
+        };
+        Err(MediaFailure::not_found(source, details)
+            .wanting(&[kind])
+            .into())
+    }
+}
+
 /// A file opened once per store, and its identity when it was opened.
 type Opened<T> = (MediaIdentity, Arc<T>);
 
@@ -273,6 +325,10 @@ impl<T: VideoFrameResolver> VideoFrameResolver for Written<T> {
         self.inner.metadata()
     }
 
+    fn exact_fps(&self) -> f64 {
+        self.inner.exact_fps()
+    }
+
     fn enqueue_frame(&self, frame: u32) -> Result<(), MediaError> {
         self.inner
             .enqueue_frame(frame)
@@ -293,6 +349,10 @@ impl<T: VideoFrameResolver> VideoFrameResolver for Written<T> {
 }
 
 impl<T: AudioResolver> AudioResolver for Written<T> {
+    fn duration_seconds(&self) -> Option<f64> {
+        self.inner.duration_seconds()
+    }
+
     fn resolve_range(
         &self,
         start_sample: u64,
@@ -1259,6 +1319,82 @@ mod tests {
             sources
                 .check_source("clips/a.png", &[AssetKind::Image])
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn timing_expressions_read_media_metadata_through_the_store() {
+        let root = tempfile::tempdir().unwrap();
+        for (file, input, codec) in [
+            (
+                "clip.mp4",
+                "testsrc=size=32x16:rate=60000/1001:duration=1.001",
+                "libx264",
+            ),
+            ("tone.wav", "sine=frequency=440:duration=0.5", "pcm_s16le"),
+        ] {
+            let generated = std::process::Command::new("ffmpeg")
+                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+                .args(["-i", input, "-c", codec])
+                .arg(root.path().join(file))
+                .status();
+            if !matches!(generated, Ok(status) if status.success()) {
+                eprintln!("ffmpeg CLI unavailable; skipping timing metadata test");
+                return;
+            }
+        }
+        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
+        let video = crate::json::probe_media_timing(&store, "clip.mp4").unwrap();
+        assert_eq!(
+            (video.width, video.height, video.frames, video.fps),
+            (Some(32), Some(16), Some(60), Some(60000.0 / 1001.0))
+        );
+        let audio = crate::json::probe_media_timing(&store, "tone.wav").unwrap();
+        assert!(
+            audio.frames.is_none() && (audio.duration_seconds.unwrap() - 0.5).abs() < 1e-3,
+            "{audio:?}"
+        );
+
+        let document = |duration_frames: &str| {
+            serde_json::json!({
+                "timeline": { "fps": 60000.0 / 1001.0, "duration_frames": duration_frames },
+                "render_settings": { "width": 32, "height": 16 },
+                "audio": {
+                    "tracks": [{ "id": "a" }],
+                    "clips": [{
+                        "id": "tone", "source_id": "tone.wav", "track_id": "a", "start_ms": 0,
+                        "duration_ms": "=round(media_duration('tone.wav') * 1000)"
+                    }]
+                },
+                "nodes": [],
+                "connections": []
+            })
+        };
+        // The video's rate at full precision, so its whole frames come to a whole number.
+        let rounded_up = document("=ceil(media_duration('clip.mp4') * fps)");
+        let resolved = crate::json::resolve_timing_from_store(&rounded_up, &store).unwrap();
+        assert_eq!(resolved["timeline"]["duration_frames"], 60);
+        assert_eq!(resolved["audio"]["clips"][0]["duration_ms"], 500);
+
+        let missing = document("=media_frames('missing.mp4')");
+        let error = crate::json::resolve_timing_from_store(&missing, &store).unwrap_err();
+        assert!(error.to_string().contains("not found"), "{error}");
+
+        // A server reads only uploaded media before the render starts.
+        let staged = |name: &str| name == "tone.wav";
+        let error = super::super::resolve_uploaded_timing(
+            &document("=media_frames('clip.mp4')"),
+            &staged,
+            Arc::new(NoAssets),
+            &MediaBindings::default(),
+            &RenderConfig::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("only uploaded assets")
+                && error.contains("fetched when the render starts"),
+            "{error}"
         );
     }
 }

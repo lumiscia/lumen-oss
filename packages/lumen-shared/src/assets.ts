@@ -1,5 +1,50 @@
 import type { AssetDeclarations, AssetKind, AssetRef, AssetRefs } from "@lumiscia/lumen-types";
 
+import type { Expr } from "./expression-core.js";
+import {
+  fps,
+  mediaDuration,
+  mediaFrames,
+  mediaFps,
+  mediaWidth,
+  mediaHeight,
+} from "./generated/expressions.js";
+
+export type DefinedAssets<D extends AssetDeclarations> = {
+  readonly [K in keyof D & string]: AssetRefs<D>[K] &
+    (D[K] extends "video" | "image"
+      ? { readonly width: Expr<number>; readonly height: Expr<number> }
+      : {}) &
+    (D[K] extends "video" | "audio"
+      ? { readonly durationSeconds: Expr<number>; readonly duration: Expr<number> }
+      : {}) &
+    (D[K] extends "video" ? { readonly fps: Expr<number>; readonly frames: Expr<number> } : {});
+};
+
+function reference(name: string, kind: AssetKind): AssetRef {
+  const ref = { type: "asset", name, kind } as const;
+  // Only the identity travels through bindings and uploads.
+  if (kind === "video" || kind === "image") {
+    Object.defineProperties(ref, {
+      width: { get: () => mediaWidth(name) },
+      height: { get: () => mediaHeight(name) },
+    });
+  }
+  if (kind === "video" || kind === "audio") {
+    Object.defineProperties(ref, {
+      durationSeconds: { get: () => mediaDuration(name) },
+      duration: { get: () => mediaDuration(name).mul(fps) },
+    });
+  }
+  if (kind === "video") {
+    Object.defineProperties(ref, {
+      fps: { get: () => mediaFps(name) },
+      frames: { get: () => mediaFrames(name) },
+    });
+  }
+  return Object.freeze(ref);
+}
+
 const assetKinds = {
   audio: true,
   environment: true,
@@ -16,7 +61,7 @@ const assetKinds = {
  */
 export function defineAssets<const Declarations extends AssetDeclarations>(
   declarations: Declarations,
-): AssetRefs<Declarations> {
+): DefinedAssets<Declarations> {
   const refs: Record<string, AssetRef> = Object.create(null);
   for (const [name, kind] of Object.entries(declarations)) {
     if (name.trim() === "") {
@@ -28,9 +73,9 @@ export function defineAssets<const Declarations extends AssetDeclarations>(
     if (!Object.hasOwn(assetKinds, kind)) {
       throw new TypeError(`Asset "${name}" has unknown kind ${JSON.stringify(kind)}.`);
     }
-    refs[name] = Object.freeze({ type: "asset", name, kind });
+    refs[name] = reference(name, kind);
   }
-  return Object.freeze(refs) as AssetRefs<Declarations>;
+  return Object.freeze(refs) as DefinedAssets<Declarations>;
 }
 
 /** Whether a value is a reference `defineAssets` made, or one shaped like it. */

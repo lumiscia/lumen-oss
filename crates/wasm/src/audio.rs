@@ -20,6 +20,10 @@ pub(super) struct PreviewSource {
 }
 
 impl PreviewSource {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
     pub fn new(samples: Float32Array) -> Self {
         Self {
             len: samples.length() as usize,
