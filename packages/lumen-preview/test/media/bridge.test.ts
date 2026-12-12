@@ -273,6 +273,45 @@ describe("LumenMediaBridge", () => {
       expect(third).not.toBe(first);
     });
 
+    it("stops copying a load's frames once its last source is removed or the bridge cleared", async () => {
+      for (const remove of ["source", "clear"] as const) {
+        const { target } = fakeTarget();
+        const bridge = new LumenMediaBridge(target);
+        await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const first = i420(async () => {
+          await gate;
+          return I420_LAYOUT;
+        });
+        const second = i420(async () => I420_LAYOUT);
+        const copied = [vi.spyOn(first, "copyTo"), vi.spyOn(second, "copyTo")];
+        const closed = [vi.spyOn(first, "close"), vi.spyOn(second, "close")];
+        const pictures = [first, second];
+        mock.decode = async () => ({ picture: picture(pictures.shift()!), width: 2, height: 2 });
+
+        const load = bridge.loadFrameRequirements({
+          images: [],
+          videos: [{ streamId: "clip", frames: [0, 1] }],
+        });
+        await vi.waitFor(() => expect(copied[0]).toHaveBeenCalled());
+        if (remove === "source") {
+          bridge.removeVideoSource("clip");
+        } else {
+          bridge.clear();
+        }
+        release();
+        await load;
+
+        expect(copied[1]).not.toHaveBeenCalled();
+        expect(closed.map((close) => close.mock.calls.length)).toEqual([1, 1]);
+        expect(target.setVideoFrameYuv).not.toHaveBeenCalled();
+        const pool = (bridge as unknown as { transferBuffers: { idle: unknown[] } })
+          .transferBuffers;
+        expect(pool.idle).toEqual([]);
+      }
+    });
+
     it("joins a frame that is still loading instead of decoding it again", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);

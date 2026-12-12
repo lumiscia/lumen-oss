@@ -296,6 +296,10 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
 
     try {
       for (const [frame, payload] of decodedFrames) {
+        // A removed source's remaining pictures are closed below without being copied.
+        if (!isCurrent()) {
+          break;
+        }
         decodedFrames.delete(frame);
         await syncVideoFrameToTarget(
           this.target,
