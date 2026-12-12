@@ -55,15 +55,6 @@ function stubDecoders(
       }
     },
   );
-  vi.stubGlobal(
-    "VideoFrame",
-    class {
-      constructor(
-        readonly data: Uint8Array,
-        readonly init: VideoFrameBufferInit,
-      ) {}
-    },
-  );
 }
 
 const packet = (timestamp: number, alpha: boolean) => ({
@@ -79,57 +70,56 @@ afterEach(() => {
 });
 
 describe("PictureDecoder", () => {
-  it("merges a VP9 alpha picture's luma into an I420A frame", async () => {
-    stubDecoders((timestamp, alpha) =>
-      alpha
+  it("pairs a picture with its VP9 alpha picture without copying either", () => {
+    const pictures: ReturnType<typeof fakePicture>[] = [];
+    stubDecoders((timestamp, alpha) => {
+      const picture = alpha
         ? fakePicture(timestamp, "I420", [[9, 8, 7, 6], [0], [0]])
-        : fakePicture(timestamp, "I420", [[1, 2, 3, 4], [5], [6]]),
-    );
+        : fakePicture(timestamp, "I420", [[1, 2, 3, 4], [5], [6]]);
+      pictures.push(picture);
+      return picture;
+    });
     const decoder = new PictureDecoder({ codec: "vp09.00.10.08" }, true);
     decoder.decode(packet(5, true));
 
     expect(decoder.peek()).toBe(5);
-    const frame = (await decoder.take()) as unknown as {
-      data: Uint8Array;
-      init: VideoFrameBufferInit;
-    };
+    const picture = decoder.take();
 
-    expect([...frame.data]).toEqual([1, 2, 3, 4, 5, 6, 9, 8, 7, 6]);
-    expect(frame.init).toMatchObject({
-      format: "I420A",
-      codedWidth: 2,
-      codedHeight: 2,
-      timestamp: 5,
-      layout: [
-        { offset: 0, stride: 2 },
-        { offset: 4, stride: 1 },
-        { offset: 5, stride: 1 },
-        { offset: 6, stride: 2 },
-      ],
-    });
+    expect(picture.color).toBe(pictures[0]);
+    expect(picture.alpha).toBe(pictures[1]);
+    expect(picture.timestamp).toBe(5);
+    picture.close();
+    expect(pictures.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
   });
 
-  it("passes a picture without an alpha stream through as it is", async () => {
+  it("takes a picture without an alpha packet as opaque", () => {
     const color = fakePicture(0, "I420", [[1, 2, 3, 4], [5], [6]]);
     stubDecoders(() => color);
     const decoder = new PictureDecoder({ codec: "vp09.00.10.08" }, true);
     decoder.decode(packet(0, false));
 
-    expect(await decoder.take()).toBe(color);
+    const picture = decoder.take();
+    expect(picture.color).toBe(color);
+    expect(picture.alpha).toBeNull();
   });
 
-  it("says which pictures can't carry alpha", async () => {
-    stubDecoders((timestamp) =>
-      fakePicture(timestamp, "NV12", [
+  it("says which pictures can't carry alpha and closes both", () => {
+    const pictures: ReturnType<typeof fakePicture>[] = [];
+    stubDecoders((timestamp) => {
+      const picture = fakePicture(timestamp, "NV12", [
         [1, 2, 3, 4],
         [5, 6],
-      ]),
-    );
+      ]);
+      pictures.push(picture);
+      return picture;
+    });
     const decoder = new PictureDecoder({ codec: "vp09.00.10.08" }, true);
     decoder.decode(packet(0, true));
 
-    await expect(decoder.take()).rejects.toThrow(
+    expect(() => decoder.take()).toThrow(
       "VP9 alpha needs 8-bit 4:2:0 pictures, but this browser decoded NV12 colour and NV12 alpha",
     );
+    expect(pictures).toHaveLength(2);
+    expect(pictures.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
   });
 });

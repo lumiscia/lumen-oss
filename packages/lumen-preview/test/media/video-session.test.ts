@@ -157,8 +157,8 @@ class FakeVideoDecoder {
 let frames: FakeVideoFrame[];
 let reads: [number, number][];
 
-function openWith(packets: FakePacket[], format: "mp4" | "webm" = "mp4") {
-  const index = fakeIndex(packets);
+function openWith(packets: FakePacket[], format: "mp4" | "webm" = "mp4", alpha = false) {
+  const index = fakeIndex(packets, { alpha });
   vi.mocked(openIndexedMedia).mockResolvedValue({
     index: index as never,
     format,
@@ -178,23 +178,19 @@ const defaults: MediaSourceDefaults = {
   urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
 };
 
-function createSession(options: Omit<VideoSourceRegistration, "source"> = {}, yuvPlanes = false) {
+function createSession(options: Omit<VideoSourceRegistration, "source"> = {}) {
   return new VideoSession(
     "clip",
     createVideoRegistration("https://a.test/v.mp4", options),
     defaults,
-    yuvPlanes,
   );
 }
 
 async function shownFrames(session: VideoSession, requested: number[]) {
   const decoded = await session.decodeFrames(requested);
-  const shown = [...decoded].map(([frame, payload]) => [
-    frame,
-    payload.videoFrame.timestamp / MICROS,
-  ]);
+  const shown = [...decoded].map(([frame, payload]) => [frame, payload.picture.timestamp / MICROS]);
   for (const payload of decoded.values()) {
-    payload.videoFrame.close();
+    payload.picture.close();
   }
   return shown;
 }
@@ -237,7 +233,7 @@ describe("VideoSession decoding", () => {
       [6, 6],
     ]);
 
-    expect(FakeVideoDecoder.decoded).toEqual([0, 3, 1, 2, 4, 7, 5, 6, 8, 11]);
+    expect(FakeVideoDecoder.decoded).toEqual([0, 3, 1, 2, 4, 7, 5, 6, 8]);
     expect(FakeVideoDecoder.resets).toBe(0);
     expect(reads).toEqual([[0, 118]]);
     session.dispose();
@@ -307,6 +303,33 @@ describe("VideoSession decoding", () => {
     }
   });
 
+  it("keeps each picture with its VP9 alpha picture when shown, shown again and seeked past", async () => {
+    openWith(reorderedPackets(12), "webm", true);
+    const session = createSession();
+    const pairs = async (requested: number[]) => {
+      const decoded = await session.decodeFrames(requested);
+      const timestamps = [...decoded.values()].map(({ picture }) => [
+        picture.color.timestamp / MICROS,
+        picture.alpha?.timestamp === undefined ? null : picture.alpha.timestamp / MICROS,
+      ]);
+      for (const payload of decoded.values()) {
+        payload.picture.close();
+      }
+      return timestamps;
+    };
+
+    expect(await pairs([5, 6])).toEqual([
+      [5, 5],
+      [6, 6],
+    ]);
+    expect(await pairs([6])).toEqual([[6, 6]]);
+    expect(await pairs([1])).toEqual([[1, 1]]);
+    expect(FakeVideoDecoder.resets).toBe(2);
+
+    session.dispose();
+    await vi.waitFor(() => expect(frames.every((frame) => frame.closed)).toBe(true));
+  });
+
   it("frees the index and every held picture once disposed", async () => {
     const index = openWith(reorderedPackets(12));
     const session = createSession();
@@ -321,7 +344,7 @@ describe("VideoSession decoding", () => {
 describe("VideoSession container metadata", () => {
   async function firstPayload(session: VideoSession) {
     const payload = (await session.decodeFrames([0])).get(0)!;
-    payload.videoFrame.close();
+    payload.picture.close();
     return payload;
   }
 
@@ -332,7 +355,7 @@ describe("VideoSession container metadata", () => {
     index.colorMatrix = () => "smpte170m";
     index.fullRange = () => true;
     index.displayWidth = () => 213;
-    const session = createSession({}, true);
+    const session = createSession();
     const colorSpace = {
       primaries: "smpte170m",
       transfer: "smpte170m",
@@ -356,7 +379,7 @@ describe("VideoSession container metadata", () => {
   it("leaves the bitstream's colour to the decoder when the container tags only part", async () => {
     const index = openWith(reorderedPackets(4));
     index.colorMatrix = () => "bt709";
-    const session = createSession({}, true);
+    const session = createSession();
 
     const payload = await firstPayload(session);
     expect(payload).toMatchObject({
@@ -371,7 +394,7 @@ describe("VideoSession container metadata", () => {
 
   it("sends untagged square video as the decoder describes it", async () => {
     openWith(reorderedPackets(4));
-    const session = createSession({}, true);
+    const session = createSession();
 
     const payload = await firstPayload(session);
     expect(payload).toMatchObject({ width: 160, height: 90 });

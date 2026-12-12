@@ -1,10 +1,5 @@
 import type { MediaIndex } from "./indexed-media.js";
-import {
-  closeVideoFrame,
-  createUprightVideoFrame,
-  createVideoFramePayload,
-  isYuvVideoFrame,
-} from "./canvas.js";
+import { createUprightVideoFrame, createVideoFramePayload, isYuvVideoFrame } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
 import { openIndexedMedia } from "./indexed-media.js";
 import type { MediaSourceDefaults } from "./source.js";
@@ -15,7 +10,7 @@ import type {
   VideoFramePayload,
   VideoSourceRegistration,
 } from "./types.js";
-import { PictureDecoder, supportedDecoderConfig } from "./video-decoder.js";
+import { Picture, PictureDecoder, supportedDecoderConfig } from "./video-decoder.js";
 import { VideoPacketReader } from "./video-packets.js";
 
 /** Default byte budget for decoded video frames cached in the wasm media store. */
@@ -48,7 +43,7 @@ type DecodeCursor = {
   /** Flushed, so it can't take another packet until it restarts. */
   drained: boolean;
   /** The picture shown last, which a later frame can show again. */
-  shown: { frame: VideoFrame; timestamp: number } | null;
+  shown: Picture | null;
 };
 
 export class VideoSession {
@@ -63,8 +58,6 @@ export class VideoSession {
     private readonly streamId: string,
     private readonly registration: VideoSourceRegistration,
     private readonly options: MediaSourceDefaults,
-    /** Whether the target takes YUV planes, so frames are sent unrotated. */
-    private readonly yuvPlanes = false,
   ) {}
 
   /**
@@ -114,7 +107,7 @@ export class VideoSession {
       } catch (error) {
         this.closeCursor();
         for (const payload of results.values()) {
-          payload.videoFrame.close();
+          payload.picture.close();
         }
         throw toMediaError(
           "decode_failed",
@@ -188,7 +181,7 @@ export class VideoSession {
           displayAspectWidth: displaySize[0],
           displayAspectHeight: displaySize[1],
         }),
-        // Alpha is merged into software-decoded I420 pictures.
+        // Alpha joins software-decoded I420 pictures as a fourth plane.
         ...(alpha && { hardwareAcceleration: "prefer-software" }),
       });
       if (!config) {
@@ -226,7 +219,7 @@ export class VideoSession {
    * Decodes on from where the last frame left off when that reaches `frame` without passing a
    * key packet, and otherwise restarts at the key packet before it.
    */
-  private async decodeFrame(setup: VideoSetup, frame: number, retries = 0): Promise<VideoFrame> {
+  private async decodeFrame(setup: VideoSetup, frame: number, retries = 0): Promise<Picture> {
     const { first: sync, target } = setup.timeline.seekFrame(frame);
     const first = this.recoveryStarts.get(sync) ?? sync;
     const { packets } = setup;
@@ -234,7 +227,7 @@ export class VideoSession {
 
     let cursor = this.cursor;
     if (cursor?.shown?.timestamp === timestamp) {
-      return cursor.shown.frame.clone();
+      return cursor.shown.clone();
     }
     if (
       !cursor ||
@@ -247,13 +240,13 @@ export class VideoSession {
     }
 
     const { decoder } = cursor;
-    let best: VideoFrame | null = null;
+    let best: Picture | null = null;
     try {
       for (;;) {
         this.throwIfDisposed();
         const ready = decoder.peek();
         if (ready !== undefined && ready <= timestamp) {
-          const picture = await decoder.take();
+          const picture = decoder.take();
           best?.close();
           best = picture;
           if (ready === timestamp) {
@@ -300,17 +293,19 @@ export class VideoSession {
         { sourceId: this.streamId },
       );
     }
-    cursor.shown?.frame.close();
-    cursor.shown = { frame: best, timestamp: best.timestamp };
+    cursor.shown?.close();
+    cursor.shown = best;
     return best.clone();
   }
 
   private restart(setup: VideoSetup, first: number): DecodeCursor {
     const cursor = this.cursor;
     if (cursor) {
-      cursor.shown?.frame.close();
+      // `shown` is cleared before the reset, which throws a decoder's recorded failure.
+      cursor.shown?.close();
+      cursor.shown = null;
       cursor.decoder.reset();
-      Object.assign(cursor, { start: first, next: first, drained: false, shown: null });
+      Object.assign(cursor, { start: first, next: first, drained: false });
       return cursor;
     }
     this.cursor = {
@@ -326,42 +321,41 @@ export class VideoSession {
   private closeCursor(): void {
     const cursor = this.cursor;
     this.cursor = null;
-    cursor?.shown?.frame.close();
+    cursor?.shown?.close();
     cursor?.decoder.close();
   }
 
   /**
    * The engine turns and stretches YUV planes itself. Anything else is drawn upright at its
-   * display size here, because a copy of the frame's pixels keeps its visible size.
+   * display size here, because a copy of the frame's pixels keeps its visible size. Only YUV
+   * pictures carry alpha.
    */
-  private createPayload(videoFrame: VideoFrame, setup: VideoSetup): VideoFramePayload {
+  private createPayload(picture: Picture, setup: VideoSetup): VideoFramePayload {
     const { colorSpace, rotation } = setup;
+    const { color } = picture;
     const tags = colorSpace ? { sourceColorSpace: colorSpace } : {};
     const [shownWidth, shownHeight] = setup.displaySize ?? [
-      videoFrame.displayWidth,
-      videoFrame.displayHeight,
+      color.displayWidth,
+      color.displayHeight,
     ];
     const sideways = rotation === 90 || rotation === 270;
     const width = Math.max(1, sideways ? shownHeight : shownWidth);
     const height = Math.max(1, sideways ? shownWidth : shownHeight);
-    if (this.yuvPlanes && isYuvVideoFrame(videoFrame)) {
-      return createVideoFramePayload(videoFrame, width, height, { ...tags, rotation });
+    if (isYuvVideoFrame(color)) {
+      return createVideoFramePayload(picture, width, height, { ...tags, rotation });
     }
-    const visible = videoFrame.visibleRect ?? {
-      width: videoFrame.codedWidth,
-      height: videoFrame.codedHeight,
-    };
+    const visible = color.visibleRect ?? { width: color.codedWidth, height: color.codedHeight };
     if (rotation === 0 && visible.width === width && visible.height === height) {
-      return createVideoFramePayload(videoFrame, width, height, tags);
+      return createVideoFramePayload(picture, width, height, tags);
     }
     try {
       return createVideoFramePayload(
-        createUprightVideoFrame(videoFrame, rotation, width, height),
+        new Picture(createUprightVideoFrame(color, rotation, width, height)),
         width,
         height,
       );
     } finally {
-      closeVideoFrame(videoFrame);
+      picture.close();
     }
   }
 
