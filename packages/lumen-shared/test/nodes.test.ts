@@ -201,7 +201,7 @@ describe("Composition with node values", () => {
     blur.inputs.source = blur;
 
     expect(() => new Composition().addNode(blur)).toThrow(
-      "A `blur` node value reads itself through its inputs.",
+      "A `blur` node value reads itself through its inputs or expressions.",
     );
   });
 

@@ -72,6 +72,21 @@ export type Arg<T extends Value> =
 export type AnyArg = Expr | Arg<number> | Arg<Vec2> | Arg<Color> | Arg<string>;
 
 /**
+ * A node an expression reads, as `node(id)` or, with `property`, `node(id, 'property')`. The id is
+ * left open until the composition the expression is added to resolves `node`, so a node value
+ * reads the node it becomes there.
+ */
+interface NodeRead {
+  readonly node: object;
+  readonly property?: string;
+}
+
+/** An expression's source: text, and the nodes it reads where their ids go. */
+export type Source = readonly (string | NodeRead)[];
+
+let sourceOf: (expression: Expr) => Source;
+
+/**
  * An expression that evaluates to `T`. Arithmetic follows the evaluator: numbers combine freely,
  * vec2 and vec3 values add and subtract with their own kind and scale by numbers or their own
  * kind, and colours have no arithmetic. Comparisons and logic evaluate to `boolean`, which `when`
@@ -79,10 +94,14 @@ export type AnyArg = Expr | Arg<number> | Arg<Vec2> | Arg<Color> | Arg<string>;
  */
 export class Expr<T extends Value = Value> {
   declare readonly [valueType]: T;
-  readonly #source: string;
+  readonly #source: Source;
 
-  constructor(source: string) {
-    this.#source = source;
+  static {
+    sourceOf = (expression) => expression.#source;
+  }
+
+  constructor(source: string | Source) {
+    this.#source = typeof source === "string" ? [source] : source;
   }
 
   add(this: Expr<number>, other: Num): Expr<number>;
@@ -177,8 +196,12 @@ export class Expr<T extends Value = Value> {
     return grouped(`(!${operand(this)})`);
   }
 
+  /**
+   * The `=...` string. A node it reads is written by its `id`, so a node value without one throws:
+   * its id is only known once a composition adds it.
+   */
   toString(): ExpressionString {
-    return `=${this.#source}`;
+    return resolve(this, standaloneId);
   }
 
   toJSON(): ExpressionString {
@@ -187,7 +210,7 @@ export class Expr<T extends Value = Value> {
 }
 
 /** The operator and unbracketed source of each `binary` result, so a run of it prints flat. */
-const runs = new WeakMap<Expr, { readonly operator: string; readonly source: string }>();
+const runs = new WeakMap<Expr, { readonly operator: string; readonly source: Source }>();
 
 /**
  * `(lhs operator rhs)`. When `lhs` is itself `operator`'s result, its brackets are dropped, as
@@ -197,8 +220,8 @@ const runs = new WeakMap<Expr, { readonly operator: string; readonly source: str
 export function binary<T extends Value>(lhs: AnyArg, operator: string, rhs: AnyArg): Expr<T> {
   const run = lhs instanceof Expr ? runs.get(lhs) : undefined;
   const left = run?.operator === operator ? run.source : operand(lhs);
-  const source = `${left} ${operator} ${operand(rhs)}`;
-  const expression = grouped<T>(`(${source})`);
+  const source = join(left, ` ${operator} `, operand(rhs));
+  const expression = grouped<T>(join("(", source, ")"));
   runs.set(expression, { operator, source });
   return expression;
 }
@@ -209,35 +232,107 @@ const groupedExpressions = new WeakSet<Expr>();
  * An expression whose source is a single operand: an identifier, number, unit literal, call or
  * fully bracketed operation. Any other `Expr` has a source of unknown precedence.
  */
-export function grouped<T extends Value = Value>(source: string): Expr<T> {
+export function grouped<T extends Value = Value>(source: string | Source): Expr<T> {
   const expression = new Expr<T>(source);
   groupedExpressions.add(expression);
   return expression;
 }
 
 /** `value` as one side of an operator, bracketed where its own operators could regroup. */
-export function operand(value: AnyArg): string {
+export function operand(value: AnyArg): Source {
   const source = lower(value);
-  return value instanceof Expr && !groupedExpressions.has(value) ? `(${source})` : source;
+  return value instanceof Expr && !groupedExpressions.has(value) ? join("(", source, ")") : source;
 }
 
 const tupleBuiltins: Readonly<Record<number, string>> = { 2: "vec2", 3: "rgb", 4: "rgba" };
 
-export function lower(value: AnyArg): string {
+/** A node of a composition or a node value, which an expression reads as `node(id)`. */
+export type NodeTarget = { readonly id: number } | { readonly type: string };
+
+/** `value` as an argument. A node is read as `node(id)`. */
+export function lower(value: AnyArg | NodeTarget): Source {
   if (value instanceof Expr) {
-    return value.toString().slice(1);
+    return sourceOf(value);
   }
   if (typeof value === "number") {
-    return formatNumber(value);
+    return [formatNumber(value)];
   }
   if (typeof value === "string") {
-    return quote(value);
+    return [quote(value)];
+  }
+  if (!Array.isArray(value)) {
+    return [{ node: value }];
   }
   const builtin = tupleBuiltins[value.length];
   if (builtin === undefined) {
     throw new TypeError(`Cannot use a ${value.length}-element array as an expression value.`);
   }
-  return `${builtin}(${value.map(lower).join(", ")})`;
+  return join(`${builtin}(`, list((value as readonly AnyArg[]).map(lower)), ")");
+}
+
+/** `node(id, 'property')`, or `node(id)` without a property, for `target`. */
+export function readNode<T extends Value = never>(target: NodeTarget, property?: string): Expr<T> {
+  return grouped<T>([property === undefined ? { node: target } : { node: target, property }]);
+}
+
+/** The pieces as one source, with adjacent text merged. */
+export function join(...pieces: readonly (string | Source)[]): Source {
+  return joinAll(pieces);
+}
+
+/** `join` for a list too long to spread into arguments. */
+export function joinAll(pieces: readonly (string | Source)[]): Source {
+  const source: (string | NodeRead)[] = [];
+  for (const part of pieces.flat()) {
+    const last = source.length - 1;
+    if (typeof part === "string" && typeof source[last] === "string") {
+      source[last] += part;
+    } else if (part !== "") {
+      source.push(part);
+    }
+  }
+  return source;
+}
+
+/** The sources separated by `, `. */
+export function list(sources: readonly Source[]): Source {
+  return joinAll(sources.flatMap((source, index) => (index === 0 ? [source] : [", ", source])));
+}
+
+/** The nodes `expression` reads, in order, each once. */
+export function nodesRead(expression: Expr): object[] {
+  const nodes = new Set<object>();
+  for (const part of sourceOf(expression)) {
+    if (typeof part !== "string") {
+      nodes.add(part.node);
+    }
+  }
+  return [...nodes];
+}
+
+/** `expression` as an `=...` string, with each node it reads written by the id `id` gives it. */
+export function resolve(expression: Expr, id: (node: object) => number): ExpressionString {
+  let text = "=";
+  for (const part of sourceOf(expression)) {
+    if (typeof part === "string") {
+      text += part;
+    } else {
+      const property = part.property === undefined ? "" : `, ${quote(part.property)}`;
+      text += `node(${id(part.node)}${property})`;
+    }
+  }
+  return text as ExpressionString;
+}
+
+/** The id a node read is written with outside a composition: the node's own. */
+function standaloneId(node: object): number {
+  const { id, type } = node as { readonly id?: unknown; readonly type?: unknown };
+  if (typeof id !== "number") {
+    throw new Error(
+      `This expression reads a \`${String(type)}\` node value, which has no id until a composition adds it. Use the expression in a node's params, or give the value an \`id\`.`,
+    );
+  }
+  return id;
 }
 
 /** The shortest decimal or exponent form that round-trips. */
@@ -279,7 +374,7 @@ export function call<T extends Value = Value>(
           : `${minArgs} to ${maxArgs}`;
     throw new TypeError(`\`${name}\` expects ${expected} arguments, got ${args.length}.`);
   }
-  const expr = grouped<T>(`${name}(${(args as readonly AnyArg[]).map(lower).join(", ")})`);
+  const expr = grouped<T>(join(`${name}(`, list((args as readonly AnyArg[]).map(lower)), ")"));
   const numbers = args.filter((arg): arg is number => typeof arg === "number");
   if ((name === "vec2" || name === "vec3") && numbers.length === args.length) {
     setLiteral(expr, numbers);
