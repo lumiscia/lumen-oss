@@ -140,8 +140,8 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
             "audio": {
                 "tracks": [{ "id": "music" }],
                 "clips": [{
-                    "id": "song", "source_id": "song", "track_id": "music", "start_ms": 0,
-                    "duration_ms": "=round(media_duration('song') * 1000)"
+                    "id": "song", "source": "song", "track_id": "music", "start_seconds": 0,
+                    "duration_seconds": "=media_duration('song')"
                 }]
             }
         }),
@@ -162,8 +162,53 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
 
     let composition = composition.unwrap();
     assert_eq!(composition.timeline().duration_frames, 301);
-    assert_eq!(composition.audio().unwrap().clips[0].duration_ms, 4201);
+    let crate::audio::AudioContent::Media(song) = &composition.audio().unwrap().clips[0].content
+    else {
+        panic!("a clip of media");
+    };
+    assert_eq!(song.duration_seconds, 4.2005);
     assert_eq!(param(&composition, 1, "paint"), json!([10, 0, 0, 255]));
+}
+
+#[test]
+fn an_audio_clip_placing_a_composition_reads_metadata_in_its_frames_and_props() {
+    let mut sting = card(json!([]));
+    sting["audio"] = json!({
+        "tracks": [{ "id": "t" }],
+        "clips": [{
+            "id": "s", "source": "=prop('film')", "track_id": "t",
+            "start_seconds": 0, "duration_seconds": 0.1, "gain": "=prop('len') / 90"
+        }]
+    });
+    let root = document(
+        json!([]),
+        json!({
+            "compositions": { "sting": sting },
+            "audio": {
+                "tracks": [{ "id": "t" }],
+                "clips": [{
+                    "id": "p", "composition": "sting", "track_id": "t",
+                    "range_end_frame": "=media_frames('intro') - 290", "on_end": "loop",
+                    "props": { "film": "film", "len": "=media_frames('film')" }
+                }]
+            }
+        }),
+    );
+    let expected = [("film", AssetKind::Video), ("intro", AssetKind::Video)]
+        .map(|(name, kind)| (name.to_string(), kind));
+    assert_eq!(
+        dependencies(&root).unwrap().metadata,
+        BTreeMap::from(expected.clone())
+    );
+    let composition = parse(&root).0.unwrap();
+    // The ten frames of `intro`'s 300 less 290 loop every 16,000 samples.
+    let starts: Vec<_> = crate::audio::plan(&composition, None, 0, 48_000)
+        .unwrap()
+        .segments
+        .iter()
+        .map(|segment| segment.start)
+        .collect();
+    assert_eq!(starts, [0, 16_000, 32_000]);
 }
 
 #[test]
@@ -242,8 +287,8 @@ fn a_value_the_asset_does_not_have_fails_the_load_where_it_is_read() {
     root["audio"] = json!({
         "tracks": [{ "id": "music" }],
         "clips": [{
-            "id": "song", "source_id": "song", "track_id": "music", "start_ms": 0,
-            "duration_ms": 1000
+            "id": "song", "source": "song", "track_id": "music", "start_seconds": 0,
+            "duration_seconds": 1
         }]
     });
     let error =

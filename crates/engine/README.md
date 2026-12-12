@@ -88,7 +88,7 @@ space holds per render: templates follow the root.
 
 A composition names the media it reads and leaves the host to bind each name: `media_in`'s
 `source`, `model_3d`'s `source`, `render_3d`'s `environment_map`, `color_grade`'s `lut_source`,
-an audio clip's `source_id`, and a text node's or span's `font_family`. A name the host doesn't
+an audio clip's `source`, and a text node's or span's `font_family`. A name the host doesn't
 bind is a path, or a family, as usual. The bindings stay outside the composition, as
 `MediaBindings`: `lumen --assets` binds names to files, and `lumen-server`'s `assets` binds them to
 uploaded media by id, so the same composition renders on every host.
@@ -282,30 +282,34 @@ media store and its resolvers: `FfmpegVideoResolver` keeps up to 64 frames or 25
 ## Audio
 
 The root composition and each template can hold an `audio` timeline of tracks and clips. A
-template's audio plays wherever a `clip` node that reaches the output plays the template, at the
-template time the clip shows: its `start`, `duration`, `offset`, `speed` and `end` place the sound
-as they place the frames, through nested clips. Speed resamples linearly, so pitch follows it. A
-`hold` past the window, and a `time_remap` whose time holds or runs backwards, are silent. A
-`switch` plays only its selected layer's audio. A template's solo tracks silence only its own
-tracks.
+`clip` node is silent: a template's audio plays only where an audio clip with `composition` places
+it, with the `start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame`, `on_end`
+and `props` a `clip` node takes, in frames, through nested placements. `hide` and `hold` are
+silence once the range runs out, and `loop` repeats it, which needs the template's length. Such a
+clip has no speed, reverse or ping-pong. Clips of media files take `source`, `start_seconds`,
+`duration_seconds`, `range_start_seconds`, `range_end_seconds` and `on_end` (`hide` or `loop`) in
+fractional seconds, each rounded once to a 48 kHz sample. A template's solo tracks silence only its
+own tracks, and a muted track silences what its clips place. Placing a template that has no audio
+plays silence and warns `audio.silent_composition`.
 
 A track's or clip's `gain` is a number or an `=expression` of the time of the composition it is
 in, such as `"=if(time >= 2 && time < 6, 0.25, 1)"` to duck music under a voice-over, or
 `"=prop('level')"` in a template. Expressions can't read nodes, glyphs or text. Values below 0 are
-silence. Clip `fade_in_ms` and `fade_out_ms` fade from and to silence at the clip's start and end
+silence. Clip `fade_in_seconds` and `fade_out_seconds` fade from and to silence at the clip's start and end
 on an equal-power curve, `sin(π/2 · t)`, so a fade-out overlapping a fade-in keeps the loudness of
 the two clips steady; on a clip shorter than both, the two multiply. Every clip also ramps over its
 first and last 384 samples, and where a window cuts it, so it never clicks.
 
-A clip's `speed` (1 by default) is the source time it plays per second, resampling so pitch
-follows. `loop_ms` repeats that many milliseconds of source from `source_start_ms` until the clip
-ends, reading from the loop's end on into its start. `reverse` plays the source range backwards:
-the loop, or else the `duration_ms × speed` the clip covers. Fades stay in the clip's own time.
+A media clip's `speed` (1 by default) is the source time it plays per second, resampling so pitch
+follows. `on_end: "loop"` repeats the range from `range_start_seconds` to `range_end_seconds` until
+the clip ends, reading from the range's end on into its start. `reverse` plays the range backwards,
+or without `range_end_seconds` the `duration_seconds × speed` the clip covers. Fades stay in the clip's own time.
 `pan`, from -1 to 1, pans as the Web Audio stereo panner pans a stereo source: towards one side,
 that side's channel takes in the other on an equal-power curve, so a centred clip is unchanged.
 
-`audio::plan` evaluates gains and clip timing every 512 samples, with gains moving linearly in
-between, into segments that `audio::AudioMixer` plays. The browser preview plays the same plan, so
+`audio::plan` compiles each audio timeline once, places clips by sample, and evaluates only
+animated gains every 512 samples, moving linearly in between, into segments that
+`audio::AudioMixer` plays. The browser preview plays the same plan, so
 both mix alike. A prop a clip sets by expression is evaluated at each of those points, in the time
 of the composition the clip is in, so a gain that reads it moves smoothly too.
 
@@ -418,7 +422,7 @@ renders, without rendering it: every distinct source its nodes and audio clips n
 path, a URL or a name the host binds), the kinds of media each use reads, and where it is used,
 in the root or in a template, and the font families text nodes name as literals under `fonts`.
 
-Every source is named before the render starts: a media param or audio clip `source_id` holds a
+Every source is named before the render starts: a media param or audio clip `source` holds a
 name, or, in a template, a bare `=prop('name')` of an asset prop the template declares as
 `{ "type": "asset", "kind": "image" }`. An expression that would pick media per frame is
 rejected; a `switch` between nodes that each name one source does that instead. Asset props have
@@ -555,6 +559,7 @@ the engine's own reads and in FFmpeg's, while opening and while decoding) is a `
 | `asset.wrong_kind`                   | error    | check         | A declared asset is read as a kind it can't be read as, such as an image in an audio clip, or is bound to an asset prop of another kind. A video can be read for its sound.                                                                                                                                                                  |
 | `asset.unused`                       | warning  | check         | `assets` declares an asset nothing reads.                                                                                                                                                                                                                                                                                                    |
 | `composition.unused`                 | warning  | check         | `compositions` holds a template nothing places.                                                                                                                                                                                                                                                                                              |
+| `audio.silent_composition`           | warning  | check         | An audio clip places a composition whose audio, and the audio of what it places, plays no media, so the clip plays silence.                                                                                                                                                                                                                  |
 | `font.fallback`                      | warning  | check, render | A `text` or `text_3d` node's font family resolved to no font, so it renders in a fallback.                                                                                                                                                                                                                                                   |
 | `font.no_outlines`                   | warning  | render        | A `text_2d` or `text_3d` node's glyphs have no outlines, such as colour emoji, so they are left out.                                                                                                                                                                                                                                         |
 | `scene.shadow_limit`                 | warning  | render        | A `render_3d` scene has more than 8 lights casting shadows, so those past the first 8 cast none.                                                                                                                                                                                                                                             |

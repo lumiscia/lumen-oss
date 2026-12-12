@@ -15,7 +15,7 @@ use crate::{
     node::{NodeId, ParamTypeDef},
 };
 
-#[derive(Debug, Clone, Default, lumen_macros::StructuralHash)]
+#[derive(Debug, Clone, Default, PartialEq, lumen_macros::StructuralHash)]
 pub struct ClipProps(pub BTreeMap<String, ClipPropValue>);
 
 pub(crate) static CLIP_PROPS: ParamTypeDef = ParamTypeDef {
@@ -24,7 +24,7 @@ pub(crate) static CLIP_PROPS: ParamTypeDef = ParamTypeDef {
     schema: || serde_json::json!({ "$ref": "#/$defs/clipProps" }),
 };
 
-#[derive(Debug, Clone, lumen_macros::StructuralHash)]
+#[derive(Debug, Clone, PartialEq, lumen_macros::StructuralHash)]
 pub enum ClipPropValue {
     /// A literal, read against the prop's declared kind.
     Literal(Value),

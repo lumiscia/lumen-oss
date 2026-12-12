@@ -5,22 +5,29 @@ use serde_json::{Value, json};
 use super::Composition;
 
 /// A document whose root plays template `card` with `clip` params, where `card` declares `props`
-/// and shows `media`, a node of id 1, and has `audio`. The root declares the assets the tests bind.
+/// and shows `media`, a node of id 1, and has `audio`, which the root places with the same props.
+/// The root declares the assets the tests bind.
 fn document(clip: Value, props: Value, media: Value, audio: Value) -> Value {
     let mut card = json!({
         "props": props,
         "nodes": [media, { "id": 2, "type": "media_output" }],
         "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
     });
-    if !audio.is_null() {
-        card["audio"] = audio;
-    }
     let mut clip_params = json!({ "composition": "card" });
     clip_params
         .as_object_mut()
         .unwrap()
         .extend(clip.as_object().unwrap().clone());
-    json!({
+    let mut root_audio = Value::Null;
+    if !audio.is_null() {
+        card["audio"] = audio;
+        let mut placement = json!({ "id": "card", "composition": "card", "track_id": "t" });
+        if let Some(props) = clip_params.get("props") {
+            placement["props"] = props.clone();
+        }
+        root_audio = json!({ "tracks": [{ "id": "t" }], "clips": [placement] });
+    }
+    let mut document = json!({
         "timeline": { "fps": 30, "duration_frames": 30 },
         "render_settings": { "width": 8, "height": 8 },
         "assets": {
@@ -33,7 +40,11 @@ fn document(clip: Value, props: Value, media: Value, audio: Value) -> Value {
             { "id": 2, "type": "media_output" }
         ],
         "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
-    })
+    });
+    if !root_audio.is_null() {
+        document["audio"] = root_audio;
+    }
+    document
 }
 
 fn image(source: &str) -> Value {
@@ -195,8 +206,8 @@ fn a_clip_binds_an_asset_prop_to_a_declared_asset_of_its_kind() {
     // A video binds an asset prop read as sound.
     let audio = json!({
         "tracks": [{ "id": "t" }],
-        "clips": [{ "id": "a", "source_id": "=prop('sound')", "track_id": "t",
-                    "start_ms": 0, "duration_ms": 100 }]
+        "clips": [{ "id": "a", "source": "=prop('sound')", "track_id": "t",
+                    "start_seconds": 0, "duration_seconds": 0.1 }]
     });
     parse(&document(
         json!({ "props": { "sound": "film.mp4" } }),
@@ -246,8 +257,8 @@ fn an_asset_prop_names_its_kind_and_has_no_default() {
 fn a_template_audio_clip_plays_the_asset_each_clip_binds() {
     let audio = json!({
         "tracks": [{ "id": "t" }],
-        "clips": [{ "id": "a", "source_id": "=prop('film')", "track_id": "t",
-                    "start_ms": 0, "duration_ms": 100 }]
+        "clips": [{ "id": "a", "source": "=prop('film')", "track_id": "t",
+                    "start_seconds": 0, "duration_seconds": 0.1 }]
     });
     let film = json!({ "film": { "type": "asset", "kind": "video" } });
     let video = json!({ "id": 1, "type": "media_in",
@@ -261,7 +272,7 @@ fn a_template_audio_clip_plays_the_asset_each_clip_binds() {
     .unwrap();
 
     let plan = crate::audio::plan(&composition, None, 0, 4800).unwrap();
-    assert_eq!(plan.voices[0].source_id, "film.mp4");
+    assert_eq!(plan.voices[0].source, "film.mp4");
     // A video's picture and sound are read independently.
     let dependencies = composition.media_dependencies();
     assert_eq!(

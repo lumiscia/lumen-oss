@@ -1,5 +1,6 @@
 //! Benchmark harness shared by the `lumen-bench-*` binaries.
 
+pub mod audio;
 pub mod composition;
 pub mod decode;
 pub mod expression;

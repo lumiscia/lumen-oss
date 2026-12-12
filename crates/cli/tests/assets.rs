@@ -56,8 +56,8 @@ fn composition(kind: &str, source: &str) -> Value {
         "audio": {
             "tracks": [{ "id": "main" }],
             "clips": [{
-                "id": "music", "source_id": "music", "track_id": "main",
-                "start_ms": 0, "duration_ms": 60
+                "id": "music", "source": "music", "track_id": "main",
+                "start_seconds": 0, "duration_seconds": 0.06
             }]
         },
         "nodes": [

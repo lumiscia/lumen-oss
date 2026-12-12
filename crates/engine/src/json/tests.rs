@@ -30,13 +30,13 @@ fn audio_composition(audio: Value) -> Result<Composition, ParseError> {
 
 #[test]
 fn audio_ids_and_track_references_are_checked() {
-    let clip = |id: &str, track_id: &str, duration_ms: u64| {
+    let clip = |id: &str, track_id: &str, duration_seconds: f64| {
         serde_json::json!({
             "id": id,
-            "source_id": "voice",
+            "source": "voice",
             "track_id": track_id,
-            "start_ms": 0,
-            "duration_ms": duration_ms
+            "start_seconds": 0,
+            "duration_seconds": duration_seconds
         })
     };
     let error = |tracks: Value, clips: Value| {
@@ -45,14 +45,14 @@ fn audio_ids_and_track_references_are_checked() {
     };
     let main = serde_json::json!([{ "id": "main" }, { "id": "fx" }]);
 
-    let unknown = error(main.clone(), serde_json::json!([clip("a", "typo", 100)]));
+    let unknown = error(main.clone(), serde_json::json!([clip("a", "typo", 0.1)]));
     assert!(
         unknown.contains("clip `a` names unknown track `typo`; declared tracks: `main`, `fx`"),
         "{unknown}"
     );
     let undeclared = error(
         serde_json::json!([]),
-        serde_json::json!([clip("a", "x", 1)]),
+        serde_json::json!([clip("a", "x", 0.001)]),
     );
     assert!(undeclared.contains("declared tracks: none"), "{undeclared}");
     let tracks = error(
@@ -62,12 +62,12 @@ fn audio_ids_and_track_references_are_checked() {
     assert!(tracks.contains("duplicate track id `main`"), "{tracks}");
     let clips = error(
         main.clone(),
-        serde_json::json!([clip("a", "main", 100), clip("a", "fx", 100)]),
+        serde_json::json!([clip("a", "main", 0.1), clip("a", "fx", 0.1)]),
     );
     assert!(clips.contains("duplicate clip id `a`"), "{clips}");
-    let duration = error(main, serde_json::json!([clip("a", "main", 0)]));
+    let duration = error(main, serde_json::json!([clip("a", "main", 0.0)]));
     assert!(
-        duration.contains("clip `a` duration must be greater than zero"),
+        duration.contains("clip `a` duration_seconds must be finite and at least one sample long"),
         "{duration}"
     );
 }
@@ -377,10 +377,10 @@ fn positional_arrays_are_rejected_where_objects_belong() {
             "tracks": [{ "id": "track-1" }],
             "clips": [{
                 "id": "clip-1",
-                "source_id": "voice",
+                "source": "voice",
                 "track_id": "track-1",
-                "start_ms": 0,
-                "duration_ms": 100
+                "start_seconds": 0,
+                "duration_seconds": 0.1
             }]
         },
         "compositions": {
@@ -462,10 +462,10 @@ fn audio_gain_must_be_a_finite_non_negative_number() {
                 "tracks": [{ "id": "track-1", "gain": track_gain }],
                 "clips": [{
                     "id": "clip-1",
-                    "source_id": "voice",
+                    "source": "voice",
                     "track_id": "track-1",
-                    "start_ms": 0,
-                    "duration_ms": 100,
+                    "start_seconds": 0,
+                    "duration_seconds": 0.1,
                     "gain": clip_gain
                 }]
             },
@@ -520,39 +520,46 @@ fn audio_gain_must_be_a_finite_non_negative_number() {
 }
 
 #[test]
-fn audio_clip_times_are_whole_milliseconds() {
-    let error = |clip: Value| {
-        let audio = serde_json::json!({ "tracks": [{ "id": "main" }], "clips": [clip] });
-        format!("{:#}", audio_composition(audio).unwrap_err())
+fn audio_clip_times_are_seconds_or_frames_by_what_the_clip_plays() {
+    let audio = |clip: Value| {
+        audio_composition(serde_json::json!({
+            "tracks": [{ "id": "main", "name": "Voice" }],
+            "clips": [clip]
+        }))
     };
-    let clip = |extra: Value| {
-        let mut clip = serde_json::json!({
-            "id": "a", "source_id": "voice", "track_id": "main", "start_ms": 0, "duration_ms": 100
-        });
-        clip.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        clip
+    let composition = audio(serde_json::json!({
+        "id": "a", "source": "voice", "track_id": "main", "name": "take 2",
+        "start_seconds": 1.5, "duration_seconds": 0.25, "range_end_seconds": 2.125
+    }))
+    .unwrap();
+    let crate::audio::AudioContent::Media(media) = &composition.audio().unwrap().clips[0].content
+    else {
+        panic!("a clip of media");
     };
+    assert_eq!(
+        (
+            media.start_seconds,
+            media.duration_seconds,
+            media.range_start_seconds,
+            media.range_end_seconds
+        ),
+        (1.5, 0.25, 0.0, Some(2.125))
+    );
     for (key, value) in [
-        ("start_ms", serde_json::json!(1.5)),
-        ("duration_ms", serde_json::json!(1.5)),
-        ("source_start_ms", serde_json::json!(1.5)),
-        ("source_start_ms", serde_json::json!(-1)),
+        ("start_seconds", serde_json::json!("1.5")),
+        ("range_start_seconds", serde_json::json!(true)),
     ] {
-        let message = error(clip(serde_json::json!({ key: value })));
+        let mut clip = serde_json::json!({
+            "id": "a", "source": "voice", "track_id": "main",
+            "start_seconds": 0, "duration_seconds": 0.1
+        });
+        clip[key] = value;
+        let message = format!("{:#}", audio(clip).unwrap_err());
         assert!(
-            message.contains(&format!("audio.clips[0].{key}: must be a whole number")),
+            message.contains(&format!("audio.clips[0].{key}")),
             "{message}"
         );
     }
-
-    let audio = serde_json::json!({
-        "tracks": [{ "id": "main", "name": "Voice" }],
-        "clips": [clip(serde_json::json!({ "name": "take 2" }))]
-    });
-    let composition = audio_composition(audio).unwrap();
-    assert_eq!(composition.audio().unwrap().clips[0].source_start_ms, 0);
 }
 
 #[test]
@@ -560,7 +567,7 @@ fn audio_keys_the_format_does_not_name_fail() {
     let error = |audio: Value| format!("{:#}", audio_composition(audio).unwrap_err());
     let clip = |extra: Value| {
         let mut clip = serde_json::json!({
-            "id": "a", "source_id": "voice", "track_id": "main", "start_ms": 0, "duration_ms": 100
+            "id": "a", "source": "voice", "track_id": "main", "start_seconds": 0, "duration_seconds": 0.1
         });
         clip.as_object_mut()
             .unwrap()
@@ -2408,7 +2415,7 @@ fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
         "audio": {
             "tracks": [{ "id": "t", "name": "T", "muted": false, "solo": false, "gain": 1 }],
             "clips": [
-                { "id": "a", "source_id": "asset:voice", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                { "id": "a", "source": "asset:voice", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 }
             ]
         }
     });
@@ -2423,7 +2430,7 @@ fn a_composition_refuses_stored_media_ids_and_reserved_names_where_written() {
                 "/nodes/1/params/content/0/font_family",
                 Some(2)
             ),
-            ("audio.invalid", "/audio/clips/0/source_id", None),
+            ("audio.invalid", "/audio/clips/0/source", None),
         ]
     );
     assert!(
@@ -2479,7 +2486,7 @@ fn model_sources_must_reference_model_assets() {
 #[test]
 fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
     let media = |id: u64, source: &str| serde_json::json!({ "id": id, "type": "media_in", "params": { "source": source } });
-    let clip = |id: &str, source: &str| serde_json::json!({ "id": id, "source_id": source, "track_id": "t", "start_ms": 0, "duration_ms": 10 });
+    let clip = |id: &str, source: &str| serde_json::json!({ "id": id, "source": source, "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 });
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
         "render_settings": { "width": 16, "height": 16 },
@@ -2526,11 +2533,11 @@ fn check_finds_bound_names_the_host_lacks_or_holds_as_another_kind() {
                 "/compositions/card/nodes/0/params/source",
                 Some(1)
             ),
-            ("media.wrong_kind", "/audio/clips/1/source_id", None),
-            ("media.wrong_kind", "/audio/clips/2/source_id", None),
+            ("media.wrong_kind", "/audio/clips/1/source", None),
+            ("media.wrong_kind", "/audio/clips/2/source", None),
             (
                 "media.not_found",
-                "/compositions/card/audio/clips/0/source_id",
+                "/compositions/card/audio/clips/0/source",
                 None
             ),
         ]
@@ -2625,7 +2632,7 @@ fn empty_sources_fail_where_media_must_play() {
         "audio": {
             "tracks": [{ "id": "t" }],
             "clips": [
-                { "id": "a", "source_id": "", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                { "id": "a", "source": "", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 }
             ]
         }
     });
@@ -2634,7 +2641,7 @@ fn empty_sources_fail_where_media_must_play() {
         codes_and_paths(&diagnostics),
         [
             ("node.invalid_param", "/nodes/0/params/source", Some(1)),
-            ("audio.invalid", "/audio/clips/0/source_id", None),
+            ("audio.invalid", "/audio/clips/0/source", None),
         ]
     );
     assert!(
@@ -2667,8 +2674,8 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
         "audio": {
             "tracks": [{ "id": "t" }],
             "clips": [
-                { "id": "a", "source_id": "film.mp4", "track_id": "t", "start_ms": 0, "duration_ms": 10 },
-                { "id": "b", "source_id": "photo.png", "track_id": "t", "start_ms": 0, "duration_ms": 10 }
+                { "id": "a", "source": "film.mp4", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 },
+                { "id": "b", "source": "photo.png", "track_id": "t", "start_seconds": 0, "duration_seconds": 0.01 }
             ]
         }
     });
@@ -2680,7 +2687,7 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
             ("asset.undeclared", "/nodes/0/params/source", Some(1)),
             ("asset.wrong_kind", "/nodes/1/params/source", Some(2)),
             ("asset.wrong_kind", "/nodes/4/params/font_family", Some(5)),
-            ("asset.wrong_kind", "/audio/clips/1/source_id", None),
+            ("asset.wrong_kind", "/audio/clips/1/source", None),
             (
                 "node.invalid_param",
                 "/nodes/2/params/range_end_frame",
@@ -2713,7 +2720,7 @@ fn media_reads_declared_assets_of_kinds_they_can_read() {
     valid["nodes"][1]["params"]["source"] = "photo.png".into();
     valid["nodes"][2]["params"] = serde_json::json!({ "source": "photo.png" });
     valid["nodes"][4]["params"]["font_family"] = "Brand".into();
-    valid["audio"]["clips"][1]["source_id"] = "song.mp3".into();
+    valid["audio"]["clips"][1]["source"] = "song.mp3".into();
     let diagnostics = check_value(&valid, None, None);
     let unused: Vec<_> = diagnostics
         .iter()

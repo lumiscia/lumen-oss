@@ -277,23 +277,15 @@ impl Clip {
         template: &CompositionTemplate,
         ctx: &ExpressionContext<'_>,
     ) -> crate::Result<PropValues> {
-        let values = &self.props().0;
-        let mut props = PropValues::new();
-        for (name, def) in &template.props {
-            let value = match values.get(name) {
-                None => Ok(def.default.clone()),
-                Some(ClipPropValue::Literal(value)) => def.kind.literal(value),
-                Some(ClipPropValue::Expr(expr)) => {
-                    let value = expr
-                        .evaluate(ctx)
-                        .map_err(|error| error.located(self.id, &format!("props.{name}")))?;
-                    def.kind.check(value)
-                }
-            }
-            .map_err(|details| self.error(&format!("props.{name}"), details))?;
-            props.insert(name.clone(), value);
-        }
-        Ok(props)
+        bind_props(
+            self.props(),
+            template,
+            ctx,
+            &|field, failure| match failure {
+                PropFailure::Evaluate(error) => error.located(self.id, field),
+                PropFailure::Invalid(details) => self.error(field, details),
+            },
+        )
     }
 
     fn error(&self, field: &str, details: String) -> LumenError {
@@ -329,6 +321,41 @@ impl crate::gpu::frame_graph::RecordNode for Clip {
             ),
         )]
     }
+}
+
+/// Why a prop of a template instance has no value.
+pub(crate) enum PropFailure {
+    /// Its expression failed.
+    Evaluate(LumenError),
+    /// Its value isn't of the prop's kind.
+    Invalid(String),
+}
+
+/// The props of an instance of `template` that `values` sets: each value evaluated at `ctx`, or
+/// the template's default. `fail` makes the error for the field `props.<name>`.
+pub(crate) fn bind_props(
+    values: &ClipProps,
+    template: &CompositionTemplate,
+    ctx: &ExpressionContext<'_>,
+    fail: &dyn Fn(&str, PropFailure) -> LumenError,
+) -> crate::Result<PropValues> {
+    let mut props = PropValues::new();
+    for (name, def) in &template.props {
+        let field = format!("props.{name}");
+        let value = match values.0.get(name) {
+            None => Ok(def.default.clone()),
+            Some(ClipPropValue::Literal(value)) => def.kind.literal(value),
+            Some(ClipPropValue::Expr(expr)) => {
+                let value = expr
+                    .evaluate(ctx)
+                    .map_err(|error| fail(&field, PropFailure::Evaluate(error)))?;
+                def.kind.check(value)
+            }
+        }
+        .map_err(|details| fail(&field, PropFailure::Invalid(details)))?;
+        props.insert(name.clone(), value);
+    }
+    Ok(props)
 }
 
 /// Why a clip can't reverse or loop content of unknown length.

@@ -613,7 +613,7 @@ fn document_envelope_matches_engine_parsing() {
     base["audio"] = json!({
         "tracks": [{ "id": "main" }],
         "clips": [{
-            "id": "a", "source_id": "voice", "track_id": "main", "start_ms": 0, "duration_ms": 100
+            "id": "a", "source": "voice", "track_id": "main", "start_seconds": 0, "duration_seconds": 0.1
         }]
     });
     base["assets"] = json!({ "voice": "audio" });
@@ -783,7 +783,7 @@ fn document_envelope_matches_engine_parsing() {
         (
             "audio clip without a time",
             "/audio/clips/0",
-            json!({ "id": "a", "source_id": "voice", "track_id": "main" }),
+            json!({ "id": "a", "source": "voice", "track_id": "main" }),
             false,
         ),
         (
@@ -800,24 +800,48 @@ fn document_envelope_matches_engine_parsing() {
         ),
         ("clip gain", "/audio/clips/0/gain", json!(0.5), true),
         ("clip name", "/audio/clips/0/name", json!("take"), true),
-        ("no start_ms", "/audio/clips/0/start_ms", Value::Null, false),
         (
-            "no duration_ms",
-            "/audio/clips/0/duration_ms",
+            "no start_seconds",
+            "/audio/clips/0/start_seconds",
             Value::Null,
             false,
         ),
         (
-            "fractional time",
-            "/audio/clips/0/source_start_ms",
-            json!(1.5),
+            "no duration_seconds",
+            "/audio/clips/0/duration_seconds",
+            Value::Null,
             false,
         ),
         (
-            "whole-number float time",
-            "/audio/clips/0/start_ms",
-            json!(0.0),
+            "fractional seconds",
+            "/audio/clips/0/range_start_seconds",
+            json!(1.5),
             true,
+        ),
+        (
+            "negative seconds",
+            "/audio/clips/0/start_seconds",
+            json!(-1),
+            false,
+        ),
+        ("media clip speed", "/audio/clips/0/speed", json!(2), true),
+        (
+            "media clip held",
+            "/audio/clips/0/on_end",
+            json!("hold"),
+            false,
+        ),
+        (
+            "media clip with a composition",
+            "/audio/clips/0/composition",
+            json!("card"),
+            false,
+        ),
+        (
+            "media clip with a frame",
+            "/audio/clips/0/start_frame",
+            json!(3),
+            false,
         ),
         (
             "whole-number float node id",
@@ -836,6 +860,13 @@ fn document_envelope_matches_engine_parsing() {
 
     let demo: Value = serde_json::from_str(include_str!("../../cli/demo/clips.json")).unwrap();
     assert!(validator.is_valid(&demo), "clips demo should validate");
+    let placing = |extra: Value| {
+        let mut clip = json!({ "id": "p", "composition": "title_card", "track_id": "m" });
+        clip.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "tracks": [{ "id": "m" }], "clips": [clip] })
+    };
     lumen_engine::json::parse_value(&demo).unwrap();
     let rows: Vec<Row> = vec![
         (
@@ -878,6 +909,42 @@ fn document_envelope_matches_engine_parsing() {
             "codec is not a template render setting",
             "/compositions/title_card/render_settings",
             json!({ "width": 16, "height": 16, "codec": "hevc" }),
+            false,
+        ),
+        (
+            "audio placing a template",
+            "/audio",
+            placing(json!({ "start_frame": 10, "props": { "subtitle": "a" }, "on_end": "hold" })),
+            true,
+        ),
+        (
+            "an expression placing a template",
+            "/audio",
+            placing(json!({ "range_end_frame": "=fps * 2", "on_end": "loop" })),
+            true,
+        ),
+        (
+            "an unknown key placing a template",
+            "/audio",
+            placing(json!({ "subtitle_card": 1 })),
+            false,
+        ),
+        (
+            "a template placed faster",
+            "/audio",
+            placing(json!({ "speed": 2 })),
+            false,
+        ),
+        (
+            "a template placed ping-pong",
+            "/audio",
+            placing(json!({ "on_end": "ping_pong" })),
+            false,
+        ),
+        (
+            "a template placed in seconds",
+            "/audio",
+            placing(json!({ "start_seconds": 1 })),
             false,
         ),
     ];
@@ -1209,7 +1276,7 @@ fn media_params_carry_the_kinds_they_accept() {
         ]
     );
     assert_eq!(
-        schema["$defs"]["audioClip"]["properties"]["source_id"]["x-lumen-media"],
+        schema["$defs"]["mediaAudioClip"]["properties"]["source"]["x-lumen-media"],
         json!({ "kinds": ["audio"] })
     );
 

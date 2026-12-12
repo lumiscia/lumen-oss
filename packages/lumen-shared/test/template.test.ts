@@ -89,7 +89,7 @@ describe("defineComposition", () => {
     ]);
   });
 
-  test("carries the template's own audio, which each clip plays in its own time", () => {
+  test("carries the template's own audio", () => {
     const whoosh = defineComposition({
       name: "whoosh",
       timeline: { duration_frames: 30 },
@@ -97,8 +97,8 @@ describe("defineComposition", () => {
       build: (composition, { level }) => {
         composition.addAudio({
           source: "whoosh.wav",
-          startSeconds: 0,
-          durationSeconds: 0.5,
+          start_seconds: 0,
+          duration_seconds: 0.5,
           gain: level,
         });
         return composition.addNode({ type: "background" });
@@ -111,16 +111,108 @@ describe("defineComposition", () => {
     expect(root.toJSON().compositions?.whoosh?.audio).toEqual({
       clips: [
         {
-          duration_ms: 500,
+          duration_seconds: 0.5,
           id: "main-clip-1",
-          source_id: "whoosh.wav",
-          start_ms: 0,
+          source: "whoosh.wav",
+          start_seconds: 0,
           track_id: "main",
           gain: "=prop('level')",
         },
       ],
       tracks: [{ id: "main" }],
     });
+  });
+
+  test("places a template's picture and sound over the same frames", () => {
+    const whoosh = defineComposition({
+      name: "whoosh",
+      timeline: { duration_frames: 30 },
+      props: { level: prop.number(1) },
+      audio: [{ source: "whoosh.wav", start_seconds: 0, duration_seconds: 0.5 }],
+      build: () => n.background(),
+    });
+    const placed = whoosh.place({
+      start_frame: 12,
+      duration_frames: 24,
+      range_end_frame: 20,
+      on_end: "loop",
+      props: { level: progress(0, 30) },
+      track_id: "sfx",
+      gain: 0.5,
+      fade_out_seconds: 0.25,
+    });
+    const root = new Composition({ compositions: [whoosh] });
+    root.addNode(placed.visual);
+    root.addAudio(placed.audio);
+    const json = root.toJSON();
+
+    const clip = { composition: "whoosh", start_frame: 12, duration_frames: 24 };
+    const range = { range_end_frame: 20, on_end: "loop", props: { level: "=progress(0, 30)" } };
+    expect(json.nodes[0]?.params).toEqual({ ...clip, ...range });
+    expect(json.audio).toEqual({
+      clips: [
+        { ...clip, ...range, fade_out_seconds: 0.25, gain: 0.5, id: "sfx-clip-1", track_id: "sfx" },
+      ],
+      tracks: [{ id: "sfx" }],
+    });
+    expect(whoosh.clip({ start_frame: 12 })).toEqual(whoosh.place({ start_frame: 12 }).visual);
+    expect(placed.start_frame.toString()).toBe("=12");
+    expect(placed.end_frame.toString()).toBe("=(12 + 24)");
+    expect(placed.progress.toString()).toBe("=clamp(((frame - 12) / 24), 0, 1)");
+    expect(placed.active.toString()).toBe("=((frame >= 12) && (frame < (12 + 24)))");
+  });
+
+  test("times a placement from expressions, and leaves an open end unknown", () => {
+    const hit = defineComposition({ name: "hit", build: () => n.background() });
+    const placed = hit.place({ start_frame: sec(1) });
+    expect(placed.active.toString()).toBe("=(frame >= 1s)");
+    expect(placed.elapsed_frames.toString()).toBe("=(frame - 1s)");
+    expect(() => placed.end_frame).toThrow("set `duration_frames`");
+    expect(() => placed.progress).toThrow("set `duration_frames`");
+    const timed = hit.place({ start_frame: "=fps", duration_frames: fps.mul(2) });
+    expect(timed.end_frame.toString()).toBe("=(fps + (fps * 2))");
+  });
+
+  test("throws on reading the sound of a reversed or ping-pong placement", () => {
+    const hit = defineComposition({ name: "hit", build: () => n.background() });
+    const message = "precomposition audio cannot play reversed or ping-pong yet";
+    expect(() => hit.place({ reverse: true }).audio).toThrow(message);
+    expect(() => hit.place({ on_end: "ping_pong" }).audio).toThrow(message);
+    expect(hit.place({ reverse: true }).visual.params).toMatchObject({ reverse: true });
+  });
+
+  test("checks a placement's sound against the definition listed under its name", () => {
+    const hit = defineComposition({ name: "hit", build: () => n.background() });
+    const other = defineComposition({ name: "hit", build: () => n.text() });
+    const root = new Composition({ compositions: [hit] });
+    expect(() => root.addAudio(other.place().audio)).toThrow("other than the one");
+    expect(() => new Composition().addAudio(hit.place().audio)).toThrow("does not list");
+    expect(() => root.addAudio({ composition: "" })).toThrow("needs its name");
+    root.addAudio({ composition: "hit", start_frame: 3 });
+    expect(root.toJSON().audio?.clips[0]).toEqual({
+      composition: "hit",
+      start_frame: 3,
+      id: "main-clip-1",
+      track_id: "main",
+    });
+  });
+
+  test("lists a placement's sound in a definition's audio", () => {
+    const hit = defineComposition({
+      name: "hit",
+      audio: [{ source: "hit.wav", start_seconds: 0, duration_seconds: 0.25 }],
+      build: () => n.background(),
+    });
+    const placed = hit.place({ start_frame: 6 });
+    const card = defineComposition({
+      name: "card",
+      compositions: [hit],
+      audio: [placed.audio],
+      root: placed.visual,
+    });
+    expect(card.template.audio?.clips).toEqual([
+      { composition: "hit", start_frame: 6, id: "main-clip-1", track_id: "main" },
+    ]);
   });
 
   test("registers the definitions a composition lists and those they list in turn", () => {
@@ -354,7 +446,7 @@ describe("defineComposition", () => {
       name: "card",
       props: { photo: prop.asset("image"), reel: prop.asset("video") },
       build: (c, { photo, reel }) => {
-        c.addAudio({ source: reel, startSeconds: 0, durationSeconds: 1 });
+        c.addAudio({ source: reel, start_seconds: 0, duration_seconds: 1 });
         return c.addNode({ type: "media_in", params: { source: photo } });
       },
     });
@@ -377,7 +469,7 @@ describe("defineComposition", () => {
       type: "media_in",
       params: { source: "=prop('photo')" },
     });
-    expect(json.compositions?.card?.audio?.clips[0]?.source_id).toBe("=prop('reel')");
+    expect(json.compositions?.card?.audio?.clips[0]).toHaveProperty("source", "=prop('reel')");
     expect(json.compositions?.deck?.nodes[0]).toMatchObject({
       params: { composition: "card", props: { photo: "=prop('hero')", reel: "==intro.mp4" } },
     });

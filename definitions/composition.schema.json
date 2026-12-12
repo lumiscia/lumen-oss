@@ -2,7 +2,7 @@
   "$defs": {
     "audio": {
       "additionalProperties": false,
-      "description": "Audio tracks and clips. A template's audio plays wherever a `clip` plays the template, following the clip's start, duration, offset, speed and end.",
+      "description": "Audio tracks and clips. A template's audio plays wherever a clip of the timeline places the template.",
       "properties": {
         "clips": {
           "items": {
@@ -22,96 +22,15 @@
       "x-lumen-type": "AudioTimeline"
     },
     "audioClip": {
-      "additionalProperties": false,
-      "properties": {
-        "duration_ms": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "$ref": "#/$defs/expression"
-            }
-          ],
-          "description": "Milliseconds the clip plays. In the root's audio it can be a timing expression, such as `=round(media_duration('song.mp3') * 1000)`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions, and must give a whole number."
+      "description": "A clip of a media file, timed in seconds, or a placement of a composition's own audio, timed in frames as a `clip` node places its picture.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/mediaAudioClip"
         },
-        "fade_in_curve": {
-          "$ref": "#/$defs/audioFadeCurve"
-        },
-        "fade_in_ms": {
-          "description": "Milliseconds the clip rises from silence over at its start, on `fade_in_curve`.",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "fade_out_curve": {
-          "$ref": "#/$defs/audioFadeCurve"
-        },
-        "fade_out_ms": {
-          "description": "Milliseconds the clip falls to silence over at its end, on `fade_out_curve`.",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "gain": {
-          "anyOf": [
-            {
-              "maximum": 3.4028234663852886e38,
-              "minimum": 0,
-              "type": "number"
-            },
-            {
-              "$ref": "#/$defs/expression"
-            }
-          ],
-          "description": "Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props."
-        },
-        "id": {
-          "type": "string"
-        },
-        "loop_ms": {
-          "description": "Milliseconds of source from `source_start_ms` that repeat until the clip ends.",
-          "minimum": 1,
-          "type": "integer"
-        },
-        "name": {
-          "type": "string"
-        },
-        "pan": {
-          "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
-          "maximum": 1,
-          "minimum": -1,
-          "type": "number"
-        },
-        "reverse": {
-          "description": "Plays the source backwards: the range the clip covers, from `source_start_ms` for `duration_ms` times `speed`, or the loop when `loop_ms` is set.",
-          "type": "boolean"
-        },
-        "source_id": {
-          "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
-          "type": "string",
-          "x-lumen-media": {
-            "kinds": ["audio"]
-          }
-        },
-        "source_start_ms": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "speed": {
-          "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
-          "exclusiveMinimum": 0,
-          "type": "number"
-        },
-        "start_ms": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "track_id": {
-          "type": "string"
+        {
+          "$ref": "#/$defs/compositionAudioClip"
         }
-      },
-      "required": ["id", "source_id", "track_id", "start_ms", "duration_ms"],
-      "type": "object",
+      ],
       "x-lumen-type": "AudioClip"
     },
     "audioFadeCurve": {
@@ -365,6 +284,110 @@
       },
       "type": "object",
       "x-lumen-type": "ColorCurves"
+    },
+    "compositionAudioClip": {
+      "additionalProperties": false,
+      "description": "A placement of a template's own audio timeline, with the meanings a `clip` node's timing params have: it starts at `start_frame` of the composition it is in and plays the template's audio from `range_start_frame` on the template's clock. A `clip` node of a template is silent; its sound plays only through such a clip.",
+      "properties": {
+        "composition": {
+          "description": "The template from `compositions` whose audio timeline plays.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "duration_frames": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Frames it plays for, -1 by default, which plays it to the end of the composition it is in. A literal or a value known before the first frame."
+        },
+        "fade_in_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
+        "fade_in_seconds": {
+          "description": "Seconds the clip rises from silence over at its start, on `fade_in_curve`.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "fade_out_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
+        "fade_out_seconds": {
+          "description": "Seconds the clip falls to silence over at its end, on `fade_out_curve`.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "gain": {
+          "anyOf": [
+            {
+              "maximum": 3.4028234663852886e38,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props."
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on_end": {
+          "description": "What plays once the range runs out: `hide` or `hold`, silence, `hide` by default, or `loop`, the range again, which needs the content's length.",
+          "enum": ["hide", "hold", "loop"],
+          "type": "string"
+        },
+        "props": {
+          "$ref": "#/$defs/clipProps"
+        },
+        "range_end_frame": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Template frame the range ends before; the template's end when unset."
+        },
+        "range_start_frame": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "First frame of the template's audio to play, in the template's frames, 0 by default."
+        },
+        "start_frame": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Frame of the composition the clip is in where it starts, 0 by default. A literal or a value known before the first frame."
+        },
+        "track_id": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "composition", "track_id"],
+      "type": "object",
+      "x-lumen-type": "CompositionAudioClip"
     },
     "compositionProp": {
       "description": "A template prop's type and the value clips that don't set it get. Without a default it is empty, 0, transparent, [0, 0] or [0, 0, 0]. An `asset` prop holds the name of a media file of its `kind`, which the template's media sources read with a bare `=prop('name')`. It has no default: every clip that plays the template binds it to a name, or forwards an asset prop of the same kind.",
@@ -949,6 +972,107 @@
       "type": "array",
       "uniqueItems": true,
       "x-lumen-type": "MatteNames"
+    },
+    "mediaAudioClip": {
+      "additionalProperties": false,
+      "description": "A clip of a media file, timed in seconds, which may be fractional.",
+      "properties": {
+        "duration_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Seconds the clip plays. In the root's audio it can be a timing expression, such as `=media_duration('song.mp3')`, evaluated once before the composition loads; it reads only `fps`, `width`, `height` and the `media_*` functions."
+        },
+        "fade_in_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
+        "fade_in_seconds": {
+          "description": "Seconds the clip rises from silence over at its start, on `fade_in_curve`.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "fade_out_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
+        "fade_out_seconds": {
+          "description": "Seconds the clip falls to silence over at its end, on `fade_out_curve`.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "gain": {
+          "anyOf": [
+            {
+              "maximum": 3.4028234663852886e38,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ],
+          "description": "Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props."
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on_end": {
+          "description": "What plays once the range runs out: `hide`, silence, by default, or `loop`, the range again, which needs `range_end_seconds`.",
+          "enum": ["hide", "loop"],
+          "type": "string"
+        },
+        "pan": {
+          "description": "Equal-power stereo pan from -1, left, to 1, right, 0 by default, as the Web Audio stereo panner places a stereo source: panning one way folds the other channel in.",
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "range_end_seconds": {
+          "description": "Seconds into the source where the range ends. Without it the clip plays on through the source.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "range_start_seconds": {
+          "description": "Seconds into the source where play starts, 0 by default.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "reverse": {
+          "description": "Plays the range backwards: to `range_end_seconds`, or without it the source the clip covers, `duration_seconds` times `speed` from `range_start_seconds`.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "The name of the media to play. In a template it can be a bare `=prop('name')` of an asset prop that holds audio, or a video whose sound plays.",
+          "type": "string",
+          "x-lumen-media": {
+            "kinds": ["audio"]
+          }
+        },
+        "speed": {
+          "description": "Source time played per second of the clip, 1 by default. The clip resamples its source, so pitch follows speed.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "start_seconds": {
+          "description": "Seconds into the composition the clip is in where it starts.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "track_id": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "source", "track_id", "start_seconds", "duration_seconds"],
+      "type": "object",
+      "x-lumen-type": "MediaAudioClip"
     },
     "paint": {
       "description": "A solid color or a gradient.",

@@ -94,11 +94,11 @@ const film = composition({
 });
 ```
 
-Both clips share one template in the JSON. Omit `props` for a fixed graph. A template can also use `build` when you need to register nodes or functions imperatively. Choose one of `root` and `build` for each template. Both templates and root compositions take an optional `audio` array of placements with the same options as `addAudio`.
+Both clips share one template in the JSON. Omit `props` for a fixed graph. A template can also use `build` when you need to register nodes or functions imperatively. Choose one of `root` and `build` for each template. Both templates and root compositions take an optional `audio` array of clips with the same options as `addAudio`.
 
 ## Binding picture and sound together
 
-An asset prop is a required input to a template. The parent chooses the source name for each clip. Pass the same video prop to `media_in` and to the audio placement to play its sound.
+An asset prop is a required input to a template. The parent chooses the source name for each placement. Pass the same video prop to `media_in` and to the template's audio clip to play its sound. A `clip` node is silent: `place` returns the template's clip node in `visual` and an audio clip that plays its sound over the same frames in `audio`.
 
 ```ts
 import {
@@ -117,19 +117,17 @@ const card = defineComposition({
   timeline: { fps: 30, duration_frames: 30 },
   props,
   root: n.media_in({ source: props.shot }),
-  audio: [{ source: props.shot, startSeconds: 0, durationSeconds: 1 }],
+  audio: [{ source: props.shot, start_seconds: 0, duration_seconds: 1 }],
 });
 
+const opening = card.place({ props: { shot: assets.opening } });
+const closing = card.place({ start_frame: 30, props: { shot: assets.closing } });
 const film = composition({
   assets,
   compositions: [card],
   timeline: { fps: 30, duration_frames: 60 },
-  root: n.multimerge({
-    layers: [
-      card.clip({ props: { shot: assets.opening } }),
-      card.clip({ start_frame: 30, props: { shot: assets.closing } }),
-    ],
-  }),
+  root: n.multimerge({ layers: [opening.visual, closing.visual] }),
+  audio: [opening.audio, closing.audio],
 });
 ```
 
@@ -149,13 +147,13 @@ import {
 } from "@lumiscia/lumen-shared";
 
 const assets = defineAssets({ interview: "video" });
-const dialogue = audioClip({ source: assets.interview, offsetSeconds: 1, speed: 1.25 });
+const dialogue = audioClip({ source: assets.interview, range_start_seconds: 1, speed: 1.25 });
 const film = composition({
   assets,
-  timeline: { fps: 30, duration_frames: e.ceil(dialogue.end) },
+  timeline: { fps: 30, duration_frames: e.ceil(dialogue.end_frame) },
   root: n.time_remap({
     source: n.media_in({ source: assets.interview }),
-    frame: dialogue.sourceFrame,
+    frame: dialogue.source_frame,
   }),
   audio: [dialogue],
 });
@@ -163,13 +161,13 @@ const film = composition({
 
 The engine resolves metadata once the host binds the file. The timeline takes whole frames. Use `e.ceil` to include a final partial frame. A duration can read `fps`, canvas dimensions, literal media names and arithmetic. It cannot depend on the playhead or a node. Keep calculated durations on the root composition. Templates still use fixed durations.
 
-An audio placement exposes `start`, `duration`, `end` and `elapsed` in composition frames, `active` as a boolean and `progress` from zero to one. `sourceTime` is in seconds. `sourceFrame` applies the same trim, speed, loop and direction on the composition grid. Connecting it to `time_remap` is optional. A plain `media_in` keeps its own timing controls.
+An audio clip from `audioClip` exposes `start_frame`, `duration_frames`, `end_frame` and `elapsed_frames` in composition frames, `active` as a boolean and `progress` from zero to one. `source_seconds` is in seconds. `source_frame` applies the same range, speed, loop and direction on the composition grid. A placement from `place` has the same timing fields. Connecting it to `time_remap` is optional. A plain `media_in` keeps its own timing controls.
 
 A video reference exposes `frames` and `fps` on the source grid, `duration_frames` on the composition grid, and `duration_seconds`. Images and video have `width` and `height`. Standalone audio has the two duration properties. On the server, upload files before using their metadata. Remote URLs in a render's `media` map are fetched too late to determine its duration.
 
 ## Audio
 
-`addAudio` places a clip, and its `startSeconds`, `durationSeconds`, `offsetSeconds`, `fadeInSeconds` and `fadeOutSeconds` are in seconds. The fades take it from and to silence, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:
+`addAudio` places a clip, and its `start_seconds`, `duration_seconds`, `range_start_seconds`, `range_end_seconds`, `fade_in_seconds` and `fade_out_seconds` are in seconds, which may be fractional. The fades take it from and to silence, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:
 
 ```ts
 import { Composition, time, when } from "@lumiscia/lumen-shared";
@@ -179,55 +177,58 @@ composition
   .addAudioTrack({ id: "music", gain: when(time.gte(2).and(time.lt(6)), 0.25, 1) })
   .addAudio({
     source: "music.mp3",
-    startSeconds: 0,
-    durationSeconds: 10,
-    trackId: "music",
-    fadeInSeconds: 1,
-    fadeOutSeconds: 1,
+    start_seconds: 0,
+    duration_seconds: 10,
+    track_id: "music",
+    fade_in_seconds: 1,
+    fade_out_seconds: 1,
   })
-  .addAudio({ source: "voice.wav", startSeconds: 2, durationSeconds: 4, trackId: "voice" });
+  .addAudio({ source: "voice.wav", start_seconds: 2, duration_seconds: 4, track_id: "voice" });
 ```
 
-`fadeInCurve` and `fadeOutCurve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfadeSeconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds on the same curve, so start the clip that long before the other ends. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound:
+`fade_in_curve` and `fade_out_curve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfade_seconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds on the same curve, so start the clip that long before the other ends. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound:
 
 ```ts
-composition.addAudio({ source: "take-1.wav", startSeconds: 0, durationSeconds: 4 }).addAudio({
+composition.addAudio({ source: "take-1.wav", start_seconds: 0, duration_seconds: 4 }).addAudio({
   source: "take-2.wav",
-  startSeconds: 3.5,
-  durationSeconds: 4,
-  crossfadeSeconds: 0.5,
-  fadeInCurve: "s_curve",
+  start_seconds: 3.5,
+  duration_seconds: 4,
+  crossfade_seconds: 0.5,
+  fade_in_curve: "s_curve",
 });
 ```
 
-`speed` resamples the source, so pitch follows it. `loopSeconds` repeats that much of the source from `offsetSeconds` until the clip ends, `reverse` plays the loop, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:
+`speed` resamples the source, so pitch follows it. `on_end: "loop"` repeats the range from `range_start_seconds` to `range_end_seconds` until the clip ends, `reverse` plays the range, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:
 
 ```ts
 composition.addAudio({
   source: "riser.wav",
-  startSeconds: 6,
-  durationSeconds: 2,
+  start_seconds: 6,
+  duration_seconds: 2,
+  range_end_seconds: 0.5,
+  on_end: "loop",
   speed: 0.5,
   reverse: true,
-  loopSeconds: 0.5,
   pan: -0.5,
 });
 ```
 
-A template can have its own sound. It plays wherever a `clip` plays the template, following the clip's start, trim, speed and end like its frames; speed changes pitch:
+A template can have its own sound. A `clip` node of the template is silent; the sound plays where an audio clip places the template, timed in frames like a clip: `start_frame`, `duration_frames`, the range and `on_end` (`hide`, `hold` or `loop`). `place` returns both, over the same frames. Template sound has no speed, reverse or ping-pong, so reading `audio` from such a placement throws:
 
 ```ts
-import { Composition, defineComposition, prop } from "@lumiscia/lumen-shared";
+import { Composition, defineAssets, defineComposition, prop } from "@lumiscia/lumen-shared";
 
+const sounds = defineAssets({ whoosh: "audio" });
 const whoosh = defineComposition({
   name: "whoosh",
+  assets: sounds,
   timeline: { duration_frames: 30 },
   props: { level: prop.number(1) },
   build: (composition, { level }) => {
     composition.addAudio({
-      source: "whoosh.wav",
-      startSeconds: 0,
-      durationSeconds: 0.5,
+      source: sounds.whoosh,
+      start_seconds: 0,
+      duration_seconds: 0.5,
       gain: level,
     });
     return composition.addNode({ type: "background", params: { paint: [0, 0, 0, 0] } });
@@ -238,9 +239,13 @@ const composition = new Composition({
   compositions: [whoosh],
   timeline: { duration_seconds: 3 },
 });
-const first = composition.addNode(whoosh.clip());
-const second = composition.addNode(whoosh.clip({ start_frame: 45, props: { level: 0.5 } }));
-const merged = composition.addNode({ type: "merge", inputs: { base: first, overlay: second } });
+const first = whoosh.place();
+const second = whoosh.place({ start_frame: 45, props: { level: 0.5 }, track_id: "sfx" });
+composition.addAudio(first.audio).addAudio(second.audio);
+const merged = composition.addNode({
+  type: "merge",
+  inputs: { base: first.visual, overlay: second.visual },
+});
 composition.addNode({ type: "media_output", inputs: { source: merged } });
 ```
 

@@ -1,4 +1,5 @@
-//! Load expressions: the root's `timeline.duration_frames` and its audio clips' `duration_ms`
+//! Load expressions: the root's `timeline.duration_frames` and its media audio clips'
+//! `duration_seconds`
 //! written as an `=expression`, such as `=ceil(media_duration('intro') * fps)`. Each is evaluated
 //! once, when the composition loads, with the metadata of the assets it reads.
 
@@ -14,7 +15,7 @@ use super::dotted;
 pub(crate) enum Target {
     /// The root's `timeline.duration_frames`.
     Duration,
-    /// The `duration_ms` of the root's audio clip at this index.
+    /// The `duration_seconds` of the root's audio clip of media at this index.
     ClipDuration(usize),
 }
 
@@ -22,7 +23,7 @@ impl Target {
     pub fn pointer(self) -> String {
         match self {
             Self::Duration => "/timeline/duration_frames".to_string(),
-            Self::ClipDuration(index) => format!("/audio/clips/{index}/duration_ms"),
+            Self::ClipDuration(index) => format!("/audio/clips/{index}/duration_seconds"),
         }
     }
 }
@@ -48,8 +49,8 @@ impl LoadExpression {
         Ok(Self { target, expression })
     }
 
-    /// The whole number it gives at `ctx`, or why it gives none.
-    pub fn value(&self, ctx: &ExpressionContext<'_>) -> Result<u64, LumenError> {
+    /// The number it gives at `ctx`, whole for a duration in frames, or why it gives none.
+    pub fn value(&self, ctx: &ExpressionContext<'_>) -> Result<f64, LumenError> {
         let value = (self.expression.evaluate(ctx))
             .map_err(|error| self.error(format!("fails: {error}")))?;
         let number = value.as_f64().ok_or_else(|| {
@@ -58,22 +59,25 @@ impl LoadExpression {
                 value.type_name()
             ))
         })?;
-        let (unit, max) = match self.target {
-            Target::Duration => ("frames", f64::from(u32::MAX)),
-            // The most a JSON number holds exactly.
-            Target::ClipDuration(_) => ("milliseconds", 9_007_199_254_740_991.0),
-        };
+        if let Target::ClipDuration(_) = self.target {
+            return if number.is_finite() && number > 0.0 {
+                Ok(number)
+            } else {
+                Err(self.error(format!("gives {number}; it must be more than 0 seconds")))
+            };
+        }
         let whole = number.round();
         if !number.is_finite() || (number - whole).abs() > 1e-9 {
             return Err(self.error(format!(
-                "gives {number}, which isn't a whole number of {unit}; round it with `ceil`, \
+                "gives {number}, which isn't a whole number of frames; round it with `ceil`, \
                  `floor` or `round`"
             )));
         }
+        let max = f64::from(u32::MAX);
         if !(1.0..=max).contains(&whole) {
-            return Err(self.error(format!("gives {whole}; it must be from 1 to {max} {unit}")));
+            return Err(self.error(format!("gives {whole}; it must be from 1 to {max} frames")));
         }
-        Ok(whole as u64)
+        Ok(whole)
     }
 
     /// Whether it reads the metadata of any asset.

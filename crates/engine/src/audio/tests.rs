@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    f64::consts::FRAC_PI_2,
+    f64::consts::{FRAC_PI_2, PI},
     sync::{
         Arc, RwLock,
         atomic::{AtomicUsize, Ordering},
@@ -102,15 +102,37 @@ fn ramp(seconds: f64) -> AudioBuffer {
     AudioBuffer::from_channels(vec![(0..frames).map(|n| n as f32 / RATE as f32).collect()])
 }
 
-fn audio_clip(id: &str, source: &str, start_ms: u64, duration_ms: u64, extra: Value) -> Value {
-    let mut clip = json!({
-        "id": id, "source_id": source, "track_id": "main",
-        "start_ms": start_ms, "duration_ms": duration_ms
-    });
-    clip.as_object_mut()
+fn with(mut value: Value, extra: Value) -> Value {
+    value
+        .as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
-    clip
+    value
+}
+
+/// A clip on track `main` playing media `source`.
+fn audio_clip(
+    id: &str,
+    source: &str,
+    start_seconds: f64,
+    duration_seconds: f64,
+    extra: Value,
+) -> Value {
+    with(
+        json!({
+            "id": id, "source": source, "track_id": "main",
+            "start_seconds": start_seconds, "duration_seconds": duration_seconds
+        }),
+        extra,
+    )
+}
+
+/// A clip on track `main` placing the audio of `composition`.
+fn placed(id: &str, composition: &str, extra: Value) -> Value {
+    with(
+        json!({ "id": id, "composition": composition, "track_id": "main" }),
+        extra,
+    )
 }
 
 fn audio(clips: Vec<Value>) -> Value {
@@ -191,7 +213,7 @@ fn declare_sources(document: &mut Value) {
                 .cloned()
                 .unwrap_or_default()
         })
-        .filter_map(|clip| clip["source_id"].as_str().map(str::to_string))
+        .filter_map(|clip| clip["source"].as_str().map(str::to_string))
         .filter(|source| !source.starts_with('='))
         .collect();
     for source in sources {
@@ -205,6 +227,39 @@ fn composition(document: &Value) -> Composition {
     crate::json::parse_value(&document).unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// The code and path of the first diagnostic loading `document` fails with.
+fn rejected(document: &Value) -> (String, String, String) {
+    let error = crate::json::parse_value(document).unwrap_err();
+    let diagnostic = &error.diagnostics()[0];
+    (
+        diagnostic.code.to_string(),
+        diagnostic.path.clone(),
+        diagnostic.message.clone(),
+    )
+}
+
+/// Both channels of root samples `[start, start + frames)`, mixed `chunk` samples at a time.
+fn mix_stereo(
+    composition: &Composition,
+    provider: &TestProvider,
+    start: u64,
+    frames: usize,
+    chunk: usize,
+) -> [Vec<f32>; 2] {
+    let mut mixer = AudioMixer::new(composition, provider);
+    let mut out = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
+    let mut at = 0;
+    while at < frames {
+        let count = chunk.min(frames - at);
+        let mixed = mixer.mix_range(start + at as u64, count).unwrap();
+        for (channel, samples) in out.iter_mut().zip(mixed.channels()) {
+            channel.extend_from_slice(samples);
+        }
+        at += count;
+    }
+    out
+}
+
 /// The left channel of root samples `[start, start + frames)`, mixed `chunk` samples at a time.
 fn mix(
     composition: &Composition,
@@ -213,15 +268,7 @@ fn mix(
     frames: usize,
     chunk: usize,
 ) -> Vec<f32> {
-    let mut mixer = AudioMixer::new(composition, provider);
-    let mut left = Vec::with_capacity(frames);
-    let mut at = 0;
-    while at < frames {
-        let count = chunk.min(frames - at);
-        let mixed = mixer.mix_range(start + at as u64, count).unwrap();
-        left.extend_from_slice(&mixed.channels()[0]);
-        at += count;
-    }
+    let [left, _] = mix_stereo(composition, provider, start, frames, chunk);
     left
 }
 
@@ -244,7 +291,7 @@ fn a_source_with_a_new_identity_is_read_again_and_an_unchanged_one_is_not() {
     let document = document(
         30.0,
         30,
-        Some(audio(vec![audio_clip("a", "tone", 0, 1_000, json!({}))])),
+        Some(audio(vec![audio_clip("a", "tone", 0.0, 1.0, json!({}))])),
         json!({}),
         vec![],
     );
@@ -283,8 +330,8 @@ fn mixes_stereo_with_mute_solo_and_gain() {
                 { "id": "muted", "muted": true }
             ],
             "clips": [
-                { "id": "a", "source_id": "tone", "track_id": "solo", "start_ms": 0, "duration_ms": 1000, "gain": 0.5 },
-                { "id": "b", "source_id": "tone", "track_id": "muted", "start_ms": 0, "duration_ms": 1000 }
+                audio_clip("a", "tone", 0.0, 1.0, json!({ "track_id": "solo", "gain": 0.5 })),
+                audio_clip("b", "tone", 0.0, 1.0, json!({ "track_id": "muted" }))
             ]
         })),
         json!({}),
@@ -307,8 +354,8 @@ fn an_animated_gain_follows_its_expression_without_steps() {
         Some(audio(vec![audio_clip(
             "ramp",
             "tone",
-            0,
-            3_000,
+            0.0,
+            3.0,
             json!({ "gain": "=time / 2" }),
         )])),
         json!({}),
@@ -346,8 +393,8 @@ fn a_gain_can_duck_one_track_under_another() {
                 { "id": "voice" }
             ],
             "clips": [
-                { "id": "bed", "source_id": "music", "track_id": "music", "start_ms": 0, "duration_ms": 4000 },
-                { "id": "vo", "source_id": "voice", "track_id": "voice", "start_ms": 1000, "duration_ms": 2000 }
+                audio_clip("bed", "music", 0.0, 4.0, json!({ "track_id": "music" })),
+                audio_clip("vo", "voice", 1.0, 2.0, json!({ "track_id": "voice" }))
             ]
         })),
         json!({}),
@@ -375,7 +422,7 @@ fn time_on_an_ntsc_timeline_is_the_time_of_the_sample() {
         30_060,
         Some(json!({
             "tracks": [{ "id": "main", "gain": "=if(time >= 1001, 1, 0)" }],
-            "clips": [audio_clip("c", "tone", 1_001_000, 1_000, json!({}))]
+            "clips": [audio_clip("c", "tone", 1001.0, 1.0, json!({}))]
         })),
         json!({}),
         vec![],
@@ -404,9 +451,9 @@ fn fades_are_equal_power_and_exact_at_the_ends() {
         Some(audio(vec![audio_clip(
             "faded",
             "tone",
-            500,
-            3_000,
-            json!({ "fade_in_ms": 1000, "fade_out_ms": 1000 }),
+            0.5,
+            3.0,
+            json!({ "fade_in_seconds": 1, "fade_out_seconds": 1 }),
         )])),
         json!({}),
         vec![],
@@ -446,9 +493,9 @@ fn fades_longer_than_a_short_clip_multiply_without_a_click() {
         Some(audio(vec![audio_clip(
             "blip",
             "tone",
-            0,
-            10,
-            json!({ "fade_in_ms": 1000, "fade_out_ms": 1000 }),
+            0.0,
+            0.01,
+            json!({ "fade_in_seconds": 1, "fade_out_seconds": 1 }),
         )])),
         json!({}),
         vec![],
@@ -470,14 +517,14 @@ fn fades_longer_than_a_short_clip_multiply_without_a_click() {
 fn fade_curves_shape_fades_and_equal_power_is_the_default() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
     let faded = |curve: Value| {
-        let mut extra = json!({ "fade_in_ms": 1000 });
+        let mut extra = json!({ "fade_in_seconds": 1 });
         if !curve.is_null() {
             extra["fade_in_curve"] = curve;
         }
         let document = document(
             30.0,
             60,
-            Some(audio(vec![audio_clip("clip", "tone", 0, 2_000, extra)])),
+            Some(audio(vec![audio_clip("clip", "tone", 0.0, 2.0, extra)])),
             json!({}),
             vec![],
         );
@@ -503,7 +550,7 @@ fn fade_curves_shape_fades_and_equal_power_is_the_default() {
     assert!(s_curve[3 * RATE / 4] > linear[3 * RATE / 4]);
 }
 
-/// Clip `a` fades out over the 400 ms clip `b` fades in over, both on `curve`, `a` playing the
+/// Clip `a` fades out over the 0.4 s clip `b` fades in over, both on `curve`, `a` playing the
 /// left channel of a source and `b` the right, so each channel of the mix is one clip's gain.
 fn crossfade(curve: &str) -> Vec<[f32; 2]> {
     let both = AudioBuffer::from_channels(vec![vec![1.0; 2 * RATE], vec![0.0; 2 * RATE]]);
@@ -516,29 +563,24 @@ fn crossfade(curve: &str) -> Vec<[f32; 2]> {
             audio_clip(
                 "a",
                 "left",
-                0,
-                1_000,
-                json!({ "fade_out_ms": 400, "fade_out_curve": curve }),
+                0.0,
+                1.0,
+                json!({ "fade_out_seconds": 0.4, "fade_out_curve": curve }),
             ),
             audio_clip(
                 "b",
                 "right",
-                600,
-                1_000,
-                json!({ "fade_in_ms": 400, "fade_in_curve": curve }),
+                0.6,
+                1.0,
+                json!({ "fade_in_seconds": 0.4, "fade_in_curve": curve }),
             ),
         ])),
         json!({}),
         vec![],
     );
     let composition = composition(&document);
-    let mixed = AudioMixer::new(&composition, &provider)
-        .mix_range(0, 2 * RATE)
-        .unwrap();
-    let [left, right] = mixed.channels() else {
-        panic!("a stereo mix");
-    };
-    left.iter().zip(right).map(|(l, r)| [*l, *r]).collect()
+    let [left, right] = mix_stereo(&composition, &provider, 0, 2 * RATE, 2 * RATE);
+    left.iter().zip(&right).map(|(l, r)| [*l, *r]).collect()
 }
 
 #[test]
@@ -571,12 +613,12 @@ fn curved_fades_mix_alike_whole_or_in_chunks() {
         Some(audio(vec![audio_clip(
             "clip",
             "ramp",
-            100,
-            2_000,
+            0.1,
+            2.0,
             json!({
-                "fade_in_ms": 700,
+                "fade_in_seconds": 0.7,
                 "fade_in_curve": "s_curve",
-                "fade_out_ms": 900,
+                "fade_out_seconds": 0.9,
                 "fade_out_curve": "linear",
                 "speed": 1.25,
                 "gain": "=0.5 + 0.25 * fract(time)",
@@ -600,17 +642,17 @@ fn curved_fades_mix_alike_whole_or_in_chunks() {
 }
 
 #[test]
-fn speed_reverse_and_loop_map_clip_time_onto_the_source() {
+fn speed_reverse_and_range_map_clip_time_onto_the_source() {
     let provider = TestProvider::with(&[("ramp", ramp(4.0))]);
     // The source sample each root sample of a 1 s clip reads, from 0.5 s into the source, at a
     // quarter gain so the ramp stays under the mix's clamp.
     let played = |mut extra: Value| {
-        extra["source_start_ms"] = json!(500);
+        extra["range_start_seconds"] = json!(0.5);
         extra["gain"] = json!(0.25);
         let document = document(
             30.0,
             30,
-            Some(audio(vec![audio_clip("c", "ramp", 0, 1_000, extra)])),
+            Some(audio(vec![audio_clip("c", "ramp", 0.0, 1.0, extra)])),
             json!({}),
             vec![],
         );
@@ -631,22 +673,46 @@ fn speed_reverse_and_loop_map_clip_time_onto_the_source() {
             );
         }
     };
+    let looped = |extra: Value| with(json!({ "range_end_seconds": 0.6, "on_end": "loop" }), extra);
     check(json!({ "speed": 2 }), &|offset| 2.0 * offset);
     check(json!({ "speed": 0.75 }), &|offset| 0.75 * offset);
     check(json!({ "reverse": true }), &|offset| 47_999.0 - offset);
     check(json!({ "reverse": true, "speed": 2 }), &|offset| {
         95_999.0 - 2.0 * offset
     });
-    check(json!({ "loop_ms": 100 }), &|offset| offset % 4_800.0);
-    check(json!({ "loop_ms": 100, "reverse": true }), &|offset| {
+    check(looped(json!({})), &|offset| offset % 4_800.0);
+    check(looped(json!({ "reverse": true })), &|offset| {
         4_799.0 - offset % 4_800.0
     });
-    check(json!({ "loop_ms": 100, "speed": 1.5 }), &|offset| {
+    check(looped(json!({ "speed": 1.5 })), &|offset| {
         (1.5 * offset) % 4_800.0
     });
     // Between the last sample of a loop and the next, it reads on into the loop's start.
-    let read = played(json!({ "loop_ms": 100, "speed": 0.5 }));
+    let read = played(looped(json!({ "speed": 0.5 })));
     assert!((read(9_599) - (start + 4_799.0 / 2.0)).abs() < 0.05);
+    // A range that isn't looped plays once, then is silent.
+    let read = played(json!({ "range_end_seconds": 0.6 }));
+    assert!((read(1_000) - (start + 1_000.0)).abs() < 0.05);
+    assert_eq!(read(9_599), 0.0);
+
+    // Between samples, a range that ends holds its last sample, and a loop reads on into its start.
+    let short = |samples: Vec<f32>, extra: Value| {
+        let provider = TestProvider::with(&[("short", AudioBuffer::from_channels(vec![samples]))]);
+        let clip = audio_clip("c", "short", 0.0, 800.0 / RATE as f64, extra);
+        let document = document(30.0, 30, Some(audio(vec![clip])), json!({}), vec![]);
+        mix(&composition(&document), &provider, 0, 800, 800)
+    };
+    let held = short(
+        vec![0.0, 0.8],
+        json!({ "range_end_seconds": 1.0 / RATE as f64, "duration_seconds": 2.0 / RATE as f64, "speed": 0.5 }),
+    );
+    assert_eq!(held[..3], [0.0, 0.0, 0.0]);
+    let looped = short(
+        vec![0.1, 0.5, 0.9, 0.0],
+        json!({ "range_end_seconds": 3.0 / RATE as f64, "on_end": "loop", "speed": 0.5 }),
+    );
+    assert!((looped[400] - 0.9).abs() < 1e-6, "{}", looped[400]);
+    assert!((looped[401] - 0.5).abs() < 1e-6, "{}", looped[401]);
 }
 
 /// A reversed clip longer than the spool keeps in memory reads each block of its range once and
@@ -661,8 +727,8 @@ fn a_long_reversed_clip_reads_each_block_once() {
         Some(audio(vec![audio_clip(
             "c",
             "ramp",
-            0,
-            SECONDS as u64 * 1_000,
+            0.0,
+            SECONDS as f64,
             json!({ "reverse": true, "gain": 1.0 / 32.0 }),
         )])),
         json!({}),
@@ -696,8 +762,8 @@ fn pan_is_equal_power_and_leaves_a_centred_clip_alone() {
             Some(audio(vec![audio_clip(
                 "c",
                 "tone",
-                0,
-                1_000,
+                0.0,
+                1.0,
                 json!({ "pan": pan }),
             )])),
             json!({}),
@@ -725,30 +791,215 @@ fn pan_is_equal_power_and_leaves_a_centred_clip_alone() {
 }
 
 #[test]
-fn clip_speed_loop_and_pan_out_of_range_are_rejected() {
+fn media_clip_values_out_of_range_are_rejected_at_their_key() {
     for (extra, field) in [
         (json!({ "speed": 0 }), "speed"),
         (json!({ "speed": -1 }), "speed"),
-        (json!({ "loop_ms": 0 }), "loop_ms"),
         (json!({ "pan": 1.5 }), "pan"),
         (json!({ "pan": -2 }), "pan"),
+        (json!({ "start_seconds": -1 }), "start_seconds"),
+        (json!({ "duration_seconds": 0 }), "duration_seconds"),
+        (
+            json!({ "range_start_seconds": -0.5 }),
+            "range_start_seconds",
+        ),
+        (
+            json!({ "range_start_seconds": 0.5, "range_end_seconds": 0.5 }),
+            "range_end_seconds",
+        ),
+        (json!({ "fade_in_seconds": -1 }), "fade_in_seconds"),
+        (json!({ "on_end": "hold" }), "on_end"),
+        (json!({ "on_end": "ping_pong" }), "on_end"),
+        (json!({ "start_frame": 3 }), "start_frame"),
+        (json!({ "props": {} }), "props"),
+        (json!({ "composition": "card" }), "composition"),
     ] {
         let document = document(
             30.0,
             30,
-            Some(audio(vec![audio_clip("c", "tone", 0, 100, extra.clone())])),
-            json!({}),
+            Some(audio(vec![audio_clip(
+                "c",
+                "tone",
+                0.0,
+                0.1,
+                extra.clone(),
+            )])),
+            json!({ "card": template(30.0, 30, None, vec![]) }),
             vec![],
         );
-        let error = crate::json::parse_value(&document).unwrap_err();
-        let diagnostic = &error.diagnostics()[0];
-        assert_eq!(diagnostic.code, "audio.invalid", "{extra}");
+        let (code, path, message) = rejected(&document);
+        assert_eq!(code, "audio.invalid", "{extra}: {message}");
         assert_eq!(
-            diagnostic.path,
+            path,
             format!("/audio/clips/0/{field}"),
-            "{extra}"
+            "{extra}: {message}"
         );
     }
+    // A loop needs the range's end to know its length.
+    let document = document(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip(
+            "c",
+            "tone",
+            0.0,
+            0.1,
+            json!({ "on_end": "loop" }),
+        )])),
+        json!({}),
+        vec![],
+    );
+    let (code, path, _) = rejected(&document);
+    assert_eq!(
+        (code.as_str(), path.as_str()),
+        ("timing.unknown_length", "/audio/clips/0/on_end")
+    );
+}
+
+#[test]
+fn composition_clip_values_it_cant_play_are_rejected_at_their_key() {
+    let mut card = template(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip(
+            "c",
+            "tone",
+            0.0,
+            0.1,
+            json!({ "gain": "=prop('level')" }),
+        )])),
+        vec![],
+    );
+    card["props"] = json!({ "level": { "type": "number", "default": 1 } });
+    let mut endless = template(30.0, 30, None, vec![]);
+    endless.as_object_mut().unwrap().remove("timeline");
+    let documents = |clip: Value| {
+        document(
+            30.0,
+            30,
+            Some(audio(vec![clip])),
+            json!({ "card": card.clone(), "endless": endless.clone() }),
+            vec![],
+        )
+    };
+    for (clip, code, field) in [
+        (
+            placed("p", "card", json!({ "speed": 2 })),
+            "audio.invalid",
+            "speed",
+        ),
+        (
+            placed("p", "card", json!({ "pan": 0.5 })),
+            "audio.invalid",
+            "pan",
+        ),
+        (
+            placed("p", "card", json!({ "reverse": true })),
+            "audio.invalid",
+            "reverse",
+        ),
+        (
+            placed("p", "card", json!({ "on_end": "ping_pong" })),
+            "audio.invalid",
+            "on_end",
+        ),
+        (
+            placed("p", "card", json!({ "start_seconds": 1 })),
+            "audio.invalid",
+            "start_seconds",
+        ),
+        (
+            placed("p", "card", json!({ "range_start_seconds": 0.5 })),
+            "audio.invalid",
+            "range_start_seconds",
+        ),
+        (
+            placed("p", "card", json!({ "source": "tone" })),
+            "audio.invalid",
+            "composition",
+        ),
+        (
+            json!({ "id": "p", "track_id": "main" }),
+            "audio.invalid",
+            "composition",
+        ),
+        (
+            placed("p", "missing", json!({})),
+            "audio.invalid",
+            "composition",
+        ),
+        (
+            placed(
+                "p",
+                "card",
+                json!({ "range_start_frame": 10, "range_end_frame": 10 }),
+            ),
+            "audio.invalid",
+            "range_end_frame",
+        ),
+        (
+            placed("p", "card", json!({ "duration_frames": -2 })),
+            "audio.invalid",
+            "duration_frames",
+        ),
+        (
+            placed("p", "card", json!({ "start_frame": "=frame" })),
+            "timing.not_static",
+            "start_frame",
+        ),
+        (
+            placed(
+                "p",
+                "card",
+                json!({ "props": { "level": "=node(1, 'opacity')" } }),
+            ),
+            "audio.invalid",
+            "props/level",
+        ),
+        (
+            placed("p", "endless", json!({ "on_end": "loop" })),
+            "timing.unknown_length",
+            "on_end",
+        ),
+    ] {
+        let (found, path, message) = rejected(&documents(clip.clone()));
+        assert_eq!(found, code, "{clip}: {message}");
+        assert_eq!(path, format!("/audio/clips/0/{field}"), "{clip}: {message}");
+        if field == "reverse" || clip["on_end"] == "ping_pong" {
+            assert!(message.contains("yet"), "{message}");
+        }
+    }
+    // An empty name places nothing, even beside a clip that plays.
+    let clips = vec![
+        placed("p", "", json!({})),
+        audio_clip("m", "tone", 0.0, 0.1, json!({})),
+    ];
+    let empty = document(30.0, 30, Some(audio(clips)), json!({}), vec![]);
+    assert_eq!(rejected(&empty).1, "/audio/clips/0/composition");
+    // Inside a template, the path is the template's.
+    let outer = template(
+        30.0,
+        30,
+        Some(audio(vec![placed("p", "card", json!({ "speed": 2 }))])),
+        vec![],
+    );
+    let document = document(
+        30.0,
+        30,
+        Some(audio(vec![placed("q", "outer", json!({}))])),
+        json!({ "card": card, "outer": outer }),
+        vec![],
+    );
+    assert_eq!(
+        rejected(&document).1,
+        "/compositions/outer/audio/clips/0/speed"
+    );
+    // `endless` loops once given the range to loop.
+    composition(&documents(placed(
+        "p",
+        "endless",
+        json!({ "on_end": "loop", "range_end_frame": 10 }),
+    )));
 }
 
 /// A template that sounds `source` from 0.5 s to 0.75 s of its own time, 2 s long at `fps`.
@@ -756,19 +1007,20 @@ fn burst_template(fps: f64, source: &str, extra: Value) -> Value {
     template(
         fps,
         (2.0 * fps) as u32,
-        Some(audio(vec![audio_clip("burst", source, 500, 250, extra)])),
+        Some(audio(vec![audio_clip("burst", source, 0.5, 0.25, extra)])),
         vec![],
     )
 }
 
-fn burst_span(clip: Value, template_fps: f64, root_fps: f64) -> Option<(usize, usize)> {
+/// The audible span of a root that places `burst` with the timing `extra`.
+fn burst_span(extra: Value, template_fps: f64, root_fps: f64) -> Option<(usize, usize)> {
     let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
     let document = document(
         root_fps,
         (6.0 * root_fps) as u32,
-        None,
+        Some(audio(vec![placed("p", "burst", extra)])),
         json!({ "burst": burst_template(template_fps, "tone", json!({})) }),
-        vec![clip_node(clip)],
+        vec![],
     );
     let composition = composition(&document);
     let mixed = mix(&composition, &provider, 0, 6 * RATE, 6 * RATE);
@@ -780,9 +1032,9 @@ fn a_source_a_template_cant_play_names_the_template_and_clip() {
     let document = document(
         30.0,
         180,
-        None,
+        Some(audio(vec![placed("p", "burst", json!({}))])),
         json!({ "burst": burst_template(30.0, "gone", json!({})) }),
-        vec![clip_node(json!({ "composition": "burst" }))],
+        vec![],
     );
     let composition = composition(&document);
     let provider = TestProvider::default();
@@ -800,14 +1052,12 @@ fn a_source_a_template_cant_play_names_the_template_and_clip() {
             track: "main".to_string(),
             clip: "burst".to_string(),
             index: 0,
+            prop: None,
         })
     );
     let diagnostic = crate::diagnostic::Diagnostic::from_error(&error, &document);
     assert_eq!(diagnostic.code, "media.not_found");
-    assert_eq!(
-        diagnostic.path,
-        "/compositions/burst/audio/clips/0/source_id"
-    );
+    assert_eq!(diagnostic.path, "/compositions/burst/audio/clips/0/source");
 }
 
 /// The place the mix of `document` fails at, when every source is missing.
@@ -829,7 +1079,8 @@ fn a_failing_source_names_the_clip_that_plays_it_not_another_with_the_same_sourc
 
     let muted = json!({ "id": "off", "muted": true });
     let tracks = json!([{ "id": "main" }, muted]);
-    let clip = |id: &str, track: &str| json!({ "id": id, "source_id": "gone", "track_id": track, "start_ms": 0, "duration_ms": 500 });
+    let clip =
+        |id: &str, track: &str| audio_clip(id, "gone", 0.0, 0.5, json!({ "track_id": track }));
     // A muted clip of the root comes first; the one that plays is the second.
     let root = json!({ "tracks": tracks, "clips": [clip("silent", "off"), clip("heard", "main")] });
     assert_eq!(
@@ -839,27 +1090,40 @@ fn a_failing_source_names_the_clip_that_plays_it_not_another_with_the_same_sourc
             track: "main".to_string(),
             clip: "heard".to_string(),
             index: 1,
+            prop: None,
         }
     );
     // Another template, which nothing plays, has the same source in an earlier-sorting name.
     let unused = template(
         30.0,
         60,
-        Some(audio(vec![audio_clip("other", "gone", 0, 500, json!({}))])),
+        Some(audio(vec![audio_clip(
+            "other",
+            "gone",
+            0.0,
+            0.5,
+            json!({}),
+        )])),
         vec![],
     );
     let played = template(
         30.0,
         60,
-        Some(audio(vec![audio_clip("burst", "gone", 0, 500, json!({}))])),
+        Some(audio(vec![audio_clip(
+            "burst",
+            "gone",
+            0.0,
+            0.5,
+            json!({}),
+        )])),
         vec![],
     );
     let document = document(
         30.0,
         60,
-        None,
+        Some(audio(vec![placed("p", "b_played", json!({}))])),
         json!({ "a_unused": unused, "b_played": played }),
-        vec![clip_node(json!({ "composition": "b_played" }))],
+        vec![],
     );
     assert_eq!(
         failing_clip(&document),
@@ -868,25 +1132,22 @@ fn a_failing_source_names_the_clip_that_plays_it_not_another_with_the_same_sourc
             track: "main".to_string(),
             clip: "burst".to_string(),
             index: 0,
+            prop: None,
         }
     );
 }
 
 #[test]
-fn a_template_sounds_at_its_clip_placement_and_range() {
+fn a_template_sounds_at_its_placement_and_range() {
     // Placed at 1 s: the burst plays from 1.5 s for 0.25 s.
     assert_eq!(
-        burst_span(
-            json!({ "composition": "burst", "start_frame": 30 }),
-            30.0,
-            30.0
-        ),
+        burst_span(json!({ "start_frame": 30 }), 30.0, 30.0),
         Some((3 * RATE / 2 + 1, 7 * RATE / 4 - 1))
     );
     // Trimmed by 0.25 s of the template: from 1.25 s.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start_frame": 30, "range_start_frame": 7.5 }),
+            json!({ "start_frame": 30, "range_start_frame": 7.5 }),
             30.0,
             30.0
         ),
@@ -894,169 +1155,333 @@ fn a_template_sounds_at_its_clip_placement_and_range() {
     );
     // A 24 fps template in a 30 fps composition keeps its own seconds.
     assert_eq!(
-        burst_span(
-            json!({ "composition": "burst", "start_frame": 30 }),
-            24.0,
-            30.0
-        ),
+        burst_span(json!({ "start_frame": 30 }), 24.0, 30.0),
         Some((3 * RATE / 2 + 1, 7 * RATE / 4 - 1))
     );
-    // A window that ends at 1.6 s cuts the burst there.
+    // A placement that ends at 1.6 s cuts the burst there.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start_frame": 30, "duration_frames": 18 }),
+            json!({ "start_frame": 30, "duration_frames": 18 }),
             30.0,
             30.0
         ),
         Some((3 * RATE / 2 + 1, 8 * RATE / 5 - 1))
     );
-    // Before the window starts nothing plays, and a held clip is silent past its window.
+    // One that ends before the burst plays nothing of it.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start_frame": 30, "duration_frames": 12, "on_end": "hold" }),
+            json!({ "start_frame": 30, "duration_frames": 12 }),
             30.0,
             30.0
         ),
         None
     );
-    // A clip that reverses or ping-pongs its template is silent.
-    for playback in [json!({ "reverse": true }), json!({ "on_end": "ping_pong" })] {
-        let mut clip = json!({ "composition": "burst", "start_frame": 30 });
-        clip.as_object_mut()
-            .unwrap()
-            .extend(playback.as_object().unwrap().clone());
-        assert_eq!(burst_span(clip, 30.0, 30.0), None, "{playback}");
-    }
 }
 
 #[test]
-fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
-    // 11 ms is sample 528, which rounding through a film-rate template puts just before 528.
-    let card = template(
-        24_000.0 / 1001.0,
-        48,
-        Some(audio(vec![audio_clip("tone", "tone", 11, 250, json!({}))])),
-        vec![],
+fn a_held_composition_clip_is_silent_after_its_range_and_a_looped_one_repeats_it() {
+    // The range ends at 0.6 s of the template, cutting the burst there; holding it adds silence.
+    assert_eq!(
+        burst_span(
+            json!({ "start_frame": 30, "range_end_frame": 18, "on_end": "hold" }),
+            30.0,
+            30.0
+        ),
+        Some((3 * RATE / 2 + 1, 8 * RATE / 5 - 1))
     );
-    let film = document(
-        24.0,
-        48,
-        None,
-        json!({ "card": card }),
-        vec![clip_node(json!({ "composition": "card" }))],
-    );
-    let segments = plan(&composition(&film), None, 0, RATE as u64)
-        .unwrap()
-        .segments;
-    assert_eq!((segments[0].start, segments[0].position), (528, 0.0));
-    // An hour-long clip placed a ten-millionth of a sample late starts on the next sample.
-    let card = template(
-        24.0,
-        48,
-        Some(audio(vec![audio_clip(
-            "tone",
-            "tone",
-            11,
-            3_600_000,
-            json!({}),
-        )])),
-        vec![],
-    );
-    let late = document(
-        24.0,
-        48,
-        None,
-        json!({ "card": card }),
-        vec![clip_node(
-            json!({ "composition": "card", "start_frame": 5e-11 }),
-        )],
-    );
-    let segments = plan(&composition(&late), None, 0, RATE as u64)
-        .unwrap()
-        .segments;
-    assert_eq!(segments[0].start, 529);
-}
-
-#[test]
-fn a_time_remap_resamples_the_source_so_pitch_follows() {
-    let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
-    let (nodes, connections) = graph(vec![]);
-    let mut nodes = nodes.as_array().unwrap().clone();
-    let mut connections = connections.as_array().unwrap().clone();
-    nodes.push(json!({ "id": 5, "type": "clip", "params": { "composition": "burst" } }));
-    nodes.push(json!({ "id": 6, "type": "time_remap", "params": { "frame": "=frame * 0.8" } }));
-    connections.retain(|connection| connection["to_node"] != 2);
-    connections.extend([
-        json!({ "from_node": 5, "to_node": 6, "to_port": "source" }),
-        json!({ "from_node": 6, "to_node": 2, "to_port": "source" }),
-    ]);
-    let document = json!({
-        "timeline": { "fps": 30, "duration_frames": 90 },
-        "render_settings": { "width": 4, "height": 4 },
-        "compositions": { "burst": burst_template(30.0, "ramp", json!({})) },
-        "nodes": nodes,
-        "connections": connections
-    });
-    let composition = composition(&document);
-    let mixed = mix(&composition, &provider, 0, 3 * RATE, 3 * RATE);
-    // The burst starts at 0.5 s of the template, 0.625 s of the root at 0.8x. Away from its edges
-    // each root sample reads 0.8 of a source sample further on.
-    let start = 30_000;
-    for offset in [1_000, 1_001, 5_000, 9_999] {
-        let source = offset as f64 * 0.8;
-        assert!(
-            (f64::from(mixed[start + offset]) - source / RATE as f64).abs() < 1e-6,
-            "at {offset}"
-        );
-    }
-}
-
-#[test]
-fn looped_and_nested_clips_compose() {
+    // Looping the template's first second plays the burst every second from 1.5 s.
     let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
     let document = document(
         30.0,
         180,
-        None,
-        json!({
-            "burst": burst_template(30.0, "tone", json!({})),
-            "outer": template(30.0, 120, None, vec![clip_node(json!({ "composition": "burst", "start_frame": 15 }))])
-        }),
-        vec![clip_node(
-            json!({ "composition": "outer", "start_frame": 30, "range_end_frame": 45, "on_end": "loop" }),
-        )],
+        Some(audio(vec![placed(
+            "p",
+            "burst",
+            json!({ "start_frame": 30, "duration_frames": 90, "range_end_frame": 30, "on_end": "loop" }),
+        )])),
+        json!({ "burst": burst_template(30.0, "tone", json!({})) }),
+        vec![],
     );
-    let composition = composition(&document);
-    let mixed = mix(&composition, &provider, 0, 6 * RATE, 6 * RATE);
-    // The burst is 1 s into `outer` and 1 s into the root: 2 s, then every 1.5 s of the loop.
-    for start in [2.0, 3.5, 5.0] {
+    let mixed = mix(&composition(&document), &provider, 0, 6 * RATE, 6 * RATE);
+    for start in [1.5, 2.5, 3.5] {
         let first = (start * RATE as f64) as usize;
         assert_eq!(mixed[first - 1], 0.0, "before {start}");
-        assert!(mixed[first + 1] > 0.0, "at {start}");
         assert!(
             (mixed[first + RATE / 8] - 1.0).abs() < 1e-6,
             "inside {start}"
         );
         assert!(mixed[first + RATE / 4] < 1e-6, "after {start}");
     }
+    assert!(mixed[4 * RATE..].iter().all(|sample| *sample == 0.0));
 }
 
 #[test]
-fn each_instance_has_its_own_props_and_time() {
+fn a_visual_clip_of_a_template_is_silent() {
+    let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
+    let document = document(
+        30.0,
+        90,
+        None,
+        json!({ "burst": burst_template(30.0, "tone", json!({})) }),
+        vec![clip_node(json!({ "composition": "burst" }))],
+    );
+    let composition = composition(&document);
+    assert!(
+        plan(&composition, None, 0, 3 * RATE as u64)
+            .unwrap()
+            .voices
+            .is_empty()
+    );
+    assert!(
+        mix(&composition, &provider, 0, 3 * RATE, RATE)
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+}
+
+#[test]
+fn a_clip_starts_on_the_sample_its_frame_is_at_through_nested_rates() {
+    let segments = |document: &Value, start: u64| {
+        plan(&composition(document), None, start, RATE as u64)
+            .unwrap()
+            .segments
+    };
+    // Frame 31 at 30 fps is sample 49,600.
+    let tone = template(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip("c", "tone", 0.0, 0.5, json!({}))])),
+        vec![],
+    );
+    let at_31 = document(
+        30.0,
+        90,
+        Some(audio(vec![placed(
+            "p",
+            "tone",
+            json!({ "start_frame": 31 }),
+        )])),
+        json!({ "tone": tone.clone() }),
+        vec![],
+    );
+    let found = segments(&at_31, 49_000);
+    assert_eq!((found[0].start, found[0].position), (49_600, 0.0));
+    // Frame 30 at 29.97 fps is 1.001 s, sample 48,048, and frame 1 of a 24 fps template placed
+    // there 2,000 samples later.
+    let inner = template(
+        30.0,
+        30,
+        Some(audio(vec![audio_clip("c", "tone", 0.0, 0.5, json!({}))])),
+        vec![],
+    );
+    let outer = template(
+        24.0,
+        48,
+        Some(audio(vec![placed(
+            "p",
+            "inner",
+            json!({ "start_frame": 1 }),
+        )])),
+        vec![],
+    );
+    let nested = document(
+        29.97,
+        90,
+        Some(audio(vec![placed(
+            "p",
+            "outer",
+            json!({ "start_frame": 30 }),
+        )])),
+        json!({ "inner": inner, "outer": outer }),
+        vec![],
+    );
+    let found = segments(&nested, 49_000);
+    assert_eq!((found[0].start, found[0].position), (50_048, 0.0));
+    // A clip 11 ms into a film-rate template starts on sample 528, and one placed a tenth of a
+    // sample late on the next.
+    let card = template(
+        24_000.0 / 1001.0,
+        48,
+        Some(audio(vec![audio_clip(
+            "tone",
+            "tone",
+            0.011,
+            3_600.0,
+            json!({}),
+        )])),
+        vec![],
+    );
+    let film = |start_frame: f64| {
+        document(
+            24.0,
+            48,
+            Some(audio(vec![placed(
+                "p",
+                "card",
+                json!({ "start_frame": start_frame }),
+            )])),
+            json!({ "card": card.clone() }),
+            vec![],
+        )
+    };
+    let found = segments(&film(0.0), 0);
+    assert_eq!((found[0].start, found[0].position), (528, 0.0));
+    assert_eq!(segments(&film(5e-5), 0)[0].start, 529);
+}
+
+#[test]
+fn a_partial_render_mixes_the_samples_of_the_whole() {
+    let provider = TestProvider::with(&[("ramp", ramp(3.0))]);
+    let mut inner = template(
+        30.0,
+        60,
+        Some(audio(vec![audio_clip(
+            "c",
+            "ramp",
+            0.01,
+            1.5,
+            json!({ "fade_in_seconds": 0.2, "gain": "=0.5 + 0.25 * sin(time * 3) * prop('level')" }),
+        )])),
+        vec![],
+    );
+    inner["props"] = json!({ "level": { "type": "number", "default": 1 } });
+    let outer = template(
+        24.0,
+        72,
+        Some(audio(vec![placed(
+            "p",
+            "inner",
+            json!({ "start_frame": 1, "props": { "level": "=time" }, "fade_out_seconds": 0.3 }),
+        )])),
+        vec![],
+    );
+    let document = document(
+        29.97,
+        120,
+        Some(audio(vec![placed(
+            "p",
+            "outer",
+            json!({ "start_frame": 30, "fade_in_seconds": 0.1 }),
+        )])),
+        json!({ "inner": inner, "outer": outer }),
+        vec![],
+    );
+    let composition = composition(&document);
+    let whole = mix(&composition, &provider, 0, 4 * RATE, 4 * RATE);
+    assert!(whole.iter().any(|sample| *sample != 0.0));
+    for (start, frames) in [(50_000, 3_000), (49_999, 70_001), (123_456, 7)] {
+        assert_eq!(
+            mix(&composition, &provider, start as u64, frames, frames),
+            whole[start..start + frames],
+            "from {start}"
+        );
+    }
+}
+
+/// A stereo sine of `hz` at full scale, the same in both channels.
+fn sine(hz: f64, seconds: f64) -> AudioBuffer {
+    let frames = (seconds * RATE as f64) as usize;
+    let channel: Vec<f32> = (0..frames)
+        .map(|n| (2.0 * PI * hz * n as f64 / RATE as f64).sin() as f32)
+        .collect();
+    AudioBuffer::from_channels(vec![channel.clone(), channel])
+}
+
+#[test]
+fn the_mix_of_a_sine_through_fades_pan_and_a_nested_placement_is_exact() {
+    const HZ: f64 = 440.0;
+    let provider = TestProvider::with(&[("sine", sine(HZ, 4.0))]);
+    let inner = template(
+        25.0,
+        50,
+        Some(audio(vec![audio_clip(
+            "c",
+            "sine",
+            0.02,
+            1.0,
+            json!({ "range_start_seconds": 0.1 }),
+        )])),
+        vec![],
+    );
+    let document = document(
+        30.0,
+        120,
+        Some(audio(vec![
+            audio_clip(
+                "s",
+                "sine",
+                0.5,
+                1.0,
+                json!({ "gain": 0.5, "fade_in_seconds": 0.25, "fade_in_curve": "linear", "pan": 0.5 }),
+            ),
+            placed(
+                "p",
+                "inner",
+                json!({
+                    "start_frame": 75, "gain": 0.5,
+                    "fade_out_seconds": 0.5, "fade_out_curve": "linear"
+                }),
+            ),
+        ])),
+        json!({ "inner": inner }),
+        vec![],
+    );
+    let [left, right] = mix_stereo(&composition(&document), &provider, 0, 4 * RATE, 4 * RATE);
+
+    let wave = |source: f64| (2.0 * PI * HZ * source / RATE as f64).sin();
+    let edges = |offset: f64, length: f64| (offset / 384.0).min((length - offset) / 384.0).min(1.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let expected = |n: usize| -> [f64; 2] {
+        let n = n as f64;
+        let mut out = [0.0; 2];
+        // Clip `s`: root samples 24,000 to 72,000, a 12,000-sample linear fade in, panned half right.
+        if (24_000.0..72_000.0).contains(&n) {
+            let offset = n - 24_000.0;
+            let gain = 0.5 * (offset / 12_000.0).min(1.0) * edges(offset, 48_000.0);
+            let value = wave(offset) * gain;
+            out[0] += value * half;
+            out[1] += value + value * half;
+        }
+        // Clip `c` of `inner`, placed at 2.5 s: root samples 120,960 to 168,960, reading from
+        // source sample 4,800, under the placement's linear fade over its last 24,000 samples.
+        if (120_960.0..168_960.0).contains(&n) {
+            let offset = n - 120_960.0;
+            let fade = ((192_000.0 - n) / 24_000.0).min(1.0);
+            let value = wave(4_800.0 + offset) * 0.5 * fade * edges(offset, 48_000.0);
+            out[0] += value;
+            out[1] += value;
+        }
+        out
+    };
+    for n in 0..4 * RATE {
+        let [l, r] = expected(n);
+        assert!(
+            (f64::from(left[n]) - l).abs() < 1e-5 && (f64::from(right[n]) - r).abs() < 1e-5,
+            "sample {n}: [{}, {}] instead of [{l}, {r}]",
+            left[n],
+            right[n]
+        );
+    }
+}
+
+#[test]
+fn each_placement_has_its_own_props_and_time() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
     let mut sound = burst_template(30.0, "tone", json!({ "gain": "=prop('level')" }));
     sound["props"] = json!({ "level": { "type": "number", "default": 1 } });
     let document = document(
         30.0,
         120,
-        None,
-        json!({ "sound": sound }),
-        vec![
-            clip_node(json!({ "composition": "sound", "props": { "level": 0.5 } })),
-            clip_node(
-                json!({ "composition": "sound", "start_frame": 30, "props": { "level": 0.25 } }),
+        Some(audio(vec![
+            placed("a", "sound", json!({ "props": { "level": 0.5 } })),
+            placed(
+                "b",
+                "sound",
+                json!({ "start_frame": 30, "props": { "level": 0.25 } }),
             ),
-        ],
+        ])),
+        json!({ "sound": sound }),
+        vec![],
     );
     let composition = composition(&document);
     let mixed = mix(&composition, &provider, 0, 4 * RATE, 4 * RATE);
@@ -1065,42 +1490,83 @@ fn each_instance_has_its_own_props_and_time() {
 }
 
 #[test]
-fn a_time_remap_moves_audio_and_silences_it_running_backwards() {
-    let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
-    let remapped = |frame: &str| {
-        let (nodes, connections) = graph(vec![]);
-        let mut nodes = nodes.as_array().unwrap().clone();
-        let mut connections = connections.as_array().unwrap().clone();
-        nodes.push(json!({ "id": 5, "type": "clip", "params": { "composition": "burst" } }));
-        nodes.push(json!({ "id": 6, "type": "time_remap", "params": { "frame": frame } }));
-        nodes.push(json!({ "id": 7, "type": "merge" }));
-        connections.retain(|connection| connection["to_node"] != 2);
-        connections.extend([
-            json!({ "from_node": 5, "to_node": 6, "to_port": "source" }),
-            json!({ "from_node": 1, "to_node": 7, "to_port": "base" }),
-            json!({ "from_node": 6, "to_node": 7, "to_port": "overlay" }),
-            json!({ "from_node": 7, "to_node": 2, "to_port": "source" }),
-        ]);
-        let document = json!({
-            "timeline": { "fps": 30, "duration_frames": 120 },
-            "render_settings": { "width": 4, "height": 4 },
-            "compositions": { "burst": burst_template(30.0, "tone", json!({})) },
-            "nodes": nodes,
-            "connections": connections
-        });
-        let composition = composition(&document);
-        audible_span(&mix(&composition, &provider, 0, 4 * RATE, 4 * RATE), 0.0)
+fn solo_is_scoped_to_its_timeline_and_a_muted_track_mutes_what_it_places() {
+    let provider = TestProvider::with(&[
+        ("music", constant(0.1, 2.0)),
+        ("kept", constant(0.2, 2.0)),
+        ("dropped", constant(0.4, 2.0)),
+    ]);
+    let soloed = template(
+        30.0,
+        60,
+        Some(json!({
+            "tracks": [{ "id": "solo", "solo": true }, { "id": "other" }],
+            "clips": [
+                audio_clip("k", "kept", 0.0, 2.0, json!({ "track_id": "solo" })),
+                audio_clip("d", "dropped", 0.0, 2.0, json!({ "track_id": "other" }))
+            ]
+        })),
+        vec![],
+    );
+    let level = |tracks: Value| {
+        let document = document(
+            30.0,
+            60,
+            Some(json!({
+                "tracks": tracks,
+                "clips": [
+                    audio_clip("m", "music", 0.0, 2.0, json!({ "track_id": "music" })),
+                    placed("p", "soloed", json!({ "track_id": "fx" }))
+                ]
+            })),
+            json!({ "soloed": soloed.clone() }),
+            vec![],
+        );
+        f64::from(mix(&composition(&document), &provider, RATE as u64 / 2, 1, 1)[0])
     };
-    // Shifted back by 1 s: the burst plays from 1.5 s.
-    let (first, last) = remapped("=frame - 30").unwrap();
-    assert!(first.abs_diff(3 * RATE / 2) <= 1 && last.abs_diff(7 * RATE / 4) <= 1);
-    assert_eq!(remapped("=90 - frame"), None);
+    // The template's solo keeps its own other track quiet, not the root's music.
+    let both = level(json!([{ "id": "music" }, { "id": "fx" }]));
+    assert!((both - 0.3).abs() < 1e-6, "{both}");
+    let muted = level(json!([{ "id": "music" }, { "id": "fx", "muted": true }]));
+    assert!((muted - 0.1).abs() < 1e-6, "{muted}");
+    let solo = level(json!([{ "id": "music", "solo": true }, { "id": "fx" }]));
+    assert!((solo - 0.1).abs() < 1e-6, "{solo}");
+}
+
+#[test]
+fn placing_a_composition_without_sound_plays_silence_with_a_warning() {
+    let document = document(
+        30.0,
+        60,
+        Some(audio(vec![placed("quiet", "card", json!({}))])),
+        json!({ "card": template(30.0, 30, None, vec![]) }),
+        vec![],
+    );
+    let composition = composition(&document);
+    assert!(
+        plan(&composition, None, 0, RATE as u64)
+            .unwrap()
+            .segments
+            .is_empty()
+    );
+    let found: Vec<_> = crate::json::check_value(&document, None, None)
+        .into_iter()
+        .map(|diagnostic| (diagnostic.code, diagnostic.severity, diagnostic.path))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "audio.silent_composition",
+            crate::diagnostic::Severity::Warning,
+            "/audio/clips/0".to_string()
+        )]
+    );
 }
 
 #[test]
 fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
     let document = |gain: &str, in_template: bool| {
-        let clip = audio_clip("c", "tone", 0, 100, json!({ "gain": gain }));
+        let clip = audio_clip("c", "tone", 0.0, 0.1, json!({ "gain": gain }));
         if in_template {
             let mut sound = template(30.0, 30, Some(audio(vec![clip])), vec![]);
             sound["props"] = json!({ "level": { "type": "number" } });
@@ -1109,15 +1575,10 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
             document(30.0, 30, Some(audio(vec![clip])), json!({}), vec![])
         }
     };
-    let rejected = |gain: &str, in_template: bool| {
-        let error = crate::json::parse_value(&document(gain, in_template)).unwrap_err();
-        let diagnostic = &error.diagnostics()[0];
-        assert_eq!(
-            diagnostic.code, "audio.invalid",
-            "{gain}: {}",
-            diagnostic.message
-        );
-        (diagnostic.message.clone(), diagnostic.path.clone())
+    let rejected_gain = |gain: &str, in_template: bool| {
+        let (code, path, message) = rejected(&document(gain, in_template));
+        assert_eq!(code, "audio.invalid", "{gain}: {message}");
+        (message, path)
     };
     for (gain, read) in [
         ("=node(1, 'opacity')", "reads node 1"),
@@ -1129,108 +1590,61 @@ fn gains_that_read_what_audio_has_no_value_for_are_rejected() {
             "only available inside a composition template",
         ),
     ] {
-        let (message, path) = rejected(gain, false);
+        let (message, path) = rejected_gain(gain, false);
         assert!(message.contains(read), "{message}");
         assert!(message.contains("clip `c` gain"), "{message}");
         assert_eq!(path, "/audio/clips/0/gain");
     }
-    let (message, path) = rejected("=prop('missing')", true);
+    let (message, path) = rejected_gain("=prop('missing')", true);
     assert!(message.contains("unknown prop `missing`"), "{message}");
     assert_eq!(path, "/compositions/sound/audio/clips/0/gain");
     composition(&document("=prop('level') * time", true));
 }
 
-/// A composition whose output plays `clips` template clips one inside another, down to a template
-/// with a sounding audio clip and `leaf_layers` layers. Each clip costs its `merge` and itself.
-fn nested_clips(clips: usize, leaf_layers: Vec<Value>) -> Value {
+/// `depth` templates, each placing the one before it, the first of which has sound, and a root
+/// that places the last.
+fn nested_placements(depth: usize) -> Value {
     let mut compositions = serde_json::Map::new();
     compositions.insert(
         "t0".to_string(),
         template(
             30.0,
             30,
-            Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
-            leaf_layers,
+            Some(audio(vec![audio_clip("c", "tone", 0.0, 0.1, json!({}))])),
+            vec![],
         ),
     );
-    for level in 1..clips {
+    for level in 1..depth {
+        let plays = placed("p", &format!("t{}", level - 1), json!({}));
         compositions.insert(
             format!("t{level}"),
-            template(
-                30.0,
-                30,
-                None,
-                vec![clip_node(
-                    json!({ "composition": format!("t{}", level - 1) }),
-                )],
-            ),
+            template(30.0, 30, Some(audio(vec![plays])), vec![]),
         );
     }
     document(
         30.0,
         30,
-        None,
+        Some(audio(vec![placed(
+            "p",
+            &format!("t{}", depth - 1),
+            json!({}),
+        )])),
         Value::Object(compositions),
-        vec![clip_node(
-            json!({ "composition": format!("t{}", clips - 1) }),
-        )],
+        vec![],
     )
 }
 
 #[test]
-fn audio_is_allowed_exactly_the_depth_limit_of_nodes() {
+fn audio_places_compositions_down_to_the_depth_limit() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
-    // The output and each clip's `merge` and clip are 47 nodes, so the leaf's source is the 48th.
-    let clips = crate::scope::MAX_GRAPH_DEPTH as usize / 2 - 1;
-    let allowed = composition(&nested_clips(clips, vec![]));
-    let mixed = mix(&allowed, &provider, 0, 64, 64);
-    assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
-    // A layer in the leaf puts the `merge`'s inputs a node deeper, which loading rejects, as it
-    // does nesting past the limit before any sound.
-    for too_deep in [
-        nested_clips(clips, vec![json!({ "type": "background" })]),
-        nested_clips(clips * 2, vec![]),
-    ] {
-        let error = crate::json::parse_value(&too_deep).unwrap_err();
-        assert!(
-            error.to_string().contains("more than 48 nodes deep"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
-fn audio_allows_a_deep_read_of_an_input_a_render_reads_first() {
-    // The merge's base, a background, is also the 49th node read through its overlay.
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "background" }),
-        json!({ "id": 2, "type": "clip", "params": { "composition": "sound" } }),
-        json!({ "id": 3, "type": "merge" }),
-        json!({ "id": 4, "type": "media_output" }),
-    ];
-    let mut connections = vec![
-        json!({ "from_node": 1, "to_node": 3, "to_port": "base" }),
-        json!({ "from_node": 2, "to_node": 3, "to_port": "mask" }),
-        json!({ "from_node": 3, "to_node": 4, "to_port": "source" }),
-    ];
-    for id in 10..56 {
-        nodes.push(json!({ "id": id, "type": "transform" }));
-        let from = if id == 10 { 1 } else { id - 1 };
-        connections.push(json!({ "from_node": from, "to_node": id, "to_port": "source" }));
-    }
-    connections.push(json!({ "from_node": 55, "to_node": 3, "to_port": "overlay" }));
-    let sound = template(
-        30.0,
-        30,
-        Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
-        vec![],
-    );
-    let mut document = document(30.0, 30, None, json!({ "sound": sound }), vec![]);
-    document["nodes"] = nodes.into();
-    document["connections"] = connections.into();
-    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
-    let mixed = mix(&composition(&document), &provider, 0, 64, 64);
-    assert!(mixed.iter().any(|sample| *sample > 0.0), "{mixed:?}");
+    let depth = crate::scope::MAX_GRAPH_DEPTH as usize;
+    let allowed = composition(&nested_placements(depth));
+    let mixed = mix(&allowed, &provider, 0, 1_024, 1_024);
+    assert!(mixed.iter().any(|sample| *sample > 0.0));
+    let too_deep = composition(&nested_placements(depth + 1));
+    let error = plan(&too_deep, None, 0, 512).unwrap_err();
+    assert_eq!(error.code(), "audio.limit");
+    assert!(error.to_string().contains("more than 48 deep"), "{error}");
 }
 
 #[test]
@@ -1239,29 +1653,71 @@ fn nested_audio_sounds_right_after_a_parent_loop_restarts() {
     let document = document(
         30.0,
         120,
-        None,
+        Some(audio(vec![placed(
+            "p",
+            "outer",
+            json!({ "on_end": "loop" }),
+        )])),
         json!({
             "blip": template(
                 30.0,
                 30,
-                Some(audio(vec![audio_clip("c", "tone", 0, 200, json!({}))])),
+                Some(audio(vec![audio_clip("c", "tone", 0.0, 0.2, json!({}))])),
                 vec![],
             ),
             "outer": template(
                 30.0,
                 30,
-                None,
-                vec![clip_node(json!({ "composition": "blip", "duration_frames": 1 }))],
+                Some(audio(vec![placed("p", "blip", json!({ "duration_frames": 1 }))])),
+                vec![],
             ),
         }),
-        vec![clip_node(
-            json!({ "composition": "outer", "on_end": "loop" }),
-        )],
+        vec![],
     );
     let composition = composition(&document);
     // The restart is at sample 48000, 384 samples into the interval; the blip lasts 1 frame.
     let mixed = mix(&composition, &provider, 47_616, 512, 512);
     assert!(mixed[..384].iter().all(|sample| *sample == 0.0));
+    assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
+    assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_loop_inside_a_loop_sounds_after_the_outer_wrap() {
+    let provider = TestProvider::with(&[("tone", constant(1.0, 3.0))]);
+    let burst = template(
+        30.0,
+        90,
+        Some(audio(vec![audio_clip("c", "tone", 0.0, 2.0, json!({}))])),
+        vec![],
+    );
+    let outer = template(
+        30.0,
+        90,
+        Some(audio(vec![placed(
+            "p",
+            "burst",
+            json!({ "range_end_frame": 10, "on_end": "loop" }),
+        )])),
+        vec![],
+    );
+    let document = document(
+        30.0,
+        120,
+        Some(audio(vec![placed(
+            "p",
+            "outer",
+            json!({ "range_end_frame": 30, "on_end": "loop" }),
+        )])),
+        json!({ "burst": burst, "outer": outer }),
+        vec![],
+    );
+    let composition = composition(&document);
+    let mixed = mix(&composition, &provider, 47_616, 512, 512);
+    // Both loops restart at sample 48000, 384 samples into the interval, and the cut fades out
+    // into it.
+    assert!((f64::from(mixed[100]) - 284.0 / 384.0).abs() < 1e-6);
+    assert!(mixed[384].abs() < 1e-6);
     assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
     assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
 }
@@ -1275,8 +1731,8 @@ fn props_set_by_expression_move_the_gain_between_control_points() {
         Some(audio(vec![audio_clip(
             "c",
             "tone",
-            0,
-            1_500,
+            0.0,
+            1.5,
             json!({ "gain": "=prop('level')" }),
         )])),
         vec![],
@@ -1285,20 +1741,24 @@ fn props_set_by_expression_move_the_gain_between_control_points() {
     let mut outer = template(
         30.0,
         120,
-        None,
-        vec![clip_node(
-            json!({ "composition": "inner", "props": { "level": "=prop('level') * 2" } }),
-        )],
+        Some(audio(vec![placed(
+            "p",
+            "inner",
+            json!({ "props": { "level": "=prop('level') * 2" } }),
+        )])),
+        vec![],
     );
     outer["props"] = json!({ "level": { "type": "number", "default": 0 } });
     let document = document(
         30.0,
         120,
-        None,
+        Some(audio(vec![placed(
+            "p",
+            "outer",
+            json!({ "props": { "level": "=time" } }),
+        )])),
         json!({ "inner": inner, "outer": outer }),
-        vec![clip_node(
-            json!({ "composition": "outer", "props": { "level": "=time" } }),
-        )],
+        vec![],
     );
     let composition = composition(&document);
     let mixed = mix(&composition, &provider, 0, RATE / 2, RATE / 2);
@@ -1313,8 +1773,8 @@ fn props_set_by_expression_move_the_gain_between_control_points() {
     }
 }
 
-/// `levels` templates, each playing the one before it twice, the first of which has sound, and a
-/// root that plays the last once.
+/// `levels` templates, each placing the one before it twice, the first of which has sound, and a
+/// root that places the last once.
 fn fan_out(levels: usize) -> Value {
     let mut compositions = serde_json::Map::new();
     compositions.insert(
@@ -1322,52 +1782,53 @@ fn fan_out(levels: usize) -> Value {
         template(
             30.0,
             30,
-            Some(audio(vec![audio_clip("c", "tone", 0, 100, json!({}))])),
+            Some(audio(vec![audio_clip("c", "tone", 0.0, 0.1, json!({}))])),
             vec![],
         ),
     );
     for level in 1..levels {
-        let plays = clip_node(json!({ "composition": format!("t{}", level - 1) }));
+        let previous = format!("t{}", level - 1);
+        let plays = vec![
+            placed("a", &previous, json!({})),
+            placed("b", &previous, json!({})),
+        ];
         compositions.insert(
             format!("t{level}"),
-            template(30.0, 30, None, vec![plays.clone(), plays]),
+            template(30.0, 30, Some(audio(plays)), vec![]),
         );
     }
     document(
         30.0,
         30,
-        None,
+        Some(audio(vec![placed(
+            "p",
+            &format!("t{}", levels - 1),
+            json!({}),
+        )])),
         Value::Object(compositions),
-        vec![clip_node(
-            json!({ "composition": format!("t{}", levels - 1) }),
-        )],
+        vec![],
     )
 }
 
 #[test]
-fn templates_that_play_sound_too_many_times_fail_validation_quickly() {
+fn templates_placed_too_many_times_fail_validation_quickly() {
     for levels in [14, 40] {
         let started = std::time::Instant::now();
-        let error = crate::json::parse_value(&fan_out(levels)).unwrap_err();
-        let diagnostic = &error.diagnostics()[0];
-        assert_eq!(diagnostic.code, "audio.invalid", "{levels} levels");
-        assert!(
-            diagnostic.message.contains("at most 4096"),
-            "{}",
-            diagnostic.message
-        );
+        let (code, _, message) = rejected(&fan_out(levels));
+        assert_eq!(code, "audio.invalid", "{levels} levels");
+        assert!(message.contains("at most 4096"), "{message}");
         assert!(started.elapsed().as_secs_f64() < 2.0, "{levels} levels");
     }
     composition(&fan_out(10));
 }
 
 #[test]
-fn planning_stops_when_too_many_clips_play_at_once() {
+fn planning_stops_when_too_many_placements_play_at_once() {
     let wide = composition(&fan_out(11));
     let error = plan(&wide, None, 0, 512).unwrap_err();
     assert_eq!(error.code(), "audio.limit");
     assert!(
-        error.to_string().contains("clips and time remaps"),
+        error.to_string().contains("placements of compositions"),
         "{error}"
     );
     let within = composition(&fan_out(10));
@@ -1382,7 +1843,7 @@ fn the_preview_plan_has_a_size_limit() {
             frames,
             Some(json!({
                 "tracks": [{ "id": "main", "gain": "=0.5 + sin(time) / 2" }],
-                "clips": [audio_clip("c", "tone", 0, 1_000, json!({}))]
+                "clips": [audio_clip("c", "tone", 0.0, 1.0, json!({}))]
             })),
             json!({}),
             vec![],
@@ -1396,130 +1857,40 @@ fn the_preview_plan_has_a_size_limit() {
     plan::preview_plan_within(&animated(300, 30.0), None, 5_000).unwrap();
 }
 
-/// A root whose output shows `chain`, from the output down, ending in a clip that plays a
-/// template with two seconds of sound. A `switch` selects its next node over a background.
-fn chained(chain: Vec<Value>) -> Composition {
-    let mut nodes = vec![
-        json!({ "id": 1, "type": "background" }),
-        json!({ "id": 2, "type": "media_output" }),
-    ];
-    let mut connections = vec![json!({ "from_node": 5, "to_node": 2, "to_port": "source" })];
-    let last = chain.len() - 1;
-    for (index, mut node) in chain.into_iter().enumerate() {
-        let id = 5 + index as u64;
-        node["id"] = json!(id);
-        if index < last {
-            let ports: &[(u64, &str)] = if node["type"] == "switch" {
-                &[(id + 1, "layers"), (1, "layers")]
-            } else {
-                &[(id + 1, "source")]
-            };
-            for (from, port) in ports {
-                connections.push(json!({ "from_node": from, "to_node": id, "to_port": port }));
-            }
-        }
-        nodes.push(node);
-    }
-    let burst = template(
-        30.0,
-        90,
-        Some(audio(vec![audio_clip("c", "tone", 0, 2_000, json!({}))])),
-        vec![],
-    );
-    composition(&json!({
-        "timeline": { "fps": 30, "duration_frames": 120 },
-        "render_settings": { "width": 4, "height": 4 },
-        "compositions": { "burst": burst },
-        "nodes": nodes,
-        "connections": connections
-    }))
-}
-
-/// A clip that loops the first `end` frames of its source.
-fn looping_clip(end: i64) -> Value {
-    clip_node(json!({ "range_end_frame": end, "on_end": "loop" }))
-}
-
-fn burst_clip() -> Value {
-    clip_node(json!({ "composition": "burst" }))
-}
-
-#[test]
-fn a_switch_under_a_looping_clip_sounds_after_the_wrap() {
-    let switch = json!({
-        "type": "switch", "params": { "selected_layer": "=if(frame >= 0, 0, 1)" }
-    });
-    let bare = chained(vec![looping_clip(30), burst_clip()]);
-    let switched = chained(vec![looping_clip(30), switch, burst_clip()]);
-    // The loop restarts at sample 48000, 384 samples into the interval.
-    let expected = plan(&bare, None, 47_616, 512).unwrap();
-    assert!(
-        expected
-            .segments
-            .iter()
-            .any(|segment| segment.start == 48_000)
-    );
-    assert_eq!(plan(&switched, None, 47_616, 512).unwrap(), expected);
-}
-
-#[test]
-fn a_loop_inside_a_loop_sounds_after_the_outer_wrap() {
-    let provider = TestProvider::with(&[("tone", constant(1.0, 3.0))]);
-    let switch = json!({
-        "type": "switch", "params": { "selected_layer": "=if(frame >= 0, 0, 1)" }
-    });
-    let composition = chained(vec![
-        looping_clip(30),
-        looping_clip(10),
-        switch,
-        burst_clip(),
-    ]);
-    let mixed = mix(&composition, &provider, 47_616, 512, 512);
-    // Both loops restart at sample 48000, 384 samples into the interval, and the cut fades out
-    // into it.
-    assert!((f64::from(mixed[100]) - 284.0 / 384.0).abs() < 1e-6);
-    assert!(mixed[384].abs() < 1e-6);
-    assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
-    assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
-}
-
 #[test]
 fn audio_with_too_many_tracks_or_clips_fails_validation() {
     let tracks: Vec<Value> = (0..=MAX_AUDIO_TRACKS)
         .map(|index| json!({ "id": format!("t{index}") }))
         .collect();
-    let error = crate::json::parse_value(&document(
+    let (code, _, message) = rejected(&document(
         30.0,
         30,
         Some(json!({ "tracks": tracks, "clips": [] })),
         json!({}),
         vec![],
-    ))
-    .unwrap_err();
-    assert_eq!(error.diagnostics()[0].code, "audio.invalid");
-    assert!(error.diagnostics()[0].message.contains("at most 512"));
+    ));
+    assert_eq!(code, "audio.invalid");
+    assert!(message.contains("at most 512"));
     let clips: Vec<Value> = (0..=MAX_AUDIO_CLIPS)
-        .map(|index| audio_clip(&format!("c{index}"), "tone", 0, 10, json!({})))
+        .map(|index| audio_clip(&format!("c{index}"), "tone", 0.0, 0.01, json!({})))
         .collect();
-    let error = crate::json::parse_value(&document(
+    let (_, _, message) = rejected(&document(
         30.0,
         30,
         Some(audio(clips.clone())),
         json!({}),
         vec![],
-    ))
-    .unwrap_err();
-    assert!(error.diagnostics()[0].message.contains("at most 8192"));
+    ));
+    assert!(message.contains("at most 8192"));
     // The same limits hold inside a template.
-    let error = crate::json::parse_value(&document(
+    let (_, _, message) = rejected(&document(
         30.0,
         30,
         None,
         json!({ "inner": template(30.0, 30, Some(audio(clips)), vec![]) }),
         vec![],
-    ))
-    .unwrap_err();
-    assert!(error.diagnostics()[0].message.contains("at most 8192"));
+    ));
+    assert!(message.contains("at most 8192"));
 }
 
 #[test]
@@ -1530,8 +1901,8 @@ fn planning_does_not_look_at_clips_that_are_not_playing() {
             audio_clip(
                 &format!("late{index}"),
                 "tone",
-                600_000 + index as u64,
-                100,
+                600.0 + index as f64 / 1_000.0,
+                0.1,
                 json!({ "track_id": track }),
             )
         })
@@ -1539,8 +1910,8 @@ fn planning_does_not_look_at_clips_that_are_not_playing() {
     clips.push(audio_clip(
         "now",
         "tone",
-        0,
-        100,
+        0.0,
+        0.1,
         json!({ "track_id": "t0" }),
     ));
     let tracks: Vec<Value> = (0..MAX_AUDIO_TRACKS)
@@ -1567,7 +1938,7 @@ fn a_templates_audio_sources_are_listed_with_the_template() {
         30.0,
         30,
         None,
-        json!({ "blip": template(30.0, 30, Some(audio(vec![audio_clip("c", "tone.wav", 0, 100, json!({}))])), vec![]) }),
+        json!({ "blip": template(30.0, 30, Some(audio(vec![audio_clip("c", "tone.wav", 0.0, 0.1, json!({}))])), vec![]) }),
         vec![],
     ));
     let inventory = composition.media_dependencies();
@@ -1580,6 +1951,7 @@ fn a_templates_audio_sources_are_listed_with_the_template() {
             track: "main".to_string(),
             clip: "c".to_string(),
             index: 0,
+            prop: None,
         }
     );
 }
@@ -1587,7 +1959,7 @@ fn a_templates_audio_sources_are_listed_with_the_template() {
 #[test]
 fn a_plan_has_a_size_limit() {
     let clips: Vec<Value> = (0..64)
-        .map(|index| audio_clip(&format!("c{index}"), "tone", 0, 1_000, json!({})))
+        .map(|index| audio_clip(&format!("c{index}"), "tone", 0.0, 1.0, json!({})))
         .collect();
     let composition = composition(&document(
         30.0,
@@ -1652,37 +2024,43 @@ fn mix_fixtures() -> Vec<MixCase> {
         )
     };
     let main = || json!([{ "id": "main" }]);
-    let clip = |id: &str, start_ms: u64, duration_ms: u64| {
-        audio_clip(id, "tone", start_ms, duration_ms, json!({}))
-    };
+    let clip =
+        |id: &str, start: f64, duration: f64| audio_clip(id, "tone", start, duration, json!({}));
     let on = |track: &str, mut clip: Value| {
         clip["track_id"] = json!(track);
         clip
     };
-    let long_clip = || clip("clip", 100, 1_000);
-    let overlap = |id: &str, source: &str| audio_clip(id, source, 0, 1_000, json!({}));
+    let long_clip = || clip("clip", 0.1, 1.0);
+    let overlap = |id: &str, source: &str| audio_clip(id, source, 0.0, 1.0, json!({}));
     let overlap_sources = || {
         vec![
             ("up", vec![[0.8, -0.8]], 96_000),
             ("down", vec![[-0.8, 0.8]], 96_000),
         ]
     };
-    let templated = |clip: Value| {
+    let templated = |placement: Value| {
+        let mut burst = burst_template(
+            30.0,
+            "tone",
+            json!({ "gain": "=0.5 + prop('lift')", "fade_in_seconds": 0.02 }),
+        );
+        burst["props"] = json!({ "lift": { "type": "number", "default": 0 } });
+        let outer = template(
+            30.0,
+            90,
+            Some(audio(vec![placed(
+                "p",
+                "burst",
+                json!({ "start_frame": 3 }),
+            )])),
+            vec![],
+        );
         document(
             30.0,
             90,
-            None,
-            json!({
-                "burst": burst_template(30.0, "tone", json!({ "gain": "=0.5 + prop('lift')", "fade_in_ms": 20 })),
-            })
-            .as_object()
-            .map(|templates| {
-                let mut templates = templates.clone();
-                templates["burst"]["props"] = json!({ "lift": { "type": "number", "default": 0 } });
-                Value::Object(templates)
-            })
-            .unwrap(),
-            vec![clip_node(clip)],
+            Some(audio(vec![placement])),
+            json!({ "burst": burst, "outer": outer }),
+            vec![],
         )
     };
 
@@ -1694,9 +2072,9 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    100,
-                    1_000,
-                    json!({ "source_start_ms": 2 }),
+                    0.1,
+                    1.0,
+                    json!({ "range_start_seconds": 0.002 }),
                 )],
             ),
             tone(),
@@ -1710,8 +2088,8 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    100,
-                    1_000,
+                    0.1,
+                    1.0,
                     json!({ "gain": 0.25 }),
                 )],
             ),
@@ -1749,14 +2127,14 @@ fn mix_fixtures() -> Vec<MixCase> {
         ),
         mix_fixture(
             "a short clip fades over half its length",
-            root(main(), vec![clip("clip", 0, 10)]),
+            root(main(), vec![clip("clip", 0.0, 0.01)]),
             tone(),
             232,
             16,
         ),
         mix_fixture(
             "a very short clip fades over half its length",
-            root(main(), vec![clip("clip", 0, 1)]),
+            root(main(), vec![clip("clip", 0.0, 0.001)]),
             tone(),
             16,
             40,
@@ -1766,8 +2144,8 @@ fn mix_fixtures() -> Vec<MixCase> {
             root(
                 json!([{ "id": "solo", "solo": true }, { "id": "other" }]),
                 vec![
-                    on("solo", clip("kept", 0, 1_000)),
-                    on("other", clip("dropped", 0, 1_000)),
+                    on("solo", clip("kept", 0.0, 1.0)),
+                    on("other", clip("dropped", 0.0, 1.0)),
                 ],
             ),
             tone(),
@@ -1779,8 +2157,8 @@ fn mix_fixtures() -> Vec<MixCase> {
             root(
                 json!([{ "id": "muted", "muted": true }, { "id": "audible" }]),
                 vec![
-                    on("muted", clip("dropped", 0, 1_000)),
-                    on("audible", clip("kept", 0, 1_000)),
+                    on("muted", clip("dropped", 0.0, 1.0)),
+                    on("audible", clip("kept", 0.0, 1.0)),
                 ],
             ),
             tone(),
@@ -1813,14 +2191,17 @@ fn mix_fixtures() -> Vec<MixCase> {
         ),
         mix_fixture(
             "a source shorter than its clip ends in silence",
-            root(main(), vec![clip("clip", 0, 1_000)]),
+            root(main(), vec![clip("clip", 0.0, 1.0)]),
             vec![("tone", pattern.clone(), 1_000)],
             992,
             16,
         ),
         mix_fixture(
             "a window can span the gap between two clips",
-            root(main(), vec![clip("first", 0, 10), clip("second", 11, 10)]),
+            root(
+                main(),
+                vec![clip("first", 0.0, 0.01), clip("second", 0.011, 0.01)],
+            ),
             tone(),
             470,
             80,
@@ -1831,7 +2212,7 @@ fn mix_fixtures() -> Vec<MixCase> {
             // platforms' math libraries, and these gains are compared exactly.
             root(
                 json!([{ "id": "main", "gain": "=4 * fract(time * 3) * (1 - fract(time * 3))" }]),
-                vec![clip("clip", 0, 2_000)],
+                vec![clip("clip", 0.0, 2.0)],
             ),
             tone(),
             1_000,
@@ -1844,9 +2225,9 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    0,
-                    100,
-                    json!({ "fade_in_ms": 60, "fade_out_ms": 60 }),
+                    0.0,
+                    0.1,
+                    json!({ "fade_in_seconds": 0.06, "fade_out_seconds": 0.06 }),
                 )],
             ),
             tone(),
@@ -1860,12 +2241,12 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    0,
-                    100,
+                    0.0,
+                    0.1,
                     json!({
-                        "fade_in_ms": 60,
+                        "fade_in_seconds": 0.06,
                         "fade_in_curve": "linear",
-                        "fade_out_ms": 60,
+                        "fade_out_seconds": 0.06,
                         "fade_out_curve": "s_curve",
                     }),
                 )],
@@ -1879,13 +2260,13 @@ fn mix_fixtures() -> Vec<MixCase> {
             root(
                 main(),
                 vec![
-                    audio_clip("a", "tone", 0, 60, json!({ "fade_out_ms": 30 })),
+                    audio_clip("a", "tone", 0.0, 0.06, json!({ "fade_out_seconds": 0.03 })),
                     audio_clip(
                         "b",
                         "tone",
-                        30,
-                        60,
-                        json!({ "fade_in_ms": 30, "source_start_ms": 7 }),
+                        0.03,
+                        0.06,
+                        json!({ "fade_in_seconds": 0.03, "range_start_seconds": 0.007 }),
                     ),
                 ],
             ),
@@ -1900,9 +2281,9 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    100,
-                    1_000,
-                    json!({ "speed": 1.5, "source_start_ms": 2 }),
+                    0.1,
+                    1.0,
+                    json!({ "speed": 1.5, "range_start_seconds": 0.002 }),
                 )],
             ),
             tone(),
@@ -1916,8 +2297,8 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    100,
-                    1_000,
+                    0.1,
+                    1.0,
                     json!({ "reverse": true, "speed": 0.75 }),
                 )],
             ),
@@ -1932,9 +2313,12 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    0,
-                    1_000,
-                    json!({ "loop_ms": 1, "speed": 0.75, "source_start_ms": 1 }),
+                    0.0,
+                    1.0,
+                    json!({
+                        "range_start_seconds": 0.001, "range_end_seconds": 0.002,
+                        "on_end": "loop", "speed": 0.75
+                    }),
                 )],
             ),
             tone(),
@@ -1948,9 +2332,12 @@ fn mix_fixtures() -> Vec<MixCase> {
                 vec![audio_clip(
                     "clip",
                     "tone",
-                    0,
-                    1_000,
-                    json!({ "loop_ms": 1, "reverse": true, "speed": 1.25 }),
+                    0.0,
+                    1.0,
+                    json!({
+                        "range_end_seconds": 0.001, "on_end": "loop",
+                        "reverse": true, "speed": 1.25
+                    }),
                 )],
             ),
             tone(),
@@ -1962,8 +2349,8 @@ fn mix_fixtures() -> Vec<MixCase> {
             root(
                 main(),
                 vec![
-                    audio_clip("left", "tone", 0, 1_000, json!({ "pan": -0.5 })),
-                    audio_clip("right", "tone", 0, 1_000, json!({ "pan": 1, "gain": 0.5 })),
+                    audio_clip("left", "tone", 0.0, 1.0, json!({ "pan": -0.5 })),
+                    audio_clip("right", "tone", 0.0, 1.0, json!({ "pan": 1, "gain": 0.5 })),
                 ],
             ),
             tone(),
@@ -1971,20 +2358,36 @@ fn mix_fixtures() -> Vec<MixCase> {
             16,
         ),
         mix_fixture(
-            "a template plays at its clip's placement",
-            templated(json!({ "composition": "burst", "start_frame": 10 })),
+            "a template plays at its placement",
+            templated(placed("p", "burst", json!({ "start_frame": 10 }))),
             tone(),
             39_000,
             2_000,
         ),
         mix_fixture(
-            "a looped window cuts and restarts its template",
-            templated(
-                json!({ "composition": "burst", "range_start_frame": 10, "range_end_frame": 20, "on_end": "loop" }),
-            ),
+            "a looped range cuts and restarts its template",
+            templated(placed(
+                "p",
+                "burst",
+                json!({ "range_start_frame": 10, "range_end_frame": 20, "on_end": "loop" }),
+            )),
             tone(),
             15_600,
             1_000,
+        ),
+        mix_fixture(
+            "a placement fades what it places, nested",
+            templated(placed(
+                "p",
+                "outer",
+                json!({
+                    "start_frame": 2, "gain": 0.5, "fade_in_seconds": 0.75,
+                    "fade_out_seconds": 0.25, "duration_frames": 30
+                }),
+            )),
+            tone(),
+            30_000,
+            30_000,
         ),
     ]
 }
@@ -2028,6 +2431,11 @@ fn assert_same_mix(actual: &[f32], expected: &[f32], what: &str) {
 fn the_preview_mixer_matches_the_render_mixer() {
     for case in mix_fixtures() {
         let (rendered, preview) = both_mixers(&case);
+        assert!(
+            rendered.iter().any(|sample| *sample != 0.0) || case.name.contains("silent"),
+            "{} sounds",
+            case.name
+        );
         let (start, frames) = (case.start_sample, case.frames);
         assert_same_mix(&preview.mix(start, frames), &rendered, case.name);
         let half = frames / 2;

@@ -1410,8 +1410,8 @@ mod tests {
                 "audio": {
                     "tracks": [{ "id": "a" }],
                     "clips": [{
-                        "id": "tone", "source_id": "tone.wav", "track_id": "a", "start_ms": 0,
-                        "duration_ms": "=round(media_duration('tone.wav') * 1000)"
+                        "id": "tone", "source": "tone.wav", "track_id": "a", "start_seconds": 0,
+                        "duration_seconds": "=media_duration('tone.wav')"
                     }]
                 },
                 "nodes": [
@@ -1425,7 +1425,12 @@ mod tests {
         let rounded_up = document("=ceil(media_duration('clip.mp4') * fps)");
         let composition = crate::json::parse_value_with_store(&rounded_up, &store).unwrap();
         assert_eq!(composition.timeline().duration_frames, 60);
-        assert_eq!(composition.audio().unwrap().clips[0].duration_ms, 500);
+        let crate::audio::AudioContent::Media(tone) =
+            &composition.audio().unwrap().clips[0].content
+        else {
+            panic!("a clip of media");
+        };
+        assert_eq!(tone.duration_seconds, 0.5);
 
         let missing = document("=media_frames('missing.mp4')");
         let error = crate::json::parse_value_with_store(&missing, &store).unwrap_err();

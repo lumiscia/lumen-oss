@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result, anyhow, bail};
 use lumen_engine::{
-    audio::AudioClip,
+    audio::MediaAudio,
     node::{
         DEFAULT_OUTPUT, EnumDef, InputPortDef, MediaParam, NodeCategory, NodeKind, NodeParams,
         NodeSchemaDef, PortKind, PropertyDef, PropertyKind,
@@ -68,8 +68,8 @@ fn render_schema() -> Result<String> {
     defs.extend(value_defs_json());
     defs.extend(kind_defs_json()?);
     schema["$defs"] = Value::Object(defs);
-    for media in AudioClip::MEDIA_PARAMS {
-        schema["$defs"]["audioClip"]["properties"][media.param]["x-lumen-media"] =
+    for media in MediaAudio::MEDIA_PARAMS {
+        schema["$defs"]["mediaAudioClip"]["properties"][media.param]["x-lumen-media"] =
             media_json(media);
     }
     Ok(format!("{}\n", serde_json::to_string_pretty(&schema)?))

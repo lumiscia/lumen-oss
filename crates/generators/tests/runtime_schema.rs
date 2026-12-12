@@ -77,6 +77,7 @@ fn media_inventory_matches_the_schema() {
         track: "music".to_string(),
         clip: "a".to_string(),
         index: 2,
+        prop: Some("film".to_string()),
     };
     let node = MediaLocation::Node(param(None));
     assert_valid(
