@@ -1401,9 +1401,11 @@ export const expressionReservedNames = [
 export type AlphaMode = "straight" | "premultiplied";
 export type AudioClip = {
   readonly duration_ms: number;
-  /** Milliseconds the clip rises from silence over at its start, on an equal-power curve. */
+  readonly fade_in_curve?: AudioFadeCurve;
+  /** Milliseconds the clip rises from silence over at its start, on `fade_in_curve`. */
   readonly fade_in_ms?: number;
-  /** Milliseconds the clip falls to silence over at its end, on an equal-power curve. */
+  readonly fade_out_curve?: AudioFadeCurve;
+  /** Milliseconds the clip falls to silence over at its end, on `fade_out_curve`. */
   readonly fade_out_ms?: number;
   /** Gain, 1 by default. An expression is evaluated in the time of the composition the audio is in, and reads `frame`, `time`, `fps`, `width`, `height` and props. */
   readonly gain?: ExpressionValue<number>;
@@ -1423,6 +1425,8 @@ export type AudioClip = {
   readonly start_ms: number;
   readonly track_id: string;
 };
+/** A fade's shape, `equal_power` by default: `sin` of the way through it, which keeps the loudness of a crossfade between different sounds. `linear`, and `s_curve`, which eases in and out, keep the level of a crossfade between two takes of the same sound. A clip fading out while another fades in, over the same time on the same curve, crossfades into it. */
+export type AudioFadeCurve = "equal_power" | "linear" | "s_curve";
 /** Audio tracks and clips. A template's audio plays wherever a `clip` plays the template, following the clip's start, duration, offset, speed and end. */
 export type AudioTimeline = {
   readonly clips: readonly AudioClip[];

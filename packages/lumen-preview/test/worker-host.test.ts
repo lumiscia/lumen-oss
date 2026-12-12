@@ -73,8 +73,31 @@ class FakeController {
   #composition: string | null = null;
   #frame = 0;
   #scale = 1;
-  audioTimeline() {
+  audioSources = new Map<string, Float32Array>();
+  planAudio() {
     return undefined;
+  }
+  /** Plays each source's first sample at each frame its pieces cover, to show what it was given. */
+  mixAudio(pieces: Float64Array, frames: number) {
+    const output = new Float32Array(frames * 2);
+    for (let at = 0; at < pieces.length; at += 3) {
+      for (
+        let frame = pieces[at] ?? 0;
+        frame < (pieces[at] ?? 0) + (pieces[at + 2] ?? 0);
+        frame++
+      ) {
+        for (const samples of this.audioSources.values()) {
+          output[frame * 2] = (output[frame * 2] ?? 0) + (samples[0] ?? 0);
+        }
+      }
+    }
+    return output;
+  }
+  removeAudioSource(id: string) {
+    this.audioSources.delete(id);
+  }
+  setAudioSource(id: string, samples: Float32Array) {
+    this.audioSources.set(id, samples);
   }
   clear() {
     for (const ids of Object.values(stored)) {
@@ -335,6 +358,36 @@ describe("createLumenPreviewWorkerHost", () => {
       error: null,
       result: null,
     });
+  });
+
+  it("mixes chunks from the audio sources it holds, sending the samples back", async () => {
+    await startWorker();
+    const transfers: Transferable[][] = [];
+    vi.stubGlobal("postMessage", (event: LumenPreviewWorkerEvent, transfer: Transferable[]) => {
+      sent.push(event);
+      transfers.push(transfer);
+    });
+    const mix = (generation: number) =>
+      receive({
+        frames: 4,
+        generation,
+        pieces: new Float64Array([1, 0, 2]),
+        startSample: 12_000,
+        type: "mix-audio",
+      });
+    receive({ id: "a", samples: new Float32Array([0.25, 0.25]), type: "set-audio-source" });
+    mix(3);
+    receive({ id: "a", type: "remove-audio-source" });
+    mix(4);
+    await settle();
+
+    const chunks = sent.filter((event) => event.type === "chunk");
+    expect(chunks.map(({ generation, samples }) => [generation, Array.from(samples)])).toEqual([
+      [3, [0, 0, 0.25, 0, 0.25, 0, 0, 0]],
+      [4, [0, 0, 0, 0, 0, 0, 0, 0]],
+    ]);
+    expect(chunks[0]).toMatchObject({ channelCount: 2, frames: 4, startSample: 12_000 });
+    expect(transfers.at(-1)).toEqual([chunks[1]?.samples.buffer]);
   });
 
   it("answers engine calls without loading or drawing anything", async () => {

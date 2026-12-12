@@ -425,6 +425,71 @@ describe("Composition audio", () => {
     });
   });
 
+  test("passes fade curves, and crossfades from the clip before on the track", () => {
+    const composition = new Composition();
+
+    composition
+      .addAudio({ source: "audio:a", startSeconds: 0, durationSeconds: 2, fadeOutSeconds: 0.25 })
+      .addAudio({ source: "audio:v", startSeconds: 0, durationSeconds: 4, trackId: "voice" })
+      .addAudio({
+        source: "audio:b",
+        startSeconds: 1.5,
+        durationSeconds: 2,
+        crossfadeSeconds: 0.5,
+        fadeInCurve: "linear",
+        fadeOutCurve: "s_curve",
+        fadeOutSeconds: 1,
+      });
+
+    expect(composition.toJSON().audio?.clips).toEqual([
+      {
+        duration_ms: 2_000,
+        fade_out_curve: "linear",
+        fade_out_ms: 500,
+        id: "main-clip-1",
+        source_id: "audio:a",
+        start_ms: 0,
+        track_id: "main",
+      },
+      {
+        duration_ms: 4_000,
+        id: "voice-clip-1",
+        source_id: "audio:v",
+        start_ms: 0,
+        track_id: "voice",
+      },
+      {
+        duration_ms: 2_000,
+        fade_in_curve: "linear",
+        fade_in_ms: 500,
+        fade_out_curve: "s_curve",
+        fade_out_ms: 1_000,
+        id: "main-clip-2",
+        source_id: "audio:b",
+        start_ms: 1_500,
+        track_id: "main",
+      },
+    ]);
+    expect(() =>
+      composition.addAudio({
+        source: "audio:c",
+        startSeconds: 0,
+        durationSeconds: 1,
+        trackId: "empty",
+        crossfadeSeconds: 0.5,
+      }),
+    ).toThrow("which has none");
+    expect(() =>
+      composition.addAudio({
+        source: "audio:c",
+        startSeconds: 0,
+        durationSeconds: 1,
+        crossfadeSeconds: 0.5,
+        fadeInSeconds: 0.5,
+      }),
+    ).toThrow("not both");
+  });
+
   test("rounds seconds to the nearest millisecond", () => {
     const composition = new Composition();
 

@@ -106,16 +106,15 @@ A composition can't hold a source or font family written `asset:<id>` or startin
 
 ## Runtime files
 
-The preview renders in a worker that loads a wasm module, and plays audio through its own worker and an audio worklet. `runtime` names the four files: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `@lumiscia/lumen-preview/urls-2d` for the smaller 2D-only build. Importing a manifest loads none of the files. Each entry is `{ file, url }`. `url` is resolved with `new URL(..., import.meta.url)`, so Vite emits the files as assets without extra plugins, and plain ESM served from a static path or a CDN finds them next to `urls.js`. `file` is the file's name in a directory the page hosts itself.
+The preview renders in a worker that loads a wasm module, which also mixes the audio, and plays the audio through an audio worklet. `runtime` names the three files: `runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `@lumiscia/lumen-preview/urls-2d` for the smaller 2D-only build. Importing a manifest loads none of the files. Each entry is `{ file, url }`. `url` is resolved with `new URL(..., import.meta.url)`, so Vite emits the files as assets without extra plugins, and plain ESM served from a static path or a CDN finds them next to `urls.js`. `file` is the file's name in a directory the page hosts itself.
 
 | Entry          | `file` in `runtime`  | `file` in `runtime2d`   | Export                  |
 | -------------- | -------------------- | ----------------------- | ----------------------- |
 | `worker`       | `worker.js`          | `worker-2d.js`          | `/worker`, `/worker-2d` |
 | `wasm`         | `lumen_wasm_bg.wasm` | `lumen_wasm_2d_bg.wasm` | `/wasm`, `/wasm-2d`     |
-| `audioWorker`  | `audio-worker.js`    | `audio-worker.js`       | `/audio-worker`         |
 | `audioWorklet` | `audio-worklet.js`   | `audio-worklet.js`      | `/audio-worklet`        |
 
-To host the files yourself, with any bundler or CDN and no dev server setting, copy the four files of one manifest into one directory and pass `runtimeUrl` as well. Every file then loads as its `file` in that directory:
+To host the files yourself, with any bundler or CDN and no dev server setting, copy the three files of one manifest into one directory and pass `runtimeUrl` as well. Every file then loads as its `file` in that directory:
 
 ```ts
 mountPreview(document.body, { preview, composition, runtime, runtimeUrl: "/lumen-runtime/" });

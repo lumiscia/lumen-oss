@@ -53,9 +53,9 @@ Pass `media` and `fonts` (name to URL) to `Player` when the composition uses the
 import { Player, createLumenPreview } from "@lumiscia/lumen-svelte/2d";
 ```
 
-The preview renders in a worker that loads the wasm renderer, and plays audio through its own worker and an audio worklet. All four files come from `@lumiscia/lumen-preview`, a dependency of this package, and Vite or plain ESM finds them next to it. They can be on another origin, such as a CDN, that sends CORS headers. A worker on another origin starts from a `blob:` URL that imports it, so a Content Security Policy must allow `blob:` and that origin in `worker-src`.
+The preview renders and mixes audio in a worker that loads the wasm renderer, and plays the audio through an audio worklet. All three files come from `@lumiscia/lumen-preview`, a dependency of this package, and Vite or plain ESM finds them next to it. They can be on another origin, such as a CDN, that sends CORS headers. A worker on another origin starts from a `blob:` URL that imports it, so a Content Security Policy must allow `blob:` and that origin in `worker-src`.
 
-The reliable way to host these files with any bundler or CDN is `runtimeUrl`: copy the four files the `Player`'s manifest names (`runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `/urls-2d` for the `/2d` `Player`) into one directory, which the [`@lumiscia/lumen-preview` README](https://github.com/lumiscia/lumen-oss/tree/main/packages/lumen-preview#runtime-files) lists. With it, `Player` loads every file from that directory and needs none of the Vite settings below.
+The reliable way to host these files with any bundler or CDN is `runtimeUrl`: copy the three files the `Player`'s manifest names (`runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `/urls-2d` for the `/2d` `Player`) into one directory, which the [`@lumiscia/lumen-preview` README](https://github.com/lumiscia/lumen-oss/tree/main/packages/lumen-preview#runtime-files) lists. With it, `Player` loads every file from that directory and needs none of the Vite settings below.
 
 ```svelte
 <Player {preview} {composition} runtimeUrl="/lumen-runtime/" />

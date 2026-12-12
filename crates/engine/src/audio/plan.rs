@@ -14,9 +14,7 @@ use std::{
     rc::Rc,
 };
 
-use serde::Serialize;
-
-use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, ms_to_sample};
+use super::{AUDIO_SAMPLE_RATE, AudioClip, AudioTimeline, AudioTrack, FadeCurve, ms_to_sample};
 use crate::{
     composition::{Composition, TemplateRef},
     error::{LumenError, MediaError},
@@ -59,9 +57,7 @@ pub const MAX_PREVIEW_INTERVALS: u64 = 1 << 20;
 const SAMPLE_RATE: f64 = AUDIO_SAMPLE_RATE as f64;
 
 /// What the mixer plays: the voices, and the segments of root samples each plays.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioPlan {
     pub voices: Vec<AudioVoice>,
     pub segments: Vec<AudioSegment>,
@@ -69,9 +65,7 @@ pub struct AudioPlan {
 
 /// An audio clip as one instance plays it: a clip of the root's timeline, or of a template's for
 /// one path of `clip` nodes that plays the template.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioVoice {
     pub source_id: String,
     /// The source sample at the clip's start.
@@ -80,17 +74,17 @@ pub struct AudioVoice {
     pub duration: f64,
     pub fade_in: f64,
     pub fade_out: f64,
+    pub fade_in_curve: FadeCurve,
+    pub fade_out_curve: FadeCurve,
     /// Source samples the clip moves through per sample of its own.
     pub speed: f64,
     /// Whether the clip plays its source range, or its loop, backwards.
     pub reverse: bool,
     /// Source samples from `source_start` that repeat, when the clip loops its source.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_length: Option<f64>,
     /// Equal-power stereo pan, from -1, left, to 1, right.
     pub pan: f64,
     /// Where the composition has the clip, for the failure of a source that can't be read.
-    #[serde(skip)]
     pub at: MediaLocation,
 }
 
@@ -98,9 +92,7 @@ pub struct AudioVoice {
 /// `position + step * i` samples from the clip's start, at a gain moving linearly from `gain[0]`
 /// at `i = 0` to `gain[1]` at `i = frames`. Only positions in `[from, to)` sound: the clip, cut
 /// by the windows of the `clip` nodes that play it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioSegment {
     pub voice: usize,
     pub start: u64,
@@ -230,43 +222,28 @@ struct TimelineIndex {
     /// The track each clip is on, as an index into the timeline's tracks.
     tracks: Vec<Option<usize>>,
     has_solo: bool,
-    /// Clip indices by start. A binary tree is laid over them with each range's middle as its
-    /// node, so a query skips every range whose clips all end before it.
+    /// Each clip's start and end sample.
+    spans: SpanIndex,
+}
+
+/// Spans of samples, found by where they overlap a query. Their indices are sorted by start, and
+/// a binary tree is laid over them with each range's middle as its node, so a query skips every
+/// range whose spans all end before it.
+pub(super) struct SpanIndex {
     by_start: Vec<usize>,
-    /// The start and end sample of the clip at each place of `by_start`.
+    /// The start and end of the span at each place of `by_start`.
     spans: Vec<(f64, f64)>,
-    /// The latest end among the clips of the range each place of `by_start` is the middle of.
+    /// The latest end among the spans of the range each place of `by_start` is the middle of.
     latest_end: Vec<f64>,
 }
 
-impl TimelineIndex {
-    fn new(timeline: &AudioTimeline) -> Self {
-        let mut ids: HashMap<&str, usize> = HashMap::new();
-        for (index, track) in timeline.tracks.iter().enumerate() {
-            ids.entry(track.id.as_str()).or_insert(index);
-        }
-        let tracks = timeline
-            .clips
-            .iter()
-            .map(|clip| ids.get(clip.track_id.as_str()).copied())
-            .collect();
-        let start = |clip: &AudioClip| ms_to_sample(clip.start_ms);
-        let mut keyed: Vec<(u64, usize)> = timeline
-            .clips
-            .iter()
-            .enumerate()
-            .map(|(index, clip)| (start(clip), index))
-            .collect();
-        keyed.sort_unstable();
-        let by_start: Vec<usize> = keyed.into_iter().map(|(_, index)| index).collect();
-        let spans: Vec<(f64, f64)> = by_start
-            .iter()
-            .map(|&index| {
-                let clip = &timeline.clips[index];
-                let begin = start(clip) as f64;
-                (begin, begin + ms_to_sample(clip.duration_ms).max(1) as f64)
-            })
-            .collect();
+impl SpanIndex {
+    pub(super) fn new(spans: impl IntoIterator<Item = (f64, f64)>) -> Self {
+        let mut keyed: Vec<(usize, (f64, f64))> = spans.into_iter().enumerate().collect();
+        keyed.sort_unstable_by(|(a, (a_start, _)), (b, (b_start, _))| {
+            a_start.total_cmp(b_start).then(a.cmp(b))
+        });
+        let (by_start, spans): (Vec<usize>, Vec<(f64, f64)>) = keyed.into_iter().unzip();
         let mut latest_end = vec![0.0; spans.len()];
         fn fill(spans: &[(f64, f64)], latest_end: &mut [f64], from: usize, to: usize) -> f64 {
             if from >= to {
@@ -282,17 +259,15 @@ impl TimelineIndex {
         }
         fill(&spans, &mut latest_end, 0, spans.len());
         Self {
-            tracks,
-            has_solo: timeline.tracks.iter().any(|track| track.solo),
             by_start,
             spans,
             latest_end,
         }
     }
 
-    /// The clips, in timeline order, that may play somewhere in `[low, high]`, and how many
-    /// places of the tree the search looked at.
-    fn overlapping(&self, low: f64, high: f64, looked_at: &mut usize) -> Vec<usize> {
+    /// The spans, in the order they were given, that reach somewhere in `[low, high]`, counting
+    /// in `looked_at` the places of the tree the search looked at.
+    pub(super) fn overlapping(&self, low: f64, high: f64, looked_at: &mut usize) -> Vec<usize> {
         let mut found = Vec::new();
         let mut ranges = vec![(0, self.spans.len())];
         while let Some((from, to)) = ranges.pop() {
@@ -315,6 +290,27 @@ impl TimelineIndex {
         }
         found.sort_unstable();
         found
+    }
+}
+
+impl TimelineIndex {
+    fn new(timeline: &AudioTimeline) -> Self {
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        for (index, track) in timeline.tracks.iter().enumerate() {
+            ids.entry(track.id.as_str()).or_insert(index);
+        }
+        Self {
+            tracks: timeline
+                .clips
+                .iter()
+                .map(|clip| ids.get(clip.track_id.as_str()).copied())
+                .collect(),
+            has_solo: timeline.tracks.iter().any(|track| track.solo),
+            spans: SpanIndex::new(timeline.clips.iter().map(|clip| {
+                let start = ms_to_sample(clip.start_ms) as f64;
+                (start, start + ms_to_sample(clip.duration_ms).max(1) as f64)
+            })),
+        }
     }
 }
 
@@ -918,7 +914,7 @@ impl<'a> Planner<'a> {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), run| {
                 (low.min(run.0), high.max(run.1))
             });
-        for index in lookup.overlapping(low, high, &mut self.examined) {
+        for index in lookup.spans.overlapping(low, high, &mut self.examined) {
             let clip = &timeline.clips[index];
             let track = lookup.tracks[index]
                 .map(|track| &timeline.tracks[track])
@@ -1074,6 +1070,8 @@ impl<'a> Planner<'a> {
                     duration,
                     fade_in: (ms_to_sample(clip.fade_in_ms) as f64).min(duration),
                     fade_out: (ms_to_sample(clip.fade_out_ms) as f64).min(duration),
+                    fade_in_curve: clip.fade_in_curve,
+                    fade_out_curve: clip.fade_out_curve,
                     speed: clip.speed,
                     reverse: clip.reverse,
                     loop_length: clip

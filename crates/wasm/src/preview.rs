@@ -4,6 +4,7 @@ use std::{
 };
 
 use lumen_engine::{
+    audio::{AudioPlan, PlanMixer},
     composition::Composition,
     media::{
         AssetKind, ChromaSubsampling, ColorPrimaries, FrameRequirements, Rotation,
@@ -252,10 +253,20 @@ impl Planned {
     }
 }
 
+/// The loaded composition's audio plan and the sources it plays, which the page decodes and sends.
+/// Kept apart from [`PreviewState`], so mixing never waits on a render that holds it.
+#[derive(Default)]
+struct PreviewAudio {
+    mixer: PlanMixer,
+    /// Counts the plans the mixer has been given that differ from the one before.
+    revision: u32,
+}
+
 #[wasm_bindgen]
 pub struct LumenPreviewController {
     state: RefCell<PreviewState>,
     media: WasmMediaStore,
+    audio: RefCell<PreviewAudio>,
 }
 
 #[wasm_bindgen]
@@ -266,6 +277,7 @@ impl LumenPreviewController {
         Self {
             state: RefCell::new(PreviewState::default()),
             media: WasmMediaStore::default(),
+            audio: RefCell::default(),
         }
     }
 
@@ -287,19 +299,76 @@ impl LumenPreviewController {
         Ok(())
     }
 
-    /// What the loaded composition's audio plays over its timeline, as the JSON of an
-    /// [`AudioPlan`], or `None` when it has no audio.
-    #[wasm_bindgen(js_name = "audioTimeline")]
-    pub fn audio_timeline(&self) -> Result<Option<String>, JsValue> {
-        let state = self.state()?;
-        let Some(composition) = state.composition.as_ref().filter(|c| c.has_audio()) else {
-            return Ok(None);
+    /// Plans the loaded composition's audio over its whole timeline for `mixAudio`, and returns
+    /// the plan's revision, which changes only when the plan does, or `undefined` when the
+    /// composition makes no sound.
+    #[wasm_bindgen(js_name = "planAudio")]
+    pub fn plan_audio(&self) -> Result<Option<u32>, JsValue> {
+        let plan = match self.state()?.composition.as_ref() {
+            Some(composition) if composition.has_audio() => {
+                lumen_engine::audio::preview_plan(composition, Some(&self.media))
+                    .map_err(|error| js_error(&error))?
+            }
+            _ => AudioPlan::default(),
         };
-        let plan = lumen_engine::audio::preview_plan(composition, Some(&self.media))
-            .map_err(|error| js_error(&error))?;
-        serde_json::to_string(&plan)
-            .map(Some)
-            .map_err(|e| JsValue::from_str(&e.to_string()))
+        let mut audio = self.audio_mut()?;
+        if audio.mixer.set_plan(plan) {
+            audio.revision = audio.revision.wrapping_add(1);
+        }
+        Ok((!audio.mixer.plan().segments.is_empty()).then_some(audio.revision))
+    }
+
+    /// Holds `samples`, decoded interleaved stereo at 48 kHz, as the audio source `id`, which
+    /// `mixAudio` reads from then on.
+    #[wasm_bindgen(js_name = "setAudioSource")]
+    pub fn set_audio_source(&self, id: String, samples: Vec<f32>) -> Result<(), JsValue> {
+        self.audio_mut()?.mixer.set_source(id, samples);
+        Ok(())
+    }
+
+    /// Drops the audio source `id`, whose clips then play silent.
+    #[wasm_bindgen(js_name = "removeAudioSource")]
+    pub fn remove_audio_source(&self, id: &str) -> Result<(), JsValue> {
+        self.audio_mut()?.mixer.remove_source(id);
+        Ok(())
+    }
+
+    /// `frames` frames of the planned audio, interleaved stereo and clamped to `[-1, 1]`.
+    /// `pieces` holds three numbers for each run of the timeline to play: the output frame it
+    /// starts at, the timeline sample it starts from, and its frames. The rest is silent.
+    #[wasm_bindgen(js_name = "mixAudio")]
+    pub fn mix_audio(&self, pieces: &[f64], frames: u32) -> Result<Vec<f32>, JsValue> {
+        let frames = frames as usize;
+        let whole = |value: f64| {
+            // Up to `Number.MAX_SAFE_INTEGER`, so the sum of two fits.
+            (value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0)
+                .then_some(value as u64)
+        };
+        let (runs, []) = pieces.as_chunks::<3>() else {
+            return Err(JsValue::from_str("mixAudio pieces come in threes"));
+        };
+        let runs = runs
+            .iter()
+            .map(|run| {
+                let [at, start, count] = run.map(whole);
+                match (at, start, count) {
+                    (Some(at), Some(start), Some(count)) if at + count <= frames as u64 => {
+                        Some([at, start, count])
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                JsValue::from_str(&format!(
+                    "mixAudio pieces must be whole numbers of at least 0 that fit in {frames} frames"
+                ))
+            })?;
+        let audio = self
+            .audio
+            .try_borrow()
+            .map_err(|_| JsValue::from_str("preview audio is busy"))?;
+        Ok(audio.mixer.mix_pieces(&runs, frames))
     }
 
     #[wasm_bindgen(js_name = "setLogLevel")]
@@ -309,9 +378,11 @@ impl LumenPreviewController {
         Ok(())
     }
 
-    /// Unloads the composition and media and destroys the GPU device.
+    /// Unloads the composition, its audio plan and media, and destroys the GPU device. Audio
+    /// sources stay until they are removed.
     pub fn clear(&self) -> Result<(), JsValue> {
         self.update_state(PreviewState::clear)?;
+        self.audio_mut()?.mixer.set_plan(AudioPlan::default());
         self.change_media(WasmMediaStore::clear)
     }
 
@@ -659,6 +730,12 @@ impl LumenPreviewController {
         self.state
             .try_borrow()
             .map_err(|_| JsValue::from_str("preview controller is busy"))
+    }
+
+    fn audio_mut(&self) -> Result<RefMut<'_, PreviewAudio>, JsValue> {
+        self.audio
+            .try_borrow_mut()
+            .map_err(|_| JsValue::from_str("preview audio is busy"))
     }
 
     fn state_mut(&self) -> Result<RefMut<'_, PreviewState>, JsValue> {
@@ -1019,13 +1096,13 @@ mod tests {
     }
 
     #[test]
-    fn audio_timeline_is_the_plan_of_the_engine_parsed_audio() {
+    fn mix_audio_plays_the_loaded_plan_from_the_sources_it_holds() {
         let controller = controller(8);
-        assert_eq!(controller.audio_timeline().expect("no composition"), None);
+        assert_eq!(controller.plan_audio().expect("no composition"), None);
         controller
             .load_composition(COMPOSITION_JSON)
             .expect("load composition");
-        assert_eq!(controller.audio_timeline().expect("no audio"), None);
+        assert_eq!(controller.plan_audio().expect("no audio"), None);
 
         let mut composition: serde_json::Value =
             serde_json::from_str(COMPOSITION_JSON).expect("composition json");
@@ -1035,7 +1112,7 @@ mod tests {
                 "id": "intro",
                 "source_id": "song",
                 "track_id": "music",
-                "start_ms": 33,
+                "start_ms": 1000,
                 "duration_ms": 1500,
                 "source_start_ms": 250
             }]
@@ -1043,39 +1120,36 @@ mod tests {
         controller
             .load_composition(&composition.to_string())
             .expect("load composition with audio");
+        let revision = controller.plan_audio().expect("plan").expect("sound");
+        controller
+            .load_composition(&composition.to_string())
+            .expect("load the same composition");
+        assert_eq!(controller.plan_audio().expect("plan"), Some(revision));
 
-        let timeline: serde_json::Value = serde_json::from_str(
-            &controller
-                .audio_timeline()
-                .expect("audio timeline")
-                .expect("composition has audio"),
-        )
-        .expect("timeline json");
-        assert_eq!(
-            timeline,
-            serde_json::json!({
-                "voices": [{
-                    "sourceId": "song",
-                    "sourceStart": 12_000.0,
-                    "duration": 72_000.0,
-                    "fadeIn": 0.0,
-                    "fadeOut": 0.0,
-                    "speed": 1.0,
-                    "reverse": false,
-                    "pan": 0.0,
-                }],
-                "segments": [{
-                    "voice": 0,
-                    "start": 1_584,
-                    "frames": 72_000,
-                    "position": 0.0,
-                    "step": 1.0,
-                    "from": 0.0,
-                    "to": 72_000.0,
-                    "gain": [0.5, 0.5],
-                }],
-            })
+        // Source sample n is n / 1e6 on the left and its negative on the right.
+        let samples: Vec<f32> = (0..96_000)
+            .flat_map(|n| [n as f32 / 1e6, -(n as f32) / 1e6])
+            .collect();
+        controller
+            .set_audio_source("song".to_string(), samples)
+            .expect("set source");
+        // Sample 1 s + 0.5 s plays source sample 0.25 s + 0.5 s at half gain, after a gap.
+        let mixed = controller.mix_audio(&[2.0, 72_000.0, 2.0], 4).expect("mix");
+        let expected = 36_000.0 / 1e6 * 0.5;
+        assert_eq!(mixed[..4], [0.0; 4]);
+        assert!((mixed[4] - expected).abs() < 1e-6, "{mixed:?}");
+        assert!((mixed[5] + expected).abs() < 1e-6, "{mixed:?}");
+
+        controller.remove_audio_source("song").expect("remove");
+        assert!(
+            controller
+                .mix_audio(&[0.0, 72_000.0, 4.0], 4)
+                .expect("mix")
+                .iter()
+                .all(|sample| *sample == 0.0)
         );
+        controller.clear().expect("clear");
+        assert_eq!(controller.plan_audio().expect("cleared"), None);
     }
 
     #[test]
@@ -1106,6 +1180,7 @@ mod tests {
         let controller = LumenPreviewController {
             state: RefCell::new(PreviewState::default()),
             media: WasmMediaStore::default(),
+            audio: RefCell::default(),
         };
         controller
             .media

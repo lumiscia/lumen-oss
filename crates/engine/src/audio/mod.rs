@@ -4,7 +4,8 @@
 //! root's plays as written, and a template's plays wherever a `clip` node plays the template,
 //! through that clip's start, duration, offset, speed and end, as its frames do. [`plan`]
 //! evaluates gains and clip timing every [`CONTROL_FRAMES`] samples into [`AudioPlan`] segments,
-//! and [`AudioMixer`] plays them. The browser preview plays the same plan, so the two mix alike.
+//! and [`AudioMixer`] plays them. The browser preview plans the whole timeline once and plays it
+//! with [`PlanMixer`], which plays each segment as [`AudioMixer`] does, so the two mix alike.
 
 mod mix;
 mod plan;
@@ -14,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-pub use mix::AudioMixer;
+pub use mix::{AudioMixer, PlanMixer};
 pub use plan::{
     AudioPlan, AudioSegment, AudioVoice, CONTROL_FRAMES, MAX_ACTIVE_CLIPS, MAX_ACTIVE_VOICES,
     MAX_LOOP_RESTARTS, MAX_PLAN_SEGMENTS, MAX_PREVIEW_INTERVALS, MAX_PREVIEW_SEGMENTS, plan,
@@ -252,10 +253,12 @@ pub struct AudioClip {
     pub source_start_ms: u64,
     pub gain: AudioGain,
     /// How long the clip takes to rise from silence at its start, and to fall to silence at its
-    /// end, on an equal-power curve. Each is at most the clip's duration, and where the two
-    /// overlap their gains multiply.
+    /// end, on its curves. Each is at most the clip's duration, and where the two overlap their
+    /// gains multiply.
     pub fade_in_ms: u64,
     pub fade_out_ms: u64,
+    pub fade_in_curve: FadeCurve,
+    pub fade_out_curve: FadeCurve,
     /// Source time played per second of the clip, resampling so pitch follows. Finite and
     /// greater than 0.
     pub speed: f64,
@@ -267,6 +270,33 @@ pub struct AudioClip {
     /// a stereo source: 0 leaves both channels as they are, and panning one way folds the other
     /// channel in.
     pub pan: f64,
+}
+
+/// The shape of a fade, as gain against how far through the fade it is, from 0 at its silent end
+/// to 1. A clip fading out over the stretch another fades in over, on the same curve, crossfades
+/// into it: the two equal-power gains keep the power of uncorrelated sound, and the two gains of
+/// the other curves sum to 1, which keeps the level of correlated sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeCurve {
+    /// `sin(x · π/2)`.
+    #[default]
+    EqualPower,
+    /// `x`.
+    Linear,
+    /// `(1 - cos(x · π)) / 2`, which starts and ends flat.
+    SCurve,
+}
+
+impl FadeCurve {
+    /// The gain `x` of the way through the fade, for `x` in `[0, 1]`.
+    pub fn gain(self, x: f64) -> f64 {
+        match self {
+            Self::EqualPower => (x * std::f64::consts::FRAC_PI_2).sin(),
+            Self::Linear => x,
+            Self::SCurve => (1.0 - (x * std::f64::consts::PI).cos()) / 2.0,
+        }
+    }
 }
 
 /// A gain: a fixed number, or an expression evaluated at the frame of the composition the

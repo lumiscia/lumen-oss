@@ -7,7 +7,6 @@ use std::{
     },
 };
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::*;
@@ -411,6 +410,139 @@ fn fades_longer_than_a_short_clip_multiply_without_a_click() {
         assert!((mixed[offset] - mixed[length - offset]).abs() < 1e-6);
     }
     assert!(mixed[length / 2] > 0.0);
+}
+
+#[test]
+fn fade_curves_shape_fades_and_equal_power_is_the_default() {
+    let provider = TestProvider::with(&[("tone", constant(1.0, 2.0))]);
+    let faded = |curve: Value| {
+        let mut extra = json!({ "fade_in_ms": 1000 });
+        if !curve.is_null() {
+            extra["fade_in_curve"] = curve;
+        }
+        let document = document(
+            30.0,
+            60,
+            Some(audio(vec![audio_clip("clip", "tone", 0, 2_000, extra)])),
+            json!({}),
+            vec![],
+        );
+        mix(&composition(&document), &provider, 0, 2 * RATE, 2 * RATE)
+    };
+    let default = faded(Value::Null);
+    assert_eq!(default, faded(json!("equal_power")));
+    for (curve, gain) in [
+        (json!("equal_power"), std::f64::consts::FRAC_1_SQRT_2),
+        (json!("linear"), 0.5),
+        (json!("s_curve"), 0.5),
+    ] {
+        let mixed = faded(curve.clone());
+        assert!(
+            (f64::from(mixed[RATE / 2]) - gain).abs() < 1e-6,
+            "{curve} halfway"
+        );
+        assert!((mixed[RATE] - 1.0).abs() < 1e-6, "{curve} at its end");
+    }
+    // An s-curve starts flatter than a line and passes it after the middle.
+    let (linear, s_curve) = (faded(json!("linear")), faded(json!("s_curve")));
+    assert!(s_curve[RATE / 4] < linear[RATE / 4]);
+    assert!(s_curve[3 * RATE / 4] > linear[3 * RATE / 4]);
+}
+
+/// Clip `a` fades out over the 400 ms clip `b` fades in over, both on `curve`, `a` playing the
+/// left channel of a source and `b` the right, so each channel of the mix is one clip's gain.
+fn crossfade(curve: &str) -> Vec<[f32; 2]> {
+    let both = AudioBuffer::from_channels(vec![vec![1.0; 2 * RATE], vec![0.0; 2 * RATE]]);
+    let swapped = AudioBuffer::from_channels(vec![vec![0.0; 2 * RATE], vec![1.0; 2 * RATE]]);
+    let provider = TestProvider::with(&[("left", both), ("right", swapped)]);
+    let document = document(
+        30.0,
+        60,
+        Some(audio(vec![
+            audio_clip(
+                "a",
+                "left",
+                0,
+                1_000,
+                json!({ "fade_out_ms": 400, "fade_out_curve": curve }),
+            ),
+            audio_clip(
+                "b",
+                "right",
+                600,
+                1_000,
+                json!({ "fade_in_ms": 400, "fade_in_curve": curve }),
+            ),
+        ])),
+        json!({}),
+        vec![],
+    );
+    let composition = composition(&document);
+    let mixed = AudioMixer::new(&composition, &provider)
+        .mix_range(0, 2 * RATE)
+        .unwrap();
+    let [left, right] = mixed.channels() else {
+        panic!("a stereo mix");
+    };
+    left.iter().zip(right).map(|(l, r)| [*l, *r]).collect()
+}
+
+#[test]
+fn matching_fades_crossfade_at_constant_power_or_level() {
+    // The crossfade runs from 0.6 s to 1 s. Past the 384-sample ramps at the edges of the clips,
+    // equal-power gains keep their squares summing to 1, and the other curves their sum.
+    let (from, to) = (RATE * 6 / 10 + 384, RATE - 384);
+    for curve in ["equal_power", "linear", "s_curve"] {
+        let mixed = crossfade(curve);
+        for at in (from..to).step_by(97) {
+            let [a, b] = mixed[at].map(f64::from);
+            let sum = if curve == "equal_power" {
+                a * a + b * b
+            } else {
+                a + b
+            };
+            assert!((sum - 1.0).abs() < 1e-6, "{curve} at {at}: {a} and {b}");
+        }
+        assert!(mixed[RATE * 6 / 10 - 1] == [1.0, 0.0], "{curve} before");
+        assert!(mixed[RATE + 384] == [0.0, 1.0], "{curve} after");
+    }
+}
+
+#[test]
+fn curved_fades_mix_alike_whole_or_in_chunks() {
+    let provider = TestProvider::with(&[("ramp", ramp(3.0))]);
+    let document = document(
+        30.0,
+        90,
+        Some(audio(vec![audio_clip(
+            "clip",
+            "ramp",
+            100,
+            2_000,
+            json!({
+                "fade_in_ms": 700,
+                "fade_in_curve": "s_curve",
+                "fade_out_ms": 900,
+                "fade_out_curve": "linear",
+                "speed": 1.25,
+                "gain": "=0.5 + 0.25 * fract(time)",
+            }),
+        )])),
+        json!({}),
+        vec![],
+    );
+    let composition = composition(&document);
+    let whole = mix(&composition, &provider, 0, 3 * RATE, 3 * RATE);
+    assert!(whole.iter().any(|sample| *sample != 0.0));
+    for chunk in [1_000, 4_801, 12_000] {
+        assert_eq!(
+            mix(&composition, &provider, 0, 3 * RATE, chunk),
+            whole,
+            "chunks of {chunk}"
+        );
+    }
+    let later = mix(&composition, &provider, 50_000, 30_000, 7_000);
+    assert_eq!(later, whole[50_000..80_000]);
 }
 
 #[test]
@@ -1501,77 +1633,33 @@ fn a_plan_has_a_size_limit() {
     plan::plan_within(&composition, None, 0, 4 * CONTROL_FRAMES, 1_000).unwrap();
 }
 
-/// One repeating stereo pattern per source, so a wrong source offset changes the samples.
-#[derive(Serialize)]
-struct FixtureSource {
-    pattern: Vec<[f32; 2]>,
-    frames: usize,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FixturePlan {
-    #[serde(flatten)]
-    plan: AudioPlan,
-    duration_frames: u32,
-    fps: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MixFixture {
+/// A composition, its sources as repeating stereo patterns of a number of frames, so a wrong
+/// source offset changes the samples, and the root samples to mix.
+struct MixCase {
     name: &'static str,
-    /// The plan the browser preview is given for the whole composition.
-    timeline: FixturePlan,
-    sources: HashMap<String, FixtureSource>,
+    document: Value,
+    sources: Vec<(&'static str, Vec<[f32; 2]>, usize)>,
     start_sample: u64,
     frames: usize,
-    expected: Vec<f32>,
 }
 
 fn mix_fixture(
     name: &'static str,
     document: Value,
-    sources: Vec<(&str, Vec<[f32; 2]>, usize)>,
+    sources: Vec<(&'static str, Vec<[f32; 2]>, usize)>,
     start_sample: u64,
     frames: usize,
-) -> MixFixture {
-    let composition = composition(&document);
-    let provider = TestProvider::default();
-    for (id, pattern, frames) in &sources {
-        let channel = |index: usize| {
-            (0..*frames)
-                .map(|frame| pattern[frame % pattern.len()][index])
-                .collect::<Vec<_>>()
-        };
-        provider.set(
-            id,
-            id,
-            AudioBuffer::from_channels(vec![channel(0), channel(1)]),
-        );
-    }
-    let expected = AudioMixer::new(&composition, &provider)
-        .mix_range(start_sample, frames)
-        .unwrap()
-        .interleaved_f32();
-    MixFixture {
+) -> MixCase {
+    MixCase {
         name,
-        timeline: FixturePlan {
-            plan: preview_plan(&composition, None).unwrap(),
-            duration_frames: composition.timeline().duration_frames,
-            fps: composition.timeline().fps,
-        },
-        sources: sources
-            .into_iter()
-            .map(|(id, pattern, frames)| (id.to_string(), FixtureSource { pattern, frames }))
-            .collect(),
+        document,
+        sources,
         start_sample,
         frames,
-        expected,
     }
 }
 
-fn mix_fixtures() -> Vec<MixFixture> {
+fn mix_fixtures() -> Vec<MixCase> {
     let pattern = vec![
         [0.5, -0.25],
         [0.25, 0.75],
@@ -1794,6 +1882,46 @@ fn mix_fixtures() -> Vec<MixFixture> {
             4_800,
         ),
         mix_fixture(
+            "linear and s-curve fades",
+            root(
+                main(),
+                vec![audio_clip(
+                    "clip",
+                    "tone",
+                    0,
+                    100,
+                    json!({
+                        "fade_in_ms": 60,
+                        "fade_in_curve": "linear",
+                        "fade_out_ms": 60,
+                        "fade_out_curve": "s_curve",
+                    }),
+                )],
+            ),
+            tone(),
+            0,
+            4_800,
+        ),
+        mix_fixture(
+            "a crossfade between two clips on a track",
+            root(
+                main(),
+                vec![
+                    audio_clip("a", "tone", 0, 60, json!({ "fade_out_ms": 30 })),
+                    audio_clip(
+                        "b",
+                        "tone",
+                        30,
+                        60,
+                        json!({ "fade_in_ms": 30, "source_start_ms": 7 }),
+                    ),
+                ],
+            ),
+            tone(),
+            1_000,
+            2_000,
+        ),
+        mix_fixture(
             "a faster clip resamples its source",
             root(
                 main(),
@@ -1896,21 +2024,76 @@ fn mix_fixtures() -> Vec<MixFixture> {
     ]
 }
 
-/// `packages/lumen-preview/test/audio-worker.test.ts` plays the same plans in the browser mixer, so
-/// a change on either side fails until both agree.
-#[test]
-fn browser_mixer_fixtures_match_this_mixer() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/audio_mix.json");
-    let generated = serde_json::to_string_pretty(&mix_fixtures()).unwrap();
-    if std::env::var_os("LUMEN_BLESS_AUDIO_FIXTURES").is_some() {
-        std::fs::write(path, format!("{generated}\n")).unwrap();
+/// The render's mix of a case, interleaved, and the preview's mixer holding the case's sources.
+fn both_mixers(case: &MixCase) -> (Vec<f32>, PlanMixer) {
+    let composition = composition(&case.document);
+    let provider = TestProvider::default();
+    let mut preview = PlanMixer::default();
+    preview.set_plan(preview_plan(&composition, None).unwrap());
+    for (id, pattern, frames) in &case.sources {
+        let frame = |frame: usize| pattern[frame % pattern.len()];
+        let channel = |index: usize| (0..*frames).map(|at| frame(at)[index]).collect();
+        provider.set(
+            id,
+            id,
+            AudioBuffer::from_channels(vec![channel(0), channel(1)]),
+        );
+        preview.set_source(id.to_string(), (0..*frames).flat_map(frame).collect());
     }
-    // Parsed so the committed file's formatting doesn't matter.
-    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-    let committed = parse(&std::fs::read_to_string(path).unwrap());
-    let generated = parse(&generated);
-    assert_eq!(
-        generated, committed,
-        "the mixer changed: rerun with LUMEN_BLESS_AUDIO_FIXTURES=1, then update the browser mixer to match"
+    let rendered = AudioMixer::new(&composition, &provider)
+        .mix_range(case.start_sample, case.frames)
+        .unwrap()
+        .interleaved_f32();
+    (rendered, preview)
+}
+
+fn assert_same_mix(actual: &[f32], expected: &[f32], what: &str) {
+    assert_eq!(actual.len(), expected.len(), "{what}");
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "{what}: sample {index} is {actual}, not {expected}"
+        );
+    }
+}
+
+/// The preview plans the whole timeline once and mixes it from sources held whole, in whatever
+/// pieces playback asks for, and the render plans and reads each range it mixes.
+#[test]
+fn the_preview_mixer_matches_the_render_mixer() {
+    for case in mix_fixtures() {
+        let (rendered, preview) = both_mixers(&case);
+        let (start, frames) = (case.start_sample, case.frames);
+        assert_same_mix(&preview.mix(start, frames), &rendered, case.name);
+        let half = frames / 2;
+        let split = preview.mix_pieces(
+            &[
+                [half as u64, start + half as u64, (frames - half) as u64],
+                [0, start, half as u64],
+            ],
+            frames,
+        );
+        assert_same_mix(&split, &rendered, &format!("{} in two pieces", case.name));
+    }
+}
+
+#[test]
+fn the_preview_mixer_keeps_an_unchanged_plan_and_silences_a_removed_source() {
+    let case = &mix_fixtures()[0];
+    let (rendered, mut preview) = both_mixers(case);
+    let plan = preview.plan().clone();
+    assert!(!preview.set_plan(plan));
+    assert_same_mix(
+        &preview.mix(case.start_sample, case.frames),
+        &rendered,
+        case.name,
     );
+    preview.remove_source("tone");
+    assert!(
+        preview
+            .mix(case.start_sample, case.frames)
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+    assert!(preview.set_plan(AudioPlan::default()));
 }

@@ -153,7 +153,7 @@ describe("LumenPreviewSession: lifecycle", () => {
     const nextLoadId = nextWorker.ofType("load").at(-1)?.loadId as number;
     nextWorker.emit({ loadId: nextLoadId, media: [], type: "media" });
     nextWorker.emit({
-      audioTimelineJson: null,
+      audioRevision: null,
       fps: 10,
       height: 720,
       loadId: nextLoadId,
@@ -342,13 +342,38 @@ describe("LumenPreviewSession: lifecycle", () => {
     expect(worker.ofType("clock").at(-1)?.clock).toMatchObject({ originMs: 40, rate: 0 });
   });
 
+  it("mixes the audio in its worker, sending it the engine's messages and the engine its chunks", async () => {
+    const { worker } = await started();
+    const pieces = new Float64Array([0, 0, 4]);
+    audio.instances
+      .at(-1)
+      ?.options.mixer.postMessage(
+        { frames: 4, generation: 1, pieces, startSample: 0, type: "mix-audio" },
+        [pieces.buffer],
+      );
+    expect(worker.ofType("mix-audio")).toEqual([
+      { frames: 4, generation: 1, pieces, startSample: 0, type: "mix-audio" },
+    ]);
+
+    const chunk = {
+      channelCount: 2,
+      frames: 4,
+      generation: 1,
+      sampleRate: 48_000,
+      samples: new Float32Array(8),
+      startSample: 0,
+      type: "chunk" as const,
+    };
+    worker.emit(chunk);
+    expect(audio.instances.at(-1)?.receiveChunk).toHaveBeenCalledWith(chunk);
+  });
+
   it("loads each runtime file from the manifest's URL", async () => {
     const { worker } = await started();
 
     expect(worker.url).toBe("https://a.test/worker.js");
     expect(worker.ofType("start")[0]?.wasmUrl).toBe("https://a.test/lumen.wasm");
     expect(audio.instances.at(-1)?.options).toMatchObject({
-      workerUrl: "https://a.test/audio-worker.js",
       workletUrl: "https://a.test/audio-worklet.js",
     });
   });
@@ -359,7 +384,6 @@ describe("LumenPreviewSession: lifecycle", () => {
     expect(worker.url).toBe("https://a.test/lumen/worker-2d.js");
     expect(worker.ofType("start")[0]?.wasmUrl).toBe("https://a.test/lumen/lumen_wasm_2d_bg.wasm");
     expect(audio.instances.at(-1)?.options).toMatchObject({
-      workerUrl: "https://a.test/lumen/audio-worker.js",
       workletUrl: "https://a.test/lumen/audio-worklet.js",
     });
   });

@@ -1,3 +1,9 @@
+import {
+  LUMEN_AUDIO_CHANNELS,
+  LUMEN_AUDIO_SAMPLE_RATE,
+  type AudioChunkMessage,
+  type AudioMixerMessage,
+} from "./audio-protocol.js";
 import { probeAudio } from "./media/indexed-media.js";
 import type {
   Diagnostic,
@@ -56,6 +62,7 @@ export interface LumenPreviewEngineCallError {
 }
 
 export type LumenPreviewWorkerCommand =
+  | AudioMixerMessage
   | { type: "cancel-audio-index"; requestId: number }
   | {
       logLevel: LumenLogLevel;
@@ -131,6 +138,7 @@ export type LumenPreviewWorkerCommand =
     };
 
 export type LumenPreviewWorkerEvent =
+  | AudioChunkMessage
   | {
       type: "ready";
     }
@@ -140,7 +148,8 @@ export type LumenPreviewWorkerEvent =
       type: "startup-failed";
     }
   | {
-      audioTimelineJson: string | null;
+      /** The revision of the audio plan the worker mixes from, or null for a silent composition. */
+      audioRevision: number | null;
       bindMs?: number;
       fps: number;
       height: number;
@@ -229,7 +238,7 @@ type PreviewWorkerScope = typeof globalThis & {
     type: "message",
     listener: (event: MessageEvent<LumenPreviewWorkerCommand>) => void,
   ): void;
-  postMessage(message: LumenPreviewWorkerEvent): void;
+  postMessage(message: LumenPreviewWorkerEvent, transfer?: Transferable[]): void;
 };
 
 type WorkerNavigator = Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
@@ -417,6 +426,28 @@ export function createLumenPreviewWorkerHost({
         audioRequests.get(message.requestId)?.(message.failure, message.durationSeconds);
         audioRequests.delete(message.requestId);
         break;
+      case "set-audio-source":
+        requireController().setAudioSource(message.id, message.samples);
+        break;
+      case "remove-audio-source":
+        requireController().removeAudioSource(message.id);
+        break;
+      case "mix-audio": {
+        const samples = requireController().mixAudio(message.pieces, message.frames);
+        scope.postMessage(
+          {
+            channelCount: LUMEN_AUDIO_CHANNELS,
+            frames: message.frames,
+            generation: message.generation,
+            sampleRate: LUMEN_AUDIO_SAMPLE_RATE,
+            samples,
+            startSample: message.startSample,
+            type: "chunk",
+          },
+          [samples.buffer as ArrayBuffer],
+        );
+        break;
+      }
       case "clock":
         followClock(message.clock);
         host.playbackRevision = message.revision;
@@ -668,7 +699,7 @@ export function createLumenPreviewWorkerHost({
       composition.canvasSize = outputSize(activeController);
       composition.bindMs = performance.now() - bindStart;
       scope.postMessage({
-        audioTimelineJson: activeController.audioTimeline() ?? null,
+        audioRevision: activeController.planAudio() ?? null,
         bindMs: composition.bindMs,
         fps: activeController.fps(),
         height: activeController.height(),

@@ -2,6 +2,7 @@ import type {
   AssetKind,
   AssetRef,
   AssetRefRecord,
+  AudioFadeCurve,
   BlendSpace,
   Color,
   CompositionNodeInput,
@@ -507,10 +508,20 @@ export interface AudioClipOptions {
   readonly trackId?: string;
   /** A gain, or an expression evaluated in the time of the composition the clip is in. */
   readonly gain?: number | Expr<number>;
-  /** Seconds the clip rises from silence over at its start, on an equal-power curve. */
+  /** Seconds the clip rises from silence over at its start, on `fadeInCurve`. */
   readonly fadeInSeconds?: number;
-  /** Seconds the clip falls to silence over at its end, on an equal-power curve. */
+  /** Seconds the clip falls to silence over at its end, on `fadeOutCurve`. */
   readonly fadeOutSeconds?: number;
+  /** The fade-in's shape, `equal_power` by default. */
+  readonly fadeInCurve?: AudioFadeCurve;
+  /** The fade-out's shape, `equal_power` by default. */
+  readonly fadeOutCurve?: AudioFadeCurve;
+  /**
+   * Crossfades into this clip from the clip added before it on its track: this clip fades in over
+   * these seconds, and that clip fades out over them, both on `fadeInCurve`. Start this clip that
+   * long before the other ends. Takes the place of `fadeInSeconds`.
+   */
+  readonly crossfadeSeconds?: number;
   /** Source seconds played per second of the clip, 1 by default. Pitch follows speed. */
   readonly speed?: number;
   /** Plays the source backwards: the range the clip covers, or the loop. */

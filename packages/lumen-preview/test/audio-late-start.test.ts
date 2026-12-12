@@ -9,7 +9,7 @@ const BUDGET_MS = 1_000;
 const RAMP_FRAMES = 240;
 const CHUNK_FRAMES = 12_000;
 
-type ChunkRequest = { chunkFrames: number; generation: number; startSample: number };
+type ChunkRequest = { frames: number; generation: number; startSample: number };
 type Sent = Record<string, unknown> & { type: string };
 
 /** Each sample says which timeline position it is, so stale audio can't pass for current. */
@@ -22,7 +22,6 @@ async function createAudio() {
     plays: [] as Sent[],
     requests: [] as (ChunkRequest & { at: number })[],
     resume: () => Promise.resolve() as Promise<void>,
-    worker: null as { onmessage: ((event: { data: unknown }) => void) | null } | null,
   };
   vi.spyOn(performance, "now").mockImplementation(() => state.now);
   vi.stubGlobal("location", { origin: "https://app.test" });
@@ -79,70 +78,29 @@ async function createAudio() {
       }
     },
   );
-  vi.stubGlobal(
-    "Worker",
-    class {
-      onerror: unknown = null;
-      onmessage: ((event: { data: unknown }) => void) | null = null;
-      constructor() {
-        state.worker = this;
-      }
-      postMessage(message: Sent & ChunkRequest) {
-        if (message.type === "request-chunk") {
+  const engine: LumenAudioEngine = new Engine({
+    mixer: {
+      postMessage(message) {
+        if (message.type === "mix-audio") {
           state.requests.push({ ...message, at: state.now });
         }
-      }
-      terminate() {}
+      },
     },
-  );
-
-  const engine: LumenAudioEngine = new Engine({
-    workerUrl: "mixer.js",
     workletUrl: "worklet.js",
   });
-  engine.loadAudioTimeline(
-    JSON.stringify({
-      segments: [
-        {
-          frames: 28_800_000,
-          from: 0,
-          gain: [1, 1],
-          position: 0,
-          start: 0,
-          step: 1,
-          to: 28_800_000,
-          voice: 0,
-        },
-      ],
-      voices: [
-        {
-          duration: 28_800_000,
-          fadeIn: 0,
-          fadeOut: 0,
-          pan: 0,
-          reverse: false,
-          speed: 1,
-          sourceId: "voice",
-          sourceStart: 0,
-        },
-      ],
-    }),
-    { durationFrames: 18_000, fps: 30 },
-  );
+  engine.loadAudioTimeline(1, { durationFrames: 18_000, fps: 30 });
 
-  const deliver = ({ chunkFrames, generation, startSample }: ChunkRequest) =>
-    state.worker?.onmessage?.({
-      data: {
-        channelCount: 2,
-        frames: chunkFrames,
-        generation,
-        sampleRate: 48_000,
-        samples: Float32Array.from({ length: chunkFrames * 2 }, (_, index) =>
-          sampleValue(startSample + Math.floor(index / 2)),
-        ),
-        startSample,
-        type: "chunk",
-      },
+  const deliver = ({ frames, generation, startSample }: ChunkRequest) =>
+    engine.receiveChunk({
+      channelCount: 2,
+      frames,
+      generation,
+      sampleRate: 48_000,
+      samples: Float32Array.from({ length: frames * 2 }, (_, index) =>
+        sampleValue(startSample + Math.floor(index / 2)),
+      ),
+      startSample,
+      type: "chunk",
     });
 
   return {
@@ -237,7 +195,7 @@ describe("audio that starts late", () => {
     const clockSample = expected() * SAMPLES_PER_MS;
 
     const requested = audio.state.requests.splice(0);
-    const behind = requested.filter((r) => r.startSample + r.chunkFrames <= clockSample);
+    const behind = requested.filter((r) => r.startSample + r.frames <= clockSample);
     expect(behind.length).toBeGreaterThan(0);
     behind.forEach(audio.deliver);
     for (let quantum = 0; quantum < 20; quantum += 1) {

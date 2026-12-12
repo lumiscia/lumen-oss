@@ -1,17 +1,20 @@
-//! Plays an [`AudioPlan`] from its sources.
-//!
-//! `packages/lumen-preview/src/audio-worker.js` plays plans the same way in the browser; the
-//! fixtures below keep the two in step.
+//! Plays an [`AudioPlan`] from its sources: [`AudioMixer`] reads them through a [`MediaStore`] as
+//! a render goes, and [`PlanMixer`] holds them decoded whole, as the browser preview does. Both
+//! play each segment with [`play_segment`], so they mix alike.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    convert::Infallible,
     f64::consts::FRAC_PI_2,
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     sync::Arc,
 };
 
-use super::{AUDIO_CHANNELS, AudioBuffer, AudioResolver, AudioSegment, AudioVoice, plan};
+use super::{
+    AUDIO_CHANNELS, AudioBuffer, AudioPlan, AudioResolver, AudioSegment, AudioVoice, FadeCurve,
+    plan, plan::SpanIndex,
+};
 use crate::{
     composition::Composition,
     error::MediaError,
@@ -85,39 +88,28 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
                 .min(segment.start.saturating_add(segment.frames))
                 .saturating_sub(segment.start);
             let voice = &plan.voices[segment.voice];
-            let pan = Pan::new(voice.pan);
             let spool = SpoolRange::of(voice);
             let mut cursor = None;
-            for i in first..last {
-                let Some((position, gain)) = voice_sample(voice, segment, i) else {
-                    continue;
-                };
-                let (whole, next, fraction) = source_taps(voice, position);
-                let mut frame = |at| {
+            play_segment(
+                voice,
+                segment,
+                first..last,
+                |at| {
                     self.frame(&voice.source_id, spool, &mut cursor, at)
                         .map_err(|error| {
                             error.media_used_as(&[AssetKind::Audio], || voice.at.clone())
                         })
-                };
-                let at = frame(whole)?;
-                let value = if fraction == 0.0 {
-                    at
-                } else {
-                    let after = frame(next)?;
-                    [0, 1].map(|channel| at[channel] * (1.0 - fraction) + after[channel] * fraction)
-                };
-                let index = (segment.start + i - start_sample) as usize;
-                for (channel, value) in pan.apply(value).into_iter().enumerate() {
-                    output[channel][index] += (value * gain) as f32;
-                }
-            }
+                },
+                |i, value| {
+                    let index = (segment.start + i - start_sample) as usize;
+                    for (channel, value) in value.into_iter().enumerate() {
+                        output[channel][index] += value as f32;
+                    }
+                },
+            )?;
         }
-        for sample in output.iter_mut().flatten() {
-            *sample = if sample.is_nan() {
-                0.0
-            } else {
-                sample.clamp(-1.0, 1.0)
-            };
+        for channel in &mut output {
+            clamp_mix(channel);
         }
         Ok(AudioBuffer::from_channels(output))
     }
@@ -398,6 +390,149 @@ fn spool_failure(source: &str, error: &io::Error) -> MediaError {
     MediaError::decode(source, format!("spooling reversed audio failed: {error}"))
 }
 
+/// Plays samples `range` of `segment`, reading source samples through `frame`, and hands each
+/// sample that sounds to `add` with its stereo value, panned and at its gain.
+fn play_segment<E>(
+    voice: &AudioVoice,
+    segment: &AudioSegment,
+    range: std::ops::Range<u64>,
+    mut frame: impl FnMut(i64) -> Result<[f64; AUDIO_CHANNELS], E>,
+    mut add: impl FnMut(u64, [f64; AUDIO_CHANNELS]),
+) -> Result<(), E> {
+    let pan = Pan::new(voice.pan);
+    for i in range {
+        let Some((position, gain)) = voice_sample(voice, segment, i) else {
+            continue;
+        };
+        let (whole, next, fraction) = source_taps(voice, position);
+        let at = frame(whole)?;
+        let value = if fraction == 0.0 {
+            at
+        } else {
+            let after = frame(next)?;
+            [0, 1].map(|channel| at[channel] * (1.0 - fraction) + after[channel] * fraction)
+        };
+        add(i, pan.apply(value).map(|value| value * gain));
+    }
+    Ok(())
+}
+
+/// Silences NaN and clamps the rest of a mix to `[-1, 1]`.
+fn clamp_mix(samples: &mut [f32]) {
+    for sample in samples {
+        *sample = if sample.is_nan() {
+            0.0
+        } else {
+            sample.clamp(-1.0, 1.0)
+        };
+    }
+}
+
+/// Plays a whole [`AudioPlan`] from sources held decoded in memory, as interleaved stereo at
+/// [`super::AUDIO_SAMPLE_RATE`]. The browser preview mixes with it, so it mixes as
+/// [`AudioMixer`] does, and a range mixes alike in one call or split across several.
+pub struct PlanMixer {
+    plan: AudioPlan,
+    /// The samples each segment of the plan plays, first to last.
+    spans: SpanIndex,
+    sources: HashMap<String, Vec<f32>>,
+}
+
+impl Default for PlanMixer {
+    fn default() -> Self {
+        Self {
+            plan: AudioPlan::default(),
+            spans: SpanIndex::new([]),
+            sources: HashMap::new(),
+        }
+    }
+}
+
+impl PlanMixer {
+    /// Plays `plan` from now on, and returns whether it differs from the one before.
+    pub fn set_plan(&mut self, plan: AudioPlan) -> bool {
+        if plan == self.plan {
+            return false;
+        }
+        self.spans = SpanIndex::new(plan.segments.iter().map(|segment| {
+            let start = segment.start as f64;
+            (start, start + segment.frames as f64 - 1.0)
+        }));
+        self.plan = plan;
+        true
+    }
+
+    pub fn plan(&self) -> &AudioPlan {
+        &self.plan
+    }
+
+    /// Holds `samples`, interleaved stereo, as source `id`, replacing what it held. A last odd
+    /// sample is ignored.
+    pub fn set_source(&mut self, id: String, samples: Vec<f32>) {
+        self.sources.insert(id, samples);
+    }
+
+    /// Drops source `id`, whose voices then play silent.
+    pub fn remove_source(&mut self, id: &str) {
+        self.sources.remove(id);
+    }
+
+    /// Adds root samples `[start, start + frames)` of the plan to `output`, interleaved stereo,
+    /// from its frame `at`, unclamped. Panics if `output` is shorter than that.
+    pub fn add(&self, output: &mut [f32], at: usize, start: u64, frames: usize) {
+        if frames == 0 {
+            return;
+        }
+        let output = &mut output[at * AUDIO_CHANNELS..(at + frames) * AUDIO_CHANNELS];
+        let end = start.saturating_add(frames as u64);
+        let mut looked_at = 0;
+        for index in self
+            .spans
+            .overlapping(start as f64, (end - 1) as f64, &mut looked_at)
+        {
+            let segment = &self.plan.segments[index];
+            let voice = &self.plan.voices[segment.voice];
+            let Some(source) = self.sources.get(&voice.source_id) else {
+                continue;
+            };
+            let source_frames = source.len() / AUDIO_CHANNELS;
+            let first = start.saturating_sub(segment.start);
+            let last = end.min(segment.start + segment.frames) - segment.start;
+            let read = |at: i64| {
+                Ok::<_, Infallible>(match usize::try_from(at) {
+                    Ok(at) if at < source_frames => {
+                        let at = at * AUDIO_CHANNELS;
+                        [f64::from(source[at]), f64::from(source[at + 1])]
+                    }
+                    _ => [0.0; AUDIO_CHANNELS],
+                })
+            };
+            let Ok(()) = play_segment(voice, segment, first..last, read, |i, value| {
+                let index = (segment.start + i - start) as usize * AUDIO_CHANNELS;
+                output[index] += value[0] as f32;
+                output[index + 1] += value[1] as f32;
+            });
+        }
+    }
+
+    /// Mixes root samples `[start, start + frames)` as [`AudioMixer::mix_range`] does, interleaved.
+    pub fn mix(&self, start: u64, frames: usize) -> Vec<f32> {
+        self.mix_pieces(&[[0, start, frames as u64]], frames)
+    }
+
+    /// Mixes `pieces` into `frames` frames of interleaved stereo: each piece is `[at, start,
+    /// frames]`, root samples `[start, start + frames)` at output frame `at`. Pieces may overlap,
+    /// and the mix is clamped once all are in. Panics on a piece past the end of the output.
+    pub fn mix_pieces(&self, pieces: &[[u64; 3]], frames: usize) -> Vec<f32> {
+        let mut output = vec![0.0; frames * AUDIO_CHANNELS];
+        for &[at, start, count] in pieces {
+            self.add(&mut output, at as usize, start, count as usize);
+        }
+        clamp_mix(&mut output);
+        output
+    }
+}
+
 /// The clip position sample `i` of `segment` plays and its gain, or `None` where it is silent.
 fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f64, f64)> {
     let position = segment.position + segment.step * i as f64;
@@ -407,8 +542,12 @@ fn voice_sample(voice: &AudioVoice, segment: &AudioSegment, i: u64) -> Option<(f
     let along = i as f64 / segment.frames as f64;
     let gain = segment.gain[0] + (segment.gain[1] - segment.gain[0]) * along;
     let envelope = edge_fade(position - segment.from, segment.to - segment.from)
-        * fade(position, voice.fade_in)
-        * fade(voice.duration - position, voice.fade_out);
+        * fade(position, voice.fade_in, voice.fade_in_curve)
+        * fade(
+            voice.duration - position,
+            voice.fade_out,
+            voice.fade_out_curve,
+        );
     Some((position, gain * envelope))
 }
 
@@ -486,10 +625,10 @@ fn edge_fade(offset: f64, length: f64) -> f64 {
     }
 }
 
-/// An equal-power fade, `sin(π/2 · distance / length)`, at `distance` samples from the silent end.
-fn fade(distance: f64, length: f64) -> f64 {
+/// A fade of `length` samples on `curve`, at `distance` samples from its silent end.
+fn fade(distance: f64, length: f64, curve: FadeCurve) -> f64 {
     if length > 0.0 && distance < length {
-        (distance.max(0.0) / length * FRAC_PI_2).sin()
+        curve.gain(distance.max(0.0) / length)
     } else {
         1.0
     }

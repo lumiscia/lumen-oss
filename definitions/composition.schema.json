@@ -28,13 +28,19 @@
           "minimum": 1,
           "type": "integer"
         },
+        "fade_in_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
         "fade_in_ms": {
-          "description": "Milliseconds the clip rises from silence over at its start, on an equal-power curve.",
+          "description": "Milliseconds the clip rises from silence over at its start, on `fade_in_curve`.",
           "minimum": 0,
           "type": "integer"
         },
+        "fade_out_curve": {
+          "$ref": "#/$defs/audioFadeCurve"
+        },
         "fade_out_ms": {
-          "description": "Milliseconds the clip falls to silence over at its end, on an equal-power curve.",
+          "description": "Milliseconds the clip falls to silence over at its end, on `fade_out_curve`.",
           "minimum": 0,
           "type": "integer"
         },
@@ -99,6 +105,13 @@
       "required": ["id", "source_id", "track_id", "start_ms", "duration_ms"],
       "type": "object",
       "x-lumen-type": "AudioClip"
+    },
+    "audioFadeCurve": {
+      "default": "equal_power",
+      "description": "A fade's shape, `equal_power` by default: `sin` of the way through it, which keeps the loudness of a crossfade between different sounds. `linear`, and `s_curve`, which eases in and out, keep the level of a crossfade between two takes of the same sound. A clip fading out while another fades in, over the same time on the same curve, crossfades into it.",
+      "enum": ["equal_power", "linear", "s_curve"],
+      "type": "string",
+      "x-lumen-type": "AudioFadeCurve"
     },
     "audioTrack": {
       "additionalProperties": false,

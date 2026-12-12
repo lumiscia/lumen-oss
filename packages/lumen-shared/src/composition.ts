@@ -536,8 +536,10 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
       durationSeconds,
       offsetSeconds,
       gain,
-      fadeInSeconds,
       fadeOutSeconds,
+      fadeInCurve,
+      fadeOutCurve,
+      crossfadeSeconds,
       speed,
       reverse,
       loopSeconds,
@@ -547,6 +549,29 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     } = options;
     const trackId = options.trackId ?? defaultAudioTrackId;
     const audio = this.#audio ?? { clips: [], tracks: [] };
+    let clips = audio.clips;
+    let fadeInSeconds = options.fadeInSeconds;
+    if (crossfadeSeconds !== undefined) {
+      if (fadeInSeconds !== undefined) {
+        throw new Error("An audio clip takes `crossfadeSeconds` or `fadeInSeconds`, not both.");
+      }
+      const previous = clips.map((clip) => clip.track_id).lastIndexOf(trackId);
+      if (previous === -1) {
+        throw new Error(
+          `An audio clip crossfades from the clip added before it on track \`${trackId}\`, which has none.`,
+        );
+      }
+      fadeInSeconds = crossfadeSeconds;
+      clips = clips.map((clip, index) =>
+        index === previous
+          ? {
+              ...clip,
+              fade_out_ms: milliseconds(crossfadeSeconds),
+              ...(fadeInCurve === undefined ? {} : { fade_out_curve: fadeInCurve }),
+            }
+          : clip,
+      );
+    }
     const taken = new Set(audio.clips.map((clip) => clip.id));
     let number = audio.clips.filter((clip) => clip.track_id === trackId).length + 1;
     while (taken.has(`${trackId}-clip-${number}`)) {
@@ -555,14 +580,16 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     this.#audio = {
       ...audio,
       clips: [
-        ...audio.clips,
+        ...clips,
         {
           duration_ms:
             durationSeconds instanceof Expr
               ? round(durationSeconds.mul(1000)).toString()
               : milliseconds(durationSeconds),
           ...(fadeInSeconds === undefined ? {} : { fade_in_ms: milliseconds(fadeInSeconds) }),
+          ...(fadeInCurve === undefined ? {} : { fade_in_curve: fadeInCurve }),
           ...(fadeOutSeconds === undefined ? {} : { fade_out_ms: milliseconds(fadeOutSeconds) }),
+          ...(fadeOutCurve === undefined ? {} : { fade_out_curve: fadeOutCurve }),
           id: id ?? `${trackId}-clip-${number}`,
           ...(loopSeconds === undefined ? {} : { loop_ms: milliseconds(loopSeconds) }),
           ...(pan === undefined ? {} : { pan }),

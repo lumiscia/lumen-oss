@@ -135,7 +135,7 @@ Pass `assets` to `composition` as well, `composition({ assets, timeline, root })
 
 ## Audio
 
-`addAudio` places a clip, and its `startSeconds`, `durationSeconds`, `offsetSeconds`, `fadeInSeconds` and `fadeOutSeconds` are in seconds. The fades take it from and to silence on an equal-power curve, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:
+`addAudio` places a clip, and its `startSeconds`, `durationSeconds`, `offsetSeconds`, `fadeInSeconds` and `fadeOutSeconds` are in seconds. The fades take it from and to silence, and `gain` takes a number or an `Expr<number>` evaluated in the composition's time, so a track can duck under a voice-over:
 
 ```ts
 import { Composition, time, when } from "@lumiscia/lumen-shared";
@@ -152,6 +152,18 @@ composition
     fadeOutSeconds: 1,
   })
   .addAudio({ source: "voice.wav", startSeconds: 2, durationSeconds: 4, trackId: "voice" });
+```
+
+`fadeInCurve` and `fadeOutCurve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfadeSeconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds on the same curve, so start the clip that long before the other ends. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound:
+
+```ts
+composition.addAudio({ source: "take-1.wav", startSeconds: 0, durationSeconds: 4 }).addAudio({
+  source: "take-2.wav",
+  startSeconds: 3.5,
+  durationSeconds: 4,
+  crossfadeSeconds: 0.5,
+  fadeInCurve: "s_curve",
+});
 ```
 
 `speed` resamples the source, so pitch follows it. `loopSeconds` repeats that much of the source from `offsetSeconds` until the clip ends, `reverse` plays the loop, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:

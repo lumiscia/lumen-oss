@@ -198,51 +198,6 @@ export interface AnimationInfo {
 /** What an asset holds, which its store knows from checking it. */
 export type AssetKind = "image" | "video" | "audio" | "font" | "model" | "environment" | "lut";
 
-/** What the mixer plays: the voices, and the segments of root samples each plays. */
-export interface AudioPlan {
-  readonly segments: readonly AudioSegment[];
-  readonly voices: readonly AudioVoice[];
-}
-
-/**
- * Root samples `start + i` for `i` in `0..frames`, where a voice plays its clip at
- * `position + step * i` samples from the clip's start, at a gain moving linearly from `gain[0]`
- * at `i = 0` to `gain[1]` at `i = frames`. Only positions in `[from, to)` sound: the clip, cut
- * by the windows of the `clip` nodes that play it.
- */
-export interface AudioSegment {
-  readonly frames: number;
-  readonly from: number;
-  readonly gain: readonly [number, number];
-  readonly position: number;
-  readonly start: number;
-  readonly step: number;
-  readonly to: number;
-  readonly voice: number;
-}
-
-/**
- * An audio clip as one instance plays it: a clip of the root's timeline, or of a template's for
- * one path of `clip` nodes that plays the template.
- */
-export interface AudioVoice {
-  /** The clip's length and its fades, in samples of the composition the clip is in. */
-  readonly duration: number;
-  readonly fadeIn: number;
-  readonly fadeOut: number;
-  /** Source samples from `source_start` that repeat, when the clip loops its source. */
-  readonly loopLength?: number;
-  /** Equal-power stereo pan, from -1, left, to 1, right. */
-  readonly pan: number;
-  /** Whether the clip plays its source range, or its loop, backwards. */
-  readonly reverse: boolean;
-  readonly sourceId: string;
-  /** The source sample at the clip's start. */
-  readonly sourceStart: number;
-  /** Source samples the clip moves through per sample of its own. */
-  readonly speed: number;
-}
-
 /**
  * One camera. `camera` selects the first camera of that `name`, or else the camera at that
  * `index`.
