@@ -6,10 +6,11 @@ import { createVideoTimeline, type VideoTimelineIndex } from "../../src/media/ti
 function fakeIndex(fps: number, frames: number, overrides: Partial<VideoTimelineIndex> = {}) {
   return {
     codec: () => "avc1.64001f",
+    displayHeight: () => 90,
+    displayWidth: () => 160,
     duration: () => (frames / fps) * 1_000_000,
     fps: () => fps,
     frames: () => frames,
-    height: () => 90,
     rotation: () => 0,
     seekFrame: vi.fn((frame: number) =>
       frame < frames ? Uint32Array.from([frame, frame]) : undefined,
@@ -17,7 +18,6 @@ function fakeIndex(fps: number, frames: number, overrides: Partial<VideoTimeline
     seekFrameAtRate(frame: number, rate: number) {
       return this.seekFrame(Math.floor((frame * fps) / rate));
     },
-    width: () => 160,
     ...overrides,
   } satisfies VideoTimelineIndex;
 }
@@ -64,6 +64,13 @@ describe("createVideoTimeline", () => {
     const timeline = createVideoTimeline({ ...options, fps: null, index });
 
     expect(timeline.metadata).toMatchObject({ width: 90, height: 160 });
+  });
+
+  it("sizes a picture with non-square pixels by its display size, then turns it", () => {
+    const index = fakeIndex(30, 30, { displayWidth: () => 213, rotation: () => 270 });
+    const timeline = createVideoTimeline({ ...options, fps: null, index });
+
+    expect(timeline.metadata).toMatchObject({ width: 90, height: 213 });
   });
 
   it("refuses frames outside the video", () => {

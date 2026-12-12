@@ -4,8 +4,9 @@
 //! enabled audio track, which must be Opus with channel mapping family 0; SimpleBlocks and
 //! BlockGroups; laced audio; unknown-size Segments and Clusters as written by live recorders;
 //! VP9 alpha in BlockAdditional ID 1; Opus CodecDelay, SeekPreRoll and a final DiscardPadding;
-//! any TimestampScale. Tracks with ContentEncodings, laced video, video timestamps that go
-//! backwards and DiscardPadding before the last audio block are rejected.
+//! any TimestampScale; DisplayWidth, DisplayHeight and the Colour element's matrix, range,
+//! transfer and primaries, but not PixelCrop. Tracks with ContentEncodings, laced video, video
+//! timestamps that go backwards and DiscardPadding before the last audio block are rejected.
 //!
 //! [`Reader`] indexes a file element by element, so a host can stream it through a small buffer.
 //! Skipped elements such as Cues are passed over by offset without being read. [`Cued`] seeks
@@ -19,7 +20,7 @@
 mod cues;
 pub use cues::Cued;
 
-use super::{Codec, Error, Movie, Packet, Result, Track, codec, rescale};
+use super::{Codec, ColorTags, Error, Movie, Packet, Result, Track, codec, rescale};
 use std::ops::Range;
 
 const EBML: u32 = 0x1a45_dfa3;
@@ -247,10 +248,32 @@ fn tracks(element: Element) -> Result<(VideoEntry, Option<AudioEntry>)> {
                     .and_then(|e| uint(e.data))
                     .and_then(|v| u32::try_from(v).map_err(|_| Error::Invalid("video size")))
             };
-            track.width = size(0xb0, "PixelWidth")?;
-            track.height = size(0xba, "PixelHeight")?;
-            if track.width == 0 || track.height == 0 {
+            let width = size(0xb0, "PixelWidth")?;
+            let height = size(0xba, "PixelHeight")?;
+            if width == 0 || height == 0 {
                 return Err(Error::Invalid("zero video size"));
+            }
+            // Every DisplayUnit but 4 (unknown) makes DisplayWidth to DisplayHeight the aspect.
+            let (aspect_width, aspect_height) = match settings.uint(0x54b2, 0)? {
+                0..=3 => (
+                    settings.uint(0x54b0, width.into())?,
+                    settings.uint(0x54ba, height.into())?,
+                ),
+                _ => (0, 0),
+            };
+            track.set_size(width, height, aspect_width, aspect_height);
+            if let Some(colour) = settings.child(0x55b0)? {
+                let full_range = match colour.uint(0x55b9, 0)? {
+                    1 => Some(false),
+                    2 => Some(true),
+                    _ => None,
+                };
+                track.color = ColorTags::new(
+                    colour.uint(0x55bb, 2)?,
+                    colour.uint(0x55ba, 2)?,
+                    colour.uint(0x55b1, 2)?,
+                    full_range,
+                );
             }
             track.alpha = settings.uint(0x53c0, 0)? == 1;
             video = Some(VideoEntry {

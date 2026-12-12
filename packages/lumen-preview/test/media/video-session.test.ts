@@ -33,11 +33,17 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
   return {
     alpha: () => alpha,
     codec: () => "avc1.64001f",
+    colorMatrix: (): string | undefined => undefined,
+    colorPrimaries: (): string | undefined => undefined,
+    colorTransfer: (): string | undefined => undefined,
     config: () => new Uint8Array([1]),
+    displayHeight: () => 90,
+    displayWidth: () => 160,
     duration: () => packets.length * MICROS,
     fps: () => 10,
     frames: () => packets.length,
     free: vi.fn(),
+    fullRange: (): boolean | undefined => undefined,
     height: () => 90,
     packetCount: () => packets.length,
     rotation: () => 0,
@@ -81,6 +87,8 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
 class FakeVideoFrame {
   closed = false;
   readonly format = "I420";
+  readonly codedWidth = 160;
+  readonly codedHeight = 90;
   readonly displayWidth = 160;
   readonly displayHeight = 90;
   constructor(readonly timestamp: number) {
@@ -96,6 +104,7 @@ class FakeVideoFrame {
 
 /** Holds two pictures back for reordering, as an H.264 decoder can. */
 class FakeVideoDecoder {
+  static configs: VideoDecoderConfig[] = [];
   static decoded: number[] = [];
   static resets = 0;
   decodeQueueSize = 0;
@@ -103,7 +112,8 @@ class FakeVideoDecoder {
   private held: number[] = [];
   private needsKey = true;
   constructor(private readonly init: { output(frame: FakeVideoFrame): void }) {}
-  configure() {
+  configure(config: VideoDecoderConfig) {
+    FakeVideoDecoder.configs.push(config);
     this.needsKey = true;
   }
   decode(chunk: { type: string; timestamp: number }) {
@@ -167,11 +177,12 @@ const defaults: MediaSourceDefaults = {
   urlCacheBytes: DEFAULT_URL_CACHE_BYTES,
 };
 
-function createSession(options: Omit<VideoSourceRegistration, "source"> = {}) {
+function createSession(options: Omit<VideoSourceRegistration, "source"> = {}, yuvPlanes = false) {
   return new VideoSession(
     "clip",
     createVideoRegistration("https://a.test/v.mp4", options),
     defaults,
+    yuvPlanes,
   );
 }
 
@@ -190,6 +201,7 @@ async function shownFrames(session: VideoSession, requested: number[]) {
 beforeEach(() => {
   frames = [];
   reads = [];
+  FakeVideoDecoder.configs = [];
   FakeVideoDecoder.decoded = [];
   FakeVideoDecoder.resets = 0;
   vi.stubGlobal("VideoDecoder", FakeVideoDecoder);
@@ -302,6 +314,68 @@ describe("VideoSession decoding", () => {
     session.dispose();
     await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
     expect(frames.every((frame) => frame.closed)).toBe(true);
+  });
+});
+
+describe("VideoSession container metadata", () => {
+  async function firstPayload(session: VideoSession) {
+    const payload = (await session.decodeFrames([0])).get(0)!;
+    payload.videoFrame.close();
+    return payload;
+  }
+
+  it("gives the decoder and the engine complete colour tags and a pixel aspect ratio", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.colorPrimaries = () => "smpte170m";
+    index.colorTransfer = () => "smpte170m";
+    index.colorMatrix = () => "smpte170m";
+    index.fullRange = () => true;
+    index.displayWidth = () => 213;
+    const session = createSession({}, true);
+    const colorSpace = {
+      primaries: "smpte170m",
+      transfer: "smpte170m",
+      matrix: "smpte170m",
+      fullRange: true,
+    };
+
+    expect(await session.loadMetadata()).toMatchObject({ width: 213, height: 90 });
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({ width: 213, height: 90, sourceColorSpace: colorSpace });
+    expect(FakeVideoDecoder.configs[0]).toMatchObject({
+      codedWidth: 160,
+      codedHeight: 90,
+      colorSpace,
+      displayAspectWidth: 213,
+      displayAspectHeight: 90,
+    });
+    session.dispose();
+  });
+
+  it("leaves the bitstream's colour to the decoder when the container tags only part", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.colorMatrix = () => "bt709";
+    const session = createSession({}, true);
+
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({
+      width: 160,
+      height: 90,
+      sourceColorSpace: { matrix: "bt709" },
+    });
+    expect(FakeVideoDecoder.configs[0]).not.toHaveProperty("colorSpace");
+    expect(FakeVideoDecoder.configs[0]).not.toHaveProperty("displayAspectWidth");
+    session.dispose();
+  });
+
+  it("sends untagged square video as the decoder describes it", async () => {
+    openWith(reorderedPackets(4));
+    const session = createSession({}, true);
+
+    const payload = await firstPayload(session);
+    expect(payload).toMatchObject({ width: 160, height: 90 });
+    expect(payload).not.toHaveProperty("sourceColorSpace");
+    session.dispose();
   });
 });
 

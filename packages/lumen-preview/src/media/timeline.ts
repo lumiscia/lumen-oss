@@ -27,18 +27,18 @@ export interface VideoTimeline {
   seekFrame(frame: number): VideoSeek;
 }
 
-/** The parts of a media index a timeline reads. Its width and height come before rotation. */
+/** The parts of a media index a timeline reads. Its display size comes before rotation. */
 export type VideoTimelineIndex = Pick<
   MediaIndex,
   | "codec"
+  | "displayHeight"
+  | "displayWidth"
   | "duration"
   | "fps"
   | "frames"
-  | "height"
   | "rotation"
   | "seekFrame"
   | "seekFrameAtRate"
-  | "width"
 >;
 
 export interface CreateVideoTimelineOptions {
@@ -75,8 +75,8 @@ export function createVideoTimeline({
     requestedFps === null ? nativeFrames : estimateVideoFrameCount(duration, requestedFps);
   const rotation = index.rotation();
   const sideways = rotation === 90 || rotation === 270;
-  const width = Math.max(1, index.width());
-  const height = Math.max(1, index.height());
+  const width = Math.max(1, index.displayWidth());
+  const height = Math.max(1, index.displayHeight());
 
   return {
     metadata: {

@@ -20,7 +20,15 @@ export type IndexerConstructor = new (size: number) => {
 export interface MediaIndex {
   width(): number;
   height(): number;
+  /** The size before rotation, after the container's pixel aspect ratio. */
+  displayWidth(): number;
+  displayHeight(): number;
   rotation(): number;
+  /** Container colour tags as WebCodecs values, or undefined where the container has none. */
+  colorPrimaries(): string | undefined;
+  colorTransfer(): string | undefined;
+  colorMatrix(): string | undefined;
+  fullRange(): boolean | undefined;
   fps(): number;
   frames(): number;
   alpha(): boolean;

@@ -28,6 +28,10 @@ type Rotation = 0 | 90 | 180 | 270;
 type VideoSetup = {
   config: VideoDecoderConfig;
   alpha: boolean;
+  /** The container's colour tags, which can leave some out. */
+  colorSpace: VideoColorSpaceInit | undefined;
+  /** The container's display size before rotation, when its pixels aren't square. */
+  displaySize: [number, number] | null;
   index: MediaIndex;
   packets: VideoPacketReader;
   rotation: Rotation;
@@ -171,11 +175,19 @@ export class VideoSession {
 
       const alpha = index.alpha();
       const description = index.config(false);
+      const colorSpace = containerColorSpace(index);
+      const displaySize = containerDisplaySize(index);
       const config = await supportedDecoderConfig({
         codec: index.codec(false),
         codedWidth: index.width(),
         codedHeight: index.height(),
         ...(description.length > 0 && { description }),
+        // A partial colour space would replace the bitstream's tags with blanks.
+        ...(colorSpace && isComplete(colorSpace) && { colorSpace }),
+        ...(displaySize && {
+          displayAspectWidth: displaySize[0],
+          displayAspectHeight: displaySize[1],
+        }),
         // Alpha is merged into software-decoded I420 pictures.
         ...(alpha && { hardwareAcceleration: "prefer-software" }),
       });
@@ -191,6 +203,8 @@ export class VideoSession {
       return {
         config,
         alpha,
+        colorSpace,
+        displaySize,
         index,
         packets: new VideoPacketReader(index, opened.source),
         rotation: toRotation(index.rotation()),
@@ -316,14 +330,29 @@ export class VideoSession {
     cursor?.decoder.close();
   }
 
-  /** The engine turns YUV planes itself; anything else is turned upright here. */
+  /**
+   * The engine turns and stretches YUV planes itself. Anything else is drawn upright at its
+   * display size here, because a copy of the frame's pixels keeps its visible size.
+   */
   private createPayload(videoFrame: VideoFrame, setup: VideoSetup): VideoFramePayload {
-    const { rotation } = setup;
+    const { colorSpace, rotation } = setup;
+    const tags = colorSpace ? { sourceColorSpace: colorSpace } : {};
+    const [shownWidth, shownHeight] = setup.displaySize ?? [
+      videoFrame.displayWidth,
+      videoFrame.displayHeight,
+    ];
     const sideways = rotation === 90 || rotation === 270;
-    const width = Math.max(1, sideways ? videoFrame.displayHeight : videoFrame.displayWidth);
-    const height = Math.max(1, sideways ? videoFrame.displayWidth : videoFrame.displayHeight);
-    if (rotation === 0 || (this.yuvPlanes && isYuvVideoFrame(videoFrame))) {
-      return createVideoFramePayload(videoFrame, width, height, { rotation });
+    const width = Math.max(1, sideways ? shownHeight : shownWidth);
+    const height = Math.max(1, sideways ? shownWidth : shownHeight);
+    if (this.yuvPlanes && isYuvVideoFrame(videoFrame)) {
+      return createVideoFramePayload(videoFrame, width, height, { ...tags, rotation });
+    }
+    const visible = videoFrame.visibleRect ?? {
+      width: videoFrame.codedWidth,
+      height: videoFrame.codedHeight,
+    };
+    if (rotation === 0 && visible.width === width && visible.height === height) {
+      return createVideoFramePayload(videoFrame, width, height, tags);
     }
     try {
       return createVideoFramePayload(
@@ -365,6 +394,33 @@ export function createVideoRegistration(
 
 export function dedupeFrameNumbers(frames: Iterable<number>): number[] {
   return [...new Set(frames)].sort((left, right) => left - right);
+}
+
+/** The container's colour tags, leaving out the ones it doesn't give. */
+function containerColorSpace(index: MediaIndex): VideoColorSpaceInit | undefined {
+  const primaries = index.colorPrimaries() as VideoColorPrimaries | undefined;
+  const transfer = index.colorTransfer() as VideoTransferCharacteristics | undefined;
+  const matrix = index.colorMatrix() as VideoMatrixCoefficients | undefined;
+  const fullRange = index.fullRange();
+  const colorSpace: VideoColorSpaceInit = {
+    ...(primaries && { primaries }),
+    ...(transfer && { transfer }),
+    ...(matrix && { matrix }),
+    ...(fullRange !== undefined && { fullRange }),
+  };
+  return Object.keys(colorSpace).length > 0 ? colorSpace : undefined;
+}
+
+function isComplete(colorSpace: VideoColorSpaceInit): boolean {
+  const { primaries, transfer, matrix, fullRange } = colorSpace;
+  return !!primaries && !!transfer && !!matrix && fullRange !== undefined;
+}
+
+function containerDisplaySize(index: MediaIndex): [number, number] | null {
+  const width = index.displayWidth();
+  const height = index.displayHeight();
+  const square = width === index.width() && height === index.height();
+  return square || width <= 0 || height <= 0 ? null : [width, height];
 }
 
 function toRotation(degrees: number): Rotation {

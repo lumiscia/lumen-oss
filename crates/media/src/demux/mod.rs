@@ -24,6 +24,9 @@ use std::{fmt, ops::Range};
 /// The most packets one track may hold.
 pub const MAX_PACKETS: usize = 1 << 20;
 
+/// The longest display side a pixel aspect ratio may stretch a picture to.
+const MAX_DISPLAY_SIDE: u32 = 65_535;
+
 /// `f64` values per packet written by [`Track::write_batch`].
 pub const BATCH_STRIDE: usize = 7;
 
@@ -105,6 +108,12 @@ pub struct Track {
     /// Coded video size, before rotation. Zero for audio.
     pub width: u32,
     pub height: u32,
+    /// The size pictures show at before rotation, after the container's pixel aspect ratio. One
+    /// side grows to reach that ratio, so square pixels leave the coded size. Zero for audio.
+    pub display_width: u32,
+    pub display_height: u32,
+    /// Colour tags from the container. Empty for audio.
+    pub color: ColorTags,
     /// Clockwise display rotation in degrees: 0, 90, 180 or 270.
     pub rotation: u32,
     /// Packets may carry a VP9 alpha stream.
@@ -124,7 +133,57 @@ pub struct Track {
     sync: Vec<u32>,
 }
 
+/// A container's colour tags, as ISO/IEC 23091-2 code points. A tag is `None` when the container
+/// leaves it out or marks it unspecified, so the decoder's reading of the bitstream applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorTags {
+    pub primaries: Option<u8>,
+    pub transfer: Option<u8>,
+    pub matrix: Option<u8>,
+    pub full_range: Option<bool>,
+}
+
+impl ColorTags {
+    fn new(primaries: u64, transfer: u64, matrix: u64, full_range: Option<bool>) -> Self {
+        // 2 is unspecified for every tag; 0 is reserved for primaries and transfer.
+        let code = |value: u64, reserved: bool| {
+            u8::try_from(value)
+                .ok()
+                .filter(|&v| v != 2 && !(reserved && v == 0))
+        };
+        Self {
+            primaries: code(primaries, true),
+            transfer: code(transfer, true),
+            matrix: code(matrix, false),
+            full_range,
+        }
+    }
+}
+
 impl Track {
+    /// Sets the coded size and the display size for a display aspect ratio of `aspect_width` to
+    /// `aspect_height`. A zero or out-of-range ratio leaves square pixels.
+    fn set_size(&mut self, width: u32, height: u32, aspect_width: u64, aspect_height: u64) {
+        (self.width, self.height) = (width, height);
+        (self.display_width, self.display_height) = (width, height);
+        if aspect_width == 0 || aspect_height == 0 {
+            return;
+        }
+        let (w, h) = (u128::from(width), u128::from(height));
+        let (aw, ah) = (u128::from(aspect_width), u128::from(aspect_height));
+        let divide = |n: u128, d: u128| u32::try_from((2 * n + d) / (2 * d)).ok();
+        let display = match (aw * h).cmp(&(ah * w)) {
+            std::cmp::Ordering::Greater => divide(h * aw, ah).map(|dw| (dw, height)),
+            std::cmp::Ordering::Less => divide(w * ah, aw).map(|dh| (width, dh)),
+            std::cmp::Ordering::Equal => None,
+        };
+        if let Some(size) =
+            display.filter(|&(dw, dh)| dw <= MAX_DISPLAY_SIDE && dh <= MAX_DISPLAY_SIDE)
+        {
+            (self.display_width, self.display_height) = size;
+        }
+    }
+
     fn new(codec: Codec, timescale: u32) -> Self {
         Self {
             codec,
@@ -136,6 +195,9 @@ impl Track {
             packets: Vec::new(),
             width: 0,
             height: 0,
+            display_width: 0,
+            display_height: 0,
+            color: ColorTags::default(),
             rotation: 0,
             alpha: false,
             frame_duration: None,

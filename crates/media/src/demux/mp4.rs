@@ -4,11 +4,14 @@
 //! first enabled sound track, which must be `mp4a` AAC-LC; one sample description per track;
 //! `stsz`, `stco` or `co64`, `stts`, `ctts` and `stss`; and edit lists of one normal edit at
 //! rate 1, optionally after one empty edit. Quarter-turn rotations are reported and other track
-//! matrices rejected. Pixel aspect ratios and clean apertures are not read.
+//! matrices rejected. The video sample entry's `pasp` pixel aspect ratio and `nclx` or `nclc`
+//! colour tags are read; clean apertures are not.
 //!
 //! Only the `moov` box needs to cross into the reader. Use [`top_level`] to find it with small
 //! range reads, then [`open_movie`].
-use super::{Codec, Error, MAX_PACKETS, Movie, Packet, Result, Track, array, codec, rescale};
+use super::{
+    Codec, ColorTags, Error, MAX_PACKETS, Movie, Packet, Result, Track, array, codec, rescale,
+};
 
 /// A box header. `start` is where the payload begins and `end` where the box ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,14 +236,24 @@ fn describe(stsd: &[u8], video: bool, scale: u32) -> Result<Track> {
     match (&kind, video) {
         (b"avc1", true) => {
             let mut track = Track::new(Codec::Avc, scale);
-            track.width = u16::from_be_bytes(array(entry, 24)?).into();
-            track.height = u16::from_be_bytes(array(entry, 26)?).into();
-            if track.width == 0 || track.height == 0 {
+            let width: u32 = u16::from_be_bytes(array(entry, 24)?).into();
+            let height: u32 = u16::from_be_bytes(array(entry, 26)?).into();
+            if width == 0 || height == 0 {
                 return Err(Error::Invalid("zero video size"));
             }
-            let config = get(entry.get(78..).ok_or(Error::Truncated)?, b"avcC")?;
+            let boxes = entry.get(78..).ok_or(Error::Truncated)?;
+            let config = get(boxes, b"avcC")?;
             track.codec_string = codec::avc(config)?;
             track.config = config.to_vec();
+            let (aspect, color) = picture_boxes(boxes);
+            let (h_spacing, v_spacing) = aspect.unwrap_or((1, 1));
+            track.set_size(
+                width,
+                height,
+                u64::from(width) * u64::from(h_spacing),
+                u64::from(height) * u64::from(v_spacing),
+            );
+            track.color = color;
             Ok(track)
         }
         (b"avc3", true) => Err(Error::Unsupported(
@@ -270,6 +283,33 @@ fn describe(stsd: &[u8], video: bool, scale: u32) -> Result<Track> {
         }
         (_, false) => Err(Error::Unsupported("MP4 audio other than AAC")),
     }
+}
+
+/// The pixel aspect ratio from `pasp` and the colour tags from the first `nclx` or `nclc` `colr`
+/// box in a visual sample entry. Other colour boxes, such as ICC profiles, and boxes too short to
+/// read are passed over, as is anything after a malformed box.
+fn picture_boxes(boxes: &[u8]) -> (Option<(u32, u32)>, ColorTags) {
+    let (mut aspect, mut color) = (None, None);
+    for (kind, payload) in children(boxes).map_while(Result::ok) {
+        match &kind {
+            b"pasp" if aspect.is_none() => {
+                aspect = word(payload, 0).ok().zip(word(payload, 4).ok());
+            }
+            b"colr" if color.is_none() => {
+                let tag = |at| array::<2>(payload, at).map(|b| u64::from(u16::from_be_bytes(b)));
+                let full_range = match payload.get(..4) {
+                    Some(b"nclx") => payload.get(10).map(|flags| flags & 0x80 != 0),
+                    Some(b"nclc") => None,
+                    _ => continue,
+                };
+                if let (Ok(primaries), Ok(transfer), Ok(matrix)) = (tag(4), tag(6), tag(8)) {
+                    color = Some(ColorTags::new(primaries, transfer, matrix, full_range));
+                }
+            }
+            _ => {}
+        }
+    }
+    (aspect, color.unwrap_or_default())
 }
 
 /// The DecoderSpecificInfo of an MPEG-4 audio ES_Descriptor, ISO/IEC 14496-1 §7.2.6.

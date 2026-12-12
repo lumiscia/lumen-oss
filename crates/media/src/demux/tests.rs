@@ -1,4 +1,4 @@
-use super::{BATCH_STRIDE, Error, Seek, mp4, webm};
+use super::{BATCH_STRIDE, ColorTags, Error, Seek, mp4, webm};
 
 fn be(value: u64, bytes: usize) -> Vec<u8> {
     value.to_be_bytes()[8 - bytes..].to_vec()
@@ -33,6 +33,11 @@ mod iso {
     }
 
     pub fn avc_entry(profile: u8) -> Vec<u8> {
+        avc_entry_with(profile, &[])
+    }
+
+    /// An `avc1` entry with `extra` boxes after its `avcC`.
+    pub fn avc_entry_with(profile: u8, extra: &[u8]) -> Vec<u8> {
         let avcc = [
             1, profile, 0, 31, 0xff, 0xe1, 0, 4, 0x67, profile, 0, 31, 1, 0, 2, 0x68, 0xee,
         ];
@@ -44,6 +49,7 @@ mod iso {
         body.extend([0; 46]);
         body.extend([0, 0x18, 0xff, 0xff]);
         body.extend(bx(b"avcC", &[&avcc]));
+        body.extend(extra);
         bx(b"avc1", &[&body])
     }
 
@@ -270,6 +276,8 @@ struct WebmSpec {
     unknown_sizes: bool,
     video_codec: &'static [u8],
     track_extra: Vec<u8>,
+    /// Children of the Video element after its size and alpha mode.
+    video_extra: Vec<u8>,
     second_cluster: Vec<Vec<u8>>,
 }
 
@@ -281,6 +289,7 @@ impl Default for WebmSpec {
             unknown_sizes: false,
             video_codec: b"V_VP9",
             track_extra: Vec::new(),
+            video_extra: Vec::new(),
             second_cluster: vec![
                 ebml::el(0xa3, &[&ebml::block(1, 0, 0x80, &VP9_KEY)]),
                 ebml::el(
@@ -316,7 +325,15 @@ fn webm_file(spec: &WebmSpec) -> Vec<u8> {
             } else {
                 vec![]
             },
-            &el(0xe0, &[&uint(0xb0, 16), &uint(0xba, 16), &uint(0x53c0, 1)]),
+            &el(
+                0xe0,
+                &[
+                    &uint(0xb0, 16),
+                    &uint(0xba, 16),
+                    &uint(0x53c0, 1),
+                    &spec.video_extra,
+                ],
+            ),
             &spec.track_extra,
         ],
     );
@@ -681,6 +698,117 @@ fn mp4_rejects_unsupported_input_explicitly() {
         mp4::open(&moof).unwrap_err(),
         Error::Unsupported("fragmented MP4")
     );
+}
+
+#[test]
+fn mp4_reads_pixel_aspect_and_colour_tags() {
+    let samples = vec![(4, 512, 0, true)];
+    let open = |extra: &[u8]| {
+        let mut spec = iso::Spec::video(samples.clone());
+        spec.entry = iso::avc_entry_with(100, extra);
+        mp4::open(&iso::file(&[spec])).unwrap().video
+    };
+    let square = open(&[]);
+    assert_eq!((square.display_width, square.display_height), (320, 180));
+    assert_eq!(square.color, ColorTags::default());
+
+    // BT.601 full range on 4:3 pixels, an ICC profile before the nclx box, and trailing padding.
+    let pasp = iso::bx(b"pasp", &[&be(4, 4), &be(3, 4)]);
+    let icc = iso::bx(b"colr", &[b"prof", &[0; 8]]);
+    let nclx = iso::bx(
+        b"colr",
+        &[b"nclx", &be(6, 2), &be(6, 2), &be(6, 2), &[0x80]],
+    );
+    let wide = open(&[pasp, icc, nclx, vec![0; 4]].concat());
+    assert_eq!((wide.display_width, wide.display_height), (427, 180));
+    assert_eq!(
+        wide.color,
+        ColorTags {
+            primaries: Some(6),
+            transfer: Some(6),
+            matrix: Some(6),
+            full_range: Some(true),
+        }
+    );
+
+    // Narrow pixels grow the height. QuickTime nclc leaves the range out, and 2 is unspecified.
+    let pasp = iso::bx(b"pasp", &[&be(1, 4), &be(2, 4)]);
+    let nclc = iso::bx(b"colr", &[b"nclc", &be(1, 2), &be(2, 2), &be(1, 2)]);
+    let tall = open(&[pasp, nclc].concat());
+    assert_eq!((tall.display_width, tall.display_height), (320, 360));
+    assert_eq!(
+        tall.color,
+        ColorTags {
+            primaries: Some(1),
+            transfer: None,
+            matrix: Some(1),
+            full_range: None,
+        }
+    );
+
+    // A zero spacing is square, and a short colour box is ignored.
+    let pasp = iso::bx(b"pasp", &[&be(0, 4), &be(1, 4)]);
+    let short = iso::bx(b"colr", &[b"nclx", &be(1, 2)]);
+    let ignored = open(&[pasp, short].concat());
+    assert_eq!(
+        (ignored.display_width, ignored.display_height, ignored.color),
+        (320, 180, ColorTags::default())
+    );
+}
+
+#[test]
+fn webm_reads_display_size_and_colour() {
+    use ebml::{el, uint};
+    let open = |video_extra: Vec<u8>| {
+        let file = webm_file(&WebmSpec {
+            video_extra,
+            ..WebmSpec::default()
+        });
+        webm::open(&file).unwrap().video
+    };
+    let plain = open(Vec::new());
+    assert_eq!(
+        (plain.display_width, plain.display_height, plain.color),
+        (16, 16, ColorTags::default())
+    );
+
+    let colour = el(
+        0x55b0,
+        &[
+            &uint(0x55b1, 1),
+            &uint(0x55b9, 1),
+            &uint(0x55ba, 1),
+            &uint(0x55bb, 1),
+        ],
+    );
+    let wide = open([uint(0x54b0, 32), uint(0x54ba, 18), colour].concat());
+    assert_eq!((wide.width, wide.height), (16, 16));
+    assert_eq!((wide.display_width, wide.display_height), (28, 16));
+    assert_eq!(
+        wide.color,
+        ColorTags {
+            primaries: Some(1),
+            transfer: Some(1),
+            matrix: Some(1),
+            full_range: Some(false),
+        }
+    );
+
+    // DisplayUnit 3 is an aspect ratio; range 3 defers to the matrix and transfer.
+    let colour = el(0x55b0, &[&uint(0x55b1, 6), &uint(0x55b9, 3)]);
+    let tall = open([uint(0x54b2, 3), uint(0x54b0, 1), uint(0x54ba, 2), colour].concat());
+    assert_eq!((tall.display_width, tall.display_height), (16, 32));
+    assert_eq!(
+        tall.color,
+        ColorTags {
+            matrix: Some(6),
+            ..ColorTags::default()
+        }
+    );
+
+    // An unknown DisplayUnit keeps square pixels.
+    let unknown = open([uint(0x54b2, 4), uint(0x54b0, 32)].concat());
+    assert_eq!((unknown.display_width, unknown.display_height), (16, 16));
 }
 
 #[test]
