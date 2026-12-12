@@ -1,4 +1,4 @@
-import { Index, audio_adjustment } from "./generated/browser.js";
+import { Index, WebmSeek, audio_adjustment } from "./generated/browser.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
@@ -26,17 +26,21 @@ function* packets(
 ) {
   for (let i = first; i < end; i += 32) {
     const batch = index.batch(kind === "audio", i, Math.min(32, end - i));
-    for (let j = 0; j < batch.length; j += stride) {
-      const offset = kind === "alpha" ? j + 5 : j;
-      const data = file.subarray(batch[offset]!, batch[offset + 1]!);
-      if (!data.length) throw Error("Missing " + kind + " packet");
-      yield {
-        data,
-        timestamp: batch[j + 2]!,
-        duration: batch[j + 3]!,
-        type: batch[j + 4] ? ("key" as const) : ("delta" as const),
-      };
-    }
+    yield* unpack(batch, file, kind);
+  }
+}
+
+function* unpack(batch: Float64Array, file: Bytes, kind: "video" | "audio" | "alpha") {
+  for (let j = 0; j < batch.length; j += stride) {
+    const offset = kind === "alpha" ? j + 5 : j;
+    const data = file.subarray(batch[offset]!, batch[offset + 1]!);
+    if (!data.length) throw Error("Missing " + kind + " packet");
+    yield {
+      data,
+      timestamp: batch[j + 2]!,
+      duration: batch[j + 3]!,
+      type: batch[j + 4] ? ("key" as const) : ("delta" as const),
+    };
   }
 }
 
@@ -66,12 +70,33 @@ export async function video(
   index: Index,
   file: Bytes,
   config: VideoDecoderConfig,
-  alpha: boolean,
-  frame?: number,
-  keep?: VideoFrame[],
+  options: {
+    alpha?: boolean;
+    frame?: number;
+    keep?: VideoFrame[];
+    draw?: (frame: VideoFrame) => Promise<void>;
+  } = {},
 ) {
+  const { alpha, frame, keep, draw } = options;
   const [key, target] =
     frame === undefined ? ([0, index.count(false) - 1] as const) : index.seek(frame);
+  return decode(
+    config,
+    packets(index, file, alpha ? "alpha" : "video", key!, target! + 1),
+    keep,
+    draw,
+  );
+}
+
+async function decode(
+  config: VideoDecoderConfig,
+  chunks: Iterable<EncodedVideoChunkInit>,
+  keep?: VideoFrame[],
+  draw?: (frame: VideoFrame) => Promise<void>,
+) {
+  let drain = Promise.resolve();
+  let pending = 0;
+  let drawError: unknown;
   const timestamps: number[] = [];
   const expected: number[] = [];
   let error: DOMException | undefined;
@@ -79,7 +104,22 @@ export async function video(
     output(picture) {
       if (keep && keep.length < 4) keep.push(picture.clone());
       timestamps.push(picture.timestamp);
-      picture.close();
+      if (!draw) {
+        picture.close();
+        return;
+      }
+      // Serialize writes to shared staging textures and release every borrowed frame.
+      pending++;
+      drain = drain.then(async () => {
+        try {
+          if (!drawError) await draw(picture);
+        } catch (e) {
+          drawError = e;
+        } finally {
+          picture.close();
+          pending--;
+        }
+      });
     },
     error(e) {
       error = e;
@@ -87,12 +127,16 @@ export async function video(
   });
   try {
     decoder.configure(config);
-    for (const packet of packets(index, file, alpha ? "alpha" : "video", key!, target! + 1)) {
+    for (const packet of chunks) {
+      if (pending >= 4) await drain;
+      if (drawError) throw drawError;
       expected.push(packet.timestamp);
       decoder.decode(new EncodedVideoChunk(packet));
       if (decoder.decodeQueueSize >= 12) await throttle(decoder);
     }
     await decoder.flush();
+    await drain;
+    if (drawError) throw drawError;
     const wanted = expected.at(-1)!;
     expected.sort((a, b) => a - b);
     if (
@@ -100,12 +144,13 @@ export async function video(
       timestamps.length !== expected.length ||
       expected.some((pts, i) => pts !== timestamps[i])
     )
-      throw Error("Unexpected presentation timestamps for " + (frame ?? "sequential decode"));
+      throw Error("Unexpected presentation timestamps");
     return timestamps.length;
   } catch (e) {
     throw error ?? e;
   } finally {
     if (decoder.state !== "closed") decoder.close();
+    await drain;
   }
 }
 
@@ -169,4 +214,49 @@ export async function audio(index: Index, file: Bytes) {
   } finally {
     if (decoder.state !== "closed") decoder.close();
   }
+}
+
+// The source can be a byte view or a worker reading slices of a local Blob.
+export function seekWebm(
+  size: number,
+  read: (start: number, end: number) => Bytes,
+  frame: number,
+  readAhead = false,
+) {
+  let bytes = 0,
+    reads = 0;
+  function range(offset: number, length: number) {
+    const data = read(offset, Math.min(size, offset + length));
+    bytes += data.length;
+    reads++;
+    return data;
+  }
+  const seek = new WebmSeek(range(0, 4096), size);
+  function element(offset: number, bound: number, limit: number) {
+    const hint = bound - offset;
+    const data = range(offset, readAhead && hint >= 12 && hint <= limit ? hint : 12);
+    const length = seek.extent(offset, data.subarray(0, 12));
+    return data.length >= length ? data.subarray(0, length) : range(offset, length);
+  }
+  try {
+    seek.load_cues(element(seek.cues_offset(), size, 64 * 1024));
+    const indexBytes = bytes;
+    const cluster = element(seek.cluster_offset(frame), seek.cluster_bound(frame), 1024 * 1024);
+    const batch = seek.window(frame, cluster);
+    const config: VideoDecoderConfig = {
+      codec: seek.codec(),
+      codedWidth: seek.width(),
+      codedHeight: seek.height(),
+    };
+    return { indexBytes, bytes, reads, config, cluster, batch };
+  } finally {
+    seek.free();
+  }
+}
+
+export async function decodeWindow(window: ReturnType<typeof seekWebm>) {
+  const { batch, cluster, config } = window;
+  const count = await decode(config, unpack(batch, cluster, "video"));
+  if (batch[6]) await decode(config, unpack(batch, cluster, "alpha"));
+  return { count, pts: batch[batch.length - stride + 2] };
 }

@@ -8,7 +8,8 @@ declare const GPUTextureUsage: Record<
 declare const GPUBufferUsage: Record<"COPY_DST" | "MAP_READ", GPUBufferUsageFlags>;
 declare const GPUMapMode: { readonly READ: GPUMapModeFlags };
 
-type Path = "planes" | "copy" | "external";
+type Path = "planes" | "direct" | "copy" | "external";
+type Playback = (draw: (frame: VideoFrame) => Promise<void>) => Promise<number>;
 
 function shader(path: Path, nv12: boolean, width: number, height: number, alpha: boolean) {
   const source = {
@@ -29,7 +30,7 @@ function shader(path: Path, nv12: boolean, width: number, height: number, alpha:
         return vec3f(y+1.5748*uv.y,y-0.187324*uv.x-0.468124*uv.y,y+1.8556*uv.x);
       }`,
   };
-  return `${source[path]}
+  return `${source[path === "direct" ? "planes" : path]}
     ${alpha ? "@group(0) @binding(3) var opacity:texture_2d<f32>;" : ""}
     @vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {
       let points=array(vec2f(-1,-1),vec2f(-1,3),vec2f(3,-1));
@@ -46,14 +47,15 @@ async function measure(
   frames: VideoFrame[],
   masks: VideoFrame[],
   path: Path,
+  playback: Playback,
 ) {
   const frame = frames[0]!,
     alpha = masks[0];
   const w = frame.displayWidth,
     h = frame.displayHeight;
   const nv12 = frame.format === "NV12";
-  if (path === "planes" && !nv12 && frame.format !== "I420")
-    throw Error("Need NV12 or I420 planes");
+  const yuv = path === "planes" || path === "direct";
+  if (yuv && !nv12 && frame.format !== "I420") throw Error("Need NV12 or I420 planes");
   const resources: GPUTexture[] = [];
   function texture(
     format: GPUTextureFormat,
@@ -96,11 +98,10 @@ async function measure(
               GPUTextureUsage.TEXTURE_BINDING,
           )
         : undefined;
-    const planes =
-      path === "planes"
-        ? [texture("r8unorm"), texture(nv12 ? "rg8unorm" : "r8unorm", w / 2, h / 2)]
-        : [];
-    if (path === "planes" && !nv12) planes.push(texture("r8unorm", w / 2, h / 2));
+    const planes = yuv
+      ? [texture("r8unorm"), texture(nv12 ? "rg8unorm" : "r8unorm", w / 2, h / 2)]
+      : [];
+    if (yuv && !nv12) planes.push(texture("r8unorm", w / 2, h / 2));
     const data = planes.length ? new Uint8Array(frame.allocationSize()) : undefined;
     const opacity = alpha ? texture("r8unorm") : undefined;
     const mask = alpha ? new Uint8Array(alpha.allocationSize()) : undefined;
@@ -108,9 +109,9 @@ async function measure(
       const entries: GPUBindGroupEntry[] = [];
       if (data) {
         const layout = await frame.copyTo(data);
-        const owned = new Planes(data);
+        const owned = path === "planes" ? new Planes(data) : undefined;
         try {
-          const view = new Uint8Array(memory.buffer, owned.offset(), data.length);
+          const view = owned ? new Uint8Array(memory.buffer, owned.offset(), data.length) : data;
           planes.forEach((tex, i) => {
             const { offset, stride } = layout[i]!;
             queue.writeTexture({ texture: tex }, view, { offset, bytesPerRow: stride }, [
@@ -120,7 +121,7 @@ async function measure(
             entries.push({ binding: i, resource: tex.createView() });
           });
         } finally {
-          owned.free();
+          owned?.free();
         }
       } else if (copied) {
         queue.copyExternalImageToTexture(
@@ -157,25 +158,62 @@ async function measure(
       pass.draw(3);
       pass.end();
       queue.submit([encoder.finish()]);
-      await queue.onSubmittedWorkDone();
     }
     const times = [];
     for (let i = -3; i < 17; i++) {
       const start = performance.now();
       const sample = (i + 3) % frames.length;
       await draw(frames[sample]!, masks[sample]);
+      await queue.onSubmittedWorkDone();
       if (i >= 0) times.push(performance.now() - start);
     }
-    const encoder = device.createCommandEncoder();
-    encoder.copyTextureToBuffer({ texture: target }, { buffer: read, bytesPerRow: pitch }, [w, h]);
-    queue.submit([encoder.finish()]);
-    await read.mapAsync(GPUMapMode.READ);
-    const mapped = new Uint8Array(read.getMappedRange());
-    const pixels = new Uint8Array(w * h * 4);
-    for (let row = 0; row < h; row++)
-      pixels.set(mapped.subarray(row * pitch, row * pitch + w * 4), row * w * 4);
+    async function pixels() {
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: target }, { buffer: read, bytesPerRow: pitch }, [
+        w,
+        h,
+      ]);
+      queue.submit([encoder.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const mapped = new Uint8Array(read.getMappedRange());
+      const pixels = new Uint8Array(w * h * 4);
+      for (let row = 0; row < h; row++)
+        pixels.set(mapped.subarray(row * pitch, row * pitch + w * 4), row * w * 4);
+      read.unmap();
+      return pixels;
+    }
+    const sample = await pixels();
+    // Keep the serial probe separate from decode-to-draw throughput.
+    async function play(run: Playback, depth: number) {
+      let submitted = 0;
+      const start = performance.now();
+      const count = await run(async (picture) => {
+        await draw(picture, undefined);
+        if (++submitted % depth === 0) await queue.onSubmittedWorkDone();
+      });
+      if (submitted % depth) await queue.onSubmittedWorkDone();
+      const elapsed = performance.now() - start;
+      if (count !== submitted) throw Error("Missing GPU draws");
+      return +elapsed.toFixed(2);
+    }
+    const playbackMs: Record<number, number> = {};
+    if (!masks.length) {
+      let reference: Uint8Array | undefined;
+      for (const interval of [1, 2, 4, 8]) {
+        playbackMs[interval] = await play(playback, interval);
+        const last = await pixels();
+        reference ??= last;
+        if (!last.every((value, i) => value === reference![i]))
+          throw Error("Final frame differs after queueing");
+      }
+    }
     times.sort((a, b) => a - b);
-    return { pixels, median: +times[8]!.toFixed(3), p90: +times[15]!.toFixed(3) };
+    return {
+      pixels: sample,
+      playbackMs,
+      median: +times[8]!.toFixed(3),
+      p90: +times[15]!.toFixed(3),
+    };
   } finally {
     read.destroy();
     resources.forEach((texture) => texture.destroy());
@@ -187,13 +225,21 @@ export async function compare(
   memory: WebAssembly.Memory,
   frames: VideoFrame[],
   masks: VideoFrame[],
+  playback: Playback,
 ) {
   let reference: Uint8Array | undefined;
   const results: Record<string, unknown> = {};
-  for (const path of ["planes", "copy", "external"] as const) {
+  for (const path of ["planes", "direct", "copy", "external"] as const) {
     device.pushErrorScope("validation");
     try {
-      const { pixels, median, p90 } = await measure(device, memory, frames, masks, path);
+      const { pixels, median, p90, playbackMs } = await measure(
+        device,
+        memory,
+        frames,
+        masks,
+        path,
+        playback,
+      );
       if (path === "planes") reference = pixels;
       let delta = 0,
         opacity = 0;
@@ -204,6 +250,7 @@ export async function compare(
       results[path] = {
         median,
         p90,
+        playbackMs,
         meanAlpha: +((opacity * 4) / pixels.length).toFixed(2),
         rgbMAE: reference ? +(delta / (pixels.length * 0.75)).toFixed(3) : null,
       };

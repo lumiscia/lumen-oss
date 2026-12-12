@@ -1,6 +1,6 @@
 import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input, VideoSampleSink } from "mediabunny";
 import init, { Index, Planes } from "./generated/browser.js";
-import { audio, movieBox, video, videoConfig } from "./decode.js";
+import { audio, movieBox, video, videoConfig, seekWebm, decodeWindow } from "./decode.js";
 import { compare } from "./gpu.js";
 
 async function median(run: () => unknown, samples = 7, repeats = 1) {
@@ -44,6 +44,47 @@ async function attempt(run: () => Promise<unknown>) {
   } catch (error) {
     return String(error);
   }
+}
+
+async function compareSeeks(file: Uint8Array<ArrayBuffer>, index: Index) {
+  const frame = Math.floor(index.frames() / 2);
+  const midpoint = () => seekWebm(file.length, (start, end) => file.subarray(start, end), frame);
+  const { indexBytes, bytes } = midpoint();
+  const openSeek = await median(midpoint, 7, 100);
+  // Compare the cost of one full Blob read with five partial reads.
+  const blob = new Blob([file]);
+  const reader = new FileReaderSync();
+  const read = (start: number, end: number) =>
+    new Uint8Array(reader.readAsArrayBuffer(blob.slice(start, end)));
+  const fullBlobMs = await median(() => {
+    const full = Index.fromWebM(read(0, blob.size));
+    try {
+      full.seek(frame);
+    } finally {
+      full.free();
+    }
+  });
+  const cuedBlobMs = await median(() => seekWebm(blob.size, read, frame), 7, 5);
+  const readAheadMs = await median(() => seekWebm(blob.size, read, frame, true), 7, 5);
+  const target = frame + 17;
+  const window = seekWebm(blob.size, read, target, true);
+  const { count, pts } = await decodeWindow(window);
+  const [key, last] = index.seek(target);
+  if (count !== last! - key! + 1 || pts !== index.batch(false, last!, 1)[2])
+    throw Error("Cued seek disagrees with full index");
+  return {
+    indexBytes,
+    bytes,
+    openSeek,
+    fullBlobMs,
+    cuedBlobMs,
+    readAheadMs,
+    readAheadBytes: window.bytes,
+    reads: window.reads,
+    target,
+    count,
+    pts,
+  };
 }
 
 async function bench(name: string, memory: WebAssembly.Memory, device?: GPUDevice) {
@@ -90,6 +131,7 @@ async function bench(name: string, memory: WebAssembly.Memory, device?: GPUDevic
       );
     report.bridgeSingle = await bridge(1);
     report.bridge32 = await bridge(32);
+    if (!mp4) report.cued = await attempt(() => compareSeeks(file, index));
     if (name.startsWith("long.")) return report;
     report.audio = await attempt(() => audio(index, file));
     let config: VideoDecoderConfig | undefined;
@@ -101,9 +143,12 @@ async function bench(name: string, memory: WebAssembly.Memory, device?: GPUDevic
       const sequential = async () => {
         const current = open();
         try {
-          report.decoded = await video(current, file, supported, false, undefined, frames);
+          report.decoded = await video(current, file, supported, { keep: frames });
           if (alpha)
-            report.alphaFrames = await video(current, file, supported, true, undefined, masks);
+            report.alphaFrames = await video(current, file, supported, {
+              alpha: true,
+              keep: masks,
+            });
         } finally {
           current.free();
         }
@@ -120,7 +165,7 @@ async function bench(name: string, memory: WebAssembly.Memory, device?: GPUDevic
     if (!config || typeof report.wasmDecode !== "number") return report;
     report.fiveSeeks = await attempt(() =>
       median(async () => {
-        for (const frame of [91, 10, 119, 29, 60]) await video(index, file, config, false, frame);
+        for (const frame of [91, 10, 119, 29, 60]) await video(index, file, config, { frame });
       }, 3),
     );
     const first = frames[0];
@@ -134,7 +179,10 @@ async function bench(name: string, memory: WebAssembly.Memory, device?: GPUDevic
         report.planeBytes = data.length;
         return median(() => new Planes(data).free(), 7, 20);
       });
-    if (device) report.gpu = await compare(device, memory, frames, masks);
+    if (device)
+      report.gpu = await compare(device, memory, frames, masks, (draw) =>
+        video(index, file, config, { draw }),
+      );
   } catch (e) {
     report.error = String(e);
   } finally {
