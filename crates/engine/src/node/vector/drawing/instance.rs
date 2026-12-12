@@ -238,13 +238,26 @@ impl Instance2d {
         }
     }
 
-    /// The per-copy param `param`, if it is an expression, as it evaluates for the copy `ctx` is
-    /// scoped to, in the JSON that sets it. Placing evaluates it the same way, so it reads `data`.
+    /// The per-copy param `param`, if it is an expression or the copies are literal, as it
+    /// evaluates for the copy `ctx` is scoped to, in the JSON that sets it. Placing evaluates it
+    /// the same way, so it reads `data`.
     pub(crate) fn evaluate_copy_param(
         &self,
         param: &str,
         ctx: &ExpressionContext<'_>,
     ) -> Option<crate::Result<Value>> {
+        if let Some(copies) = self.literal_copies() {
+            let copy = copies.0.get(ctx.instance?.index as usize)?;
+            return Some(Ok(match param {
+                "position" => copy.position.to_json_value(),
+                "scale" => copy.scale.to_json_value(),
+                "rotation" => copy.rotation.to_json_value(),
+                "anchor" => copy.anchor.to_json_value(),
+                "opacity" => copy.opacity.to_json_value(),
+                "tint" => copy.tint.to_json_value(),
+                _ => return None,
+            }));
+        }
         let params = &self.params;
         let transform = &params.transform;
         match param {
@@ -287,7 +300,7 @@ impl Instance2d {
     }
 
     /// How many copies it places, at `expr`.
-    pub(super) fn count(&self, expr: &ExpressionContext<'_>) -> crate::Result<u32> {
+    pub(crate) fn count(&self, expr: &ExpressionContext<'_>) -> crate::Result<u32> {
         match self.literal_copies() {
             Some(copies) => Ok(copies.0.len() as u32),
             None => Ok(self.params.count.eval(self.id, "count", expr)?.0),
