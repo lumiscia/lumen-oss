@@ -482,6 +482,11 @@
           "description": "The output of `from_node` to read: `output`, every node's default and what an omitted `from_port` reads, or one of the outputs its kind names beside it, which the node kind's `x-lumen-outputs` lists.",
           "type": "string"
         },
+        "matte": {
+          "description": "Reads one matte of a `render_3d`'s `matte` output by a name its `mattes` lists, with `from_port` `matte`, into the `mask` of a `merge` or `lens_blur`. It sets the target's `mask_mode` to the name's channel, `red`, `green`, `blue` or `alpha` by its place in `mattes`; a target that sets `mask_mode` to another channel, or a name `mattes` doesn't list, fails the composition when it loads.",
+          "minLength": 1,
+          "type": "string"
+        },
         "to_node": {
           "minimum": 0,
           "type": "integer"
@@ -9474,7 +9479,7 @@
                   "mattes": {
                     "$ref": "#/$defs/matteNames",
                     "default": [],
-                    "description": "The matte names whose objects' coverage the `matte` output holds, in its red, green, blue\nand alpha channels in turn: at most 4, each listed once, or the render fails. Objects take\na name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`\nholding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`\nwarning when the `matte` output is drawn.",
+                    "description": "The matte names whose objects' coverage the `matte` output holds, in its red, green, blue\nand alpha channels in turn: at most 4, each listed once, or the render fails. Objects take\na name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`\nholding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`\nwarning when the `matte` output is drawn. A connection with `matte` reads one by name into\nthe `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as\n`render.mattes.title` does in TypeScript.",
                     "title": "Mattes",
                     "x-lumen-kind": "matte_names"
                   },

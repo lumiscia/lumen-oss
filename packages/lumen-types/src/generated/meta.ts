@@ -1517,6 +1517,8 @@ export type Connection = {
   readonly from_node: number;
   /** The output of `from_node` to read: `output`, every node's default and what an omitted `from_port` reads, or one of the outputs its kind names beside it, which the node kind's `x-lumen-outputs` lists. */
   readonly from_port?: string;
+  /** Reads one matte of a `render_3d`'s `matte` output by a name its `mattes` lists, with `from_port` `matte`, into the `mask` of a `merge` or `lens_blur`. It sets the target's `mask_mode` to the name's channel, `red`, `green`, `blue` or `alpha` by its place in `mattes`; a target that sets `mask_mode` to another channel, or a name `mattes` doesn't list, fails the composition when it loads. */
+  readonly matte?: string;
   readonly to_node: number;
   readonly to_port: string;
 };
@@ -3697,7 +3699,9 @@ export interface Render3dNode extends CompositionNodeBase<"render_3d"> {
      * and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take
      * a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`
      * holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`
-     * warning when the `matte` output is drawn.
+     * warning when the `matte` output is drawn. A connection with `matte` reads one by name into
+     * the `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as
+     * `render.mattes.title` does in TypeScript.
      */
     readonly mattes?: MatteNames;
     /**

@@ -974,7 +974,9 @@ pub struct Render3dParams {
     /// and alpha channels in turn: at most 4, each listed once, or the render fails. Objects take
     /// a name from their `matte` param, or from the `merge_3d`, `instance_3d` or `particles_3d`
     /// holding them. A name no object takes leaves its channel 0, with a `scene.matte_unused`
-    /// warning when the `matte` output is drawn.
+    /// warning when the `matte` output is drawn. A connection with `matte` reads one by name into
+    /// the `mask` of a `merge` or `lens_blur`, and sets its `mask_mode` to the name's channel, as
+    /// `render.mattes.title` does in TypeScript.
     #[meta()]
     pub mattes: MatteNames,
     /// Distance from the camera, in world units, that `depth` output maps to 0. 0 uses the

@@ -282,6 +282,12 @@
           "severity": "error"
         },
         {
+          "code": "connection.invalid_matte",
+          "foundBy": "check",
+          "meaning": "A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel.",
+          "severity": "error"
+        },
+        {
           "code": "connection.missing_source_node",
           "foundBy": "check",
           "meaning": "A connection or input reads a node that doesn't exist.",

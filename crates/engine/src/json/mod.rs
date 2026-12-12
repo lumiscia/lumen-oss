@@ -38,7 +38,7 @@ use crate::{
     gpu::frame_graph::RecordNode,
     graph::{Connection, Graph},
     media::{AssetKind, Found, MediaLocation, SourceChecker, asset_id},
-    node::{Deferred, Node, NodeId, NodeKind, OutputPort},
+    node::{Deferred, Node, NodeId, NodeKind, OutputPort, compositing::merge::MaskModeDelegate},
 };
 
 pub use evaluate::{EvaluateRequest, evaluate_param};
@@ -460,6 +460,10 @@ struct ConnectionJson {
     #[serde(deserialize_with = "whole_u64")]
     to_node: u64,
     to_port: String,
+    /// A name the source `render_3d` lists in `mattes`, whose channel of its `matte` output the
+    /// target's `mask` reads.
+    #[serde(default, deserialize_with = "present")]
+    matte: Option<String>,
 }
 
 #[cfg(feature = "metadata")]
@@ -476,7 +480,12 @@ impl ConnectionJson {
                     "type": "string"
                 },
                 "to_node": { "type": "integer", "minimum": 0 },
-                "to_port": { "type": "string" }
+                "to_port": { "type": "string" },
+                "matte": {
+                    "description": "Reads one matte of a `render_3d`'s `matte` output by a name its `mattes` lists, with `from_port` `matte`, into the `mask` of a `merge` or `lens_blur`. It sets the target's `mask_mode` to the name's channel, `red`, `green`, `blue` or `alpha` by its place in `mattes`; a target that sets `mask_mode` to another channel, or a name `mattes` doesn't list, fails the composition when it loads.",
+                    "type": "string",
+                    "minLength": 1
+                }
             },
             "additionalProperties": false
         })
@@ -1033,11 +1042,21 @@ fn load(root: &Value) -> Result<Composition, Vec<LumenError>> {
     drop(function_scope);
     end_phase(&mut errors)?;
 
-    connect(&mut graph, &document.connections, &mut errors);
+    connect(
+        &mut graph,
+        &document.nodes,
+        &document.connections,
+        &mut errors,
+    );
     for (name, template) in &document.compositions {
         let mut template_errors = Vec::new();
         let graph = &mut templates.get_mut(name).expect("built above").scene.graph;
-        connect(graph, &template.connections, &mut template_errors);
+        connect(
+            graph,
+            &template.nodes,
+            &template.connections,
+            &mut template_errors,
+        );
         errors.extend(
             template_errors
                 .into_iter()
@@ -1203,13 +1222,36 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
 }
 
 /// Writes each connection into its target node, adding the ones that can't be made to `errors`.
+/// `nodes` are the graph's nodes as the document writes them.
 fn connect(
     graph: &mut Graph,
+    nodes: &[Object<NodeJson>],
     connections: &[Object<ConnectionJson>],
     errors: &mut Vec<LumenError>,
 ) {
     for (index, connection) in connections.iter().enumerate() {
         let from_node = NodeId::new(connection.from_node);
+        let to_node = NodeId::new(connection.to_node);
+        let to_port = &connection.to_port;
+        if let Some(name) = &connection.matte
+            && let Err(details) = read_matte_by_name(graph, nodes, connection, name)
+        {
+            errors.push(
+                DocumentError::Connection {
+                    at: At::default(),
+                    index,
+                    from_node,
+                    to_node,
+                    to_port: to_port.clone(),
+                    error: Box::new(GraphValidationError::InvalidMatte {
+                        at: At::node(to_node),
+                        details,
+                    }),
+                }
+                .into(),
+            );
+            continue;
+        }
         // A missing source node is the connection's error, which `connect` reports.
         let source = graph.nodes.get(&from_node);
         let from_port = match (&connection.from_port, source) {
@@ -1231,8 +1273,6 @@ fn connect(
             },
             _ => OutputPort::DEFAULT,
         };
-        let to_node = NodeId::new(connection.to_node);
-        let to_port = &connection.to_port;
         let connected = graph.connect(Connection {
             from_node,
             from_port,
@@ -1253,6 +1293,86 @@ fn connect(
             );
         }
     }
+}
+
+/// The `mask_mode` each channel of a `render_3d`'s `matte` output is read by, in channel order.
+const MATTE_CHANNEL_MODES: [(&str, MaskModeDelegate); 4] = [
+    ("red", MaskModeDelegate::Red),
+    ("green", MaskModeDelegate::Green),
+    ("blue", MaskModeDelegate::Blue),
+    ("alpha", MaskModeDelegate::Alpha),
+];
+
+/// Sets the `mask_mode` of the target of `connection`, which reads matte `name` of its source, to
+/// the channel the source's `mattes` gives the name, or says why it can't. The packed `matte`
+/// output stays as it is; only the target's choice of channel follows the name.
+fn read_matte_by_name(
+    graph: &mut Graph,
+    nodes: &[Object<NodeJson>],
+    connection: &ConnectionJson,
+    name: &str,
+) -> Result<(), String> {
+    let from_node = NodeId::new(connection.from_node);
+    let to_node = NodeId::new(connection.to_node);
+    let names = match graph.nodes.get(&from_node) {
+        // A missing node is the error the connection reports once it is made.
+        None => return Ok(()),
+        Some(source) => source.matte_names().ok_or_else(|| {
+            format!(
+                "matte `{name}` is read by name from a `render_3d`, and node {from_node} is a \
+                 `{}`",
+                source.kind_name()
+            )
+        })?,
+    };
+    if connection.from_port.as_deref() != Some("matte") {
+        return Err(format!(
+            "matte `{name}` is a channel of the `matte` output, so `from_port` must be `matte`"
+        ));
+    }
+    let channel = names
+        .iter()
+        .position(|listed| listed == name)
+        .ok_or_else(|| {
+            let listed: Vec<_> = names.iter().map(|listed| format!("`{listed}`")).collect();
+            match listed.is_empty() {
+                true => format!("node {from_node} lists no `mattes`, so it has no matte `{name}`"),
+                false => format!(
+                    "node {from_node} has no matte `{name}`; its `mattes` are {}",
+                    listed.join(", ")
+                ),
+            }
+        })?;
+    let (mode_name, mode) = &MATTE_CHANNEL_MODES[channel];
+    let written = graph
+        .position(to_node)
+        .and_then(|position| nodes[position].params.as_ref())
+        .and_then(|params| params.get("mask_mode"));
+    let Some(target) = graph.nodes.get_mut(&to_node) else {
+        return Ok(());
+    };
+    let kind = target.kind_name();
+    let mask_mode = match (connection.to_port.as_str(), target.mask_mode_mut()) {
+        ("mask", Some(mask_mode)) => mask_mode,
+        _ => {
+            return Err(format!(
+                "a matte read by name feeds the `mask` of a node with a `mask_mode`, such as \
+                 `merge` or `lens_blur`, not `{}` of a `{kind}`",
+                connection.to_port
+            ));
+        }
+    };
+    if let Some(written) = written
+        && written.as_str() != Some(mode_name)
+    {
+        return Err(format!(
+            "matte `{name}` is the {mode_name} channel of node {from_node}'s `matte` output, \
+             and node {to_node} sets `mask_mode` to {written}; leave `mask_mode` out or set it \
+             to `{mode_name}`"
+        ));
+    }
+    *mask_mode = mode.clone();
+    Ok(())
 }
 
 fn build_template(

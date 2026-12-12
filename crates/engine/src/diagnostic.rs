@@ -196,6 +196,11 @@ pub const CODE_DOCS: &[CodeDoc] = &[
         meaning: "A connection's `from_port` names a port its source node doesn't have.",
     },
     CodeDoc {
+        code: "connection.invalid_matte",
+        found_by: FoundBy::Check,
+        meaning: "A connection's `matte` names a matte its source's `mattes` doesn't list, reads something other than a `render_3d`'s `matte` output, feeds an input other than the `mask` of a node with a `mask_mode`, or meets a `mask_mode` set to another channel.",
+    },
+    CodeDoc {
         code: "connection.missing_source_node",
         found_by: FoundBy::Check,
         meaning: "A connection or input reads a node that doesn't exist.",
@@ -579,6 +584,7 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
                 let field = match error.as_ref() {
                     GraphValidationError::MissingSourceNode { .. } => "from_node",
                     GraphValidationError::MissingTargetNode { .. } => "to_node",
+                    GraphValidationError::InvalidMatte { .. } => "matte",
                     _ => "to_port",
                 };
                 let path =
@@ -631,6 +637,7 @@ fn locate(error: &LumenError, document: &Value) -> (String, Option<NodeId>) {
                 at(&first, "")
             }
             GraphValidationError::NodeIdMismatch { at: place, .. }
+            | GraphValidationError::InvalidMatte { at: place, .. }
             | GraphValidationError::MissingTargetNode { at: place }
             | GraphValidationError::MissingSourceNode { at: place }
             | GraphValidationError::MissingTargetPort { at: place, .. }

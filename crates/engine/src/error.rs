@@ -338,6 +338,11 @@ pub enum GraphValidationError {
     #[code("connection.wrong_kind")]
     #[error(transparent)]
     WrongInputKind(Box<WrongInputKind>),
+    /// A connection's `matte` that its source doesn't name, or that its target can't read by
+    /// name. `at` is the target node.
+    #[code("connection.invalid_matte")]
+    #[error("{details}")]
+    InvalidMatte { at: At, details: String },
     /// A 3D node, in a build of the engine without the `3d` feature.
     #[code("node.unsupported")]
     #[error("{at} (`{kind}`): {NO_3D_SUPPORT}")]
@@ -394,6 +399,7 @@ impl GraphValidationError {
             | Self::MissingSourceNode { at }
             | Self::MissingTargetPort { at, .. }
             | Self::InputAlreadyConnected { at, .. }
+            | Self::InvalidMatte { at, .. }
             | Self::No3dSupport { at, .. }
             | Self::MissingRequiredInput { at, .. }
             | Self::MissingMediaOutput { at }
