@@ -829,64 +829,147 @@ fn template(fps: f64, props: Value, nodes: Value) -> Value {
 
 #[test]
 fn media_in_plays_its_range_as_a_clip_of_the_video_plays_it() {
-    const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
-    let video = |range: Value| {
-        let mut params = json!({ "kind": "video", "source": "v" });
-        params
+    const MEDIA: Videos = Videos(&[
+        ("v30", 100, 30.0),
+        ("v24", 100, 24.0),
+        ("vntsc", 100, 30_000.0 / 1001.0),
+    ]);
+    let video = |id: u32, name: &str, params: Value| {
+        let mut node =
+            json!({ "id": id, "type": "media_in", "params": { "kind": "video", "source": name } });
+        node["params"]
             .as_object_mut()
             .unwrap()
-            .extend(range.as_object().unwrap().clone());
-        json!({ "id": 1, "type": "media_in", "params": params })
+            .extend(params.as_object().unwrap().clone());
+        node
     };
-    for fps in [30.0, 60.0, 15.0] {
-        for (reverse, on_end) in [
-            (true, "hide"),
-            (false, "loop"),
-            (false, "ping_pong"),
-            (true, "ping_pong"),
-        ] {
-            let range = json!({
-                "range_start_frame": 30, "range_end_frame": 35, "reverse": reverse, "on_end": on_end
-            });
-            let direct = root(fps, json!({}), video(range.clone()));
-            let mut clip = json!({ "type": "clip", "params": { "composition": "card" } });
-            clip["params"]
-                .as_object_mut()
-                .unwrap()
-                .extend(range.as_object().unwrap().clone());
-            let played = root(
-                fps,
-                json!({ "card": template(30.0, json!({}), json!([video(json!({}))])) }),
-                clip,
-            );
-            assert_eq!(
-                predicted(&direct, &MEDIA, 0..40),
-                predicted(&played, &MEDIA, 0..40),
-                "{fps} fps, reverse {reverse}, {on_end}"
-            );
+    // Content frames per parent frame of 1, 2, 1/2, 24/30 and 1000/1001.
+    let ratios = [
+        (30.0, "v30", 30.0),
+        (15.0, "v30", 30.0),
+        (60.0, "v30", 30.0),
+        (30.0, "v24", 24.0),
+        (30.0, "vntsc", 30_000.0 / 1001.0),
+    ];
+    for (fps, name, content_fps) in ratios {
+        for length in [1, 2, 3, 5] {
+            for reverse in [false, true] {
+                for on_end in ["hide", "hold", "loop", "ping_pong"] {
+                    let range = json!({
+                        "range_start_frame": 30, "range_end_frame": 30 + length,
+                        "reverse": reverse, "on_end": on_end
+                    });
+                    let card = json!({ "card": template(content_fps, json!({}), json!([video(1, name, json!({}))])) });
+                    let clip = |start: f64| {
+                        let mut params = json!({ "composition": "card", "start_frame": start });
+                        params
+                            .as_object_mut()
+                            .unwrap()
+                            .extend(range.as_object().unwrap().clone());
+                        json!({ "type": "clip", "params": params })
+                    };
+                    let case = format!(
+                        "{name} at {fps} fps, length {length}, reverse {reverse}, {on_end}"
+                    );
+                    let direct = predicted(
+                        &root(fps, json!({}), video(1, name, range.clone())),
+                        &MEDIA,
+                        0..40,
+                    );
+                    assert!(!direct[0].is_empty(), "{case}");
+                    assert_eq!(
+                        direct,
+                        predicted(&root(fps, card.clone(), clip(0.0)), &MEDIA, 0..40),
+                        "{case}"
+                    );
+                    // Half a frame later: a remap of the video, and a clip starting half a frame in.
+                    let mut remapped = root(
+                        fps,
+                        json!({}),
+                        json!({ "type": "time_remap", "params": { "frame": "=frame - 0.5" } }),
+                    );
+                    remapped["nodes"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(video(3, name, range.clone()));
+                    remapped["connections"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({ "from_node": 3, "to_node": 1, "to_port": "source" }));
+                    assert_eq!(
+                        predicted(&remapped, &MEDIA, 1..40),
+                        predicted(&root(fps, card, clip(0.5)), &MEDIA, 1..40),
+                        "{case}, half a frame in"
+                    );
+                }
+            }
         }
     }
 }
 
 #[test]
-fn a_time_just_below_a_clips_range_end_requests_no_frame_past_it() {
+fn every_node_puts_a_time_next_to_a_range_end_on_the_same_side() {
     const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
-    let document = json!({
-        "timeline": { "fps": 30, "duration_frames": 10 },
-        "render_settings": { "width": 8, "height": 4 },
-        "nodes": [
-            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
-            { "id": 2, "type": "clip", "params": { "range_end_frame": 2 } },
-            { "id": 3, "type": "time_remap", "params": { "frame": "=2 - 0.0000000005" } },
-            { "id": 4, "type": "media_output" }
-        ],
-        "connections": [
-            { "from_node": 1, "to_node": 2, "to_port": "source" },
-            { "from_node": 2, "to_node": 3, "to_port": "source" },
-            { "from_node": 3, "to_node": 4, "to_port": "source" }
-        ]
-    });
-    assert_eq!(predicted(&document, &MEDIA, 0..1), [vec![]]);
+    // `node` playing the video, read through a remap to `frame`.
+    let shown = |node: Value, frame: &str| {
+        let mut nodes = vec![
+            json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } }),
+        ];
+        let mut connections = vec![];
+        let mut played = 1;
+        if node["type"] == "clip" {
+            let mut node = node.clone();
+            node["id"] = json!(2);
+            nodes.push(node);
+            connections.push(json!({ "from_node": 1, "to_node": 2, "to_port": "source" }));
+            played = 2;
+        } else {
+            nodes[0]["params"]
+                .as_object_mut()
+                .unwrap()
+                .extend(node["params"].as_object().unwrap().clone());
+        }
+        nodes.push(json!({ "id": 3, "type": "time_remap", "params": { "frame": frame } }));
+        nodes.push(json!({ "id": 4, "type": "media_output" }));
+        connections.push(json!({ "from_node": played, "to_node": 3, "to_port": "source" }));
+        connections.push(json!({ "from_node": 3, "to_node": 4, "to_port": "source" }));
+        let document = json!({
+            "timeline": { "fps": 30, "duration_frames": 10 },
+            "render_settings": { "width": 8, "height": 4 },
+            "nodes": nodes,
+            "connections": connections
+        });
+        let frames = predicted(&document, &MEDIA, 0..1).remove(0);
+        frames
+            .into_iter()
+            .flat_map(|(_, frames)| frames)
+            .collect::<Vec<_>>()
+    };
+    let range = |kind: &str, start: f64, end: f64, on_end: &str| {
+        json!({ "type": kind, "params": {
+            "range_start_frame": start, "range_end_frame": end, "on_end": on_end
+        } })
+    };
+    for kind in ["clip", "media_in"] {
+        // A remap within 1e-9 of the end is the end, which `hide` shows nothing at.
+        assert_eq!(
+            shown(range(kind, 0.0, 2.0, "hide"), "=2 - 0.0000000005"),
+            [0u32; 0],
+            "{kind}"
+        );
+        for on_end in ["hide", "ping_pong"] {
+            assert_eq!(
+                shown(range(kind, 0.0, 3.0, on_end), "=2.5"),
+                [2],
+                "{kind} {on_end}"
+            );
+        }
+    }
+    // A clip ending on a whole frame half a frame into its range reads the frame below it.
+    assert_eq!(
+        shown(range("clip", 0.5, 2.0, "hide"), "=1.5 - 0.0000000005"),
+        [1]
+    );
 }
 
 #[test]

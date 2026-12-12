@@ -3,7 +3,8 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 /// Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given.
 #[derive(Debug, Clone, Default, lumen_macros::Delegate)]
 pub struct TimeRemapParams {
-    /// Frame of the input to show, which may be fractional; frames below 0 show frame 0.
+    /// Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a
+    /// frame within 1e-9 of a whole one is that frame.
     #[meta(min = 0, step = 1)]
     pub frame: f64,
 }
@@ -23,7 +24,8 @@ pub struct TimeRemap {
 
 const MAX_FRAME: f64 = 9_007_199_254_740_992.0;
 
-/// Returns the (possibly fractional) source frame. Consumers that index media floor it themselves.
+/// Returns the (possibly fractional) source frame, snapped to the whole frame it is within 1e-9
+/// of, as `lumen_media::frames` describes. Consumers that index media floor it themselves.
 ///
 /// Frames below zero clamp to zero; a frame that is not finite, or above 2^53 where an `f64` no
 /// longer holds every whole frame, is an error.
@@ -42,7 +44,7 @@ pub fn remap_frame(node_id: NodeId, params: &TimeRemapParams) -> crate::Result<f
         }
         .into());
     }
-    Ok(params.frame.max(0.0))
+    Ok(lumen_media::frames::snap_frame(params.frame.max(0.0)))
 }
 
 impl crate::gpu::frame_graph::RecordNode for TimeRemap {

@@ -974,7 +974,7 @@ Inputs:
 
 Params:
 
-- **`frame`** (number, at least 0; default `0`) Frame of the input to show, which may be fractional; frames below 0 show frame 0.
+- **`frame`** (number, at least 0; default `0`) Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a frame within 1e-9 of a whole one is that frame.
 
 ## `transform`
 

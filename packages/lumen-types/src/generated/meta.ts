@@ -4425,7 +4425,10 @@ export interface Text3dNode extends CompositionNodeBase<"text_3d"> {
 /** Evaluates its input at another frame: a raster, or a scene, which it outputs as it was given. */
 export interface TimeRemapNode extends CompositionNodeBase<"time_remap"> {
   readonly params?: {
-    /** Frame of the input to show, which may be fractional; frames below 0 show frame 0. */
+    /**
+     * Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a
+     * frame within 1e-9 of a whole one is that frame.
+     */
     readonly frame?: ExpressionValue<number>;
   };
 }

@@ -180,6 +180,12 @@ n.opacity({ source: remappedScene });
 remaps.connect(remaps.addNode(n.shape_3d()), remaps.addNode({ type: "time_remap" }), {
   toPort: "source",
 });
+// An added time remap written out is of the kind its source outputs.
+const remappedLiteral = remaps.addNode({ type: "time_remap", inputs: { source: n.shape_3d() } });
+n.render_3d({ scene: remappedLiteral });
+// @ts-expect-error a remapped scene isn't a raster
+n.opacity({ source: remappedLiteral });
+n.opacity({ source: remaps.addNode(n.time_remap({ source: n.background(), frame })) });
 
 // A template that may return either kind makes clips that fit neither kind of input.
 const either = defineComposition({

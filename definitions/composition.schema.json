@@ -12680,7 +12680,7 @@
                       }
                     ],
                     "default": 0.0,
-                    "description": "Frame of the input to show, which may be fractional; frames below 0 show frame 0.",
+                    "description": "Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a\nframe within 1e-9 of a whole one is that frame.",
                     "title": "Frame",
                     "x-lumen-constraints": {
                       "min": 0.0,

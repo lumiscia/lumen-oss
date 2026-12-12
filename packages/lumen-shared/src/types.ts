@@ -148,14 +148,15 @@ export type TimeRemapReference<TOutput extends ClipOutput = TemplateOutput> = {
   readonly type: "time_remap";
 } & ClipBrand<TOutput>;
 
-/** The reference `addNode` returns for the time remap value `TRemap`. */
-export type TimeRemapReferenceTo<TRemap extends TimeRemapValue> = TRemap extends unknown
-  ? [TRemap[typeof templateOutput]] extends [never]
-    ? TimeRemapReference<"unchecked">
-    : TRemap extends TimeRemapValue<"scene">
-      ? TimeRemapReference<"scene">
-      : TimeRemapReference<"raster">
-  : never;
+/**
+ * The reference `addNode` returns for the time remap value `TRemap`, of the kind its `source`
+ * outputs.
+ */
+export type TimeRemapReferenceTo<TRemap extends TimeRemapValue> = TRemap extends {
+  readonly inputs: { readonly source: infer TSource extends NodeSource<TemplateOutput> };
+}
+  ? TimeRemapReference<SourceOutput<TSource>>
+  : TimeRemapReference<"unchecked">;
 
 /** What a template outputs, which the clips playing it output too. */
 export type TemplateOutput = "raster" | "scene";
@@ -370,7 +371,10 @@ export type NodeFunctions = {
 /** `time_remap` outputs what its `source` does, as `n.time_remap({ source: scene, frame })`. */
 type TimeRemapFunction = <TSource extends NodeSource<TemplateOutput>>(
   props: NodeParamProps<"time_remap"> & { readonly source: TSource },
-) => TimeRemapValue<SourceOutput<TSource>> & { readonly props: NodeParamReads<"time_remap"> };
+) => TimeRemapValue<SourceOutput<TSource>> & {
+  readonly inputs: { readonly source: TSource };
+  readonly props: NodeParamReads<"time_remap">;
+};
 
 /**
  * `render_3d` keeps the names its `mattes` lists, so its `mattes` holds each one, as

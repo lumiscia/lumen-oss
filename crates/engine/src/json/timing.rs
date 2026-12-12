@@ -214,9 +214,10 @@ fn resolve_parsed<'a>(
         return Ok(Cow::Borrowed(root));
     }
     let ctx = ExpressionContext {
-        fps: (root.pointer("/timeline/fps"))
-            .and_then(Value::as_f64)
-            .unwrap_or(DEFAULT_FPS),
+        fps: super::timeline_fps(
+            root.pointer("/timeline/fps").and_then(Value::as_f64),
+            DEFAULT_FPS,
+        ),
         width: dimension(root, "/render_settings/width"),
         height: dimension(root, "/render_settings/height"),
         ..ExpressionContext::default()
@@ -586,6 +587,23 @@ mod tests {
             }),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn an_ntsc_timeline_resolves_durations_at_the_rate_it_plays() {
+        let mut root = document(json!("=media_duration('ntsc') * fps"), json!(1000));
+        root["timeline"]["fps"] = json!(29.97);
+        let media = BTreeMap::from([(
+            "ntsc".to_string(),
+            MediaTiming {
+                duration_seconds: Some(1001.0),
+                fps: Some(30000.0 / 1001.0),
+                frames: Some(30_000),
+                ..MediaTiming::default()
+            },
+        )]);
+        let resolved = resolve_timing(&root, |name| media.get(name).copied()).unwrap();
+        assert_eq!(resolved["timeline"]["duration_frames"], json!(30_000));
     }
 
     #[test]

@@ -185,7 +185,7 @@ impl VideoPlayback {
         let step = FrameTime::from(1.0).at_rate(fps, source_fps);
         Ok(range
             .content_time(time.at_rate(fps, source_fps), step)
-            .map(|frame| range.whole_frame(frame) as u32))
+            .map(|frame| frame.whole_frame() as u32))
     }
 
     /// The error for a range that holds none of the `frame_count` frames of `media_source`.

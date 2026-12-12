@@ -1352,7 +1352,7 @@ export const nodeSpecs: readonly NodeSpec[] = [
       { name: "output", kind: "raster", semantic: "color" },
     ],
     params: [
-      { id: "frame", name: "Frame", kind: "float", description: "Frame of the input to show, which may be fractional; frames below 0 show frame 0.", acceptsExpressions: true, readType: "number", defaultValue: 0, constraints: { min: 0, step: 1 } },
+      { id: "frame", name: "Frame", kind: "float", description: "Frame of the input to show, which may be fractional; frames below 0 show frame 0, and a\nframe within 1e-9 of a whole one is that frame.", acceptsExpressions: true, readType: "number", defaultValue: 0, constraints: { min: 0, step: 1 } },
     ],
     defaultParams: { frame: 0 },
   },

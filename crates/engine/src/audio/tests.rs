@@ -342,6 +342,34 @@ fn a_gain_can_duck_one_track_under_another() {
 }
 
 #[test]
+fn time_on_an_ntsc_timeline_is_the_time_of_the_sample() {
+    let provider = TestProvider::with(&[("tone", constant(0.5, 1.0))]);
+    let document = document(
+        29.97,
+        30_060,
+        Some(json!({
+            "tracks": [{ "id": "main", "gain": "=if(time >= 1001, 1, 0)" }],
+            "clips": [audio_clip("c", "tone", 1_001_000, 1_000, json!({}))]
+        })),
+        json!({}),
+        vec![],
+    );
+    // At whole-rate timing the gain is 1 from the clip's first sample, under its edge ramp.
+    let mut whole_rate = document.clone();
+    whole_rate["timeline"]["fps"] = json!(30);
+    let mixed = |document: &Value| {
+        mix(
+            &composition(document),
+            &provider,
+            1001 * RATE as u64,
+            1024,
+            1024,
+        )
+    };
+    assert_eq!(mixed(&document), mixed(&whole_rate));
+}
+
+#[test]
 fn fades_are_equal_power_and_exact_at_the_ends() {
     let provider = TestProvider::with(&[("tone", constant(1.0, 4.0))]);
     let document = document(
