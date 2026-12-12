@@ -2063,17 +2063,21 @@ export interface ClipNode extends CompositionNodeBase<"clip"> {
     readonly duration_frames?: ExpressionValue<number>;
     /**
      * What fills the clip's duration once the range runs out: nothing, its last frame, the
-     * range again, or the range back and forth.
+     * range again, or the range back and forth, showing its first and last frames once a turn.
+     * A literal.
      */
-    readonly on_end?: ExpressionValue<PlaybackEnd>;
+    readonly on_end?: PlaybackEnd;
     /** Values for the template's props by name; expressions run in this composition's time. */
     readonly props?: ClipProps;
     /** Content frame the range ends before; the template's end when unset. */
     readonly range_end_frame?: ExpressionValue<number>;
     /** First frame of the content to play, in the content's frames. */
     readonly range_start_frame?: ExpressionValue<number>;
-    /** Plays the range backwards, from its last frame to `range_start_frame`. */
-    readonly reverse?: ExpressionValue<boolean>;
+    /**
+     * Plays the frames forward play shows in reverse order, from the range's last to
+     * `range_start_frame`. A literal.
+     */
+    readonly reverse?: boolean;
     /** Frame the clip starts at, in this composition's frames. */
     readonly start_frame?: ExpressionValue<number>;
   };
@@ -3150,15 +3154,18 @@ export interface MediaInNode extends CompositionNodeBase<"media_in"> {
     readonly kind?: ExpressionValue<MediaInSourceKind>;
     /**
      * What shows once playback is past the range: nothing, its last frame, the range again, or
-     * the range back and forth.
+     * the range back and forth, showing its first and last frames once a turn. A literal.
      */
-    readonly on_end?: ExpressionValue<PlaybackEnd>;
+    readonly on_end?: PlaybackEnd;
     /** Source frame the range ends before; the source's end when unset. */
     readonly range_end_frame?: ExpressionValue<number>;
     /** First source frame of the range. */
     readonly range_start_frame?: ExpressionValue<number>;
-    /** Plays the range backwards, from its last frame to `range_start_frame`. */
-    readonly reverse?: ExpressionValue<boolean>;
+    /**
+     * Plays the frames forward play shows in reverse order, from the range's last to
+     * `range_start_frame`. A literal.
+     */
+    readonly reverse?: boolean;
     /** External media source: a path, or a name the host binds to media. */
     readonly source?: ExpressionValue<string>;
   };

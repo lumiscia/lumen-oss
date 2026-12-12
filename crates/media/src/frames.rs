@@ -79,18 +79,53 @@ impl FrameTime {
         Self::new(self.num * scale, self.den * unit)
     }
 
-    /// The whole frame at `to_fps` this time, in frames at `from_fps`, is in, floored so a frame
-    /// shows until the next one starts. A time of whole parts divides exactly. Any other time is
-    /// snapped first, so a time computed to land on a frame, such as `frame * 0.7`, isn't left
-    /// just below it by rounding.
-    pub fn whole_frame_at(self, from_fps: f64, to_fps: f64) -> f64 {
-        let converted = self.at_rate(from_fps, to_fps);
+    /// The whole frame this time is in, floored so a frame shows until the next one starts. A
+    /// time of whole parts divides exactly. Any other time is snapped first, so a time computed to
+    /// land on a frame, such as `frame * 0.7`, isn't left just below it by rounding.
+    pub fn whole_frame(self) -> f64 {
         // A quotient of whole numbers an `f64` holds never rounds up to the next one.
-        if converted.num.fract() == 0.0 && converted.den.fract() == 0.0 {
-            converted.value().floor()
+        if self.num.fract() == 0.0 && self.den.fract() == 0.0 {
+            self.value().floor()
         } else {
-            snap_frame(converted.value()).floor()
+            snap_frame(self.value()).floor()
         }
+    }
+
+    /// This time, or the whole frame it is within [`FRAME_SNAP`] of.
+    fn snapped(self) -> Self {
+        let value = self.value();
+        let whole = snap_frame(value);
+        if whole != value && whole.fract() == 0.0 {
+            Self::from(whole)
+        } else {
+            self
+        }
+    }
+
+    /// `self - other`, over the product of their denominators.
+    fn minus(self, other: Self) -> Self {
+        if self.den == other.den {
+            Self::new(self.num - other.num, self.den)
+        } else {
+            Self::new(
+                self.num * other.den - other.num * self.den,
+                self.den * other.den,
+            )
+        }
+    }
+
+    /// This time `times` times over.
+    fn times(self, times: f64) -> Self {
+        Self::new(self.num * times, self.den)
+    }
+}
+
+/// The rate `fps` stands for: the exact `n / 1001` of an NTSC rate such as 29.97, or `fps` as
+/// it is.
+pub fn exact_rate(fps: f64) -> f64 {
+    match rate_fraction(fps) {
+        Some((num, den)) if den == 1001.0 => num / den,
+        _ => fps,
     }
 }
 
@@ -162,11 +197,12 @@ pub enum RangeEnd {
     Hold,
     /// The range again from its start.
     Loop,
-    /// The range backwards, then forwards again, turning on its first and last frames.
+    /// The range backwards, then forwards again, turning on its first and last samples, which
+    /// show once a turn.
     PingPong,
 }
 
-/// Content frames `[start, start + length)` played from `start`, or backwards from the last.
+/// Content frames `[start, start + length)` played from `start`, or backwards from the end.
 ///
 /// Both ends are in the content's frames. A range of unknown `length` plays forwards without end;
 /// `reverse`, [`RangeEnd::Loop`] and [`RangeEnd::PingPong`] need a length.
@@ -180,50 +216,75 @@ pub struct PlaybackRange {
 
 impl PlaybackRange {
     /// The content time `elapsed` content frames into the range, or `None` where it shows
-    /// nothing. A time before the range shows its first frame.
+    /// nothing. Played content advances `step` content frames a frame of the composition playing
+    /// it. A time before the range shows its first frame, and a time within [`FRAME_SNAP`] of a
+    /// whole frame is that frame.
     ///
-    /// The range's last frame is the last whole step from `start` inside it. `reverse` plays the
-    /// range from that frame down to `start`, so `[30, 35)` shows 34, 33, 32, 31 and 30. Past the
-    /// end, `hold` shows that last frame, which is `start` reversed.
-    pub fn content_time(&self, elapsed: FrameTime) -> Option<FrameTime> {
-        let den = elapsed.den;
+    /// Forward play samples `start`, `start + step` and so on while inside the range. The range's
+    /// last sample is the last of those, and `reverse` plays the same samples from it down to
+    /// `start`, so at matching rates `[30, 35)` shows 34, 33, 32, 31 and 30, and at half the rate
+    /// 34.5, 34, 33.5 and so on. Past the end, `hold` shows the last sample, which is `start`
+    /// reversed, and `ping_pong` plays the samples back and forth without repeating the turns.
+    pub fn content_time(&self, elapsed: FrameTime, step: FrameTime) -> Option<FrameTime> {
         // NaN compares false, so it is treated as a time before the range.
-        let num = if elapsed.num > 0.0 { elapsed.num } else { 0.0 };
+        let elapsed = if elapsed.num > 0.0 {
+            elapsed.snapped()
+        } else {
+            FrameTime::from(0.0)
+        };
         let Some(length) = self.length else {
-            return Some(FrameTime::new(num + self.start * den, den));
+            return Some(elapsed.offset(self.start));
         };
         if length.is_nan() || length <= 0.0 {
             return None;
         }
-        let span = length * den;
-        let last = (length.ceil() - 1.0) * den;
-        let num = match self.end {
-            RangeEnd::Hide if num >= span => return None,
-            RangeEnd::Hide => num,
-            RangeEnd::Hold => {
-                if num >= span {
-                    last
-                } else {
-                    num
-                }
-            }
-            RangeEnd::Loop => num.rem_euclid(span),
-            RangeEnd::PingPong => {
-                let period = 2.0 * last;
-                if period == 0.0 {
-                    0.0
-                } else {
-                    let turn = num.rem_euclid(period);
-                    if turn <= last { turn } else { period - turn }
-                }
-            }
-        };
-        let num = if self.reverse {
-            (last - num).max(0.0)
+        let step = if step.num > 0.0 && step.value().is_finite() {
+            step
         } else {
-            num
+            FrameTime::from(1.0)
         };
-        Some(FrameTime::new(num + self.start * den, den))
+        // The samples forward play shows: every whole step below the length.
+        let samples = snap_frame(length * step.den / step.num).ceil().max(1.0);
+        let last = step.times(samples - 1.0);
+        let at = if elapsed.value() < length {
+            elapsed
+        } else {
+            match self.end {
+                RangeEnd::Hide => return None,
+                RangeEnd::Hold => last,
+                RangeEnd::Loop => {
+                    FrameTime::new(elapsed.num.rem_euclid(length * elapsed.den), elapsed.den)
+                }
+                RangeEnd::PingPong => elapsed,
+            }
+        };
+        let at = match self.end {
+            RangeEnd::PingPong if last.num == 0.0 => FrameTime::from(0.0),
+            RangeEnd::PingPong => {
+                // Over the denominators of both, a triangle wave between 0 and the last sample.
+                let den = at.den * last.den;
+                let (turn, period) = (last.num * at.den, 2.0 * last.num * at.den);
+                let into = (at.num * last.den).rem_euclid(period);
+                FrameTime::new(if into <= turn { into } else { period - into }, den)
+            }
+            _ => at,
+        };
+        let at = if self.reverse { last.minus(at) } else { at };
+        let at = if at.num < 0.0 {
+            FrameTime::from(0.0)
+        } else {
+            at
+        };
+        Some(at.offset(self.start))
+    }
+
+    /// The whole content frame `time` from [`Self::content_time`] shows, kept inside the range.
+    pub fn whole_frame(&self, time: FrameTime) -> f64 {
+        let frame = time.whole_frame().max(self.start.floor());
+        match self.length {
+            Some(length) => frame.min((self.start + length).ceil() - 1.0),
+            None => frame,
+        }
     }
 }
 
@@ -240,14 +301,22 @@ mod tests {
         }
     }
 
-    fn frames(range: &PlaybackRange, count: u32) -> Vec<Option<f64>> {
+    const WHOLE: FrameTime = FrameTime { num: 1.0, den: 1.0 };
+
+    /// The content times `range` shows over `count` frames of a composition that plays `step`
+    /// content frames a frame.
+    fn sampled(range: &PlaybackRange, step: FrameTime, count: u32) -> Vec<Option<f64>> {
         (0..count)
             .map(|frame| {
                 range
-                    .content_time(f64::from(frame).into())
+                    .content_time(step.times(f64::from(frame)), step)
                     .map(FrameTime::value)
             })
             .collect()
+    }
+
+    fn frames(range: &PlaybackRange, count: u32) -> Vec<Option<f64>> {
+        sampled(range, WHOLE, count)
     }
 
     #[test]
@@ -290,28 +359,83 @@ mod tests {
     fn content_time_keeps_fractions_and_its_denominator() {
         let forward = range(4.0, 10.0, false, RangeEnd::Loop);
         assert_eq!(
-            forward.content_time(FrameTime::new(25.0, 2.0)),
+            forward.content_time(FrameTime::new(25.0, 2.0), WHOLE),
             Some(FrameTime::new(13.0, 2.0))
         );
-        assert_eq!(forward.content_time((-3.0).into()), Some(4.0.into()));
+        assert_eq!(forward.content_time((-3.0).into(), WHOLE), Some(4.0.into()));
         let reversed = range(0.0, 4.0, true, RangeEnd::Hide);
-        assert_eq!(reversed.content_time(0.5.into()), Some(2.5.into()));
+        assert_eq!(reversed.content_time(0.5.into(), WHOLE), Some(2.5.into()));
         let unbounded = PlaybackRange {
             start: 2.0,
             length: None,
             reverse: false,
             end: RangeEnd::Hide,
         };
-        assert_eq!(unbounded.content_time(1000.0.into()), Some(1002.0.into()));
         assert_eq!(
-            range(0.0, 0.0, false, RangeEnd::Hold).content_time(0.0.into()),
+            unbounded.content_time(1000.0.into(), WHOLE),
+            Some(1002.0.into())
+        );
+        assert_eq!(
+            range(0.0, 0.0, false, RangeEnd::Hold).content_time(0.0.into(), WHOLE),
             None
         );
     }
 
     #[test]
+    fn reverse_and_ping_pong_play_the_samples_forward_play_shows() {
+        let all = |frames: &[f64]| frames.iter().copied().map(Some).collect::<Vec<_>>();
+        let half = FrameTime::new(1.0, 2.0);
+        let double = FrameTime::from(2.0);
+        let shown = |step, reverse, end| sampled(&range(30.0, 5.0, reverse, end), step, 12);
+        assert_eq!(
+            shown(half, false, RangeEnd::Hide)[..10],
+            all(&[30.0, 30.5, 31.0, 31.5, 32.0, 32.5, 33.0, 33.5, 34.0, 34.5])
+        );
+        assert_eq!(
+            shown(half, true, RangeEnd::Hide),
+            [
+                &all(&[34.5, 34.0, 33.5, 33.0, 32.5, 32.0, 31.5, 31.0, 30.5, 30.0])[..],
+                &[None, None]
+            ]
+            .concat()
+        );
+        assert_eq!(
+            shown(double, false, RangeEnd::PingPong)[..6],
+            all(&[30.0, 32.0, 34.0, 32.0, 30.0, 32.0])
+        );
+        assert_eq!(
+            shown(double, true, RangeEnd::Hold)[..5],
+            all(&[34.0, 32.0, 30.0, 30.0, 30.0])
+        );
+        for length in [1.0, 2.0] {
+            assert_eq!(
+                sampled(&range(7.0, length, false, RangeEnd::PingPong), WHOLE, 5),
+                if length == 1.0 {
+                    all(&[7.0; 5])
+                } else {
+                    all(&[7.0, 8.0, 7.0, 8.0, 7.0])
+                },
+                "a range of {length} ping-pongs without repeating its turns"
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_just_below_the_range_end_is_the_end() {
+        let range = range(0.0, 2.0, false, RangeEnd::Hide);
+        assert_eq!(range.content_time((2.0 - 5e-10).into(), WHOLE), None);
+        let unbounded = PlaybackRange {
+            length: None,
+            ..range
+        };
+        let time = unbounded.content_time((2.0 - 5e-10).into(), WHOLE).unwrap();
+        assert_eq!(range.whole_frame(time), 1.0, "kept inside the range");
+    }
+
+    #[test]
     fn whole_frames_convert_exactly_between_rates() {
-        let at = |frame: f64, from: f64, to: f64| FrameTime::from(frame).whole_frame_at(from, to);
+        let at =
+            |frame: f64, from: f64, to: f64| FrameTime::from(frame).at_rate(from, to).whole_frame();
         let film = f64::from(24_000.0_f32 / 1001.0);
         let ntsc = f64::from(30_000.0_f32 / 1001.0);
         assert_eq!(at(800.0, 24.0, ntsc), 999.0);
@@ -331,7 +455,7 @@ mod tests {
         assert_eq!(there.at_rate(59.94, 29.97).value(), 37.0);
         // A frame of a 24 fps composition in a 29.97 template, read by a film-rate video.
         let template = FrameTime::from(800.0).at_rate(24.0, 29.97);
-        assert_eq!(template.whole_frame_at(29.97, film), 799.0);
-        assert_eq!(FrameTime::from(1.999).whole_frame_at(30.0, 30.0), 1.0);
+        assert_eq!(template.at_rate(29.97, film).whole_frame(), 799.0);
+        assert_eq!(FrameTime::from(1.999).whole_frame(), 1.0);
     }
 }

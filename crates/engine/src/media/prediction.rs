@@ -206,7 +206,8 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                     &stream_id,
                     self.frame,
                     self.scope.scene.timeline.fps,
-                    &resolver.metadata(),
+                    resolver.metadata().frame_count,
+                    resolver.exact_fps(),
                 )?
                 else {
                     return Ok(());

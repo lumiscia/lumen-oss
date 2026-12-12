@@ -4,7 +4,7 @@ use lumen_media::frames::PlaybackRange;
 
 use crate::error::{MediaError, RenderError};
 use crate::gpu::frame_graph::{Staticness, held};
-use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, VideoMetadata, resolve_as};
+use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
 use crate::node::playback::PlaybackEnd;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
 use crate::scope::FrameTime;
@@ -74,12 +74,13 @@ pub struct MediaInParams {
     /// Source frame the range ends before; the source's end when unset.
     #[meta(min = 0, step = 1)]
     pub range_end_frame: Option<i64>,
-    /// Plays the range backwards, from its last frame to `range_start_frame`.
-    #[meta()]
+    /// Plays the frames forward play shows in reverse order, from the range's last to
+    /// `range_start_frame`. A literal.
+    #[meta(constant)]
     pub reverse: bool,
     /// What shows once playback is past the range: nothing, its last frame, the range again, or
-    /// the range back and forth.
-    #[meta()]
+    /// the range back and forth, showing its first and last frames once a turn. A literal.
+    #[meta(constant)]
     pub on_end: PlaybackEnd,
     /// Whether a video's colour is already multiplied by its alpha. Images ignore it.
     #[meta()]
@@ -149,39 +150,42 @@ fn saturate_frame(frame: i64) -> u32 {
 
 impl VideoPlayback {
     /// The frame of `stream_id` shown at `time`, a time of the composition at `fps`, or `None`
-    /// while it shows nothing. A range holding none of the video's frames is an error.
+    /// while it shows nothing. The video has `frame_count` frames at `source_fps`, its rate at
+    /// full precision. A range holding none of them is an error.
     ///
     /// The time is converted to the video's frames by the rates' exact fractions, NTSC rates
-    /// included, and floored, so a frame stays on screen until the next one starts.
+    /// included, played through the range as a `clip` plays its content, and floored, so a frame
+    /// stays on screen until the next one starts.
     pub(crate) fn source_frame(
         &self,
         stream_id: &str,
         time: FrameTime,
         fps: f64,
-        metadata: &VideoMetadata,
+        frame_count: u32,
+        source_fps: f64,
     ) -> Result<Option<u32>, MediaError> {
         let start = self.range.start;
-        let end = self.range.end.min(metadata.frame_count);
+        let end = self.range.end.min(frame_count);
         if end <= start {
-            return Err(self.empty_range(stream_id, metadata.frame_count));
+            return Err(self.empty_range(stream_id, frame_count));
         }
         // A source rate equal to the composition's as an `f32` is the composition's rate.
-        let source_fps = metadata.fps;
-        let source_fps = if source_fps.is_finite() && source_fps > 0.0 && source_fps != fps as f32 {
-            f64::from(source_fps)
-        } else {
-            fps
-        };
-        let elapsed = time.whole_frame_at(fps, source_fps);
+        let source_fps =
+            if source_fps.is_finite() && source_fps > 0.0 && source_fps as f32 != fps as f32 {
+                source_fps
+            } else {
+                fps
+            };
         let range = PlaybackRange {
             start: f64::from(start),
             length: Some(f64::from(end - start)),
             reverse: self.reverse,
             end: self.end.into(),
         };
+        let step = FrameTime::from(1.0).at_rate(fps, source_fps);
         Ok(range
-            .content_time(elapsed.into())
-            .map(|frame| frame.value() as u32))
+            .content_time(time.at_rate(fps, source_fps), step)
+            .map(|frame| range.whole_frame(frame) as u32))
     }
 
     /// The error for a range that holds none of the `frame_count` frames of `media_source`.
@@ -297,7 +301,8 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
                     &stream_id,
                     cx.frame_time(),
                     fps,
-                    &resolver.metadata(),
+                    resolver.metadata().frame_count,
+                    resolver.exact_fps(),
                 )?
                 else {
                     return Ok(cx.transparent(size));
@@ -349,30 +354,25 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
 #[cfg(test)]
 mod tests {
     use super::VideoPlayback;
-    use crate::{media::VideoMetadata, node::playback::PlaybackEnd, scope::FrameTime};
+    use crate::{node::playback::PlaybackEnd, scope::FrameTime};
 
     struct Row {
         name: &'static str,
         composition_fps: f32,
-        source_fps: f32,
+        source_fps: f64,
         playback: VideoPlayback,
         frame_count: u32,
         frames: Vec<(f64, Option<u32>)>,
     }
 
     fn map(row: &Row, frame: impl Into<FrameTime>) -> Option<u32> {
-        let metadata = VideoMetadata {
-            width: 1,
-            height: 1,
-            frame_count: row.frame_count,
-            fps: row.source_fps,
-        };
         row.playback
             .source_frame(
                 "clip.mp4",
                 frame.into(),
                 f64::from(row.composition_fps),
-                &metadata,
+                row.frame_count,
+                row.source_fps,
             )
             .unwrap()
     }
@@ -385,7 +385,7 @@ mod tests {
         }
     }
 
-    fn forward(name: &'static str, source_fps: f32, frames: Vec<(f64, u32)>) -> Row {
+    fn forward(name: &'static str, source_fps: f64, frames: Vec<(f64, u32)>) -> Row {
         Row {
             name,
             composition_fps: 30.0,
@@ -462,6 +462,11 @@ mod tests {
                     vec![(4.0, 5), (800.0, 1000), (8000.0, 10_000)],
                 )
             },
+            forward(
+                "a rate whose f32 metadata is rounded converts exactly",
+                10.0 / 3.0,
+                vec![(9.0, 1), (18.0, 2), (17.0, 1)],
+            ),
             Row {
                 composition_fps: 29.97,
                 frame_count: 2000,
@@ -530,16 +535,10 @@ mod tests {
 
     #[test]
     fn an_empty_range_is_an_error() {
-        let metadata = VideoMetadata {
-            width: 1,
-            height: 1,
-            frame_count: 10,
-            fps: 30.0,
-        };
         for range in [3..3, 20..30] {
             let playback = playback(range.clone(), false, PlaybackEnd::Hold);
             let error = playback
-                .source_frame("clip.mp4", 0.0.into(), 30.0, &metadata)
+                .source_frame("clip.mp4", 0.0.into(), 30.0, 10, 30.0)
                 .unwrap_err();
             assert!(
                 error.to_string().contains("holds none of the 10 frames"),

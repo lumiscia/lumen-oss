@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-pub use lumen_media::frames::{FrameTime, snap_frame};
+pub use lumen_media::frames::{FrameTime, exact_rate, snap_frame};
 
 use crate::{
     composition::{Composition, Scene, SceneId, TemplateRef},
@@ -118,7 +118,8 @@ impl<'a> Scope<'a> {
         .into()
     }
 
-    /// The context expressions of this scope are evaluated in at `frame`.
+    /// The context expressions of this scope are evaluated in at `frame`. Its `fps` is the exact
+    /// rate playback converts by, so `1s` on a 29.97 timeline is 30000/1001 frames.
     pub fn expr_context<'s>(
         &'s self,
         frame: FrameTime,
@@ -126,7 +127,7 @@ impl<'a> Scope<'a> {
     ) -> ExpressionContext<'s> {
         ExpressionContext {
             frame: frame.value(),
-            fps: self.scene.timeline.fps,
+            fps: exact_rate(self.scene.timeline.fps),
             width: self.scene.render_settings.width,
             height: self.scene.render_settings.height,
             graph: Some(&self.scene.graph),

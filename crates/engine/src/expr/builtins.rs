@@ -284,7 +284,21 @@ pub fn evaluate_builtin(
         | BuiltinFn::MediaWidth
         | BuiltinFn::MediaHeight
         | BuiltinFn::MediaFps
-        | BuiltinFn::MediaFrames => Err(error(media_read_outside_timing(builtin))),
+        | BuiltinFn::MediaFrames => {
+            // A name written as a literal is resolved before loading; one a template prop gives
+            // is read here, from the media bound to it.
+            let name = args[0].as_string();
+            let media = ctx.media.ok_or_else(|| {
+                named(format!(
+                    "reads the media `{name}`, whose metadata is known once media is bound"
+                ))
+            })?;
+            crate::json::timing::media_value(builtin, &name, &mut |name| {
+                crate::json::probe_media_timing(media, name).map_err(|error| error.to_string())
+            })
+            .map(ExpressionValue::Number)
+            .map_err(named)
+        }
         BuiltinFn::Noise => Ok(ExpressionValue::Number(noise(
             checked(0, number(0)?)?,
             checked(1, number(1)?)?,
@@ -327,8 +341,9 @@ pub fn evaluate_builtin(
 /// Why a `media_*` read can't be where it is.
 pub(crate) fn media_read_outside_timing(builtin: BuiltinFn) -> String {
     format!(
-        "`{}` is only read in timing expressions: the root `timeline.duration_frames` and the \
-         `duration_ms` of the root's audio clips",
+        "`{}` is only read in timing expressions, which `resolve_timing` resolves before the \
+         composition loads: the root `timeline.duration_frames`, the `duration_ms` of the root's \
+         audio clips and node params; a template param may also read the media a prop names",
         builtin.name()
     )
 }

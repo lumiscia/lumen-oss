@@ -6,7 +6,6 @@ import {
   type Connection,
   type ExpressionString,
   type LumenComposition,
-  type NodeInputPortKind,
   type NodeInputPortName,
   type NodeKind,
 } from "@lumiscia/lumen-types";
@@ -25,6 +24,7 @@ import type {
   CompositionOptions,
   ConnectOptions,
   ConnectSource,
+  InputKind,
   MatteNamesOf,
   MatteSource,
   NodeInput,
@@ -32,6 +32,8 @@ import type {
   NodeSource,
   RenderSettingsInput,
   TimelineInput,
+  TimeRemapReferenceTo,
+  TimeRemapValue,
   WithMattes,
   WithOuts,
 } from "./types.js";
@@ -196,6 +198,9 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
    * value of its kind, and a `render_3d`'s has the `mattes` its `mattes` param lists.
    */
   addNode<TClip extends ClipValue>(node: TClip): CompositionNode<"clip"> & ClipReferenceTo<TClip>;
+  addNode<TRemap extends TimeRemapValue>(
+    node: TRemap,
+  ): WithOuts<"time_remap", CompositionNode<"time_remap">> & TimeRemapReferenceTo<TRemap>;
   addNode<const TNode extends NodeInput<"render_3d"> & { readonly type: "render_3d" }>(
     node: TNode,
   ): WithMattes<MatteNamesOf<TNode>, WithOuts<"render_3d", CompositionNode<"render_3d">>>;
@@ -510,7 +515,7 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
     TPort extends NodeInputPortName<TKind> = NodeInputPortName<TKind>,
   >(
     from:
-      | ConnectSource<NodeInputPortKind<NoInfer<TKind>, NoInfer<TPort>>>
+      | ConnectSource<InputKind<NoInfer<TKind>, NoInfer<TPort>>>
       | MatteSource<NoInfer<TKind>, NoInfer<TPort>>,
     to: number | { readonly id: number; readonly type?: TKind },
     options: ConnectOptions<NoInfer<TKind>, TPort>,

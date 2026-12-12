@@ -162,6 +162,25 @@ n.opacity({ source: rasterClip });
 // @ts-expect-error an added image clip is a raster, not a scene
 n.merge_3d({ objects: [rasterClip] });
 
+// A time remap outputs what its source does.
+n.render_3d({ scene: n.time_remap({ source: n.shape_3d({}), frame }) });
+n.merge_3d({ objects: [n.time_remap({ source: sceneCard.clip(), frame: frame.mul(2) })] });
+n.opacity({ source: n.time_remap({ source: n.background(), frame }) });
+// @ts-expect-error a time remap of a scene is a scene, not a raster
+n.opacity({ source: n.time_remap({ source: n.shape_3d(), frame }) });
+// @ts-expect-error a time remap of a raster is a raster, not a scene
+n.render_3d({ scene: n.time_remap({ source: n.background(), frame }) });
+// @ts-expect-error a time remap reads a raster or a scene, not a geometry
+n.time_remap({ source: n.shape_2d(), frame });
+const remaps = new Composition();
+const remappedScene = remaps.addNode(n.time_remap({ source: n.shape_3d(), frame }));
+n.render_3d({ scene: remappedScene });
+// @ts-expect-error an added time remap of a scene is a scene
+n.opacity({ source: remappedScene });
+remaps.connect(remaps.addNode(n.shape_3d()), remaps.addNode({ type: "time_remap" }), {
+  toPort: "source",
+});
+
 // A template that may return either kind makes clips that fit neither kind of input.
 const either = defineComposition({
   name: "either",

@@ -2876,19 +2876,11 @@
                     "x-lumen-readType": "number"
                   },
                   "on_end": {
-                    "anyOf": [
-                      {
-                        "enum": ["hide", "hold", "loop", "ping_pong"],
-                        "type": "string",
-                        "x-lumen-type": "PlaybackEnd"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
                     "default": "hide",
-                    "description": "What fills the clip's duration once the range runs out: nothing, its last frame, the\nrange again, or the range back and forth.",
+                    "description": "What fills the clip's duration once the range runs out: nothing, its last frame, the\nrange again, or the range back and forth, showing its first and last frames once a turn.\nA literal.",
+                    "enum": ["hide", "hold", "loop", "ping_pong"],
                     "title": "On end",
+                    "type": "string",
                     "x-lumen-enumOptions": [
                       {
                         "label": "Hide",
@@ -2911,7 +2903,8 @@
                         "value": 3
                       }
                     ],
-                    "x-lumen-kind": "enum"
+                    "x-lumen-kind": "enum",
+                    "x-lumen-type": "PlaybackEnd"
                   },
                   "props": {
                     "$ref": "#/$defs/clipProps",
@@ -2956,17 +2949,10 @@
                     "x-lumen-readType": "number"
                   },
                   "reverse": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
                     "default": false,
-                    "description": "Plays the range backwards, from its last frame to `range_start_frame`.",
+                    "description": "Plays the frames forward play shows in reverse order, from the range's last to\n`range_start_frame`. A literal.",
                     "title": "Reverse",
+                    "type": "boolean",
                     "x-lumen-kind": "bool",
                     "x-lumen-readType": "boolean"
                   },
@@ -7160,19 +7146,11 @@
                     "x-lumen-kind": "enum"
                   },
                   "on_end": {
-                    "anyOf": [
-                      {
-                        "enum": ["hide", "hold", "loop", "ping_pong"],
-                        "type": "string",
-                        "x-lumen-type": "PlaybackEnd"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
                     "default": "hold",
-                    "description": "What shows once playback is past the range: nothing, its last frame, the range again, or\nthe range back and forth.",
+                    "description": "What shows once playback is past the range: nothing, its last frame, the range again, or\nthe range back and forth, showing its first and last frames once a turn. A literal.",
+                    "enum": ["hide", "hold", "loop", "ping_pong"],
                     "title": "On End",
+                    "type": "string",
                     "x-lumen-enumOptions": [
                       {
                         "label": "Hide",
@@ -7195,7 +7173,8 @@
                         "value": 3
                       }
                     ],
-                    "x-lumen-kind": "enum"
+                    "x-lumen-kind": "enum",
+                    "x-lumen-type": "PlaybackEnd"
                   },
                   "range_end_frame": {
                     "anyOf": [
@@ -7239,17 +7218,10 @@
                     "x-lumen-readType": "number"
                   },
                   "reverse": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "$ref": "#/$defs/expression"
-                      }
-                    ],
                     "default": false,
-                    "description": "Plays the range backwards, from its last frame to `range_start_frame`.",
+                    "description": "Plays the frames forward play shows in reverse order, from the range's last to\n`range_start_frame`. A literal.",
                     "title": "Reverse",
+                    "type": "boolean",
                     "x-lumen-kind": "bool",
                     "x-lumen-readType": "boolean"
                   },

@@ -1521,6 +1521,35 @@ fn reversing_or_looping_content_of_unknown_length_asks_for_range_end_frame() {
 }
 
 #[test]
+fn reverse_and_on_end_take_literals_only() {
+    let mut source = clip_composition(serde_json::json!({}), card_nodes("#000000"));
+    source["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "id": 3, "type": "media_in", "params": { "kind": "video" } }));
+    source["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "from_node": 3, "to_node": 1, "to_port": "source" }));
+    for (node, param, value) in [
+        (0, "reverse", "=fps > 0"),
+        (0, "on_end", "='loop'"),
+        (2, "reverse", "=fps > 0"),
+        (2, "on_end", "='loop'"),
+    ] {
+        let mut document = source.clone();
+        document["nodes"][node]["params"][param] = serde_json::json!(value);
+        let found = diagnostics(&document);
+        assert!(
+            found
+                .iter()
+                .any(|(_, path, _)| *path == format!("/nodes/{node}/params/{param}")),
+            "{param} of node {node}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn clip_rejects_a_composition_and_a_source_together() {
     let mut comp = clip_composition(
         serde_json::json!({ "composition": "card" }),

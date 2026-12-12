@@ -93,9 +93,10 @@ pub(super) fn timing_problems(
         }
         for clip in nodes.iter().filter_map(|node| as_clip(node)) {
             let on_end = match clip.params.on_end {
+                PlaybackEndDelegate::Hide => PlaybackEnd::Hide,
+                PlaybackEndDelegate::Hold => PlaybackEnd::Hold,
                 PlaybackEndDelegate::Loop => PlaybackEnd::Loop,
                 PlaybackEndDelegate::PingPong => PlaybackEnd::PingPong,
-                _ => PlaybackEnd::Hide,
             };
             let reverse = matches!(clip.params.reverse, Deferred::Value(true));
             let Some(param) = needs_length(reverse, on_end) else {

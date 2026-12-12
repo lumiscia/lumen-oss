@@ -47,10 +47,10 @@ Params:
 
 - **`alpha`** (`"straight"` | `"premultiplied"`; default `"straight"`) Whether a video's colour is already multiplied by its alpha. Images ignore it.
 - **`kind`** (`"image"` | `"video"`; default `"image"`) Type of external media source.
-- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hold"`) What shows once playback is past the range: nothing, its last frame, the range again, or the range back and forth.
+- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hold"`; literal only) What shows once playback is past the range: nothing, its last frame, the range again, or the range back and forth, showing its first and last frames once a turn. A literal.
 - **`range_end_frame`** (integer, at least 0) Source frame the range ends before; the source's end when unset.
 - **`range_start_frame`** (integer, at least 0; default `0`) First source frame of the range.
-- **`reverse`** (boolean; default `false`) Plays the range backwards, from its last frame to `range_start_frame`.
+- **`reverse`** (boolean; default `false`; literal only) Plays the frames forward play shows in reverse order, from the range's last to `range_start_frame`. A literal.
 - **`source`** (string; media: image, video, chosen by `kind`; default `""`) External media source: a path, or a name the host binds to media.
 
 ## `text`
@@ -1061,11 +1061,11 @@ Params:
 
 - **`composition`** (string not an expression; default `""`; literal only) Template from `compositions` to play; empty plays the `source` input instead. A template whose `media_output` reads a scene makes the clip output that scene, for a `merge_3d` or `render_3d` to take.
 - **`duration_frames`** (number, -1 or at least 0; default `-1`) Frames the clip shows for, -1 or at least 0; -1 shows it to the end of this composition.
-- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hide"`) What fills the clip's duration once the range runs out: nothing, its last frame, the range again, or the range back and forth.
+- **`on_end`** (`"hide"` | `"hold"` | `"loop"` | `"ping_pong"`; default `"hide"`; literal only) What fills the clip's duration once the range runs out: nothing, its last frame, the range again, or the range back and forth, showing its first and last frames once a turn. A literal.
 - **`props`** ([clipProps](#type-clipprops); default `{}`; literal as a whole) Values for the template's props by name; expressions run in this composition's time.
 - **`range_end_frame`** (number) Content frame the range ends before; the template's end when unset.
 - **`range_start_frame`** (number; default `0`) First frame of the content to play, in the content's frames.
-- **`reverse`** (boolean; default `false`) Plays the range backwards, from its last frame to `range_start_frame`.
+- **`reverse`** (boolean; default `false`; literal only) Plays the frames forward play shows in reverse order, from the range's last to `range_start_frame`. A literal.
 - **`start_frame`** (number; default `0`) Frame the clip starts at, in this composition's frames.
 
 ## `merge`

@@ -2,12 +2,13 @@
 
 use lumen_media::frames::RangeEnd;
 
-/// What fills the time past the end of the selected content.
+/// What fills the time past the end of the selected content. It is a literal, so whether
+/// playback needs the content's length is known before the first frame.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,
 )]
 #[repr(i64)]
-#[delegate(kind = "enum", expressions)]
+#[delegate(kind = "enum")]
 pub enum PlaybackEnd {
     /// Nothing.
     #[default]
@@ -16,7 +17,8 @@ pub enum PlaybackEnd {
     Hold = 1,
     /// The content again from its start.
     Loop = 2,
-    /// The content backwards, then forwards again.
+    /// The content backwards, then forwards again, showing its first and last frames once a
+    /// turn.
     PingPong = 3,
 }
 

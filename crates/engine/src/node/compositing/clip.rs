@@ -20,7 +20,7 @@ use crate::{
     expr::ExpressionContext,
     node::{
         ClipPropValue, ClipProps, Deferred, DelegateEvalContext, NodeId, NodeParams, OutputRef,
-        playback::{PlaybackEnd, needs_length},
+        playback::PlaybackEnd,
     },
     scope::{FrameTime, PropValues, Routed, Scope},
 };
@@ -52,12 +52,14 @@ pub struct ClipParams {
     /// Content frame the range ends before; the template's end when unset.
     #[meta(name = "Range end", step = 1)]
     pub range_end_frame: Option<f64>,
-    /// Plays the range backwards, from its last frame to `range_start_frame`.
-    #[meta(name = "Reverse")]
+    /// Plays the frames forward play shows in reverse order, from the range's last to
+    /// `range_start_frame`. A literal.
+    #[meta(name = "Reverse", constant)]
     pub reverse: bool,
     /// What fills the clip's duration once the range runs out: nothing, its last frame, the
-    /// range again, or the range back and forth.
-    #[meta(name = "On end")]
+    /// range again, or the range back and forth, showing its first and last frames once a turn.
+    /// A literal.
+    #[meta(name = "On end", constant)]
     pub on_end: PlaybackEnd,
 }
 
@@ -115,8 +117,10 @@ impl ClipWindow {
         if !inside {
             return None;
         }
-        self.range
-            .content_time(elapsed.at_rate(self.fps, self.content_fps))
+        self.range.content_time(
+            elapsed.at_rate(self.fps, self.content_fps),
+            FrameTime::from(1.0).at_rate(self.fps, self.content_fps),
+        )
     }
 
     /// Content frames per frame of the composition the clip is in.
@@ -212,11 +216,6 @@ impl Clip {
             }
             _ => None,
         };
-        if length.is_none()
-            && let Some(param) = needs_length(reverse, end)
-        {
-            return Err(self.error(param, unknown_length(template.is_some())));
-        }
         let duration = if matches!(self.params.duration_frames, Deferred::Value(PLAY_TO_END)) {
             f64::from(scope.scene.timeline.duration_frames) - start
         } else {
@@ -348,7 +347,6 @@ mod tests {
 
     use super::ClipWindow;
     use crate::{
-        media::VideoMetadata,
         node::{playback::PlaybackEnd, source::media_in::VideoPlayback},
         scope::FrameTime,
     };
@@ -421,21 +419,15 @@ mod tests {
 
     #[test]
     fn whole_frames_survive_a_template_at_another_frame_rate() {
-        let source = |clip: &ClipWindow, frame: u32, content_fps: f64, source_fps: f32| {
+        let source = |clip: &ClipWindow, frame: u32, content_fps: f64, source_fps: f64| {
             let local = clip.local_time(f64::from(frame).into()).unwrap();
             let playback = VideoPlayback {
                 range: 0..u32::MAX,
                 reverse: false,
                 end: PlaybackEnd::Hold,
             };
-            let metadata = VideoMetadata {
-                width: 1,
-                height: 1,
-                frame_count: 1000,
-                fps: source_fps,
-            };
             playback
-                .source_frame("clip.mp4", local, content_fps, &metadata)
+                .source_frame("clip.mp4", local, content_fps, 1000, source_fps)
                 .unwrap()
         };
         let clip = ClipWindow {
@@ -493,18 +485,5 @@ mod tests {
             });
             assert_eq!(local.value(), frame, "{chain:?}");
         }
-    }
-
-    #[test]
-    fn matching_rates_keep_frames_just_below_a_whole_one() {
-        let clip = ClipWindow {
-            range: PlaybackRange {
-                start: 0.0,
-                ..template(30.0, 30.0).range
-            },
-            ..template(30.0, 30.0)
-        };
-        let below = 2.0_f64.next_down();
-        assert_eq!(clip.local_frame(below), Some(below));
     }
 }

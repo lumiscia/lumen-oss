@@ -501,7 +501,6 @@ fn media_prediction_follows_a_videos_range_and_on_end() {
         (with(range(0, 3), "on_end", json!("ping_pong")), 3, vec![1]),
         (with(range(4, 7), "reverse", json!(true)), 0, vec![6]),
         (with(range(4, 7), "on_end", json!("hide")), 3, vec![]),
-        (json!({ "on_end": "=2" }), 12, vec![2]),
     ] {
         assert_eq!(
             predicted(params.clone(), frame).unwrap(),
@@ -736,4 +735,238 @@ fn a_vector_written_as_a_literal_keeps_its_components_exactly() {
         .evaluate(&ctx)
         .unwrap();
     assert_eq!(equal, ExpressionValue::Number(1.0));
+}
+
+/// Videos of 8 × 4 pixels, each name with its frame count and rate.
+#[derive(Debug, Clone)]
+struct Videos(&'static [(&'static str, u32, f32)]);
+
+struct Video(u32, f32);
+
+impl MediaStore for Videos {
+    fn resolve(
+        &self,
+        source: &str,
+        _: AssetKind,
+    ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        let &(name, frames, fps) = self
+            .0
+            .iter()
+            .find(|(name, ..)| *name == source)
+            .ok_or_else(|| lumen_engine::error::MediaError::source_not_found(source, "unknown"))?;
+        Ok(ResolvedMedia::new(
+            MediaIdentity::of_key(name),
+            MediaResolver::Video(Box::new(Video(frames, fps))),
+        ))
+    }
+}
+
+impl VideoFrameResolver for Video {
+    fn metadata(&self) -> VideoMetadata {
+        VideoMetadata {
+            width: 8,
+            height: 4,
+            frame_count: self.0,
+            fps: self.1,
+        }
+    }
+    fn frame(&self, _: u32) -> Result<MediaFrame, lumen_engine::error::MediaError> {
+        unreachable!("prediction reads no frames")
+    }
+}
+
+/// The video frames `document`, its timing resolved from `media`, needs at each of `frames`, by
+/// video name.
+fn predicted(
+    document: &Value,
+    media: &Videos,
+    frames: std::ops::Range<u32>,
+) -> Vec<Vec<(String, Vec<u32>)>> {
+    let resolved = lumen_engine::json::resolve_timing_from_store(document, media)
+        .unwrap_or_else(|error| panic!("timing resolves: {error:#}"));
+    let composition = lumen_engine::json::parse_value(&resolved)
+        .unwrap_or_else(|error| panic!("the document parses: {error:#}"));
+    frames
+        .map(|frame| {
+            collect_frame_requirements(&composition, media, frame)
+                .unwrap()
+                .videos
+                .into_iter()
+                .map(|video| (video.stream_id, video.frames))
+                .collect()
+        })
+        .collect()
+}
+
+/// A root at `fps` showing `node`, with the templates `compositions`.
+fn root(fps: f64, compositions: Value, node: Value) -> Value {
+    let mut node = node;
+    node["id"] = json!(1);
+    json!({
+        "timeline": { "fps": fps, "duration_frames": 1000 },
+        "render_settings": { "width": 8, "height": 4 },
+        "compositions": compositions,
+        "nodes": [node, { "id": 2, "type": "media_output" }],
+        "connections": [{ "from_node": 1, "to_node": 2, "to_port": "source" }]
+    })
+}
+
+/// A template at `fps` of `nodes`, the last of which it outputs.
+fn template(fps: f64, props: Value, nodes: Value) -> Value {
+    let last = nodes.as_array().unwrap().last().unwrap()["id"].clone();
+    let mut nodes = nodes;
+    nodes
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": 99, "type": "media_output" }));
+    json!({
+        "timeline": { "fps": fps, "duration_frames": 1000 },
+        "props": props,
+        "nodes": nodes,
+        "connections": [{ "from_node": last, "to_node": 99, "to_port": "source" }]
+    })
+}
+
+#[test]
+fn media_in_plays_its_range_as_a_clip_of_the_video_plays_it() {
+    const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
+    let video = |range: Value| {
+        let mut params = json!({ "kind": "video", "source": "v" });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(range.as_object().unwrap().clone());
+        json!({ "id": 1, "type": "media_in", "params": params })
+    };
+    for fps in [30.0, 60.0, 15.0] {
+        for (reverse, on_end) in [
+            (true, "hide"),
+            (false, "loop"),
+            (false, "ping_pong"),
+            (true, "ping_pong"),
+        ] {
+            let range = json!({
+                "range_start_frame": 30, "range_end_frame": 35, "reverse": reverse, "on_end": on_end
+            });
+            let direct = root(fps, json!({}), video(range.clone()));
+            let mut clip = json!({ "type": "clip", "params": { "composition": "card" } });
+            clip["params"]
+                .as_object_mut()
+                .unwrap()
+                .extend(range.as_object().unwrap().clone());
+            let played = root(
+                fps,
+                json!({ "card": template(30.0, json!({}), json!([video(json!({}))])) }),
+                clip,
+            );
+            assert_eq!(
+                predicted(&direct, &MEDIA, 0..40),
+                predicted(&played, &MEDIA, 0..40),
+                "{fps} fps, reverse {reverse}, {on_end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_time_just_below_a_clips_range_end_requests_no_frame_past_it() {
+    const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
+    let document = json!({
+        "timeline": { "fps": 30, "duration_frames": 10 },
+        "render_settings": { "width": 8, "height": 4 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
+            { "id": 2, "type": "clip", "params": { "range_end_frame": 2 } },
+            { "id": 3, "type": "time_remap", "params": { "frame": "=2 - 0.0000000005" } },
+            { "id": 4, "type": "media_output" }
+        ],
+        "connections": [
+            { "from_node": 1, "to_node": 2, "to_port": "source" },
+            { "from_node": 2, "to_node": 3, "to_port": "source" },
+            { "from_node": 3, "to_node": 4, "to_port": "source" }
+        ]
+    });
+    assert_eq!(predicted(&document, &MEDIA, 0..1), [vec![]]);
+}
+
+#[test]
+fn seconds_on_an_ntsc_timeline_are_the_rate_playback_converts_by() {
+    const MEDIA: Videos = Videos(&[("v", 100, 30.0)]);
+    let document = json!({
+        "timeline": { "fps": 29.97, "duration_frames": 10 },
+        "render_settings": { "width": 8, "height": 4 },
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "kind": "video", "source": "v" } },
+            { "id": 2, "type": "time_remap", "params": { "frame": "=1s" } },
+            { "id": 3, "type": "media_output" }
+        ],
+        "connections": [
+            { "from_node": 1, "to_node": 2, "to_port": "source" },
+            { "from_node": 2, "to_node": 3, "to_port": "source" }
+        ]
+    });
+    assert_eq!(
+        predicted(&document, &MEDIA, 0..1),
+        [vec![("v".to_string(), vec![30])]]
+    );
+}
+
+#[test]
+fn template_params_read_the_metadata_of_media_each_clip_binds() {
+    const MEDIA: Videos = Videos(&[
+        ("film.mp4", 100, 30.0),
+        ("other.mp4", 80, 30.0),
+        ("shot", 100, 30.0),
+    ]);
+    let film = json!({ "film": { "type": "asset", "kind": "video" } });
+    let card = template(
+        30.0,
+        film.clone(),
+        json!([{ "id": 1, "type": "media_in", "params": {
+            "kind": "video", "source": "=prop('film')",
+            "range_end_frame": "=media_frames(prop('film')) - 30"
+        } }]),
+    );
+    let reel = template(
+        30.0,
+        film,
+        json!([{ "id": 1, "type": "clip", "params": {
+            "composition": "card", "props": { "film": "=prop('film')" }
+        } }]),
+    );
+    let plain = template(
+        30.0,
+        json!({}),
+        json!([{ "id": 1, "type": "media_in", "params": {
+            "kind": "video", "source": "shot", "range_end_frame": "=media_frames('shot') - 40"
+        } }]),
+    );
+    let clip = |id: u32, params: Value| json!({ "id": id, "type": "clip", "params": params });
+    let mut document = root(
+        30.0,
+        json!({ "card": card, "reel": reel, "plain": plain }),
+        json!({ "type": "multimerge" }),
+    );
+    document["nodes"].as_array_mut().unwrap().extend([
+        clip(
+            3,
+            json!({ "composition": "card", "props": { "film": "film.mp4" } }),
+        ),
+        clip(
+            4,
+            json!({ "composition": "reel", "props": { "film": "other.mp4" } }),
+        ),
+        clip(5, json!({ "composition": "plain" })),
+    ]);
+    document["connections"].as_array_mut().unwrap().extend(
+        [3, 4, 5].map(|from| json!({ "from_node": from, "to_node": 1, "to_port": "layers" })),
+    );
+    assert_eq!(
+        predicted(&document, &MEDIA, 150..151),
+        [vec![
+            ("film.mp4".to_string(), vec![69]),
+            ("other.mp4".to_string(), vec![49]),
+            ("shot".to_string(), vec![59]),
+        ]]
+    );
 }
