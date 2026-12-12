@@ -34,6 +34,6 @@ void title.props.alignment_horizontal;
 // @ts-expect-error a number param doesn't take a vec2 read
 n.text({ font_size: title.props.position });
 // @ts-expect-error only text and text_2d nodes are measured
-textWidth(n.blur());
+textWidth(n.blur({ source: title }));
 // @ts-expect-error a measured node takes no other arguments
 textWidth(title, 64);

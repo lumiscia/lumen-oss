@@ -193,7 +193,7 @@ export class Expr<T extends Value = Value> {
   }
 
   not(this: Expr<boolean>): Expr<boolean> {
-    return grouped(`(!${operand(this)})`);
+    return grouped(join("(!", operand(this), ")"));
   }
 
   /**

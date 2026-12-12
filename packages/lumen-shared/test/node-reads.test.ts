@@ -2,10 +2,20 @@ import { describe, expect, test } from "vitest";
 
 import { Composition } from "../src/composition.js";
 import { expr, fn, frame, node, textHeight, textWidth, type Num } from "../src/expression.js";
+import { expressions as e } from "../src/expressions.js";
 import { nodes as n } from "../src/nodes.js";
 import type { NodeInput } from "../src/types.js";
 
 describe("expressions reading nodes", () => {
+  test("keeps node references in negated conditions and engine-named helpers", () => {
+    const title = n.text({ content: "Title" });
+    const graph = new Composition();
+    graph.addNode(n.text({ opacity: e.when(e.text_width(title).gt(100).not(), 1, 0) }));
+    expect(graph.toJSON().nodes[1]?.params).toMatchObject({
+      opacity: expect.stringContaining("(!(text_width(node(0)) > 100))"),
+    });
+  });
+
   test("adds a node value read only by an expression once, before its readers", () => {
     const title = n.text({ content: "Lumen", font_size: 96 });
     const subtitle = n.text({ font_size: title.props.font_size.mul(0.5) });
@@ -65,7 +75,7 @@ describe("expressions reading nodes", () => {
       height: "=text_height(node(0))",
       position: "=vec2(text_width(node(0)), 0)",
     });
-    expect(() => textWidth(n.blur() as never)).toThrow(
+    expect(() => textWidth(n.blur({ source: title }) as never)).toThrow(
       "`textWidth` measures a `text` or `text_2d` node, not a `blur`.",
     );
     expect(() => (textWidth as (...args: unknown[]) => unknown)(title, 64)).toThrow(
@@ -162,7 +172,7 @@ describe("expressions reading nodes", () => {
 
   test("rejects a value that reads itself through an expression", () => {
     const blur: { type: "blur"; params: { radius?: unknown }; inputs: { source?: unknown } } = {
-      ...n.blur(),
+      type: "blur",
       params: {},
       inputs: {},
     };

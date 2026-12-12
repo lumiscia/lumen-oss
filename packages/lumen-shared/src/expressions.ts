@@ -1,4 +1,17 @@
-import { expr, fn, hex, literal, moves, ms, node, sampledKeys, sec, when } from "./expression.js";
+import {
+  expr,
+  fn,
+  hex,
+  literal,
+  moves,
+  ms,
+  node,
+  sampledKeys,
+  sec,
+  textHeight,
+  textWidth,
+  when,
+} from "./expression.js";
 import { engineExpressions } from "./generated/engine-expressions.js";
 import { prop } from "./template.js";
 
@@ -9,6 +22,8 @@ import { prop } from "./template.js";
  */
 export const expressions = {
   ...engineExpressions,
+  text_width: textWidth,
+  text_height: textHeight,
   prop,
   when,
   node,
