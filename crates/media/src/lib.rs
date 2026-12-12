@@ -4,6 +4,9 @@
 
 use std::num::NonZeroU32;
 
+#[cfg(feature = "demux")]
+pub mod demux;
+
 /// How far from a grid line a sample may be and still be on it, unless a time-base tick is longer.
 /// Files are often copied between containers, so a fine time base can hold timestamps rounded to a
 /// coarser one, commonly 1/1000 or 1/600 s.
