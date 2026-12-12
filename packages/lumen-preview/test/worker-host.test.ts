@@ -533,6 +533,11 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(drawn.at(-1)).toBe("B");
     expect(testCanvas).toEqual({ height: 2, width: 2 });
+    expect(sent.find((event) => event.type === "frame" && event.loadId === 2)).toMatchObject({
+      bindMs: 0,
+      prepareMs: 150,
+      renderMs: 150,
+    });
     expect(sent.filter((event) => event.type === "waiting").at(-1)).toMatchObject({
       waiting: false,
     });

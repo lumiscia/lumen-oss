@@ -736,6 +736,7 @@ export class LumenPreviewSession {
     const frame = transport.load(event, this.preview.getSnapshot().frame);
     invokeCallback(this.#inputs, this.#inputs.onStats, {
       ...EMPTY_PREVIEW_STATS,
+      bindMs: event.bindMs ?? 0,
       targetFrameDurationMs: 1_000 / event.fps,
       timelineFps: event.fps,
     });
@@ -782,6 +783,9 @@ export class LumenPreviewSession {
     invokeCallback(this.#inputs, this.#inputs.onStats, {
       actualFps: event.actualFps,
       frame: event.frame,
+      bindMs: event.bindMs ?? 0,
+      prepareMs: event.prepareMs ?? 0,
+      drawMs: event.renderMs - (event.prepareMs ?? 0),
       renderMs: event.renderMs,
       targetFrameDurationMs: 1_000 / timeline.fps,
       timelineFps: timeline.fps,

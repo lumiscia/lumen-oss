@@ -258,15 +258,16 @@ const { animations, materials, cameras } = modelInfo(new Uint8Array(await file.a
 
 `mountPreview` takes these options, and `session.setInputs()` changes them while it plays, without loading or restarting anything. A frame is a frame of the composition's timeline, as in `preview.seek(frame)`.
 
-| Option         | Default | Effect                                                                                                                                                |
-| -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.  |
-| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                             |
-| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                          |
-| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                           |
-| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                      |
-| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                |
-| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself. |
+| Option         | Default | Effect                                                                                                                                                                                                                                     |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loop`         | `false` | Plays on from the start of the range at its end, with no gap and no repeated or dropped frame, audio included. Without it playback stops at the end.                                                                                       |
+| `rate`         | `1`     | Playback speed from `0.25` to `4`. Audio follows it, with its pitch: it is resampled, not time-stretched.                                                                                                                                  |
+| `volume`       | `1`     | Audio level from `0` to `1`.                                                                                                                                                                                                               |
+| `muted`        | `false` | Silences the audio. `volume` stays, so un-muting restores it. Both change over about 50 ms, without clicks.                                                                                                                                |
+| `range`        | `null`  | `{ start, end }` plays only frames `start` to `end - 1`; `end` is exclusive. `null` plays the whole composition.                                                                                                                           |
+| `onEnded`      | none    | Called once when playback reaches the end of the range without `loop`.                                                                                                                                                                     |
+| `onStats`      | none    | Reports load time (`bindMs`), media preparation including decode waits (`prepareMs`), draw submission (`drawMs`), total frame time (`renderMs`) and playback FPS. Times are wall-clock milliseconds. GPU work can finish after submission. |
+| `onTimeUpdate` | none    | Called with `{ frame, timeMs }` for each frame shown, at most once per frame. It costs nothing while unset, and doesn't re-render anything by itself.                                                                                      |
 
 ```ts
 const session = mountPreview(document.body, {
