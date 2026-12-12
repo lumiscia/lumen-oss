@@ -38,7 +38,7 @@ pub use image::ImageFileResolver;
 pub use inventory::{
     FontDependency, MediaDependency, MediaInventory, MediaLocation, MediaUse, NodeParamAt,
 };
-pub(crate) use inventory::{Found, walk as walk_media};
+pub(crate) use inventory::{Found, InventoryBuilder, RecordUse, walk as walk_media};
 pub(crate) use metadata::has_value;
 pub use metadata::{AssetMetadata, MediaMetadata};
 pub use names::{binding_name_problem, source_name_problem};

@@ -19,12 +19,8 @@ pub use preview::LumenPreviewController;
 /// media only when it loads the composition.
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn check(composition_json: &str) -> wasm_bindgen::JsValue {
-    let root = lumen_engine::json::read_document(composition_json).unwrap_or_default();
-    let known_font =
-        |family: &str| root["assets"].get(family).and_then(|kind| kind.as_str()) == Some("font");
-    utils::diagnostics_value(&lumen_engine::json::check_before_media(
+    utils::diagnostics_value(&lumen_engine::json::check_with_declared_fonts(
         composition_json,
-        Some(&known_font),
     ))
 }
 

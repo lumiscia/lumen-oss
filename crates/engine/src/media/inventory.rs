@@ -3,7 +3,6 @@
 //! uses.
 
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, HashMap},
     fmt,
 };
@@ -174,27 +173,59 @@ pub struct MediaInventory {
 }
 
 /// One place the composition names media or a font, as the walk finds it.
-pub(crate) enum Found<'a> {
+pub(crate) enum Found<Name = String> {
     Media {
-        source: &'a str,
+        source: Name,
         kinds: Vec<AssetKind>,
         at: MediaLocation,
         /// The kind of the asset prop a clip binds `source` to, for a clip's binding.
         prop: Option<AssetKind>,
     },
     Font {
-        family: Cow<'a, str>,
+        family: Name,
         at: NodeParamAt,
     },
     /// A `media_*` call reading the metadata of `name`: written as a literal, or bound by a clip
     /// to an asset prop the call reads, where the clip binds it.
     Metadata {
-        name: Cow<'a, str>,
+        name: Name,
         builtin: BuiltinFn,
         at: MediaLocation,
     },
     /// A `media_*` call whose argument names no asset, with what is wrong with it.
-    BadMetadataRead { at: MediaLocation, details: String },
+    BadMetadataRead {
+        at: MediaLocation,
+        details: String,
+    },
+}
+
+impl Found<&str> {
+    /// Only preflight keeps uses across the move from builder to composition.
+    pub(crate) fn into_owned(self) -> Found {
+        match self {
+            Self::Media {
+                source,
+                kinds,
+                at,
+                prop,
+            } => Found::Media {
+                source: source.to_owned(),
+                kinds,
+                at,
+                prop,
+            },
+            Self::Font { family, at } => Found::Font {
+                family: family.to_owned(),
+                at,
+            },
+            Self::Metadata { name, builtin, at } => Found::Metadata {
+                name: name.to_owned(),
+                builtin,
+                at,
+            },
+            Self::BadMetadataRead { at, details } => Found::BadMetadataRead { at, details },
+        }
+    }
 }
 
 impl Composition {
@@ -211,69 +242,80 @@ impl Composition {
     /// read as: its own, or the sound of a video. An expression reading a declared asset's
     /// metadata uses it as its declared kind.
     pub fn media_dependencies(&self) -> MediaInventory {
-        let mut inventory = MediaInventory::default();
-        let mut media: HashMap<String, usize> = HashMap::new();
-        let mut fonts: HashMap<String, usize> = HashMap::new();
-        let mut add = |source: &str, kinds: Vec<AssetKind>, at: MediaLocation| {
-            let index = *media.entry(source.to_string()).or_insert_with(|| {
-                inventory.media.push(MediaDependency {
-                    source: source.to_string(),
-                    kinds: Vec::new(),
-                    uses: Vec::new(),
-                });
-                inventory.media.len() - 1
-            });
-            let dependency = &mut inventory.media[index];
-            for kind in &kinds {
-                if !dependency.kinds.contains(kind) {
-                    dependency.kinds.push(*kind);
-                }
-            }
-            let used = MediaUse { at, kinds };
-            if !dependency.uses.contains(&used) {
-                dependency.uses.push(used);
-            }
-        };
-        let mut font_uses = Vec::new();
-        walk(self.parts(), &mut |found| match found {
+        let mut inventory = InventoryBuilder::default();
+        walk(self.parts(), &mut |found| {
+            inventory.record(self.assets(), found)
+        });
+        inventory.result
+    }
+}
+
+/// Keep one entry per name as we encounter its uses, in document order.
+#[derive(Default)]
+pub(crate) struct InventoryBuilder {
+    pub result: MediaInventory,
+    media: HashMap<String, usize>,
+    fonts: HashMap<String, usize>,
+}
+
+impl InventoryBuilder {
+    pub fn record(&mut self, assets: &BTreeMap<String, AssetKind>, found: Found<&str>) {
+        match found {
             Found::Media {
                 source, kinds, at, ..
             } => {
-                let kinds = match self.assets().get(source) {
-                    Some(&declared) => asset_reads(declared, &kinds),
-                    None => kinds,
-                };
-                add(source, kinds, at);
+                self.add(source, asset_reads(assets[source], &kinds), at);
             }
-            Found::Metadata { name, at, .. } => {
-                if let Some(&declared) = self.assets().get(&*name) {
-                    add(&name, vec![declared], at);
+            Found::Metadata { name, at, .. } => self.add(name, vec![assets[name]], at),
+            Found::Font { family, at } => {
+                let fonts = &mut self.result.fonts;
+                let index = *self.fonts.entry(family.to_owned()).or_insert_with(|| {
+                    fonts.push(FontDependency {
+                        family: family.to_owned(),
+                        uses: Vec::new(),
+                    });
+                    fonts.len() - 1
+                });
+                let uses = &mut fonts[index].uses;
+                if !uses.contains(&at) {
+                    uses.push(at);
                 }
             }
-            Found::Font { family, at } => font_uses.push((family.into_owned(), at)),
             Found::BadMetadataRead { .. } => {}
-        });
-        for (family, at) in font_uses {
-            let index = *fonts.entry(family.clone()).or_insert_with(|| {
-                inventory.fonts.push(FontDependency {
-                    family,
-                    uses: Vec::new(),
-                });
-                inventory.fonts.len() - 1
+        }
+    }
+
+    fn add(&mut self, source: &str, kinds: Vec<AssetKind>, at: MediaLocation) {
+        let media = &mut self.result.media;
+        let index = self.media.get(source).copied().unwrap_or_else(|| {
+            let index = media.len();
+            self.media.insert(source.to_owned(), index);
+            media.push(MediaDependency {
+                source: source.to_owned(),
+                kinds: Vec::new(),
+                uses: Vec::new(),
             });
-            let uses = &mut inventory.fonts[index].uses;
-            if !uses.contains(&at) {
-                uses.push(at);
+            index
+        });
+        let dependency = &mut media[index];
+        for kind in &kinds {
+            if !dependency.kinds.contains(kind) {
+                dependency.kinds.push(*kind);
             }
         }
-        inventory
+        let used = MediaUse { at, kinds };
+        if !dependency.uses.contains(&used) {
+            dependency.uses.push(used);
+        }
     }
 }
+
+pub(crate) type RecordUse<'a> = dyn FnMut(&BTreeMap<String, AssetKind>, Found<&str>) + 'a;
 
 /// Calls `f` with each place `parts` names media, reads an asset's metadata or names a font: the
 /// nodes of the root and then of each template, in id order, with the asset props each clip
 /// binds, then the root's load expressions, and then the audio timelines.
-pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a>)) {
+pub(crate) fn walk(parts: &CompositionBuilder, f: &mut dyn FnMut(Found<&str>)) {
     let mut reads = AssetPropReads::new(&parts.compositions);
     let templates = parts
         .compositions
@@ -321,9 +363,7 @@ pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a
                 prop: prop.map(str::to_string),
             };
             clip.for_each_media_source(&mut |source| {
-                if let MediaValue::Literal(value) = source.value
-                    && !value.is_empty()
-                {
+                if let MediaValue::Literal(value) = source.value {
                     f(Found::Media {
                         source: value,
                         kinds: source.kinds,
@@ -355,20 +395,7 @@ pub(crate) fn walk<'a>(parts: &'a CompositionBuilder, f: &mut dyn FnMut(Found<'a
                     let Some(read) = reads.get(&placement.composition, prop, true) else {
                         continue;
                     };
-                    let bound = at(Some(prop));
-                    for builtin in read.metadata {
-                        f(Found::Metadata {
-                            name: Cow::Borrowed(source),
-                            builtin,
-                            at: bound.clone(),
-                        });
-                    }
-                    f(Found::Media {
-                        source,
-                        kinds: read.kinds,
-                        at: bound,
-                        prop: Some(read.kind),
-                    });
+                    read.visit(source, at(Some(prop)), f);
                 }
             }
         }
@@ -380,7 +407,7 @@ fn walk_nodes<'a>(
     scene: &'a Scene,
     props: Option<&BTreeMap<String, PropDef>>,
     reads: &mut AssetPropReads<'a>,
-    f: &mut dyn FnMut(Found<'a>),
+    f: &mut dyn FnMut(Found<&str>),
 ) {
     let mut nodes: Vec<&NodeKind> = scene.graph.nodes.values().collect();
     NodeKind::sort_by_id(&mut nodes);
@@ -419,25 +446,13 @@ fn walk_nodes<'a>(
                     continue;
                 };
                 let bound = MediaLocation::Node(at(id, &format!("props.{prop}")));
-                for builtin in read.metadata {
-                    f(Found::Metadata {
-                        name: Cow::Borrowed(source),
-                        builtin,
-                        at: bound.clone(),
-                    });
-                }
-                f(Found::Media {
-                    source,
-                    kinds: read.kinds,
-                    at: bound,
-                    prop: Some(read.kind),
-                });
+                read.visit(source, bound, f);
             }
         }
         for (param, family) in node.literal_font_families() {
             if !family.is_empty() {
                 f(Found::Font {
-                    family: Cow::Borrowed(family),
+                    family,
                     at: at(id, &param),
                 });
             }
@@ -472,11 +487,11 @@ fn walk_nodes<'a>(
 /// call whose argument names no asset, and, when `at` is a node's param, each font family a
 /// `text_width` or `text_height` call measures in as a literal. A call reading an asset prop of
 /// `props`, the template's, is left to the clips that bind it.
-fn visit_reads<'a>(
+fn visit_reads(
     expression: &Expression,
     props: Option<&BTreeMap<String, PropDef>>,
     at: &MediaLocation,
-    f: &mut dyn FnMut(Found<'a>),
+    f: &mut dyn FnMut(Found<&str>),
 ) {
     visit(expression.ast(), &mut |part| {
         let ExprNode::Builtin(builtin, args) = part else {
@@ -485,7 +500,7 @@ fn visit_reads<'a>(
         if builtin.reads_media() {
             match metadata_argument(args) {
                 Argument::Name(name) => f(Found::Metadata {
-                    name: Cow::Owned(name.to_string()),
+                    name,
                     builtin: *builtin,
                     at: at.clone(),
                 }),
@@ -501,7 +516,7 @@ fn visit_reads<'a>(
             && !family.is_empty()
         {
             f(Found::Font {
-                family: Cow::Owned(family.to_string()),
+                family,
                 at: at.clone(),
             });
         }
@@ -575,6 +590,24 @@ struct PropReads {
     kinds: Vec<AssetKind>,
     /// The `media_*` calls that read the metadata of what it holds, without repeats.
     metadata: Vec<BuiltinFn>,
+}
+
+impl PropReads {
+    fn visit(self, source: &str, at: MediaLocation, f: &mut dyn FnMut(Found<&str>)) {
+        for builtin in self.metadata {
+            f(Found::Metadata {
+                name: source,
+                builtin,
+                at: at.clone(),
+            });
+        }
+        f(Found::Media {
+            source,
+            kinds: self.kinds,
+            at,
+            prop: Some(self.kind),
+        });
+    }
 }
 
 /// What each asset prop of a template is read as, found once per template and prop without
