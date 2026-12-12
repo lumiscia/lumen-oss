@@ -98,7 +98,6 @@ fn every_packet_matches_ffprobe() {
         "ntsc.mp4",
         "vp9.webm",
         "alpha.webm",
-        "long.webm",
     ] {
         let movie = open(name, &fixture(name));
         // The index starts both tracks at the first picture shown; FFmpeg keeps the container's
@@ -240,6 +239,34 @@ fn tracks_and_seeks_match_the_fixtures() {
         assert!(
             audio.packets[seek.target].pts <= 48_000
                 && audio.packets[seek.first].pts <= 48_000 - audio.preroll
+        );
+    }
+}
+
+/// The long file remuxes the same four seconds fifteen times across cluster boundaries.
+#[test]
+fn long_webm_repeats_the_reference_packets() {
+    let original = fixture("vp9.webm");
+    let repeated = fixture("long.webm");
+    let short = open("vp9.webm", &original).video;
+    let long = open("long.webm", &repeated).video;
+    assert_eq!(long.packets.len(), 15 * short.packets.len());
+    let mut end = 0;
+    for (i, packet) in long.packets.iter().enumerate() {
+        let source = &short.packets[i % short.packets.len()];
+        let pass = (i / short.packets.len()) as i64;
+        assert_eq!(
+            long.micros(packet.pts),
+            short.micros(source.pts) + pass * 4_000_000,
+            "pts {i}"
+        );
+        assert_eq!(packet.key, source.key, "key {i}");
+        assert!(packet.bytes.start >= end, "range {i}");
+        end = packet.bytes.end;
+        assert_eq!(
+            &repeated[packet.bytes.start as usize..packet.bytes.end as usize],
+            &original[source.bytes.start as usize..source.bytes.end as usize],
+            "payload {i}",
         );
     }
 }
