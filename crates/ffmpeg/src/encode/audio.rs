@@ -136,13 +136,17 @@ impl AudioEncoder {
         frame: &AudioFrame,
     ) -> Result<()> {
         self.validate_audio_frame(frame)?;
-        self.pending.extend_from_slice(&frame.interleaved_f32);
         let samples_per_packet = self.frame_size.saturating_mul(self.channels as usize);
-        while self.pending.len() >= samples_per_packet {
-            let chunk: Vec<f32> = self.pending.drain(..samples_per_packet).collect();
-            self.send_samples(output, &chunk, self.frame_size)?;
-        }
-        Ok(())
+        let frame_size = self.frame_size;
+        let mut pending = std::mem::take(&mut self.pending);
+        let result = for_each_packet(
+            &mut pending,
+            &frame.interleaved_f32,
+            samples_per_packet,
+            |packet| self.send_samples(output, packet, frame_size),
+        );
+        self.pending = pending;
+        result
     }
 
     fn validate_audio_frame(&self, frame: &AudioFrame) -> Result<()> {
@@ -226,6 +230,35 @@ impl Drop for AudioEncoder {
     }
 }
 
+/// Sends every complete packet of `pending` followed by `incoming`, in order,
+/// and leaves the incomplete tail in `pending`. `pending` must hold less than
+/// one packet on entry.
+fn for_each_packet(
+    pending: &mut Vec<f32>,
+    incoming: &[f32],
+    samples_per_packet: usize,
+    mut send: impl FnMut(&[f32]) -> Result<()>,
+) -> Result<()> {
+    let mut incoming = incoming;
+    if !pending.is_empty() {
+        let missing = samples_per_packet.saturating_sub(pending.len());
+        if incoming.len() < missing {
+            pending.extend_from_slice(incoming);
+            return Ok(());
+        }
+        pending.extend_from_slice(&incoming[..missing]);
+        incoming = &incoming[missing..];
+        send(pending)?;
+        pending.clear();
+    }
+    let mut packets = incoming.chunks_exact(samples_per_packet);
+    for packet in &mut packets {
+        send(packet)?;
+    }
+    pending.extend_from_slice(packets.remainder());
+    Ok(())
+}
+
 unsafe fn fill_audio_frame(
     frame: *mut sys::AVFrame,
     samples: &[f32],
@@ -269,5 +302,47 @@ unsafe fn fill_audio_frame(
             "AudioEncoder::fill_audio_frame",
             "unsupported audio encoder sample format",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_each_packet;
+
+    #[test]
+    fn packets_match_front_draining_for_uneven_chunks() {
+        let samples_per_packet = 1024 * 2;
+        let chunk_sizes = [1, 2047, 2048, 2049, 5000, 0, 4096, 3, 30_001, 2045];
+        let mut next = 0.0_f32;
+
+        let mut expected_pending = Vec::new();
+        let mut expected = Vec::new();
+        let mut pending = Vec::new();
+        let mut sent = Vec::new();
+        for size in chunk_sizes {
+            let chunk: Vec<f32> = (0..size)
+                .map(|_| {
+                    next += 1.0;
+                    next
+                })
+                .collect();
+
+            expected_pending.extend_from_slice(&chunk);
+            while expected_pending.len() >= samples_per_packet {
+                expected.push(
+                    expected_pending
+                        .drain(..samples_per_packet)
+                        .collect::<Vec<_>>(),
+                );
+            }
+
+            for_each_packet(&mut pending, &chunk, samples_per_packet, |packet| {
+                sent.push(packet.to_vec());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(pending, expected_pending);
+        }
+        assert_eq!(sent, expected);
     }
 }
