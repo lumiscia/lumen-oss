@@ -481,10 +481,7 @@ export type SourceOutput<TSource extends NodeSource<TemplateOutput>> = [TSource]
       ? "scene"
       : TemplateOutput;
 
-export type CompositionDefinitionOptions<
-  TProps extends PropDeclarations,
-  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
-> = {
+interface TemplateSettings {
   /** The template's key in `compositions`. */
   readonly name: string;
   /** Defaults to the size of the composition the template is used in. */
@@ -494,19 +491,26 @@ export type CompositionDefinitionOptions<
   /** In frames. Defaults to the timeline of the composition the template is used in. */
   readonly duration?: number;
   readonly audio?: readonly AudioClipOptions[];
-} & (
-  | {
-      readonly props?: DefinedProps<TProps>;
-      readonly root: TSource;
-      readonly build?: never;
-    }
-  | {
-      readonly props?: TProps;
-      readonly root?: never;
-      /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
-      readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
-    }
-);
+}
+
+export interface CompositionDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
+  readonly props?: TProps;
+  readonly root?: never;
+  /** Returns the template's raster or scene, optionally adding nodes to its own graph. */
+  readonly build: (composition: Composition, props: PropReads<TProps>) => TSource;
+}
+
+export interface RootDefinitionOptions<
+  TProps extends PropDeclarations,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+> extends TemplateSettings {
+  readonly props?: DefinedProps<TProps>;
+  readonly root: TSource & object;
+  readonly build?: never;
+}
 
 /** Where a clip plays its template. `start` and `duration` count the parent's frames. */
 export type ClipOptions<TProps extends PropDeclarations> = Omit<

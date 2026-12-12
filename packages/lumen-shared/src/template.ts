@@ -24,6 +24,7 @@ import type {
   PropDeclarations,
   PropReads,
   PropType,
+  RootDefinitionOptions,
   SourceOutput,
   TemplateOutput,
 } from "./types.js";
@@ -73,7 +74,19 @@ export function defineComposition<
   TProps extends PropDeclarations = Record<never, never>,
   TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
 >(
+  options: RootDefinitionOptions<TProps, TSource>,
+): CompositionDefinition<TProps, SourceOutput<TSource>>;
+export function defineComposition<
+  TProps extends PropDeclarations = Record<never, never>,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+>(
   options: CompositionDefinitionOptions<TProps, TSource>,
+): CompositionDefinition<TProps, SourceOutput<TSource>>;
+export function defineComposition<
+  TProps extends PropDeclarations = Record<never, never>,
+  TSource extends NodeSource<TemplateOutput> = NodeSource<"raster">,
+>(
+  options: CompositionDefinitionOptions<TProps, TSource> | RootDefinitionOptions<TProps, TSource>,
 ): CompositionDefinition<TProps, SourceOutput<TSource>> {
   const { name, size, fps, duration } = options;
   if (fps !== undefined && duration === undefined) {
@@ -92,19 +105,21 @@ export function defineComposition<
     throw new TypeError("A template takes exactly one of `root` and `build`.");
   }
   const composition = new Composition();
-  for (const clip of options.audio ?? []) composition.addAudio(clip);
   let props: PropDeclarations;
   let root: TSource;
   if (options.build !== undefined) {
     props = options.props ?? {};
     root = options.build(composition, defineProps(props) as PropReads<TProps>);
   } else {
+    if (typeof options.root === "number")
+      throw new TypeError("A template root needs a node, not an id.");
     if (options.props && !(declarations in options.props)) {
       throw new TypeError("Pass props from `defineProps` with a template root.");
     }
     props = options.props?.[declarations] ?? {};
     root = options.root;
   }
+  for (const clip of options.audio ?? []) composition.addAudio(clip);
   // A template's `media_output` may read a scene too.
   composition.addOutput(root as NodeSource<"raster">);
 

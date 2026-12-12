@@ -17,3 +17,7 @@ composition({ root: n.render_3d({ scene: scene.clip() }) });
 composition({ root: scene.clip() });
 // @ts-expect-error a template has one root
 defineComposition({ name: "card", root: n.text(), build: () => n.text() });
+// @ts-expect-error a fresh graph has no node with this id
+composition({ root: 0 });
+// @ts-expect-error a declarative template has no pre-existing nodes
+defineComposition({ name: "empty", root: 0 });

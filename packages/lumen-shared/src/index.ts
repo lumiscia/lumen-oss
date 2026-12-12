@@ -32,6 +32,7 @@ export type {
   PropReads,
   PropType,
   RenderSettingsInput,
+  RootDefinitionOptions,
   Size,
   TemplateOutput,
   TimelineInput,

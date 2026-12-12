@@ -40,3 +40,15 @@ test("two placements share a template but have independent props and timing", ()
     { composition: "card", start: 30, props: { title: "World", level: 0.5 } },
   ]);
 });
+
+test("a template can configure a track before applying its audio placements", () => {
+  const card = defineComposition({
+    name: "card",
+    audio: [{ source: "hit", trackId: "music", startSeconds: 0, durationSeconds: 1 }],
+    build(c) {
+      c.addAudioTrack({ id: "music", gain: 0.5 });
+      return n.background();
+    },
+  });
+  expect(card.template.audio?.tracks).toEqual([{ id: "music", gain: 0.5 }]);
+});
