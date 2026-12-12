@@ -143,7 +143,7 @@ const rasterScene: NodeValue<"raster"> = n.shape_3d();
 defineComposition({ name: "card", build: () => n.text({ content: "Card" }) });
 const sceneCard = defineComposition({ name: "card", build: () => scene });
 n.merge_3d({ objects: [sceneCard.clip(), n.light_3d()] });
-n.render_3d({ scene: sceneCard.clip({ start: 10 }) });
+n.render_3d({ scene: sceneCard.clip({ start_frame: 10 }) });
 // @ts-expect-error a scene template's clip outputs a scene, not a raster
 n.opacity({ source: sceneCard.clip() });
 // @ts-expect-error an image template's clip outputs a raster, not a scene

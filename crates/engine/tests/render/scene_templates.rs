@@ -1,6 +1,6 @@
 //! Templates whose output is a scene: clips playing them inside a `merge_3d`, each with its own
-//! props and time, what a scene capture reports of them, mattes named inside them, and particles
-//! placed inside them.
+//! props and time, a `time_remap` of one, what a scene capture reports of them, mattes named
+//! inside them, and particles placed inside them.
 
 use lumen_engine::{composition::Composition, node::NodeId};
 use serde_json::{Value, json};
@@ -107,7 +107,7 @@ fn a_scene_template_plays_in_its_clips_time_with_props_in_the_parents() {
         card(0.05, ""),
         vec![clip(
             10,
-            json!({ "start": 2, "offset": 1, "props": { "color": "#ff0000", "x": "=-1 + frame * 0.1" } }),
+            json!({ "start_frame": 2, "range_start_frame": 1, "props": { "color": "#ff0000", "x": "=-1 + frame * 0.1" } }),
         )],
         json!({}),
     );
@@ -131,6 +131,41 @@ fn a_scene_template_plays_in_its_clips_time_with_props_in_the_parents() {
         "nothing shows before the clip starts"
     );
     for frame in [2.0, 5.0, 9.0] {
+        let expected = render(&mut gpu.renderer(), &inline, frame, &media);
+        let actual = render(&mut renderer, &templated, frame, &media);
+        assert!(expected.rgba.contains(&255), "the box draws at {frame}");
+        assert!(actual.rgba == expected.rgba, "frame {frame} matches");
+    }
+}
+
+#[test]
+fn a_time_remap_of_a_scene_template_plays_it_at_the_remapped_frame() {
+    let mut templated = render_3d_with(
+        json!({}),
+        vec![
+            clip(10, json!({ "props": { "color": "#ff0000", "x": -1 } })),
+            json!({ "id": 12, "type": "time_remap", "params": { "frame": "=frame * 2" },
+                "in": { "source": 10 } }),
+            merge(20, &[12], json!({})),
+        ],
+    )
+    .frames(10);
+    templated.0["compositions"] = json!({ "card": card(0.05, "") });
+    let inline = render_3d(listed(
+        &[flat(
+            1,
+            11,
+            json!({ "position": "=vec3(-1 + frame * 0.1, 0, 0)" }),
+            json!({ "color": RED }),
+        )],
+        merge(20, &[1], json!({})),
+    ))
+    .frames(10);
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let (templated, inline): (Composition, Composition) = (templated.into(), inline.into());
+    let mut renderer = gpu.renderer();
+    for frame in [0.0, 2.0, 4.0] {
         let expected = render(&mut gpu.renderer(), &inline, frame, &media);
         let actual = render(&mut renderer, &templated, frame, &media);
         assert!(expected.rgba.contains(&255), "the box draws at {frame}");
@@ -231,7 +266,7 @@ fn particles_in_two_templates_place_over_their_own_surfaces() {
         .model("right.glb", quads(material, &[([1.0, -1.0, 2.0, 1.0], 0)]));
     let clip = |id: u32, composition: &str, start: u32| {
         json!({ "id": id, "type": "clip",
-            "params": { "composition": composition, "start": start, "duration": 1 } })
+            "params": { "composition": composition, "start_frame": start, "duration_frames": 1 } })
     };
     let mut scene = render_3d_with(
         json!({}),
@@ -292,7 +327,7 @@ fn particles_in_two_clips_of_one_template_place_over_each_clips_surface() {
     });
     let clip = |id: u32, duration: u32, x: i32| {
         json!({ "id": id, "type": "clip", "params": { "composition": "slab",
-            "duration": duration, "props": { "x": x } } })
+            "duration_frames": duration, "props": { "x": x } } })
     };
     let mut scene = render_3d_with(
         json!({}),

@@ -507,7 +507,7 @@ mod tests {
         let mut clips = Vec::new();
         for (index, start) in starts.iter().enumerate() {
             let id = 3 + index as u64;
-            nodes.push(json!({ "id": id, "type": "clip", "params": { "start": start } }));
+            nodes.push(json!({ "id": id, "type": "clip", "params": { "start_frame": start } }));
             connections.push(connect(2, id, "source"));
             clips.push(id);
         }

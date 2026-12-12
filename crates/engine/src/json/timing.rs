@@ -338,10 +338,8 @@ fn problem(expression: &Expression, parameter: bool) -> Option<String> {
             return;
         }
         problem = match node {
-            ExprNode::Global(GlobalVar::Fps | GlobalVar::Width | GlobalVar::Height) => None,
-            ExprNode::Global(global) => Some(format!("reads `{}`; {READS}", global.name())),
-            ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => {
-                Some(format!("reads node {id}; {READS}"))
+            ExprNode::Builtin(BuiltinFn::Prop, _) => {
+                Some(format!("calls `{}`; {READS}", BuiltinFn::Prop.name()))
             }
             ExprNode::Builtin(builtin, _) if builtin.reads_media() => media_read(node).map_or_else(
                 || {
@@ -356,19 +354,31 @@ fn problem(expression: &Expression, parameter: bool) -> Option<String> {
                 },
                 |(_, name)| crate::media::binding_name_problem(name),
             ),
-            ExprNode::Builtin(
-                builtin @ (BuiltinFn::Prop
-                | BuiltinFn::InstanceData
-                | BuiltinFn::TextWidth
-                | BuiltinFn::TextHeight
-                | BuiltinFn::Progress
-                | BuiltinFn::Tween),
-                _,
-            ) => Some(format!("calls `{}`; {READS}", builtin.name())),
-            _ => None,
+            node => frame_dependent_read(node).map(|read| format!("{read}; {READS}")),
         };
     });
     problem
+}
+
+/// What `part` of an expression reads that has no value until a frame is evaluated: the frame,
+/// the time, a node, a glyph or copy, or measured text, said as "reads `frame`". `None` for what
+/// is known once the composition is bound: literals, `fps`, `width`, `height`, props, media
+/// metadata and arithmetic.
+pub(crate) fn frame_dependent_read(part: &ExprNode) -> Option<String> {
+    match part {
+        ExprNode::Global(GlobalVar::Fps | GlobalVar::Width | GlobalVar::Height) => None,
+        ExprNode::Global(global) => Some(format!("reads `{}`", global.name())),
+        ExprNode::Node(id) | ExprNode::PropertyValue(id, _) => Some(format!("reads node {id}")),
+        ExprNode::Builtin(
+            builtin @ (BuiltinFn::InstanceData
+            | BuiltinFn::TextWidth
+            | BuiltinFn::TextHeight
+            | BuiltinFn::Progress
+            | BuiltinFn::Tween),
+            _,
+        ) => Some(format!("calls `{}`", builtin.name())),
+        _ => None,
+    }
 }
 
 /// What the `media_*` call `builtin` reads of the media `name`.

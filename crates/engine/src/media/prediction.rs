@@ -195,26 +195,22 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
             }
             media_in::MediaInKind::Video {
                 stream_id,
-                range,
-                speed,
-                loop_mode,
+                playback,
                 ..
             } => {
                 let (_, resolver) = super::resolve_as::<dyn super::VideoFrameResolver>(
                     self.media_store,
                     &stream_id,
                 )?;
-                let metadata = resolver.metadata();
-                let source_frame = media_in::map_to_source_frame(
+                let Some(source_frame) = playback.source_frame(
+                    &stream_id,
                     self.frame,
                     self.scope.scene.timeline.fps,
-                    metadata.fps,
-                    metadata.frame_count,
-                    &range,
-                    speed,
-                    loop_mode,
-                )
-                .ok_or_else(|| media_in::empty_range(&stream_id, &range, metadata.frame_count))?;
+                    &resolver.metadata(),
+                )?
+                else {
+                    return Ok(());
+                };
                 tracing::trace!(
                     target: "lumen_media",
                     frame = self.frame.value(),

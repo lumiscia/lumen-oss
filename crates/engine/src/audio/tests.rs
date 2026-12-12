@@ -819,39 +819,38 @@ fn a_failing_source_names_the_clip_that_plays_it_not_another_with_the_same_sourc
 }
 
 #[test]
-fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
+fn a_template_sounds_at_its_clip_placement_and_range() {
     // Placed at 1 s: the burst plays from 1.5 s for 0.25 s.
     assert_eq!(
-        burst_span(json!({ "composition": "burst", "start": 30 }), 30.0, 30.0),
+        burst_span(
+            json!({ "composition": "burst", "start_frame": 30 }),
+            30.0,
+            30.0
+        ),
         Some((3 * RATE / 2 + 1, 7 * RATE / 4 - 1))
     );
     // Trimmed by 0.25 s of the template: from 1.25 s.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start": 30, "offset": 7.5 }),
+            json!({ "composition": "burst", "start_frame": 30, "range_start_frame": 7.5 }),
             30.0,
             30.0
         ),
         Some((5 * RATE / 4 + 1, 3 * RATE / 2 - 1))
     );
-    // Twice as fast: from 1.25 s for 0.125 s.
-    assert_eq!(
-        burst_span(
-            json!({ "composition": "burst", "start": 30, "speed": 2 }),
-            30.0,
-            30.0
-        ),
-        Some((5 * RATE / 4 + 1, 11 * RATE / 8 - 1))
-    );
     // A 24 fps template in a 30 fps composition keeps its own seconds.
     assert_eq!(
-        burst_span(json!({ "composition": "burst", "start": 30 }), 24.0, 30.0),
+        burst_span(
+            json!({ "composition": "burst", "start_frame": 30 }),
+            24.0,
+            30.0
+        ),
         Some((3 * RATE / 2 + 1, 7 * RATE / 4 - 1))
     );
     // A window that ends at 1.6 s cuts the burst there.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start": 30, "duration": 18 }),
+            json!({ "composition": "burst", "start_frame": 30, "duration_frames": 18 }),
             30.0,
             30.0
         ),
@@ -860,12 +859,20 @@ fn a_template_sounds_at_its_clip_placement_offset_and_speed() {
     // Before the window starts nothing plays, and a held clip is silent past its window.
     assert_eq!(
         burst_span(
-            json!({ "composition": "burst", "start": 30, "duration": 12, "end": "hold" }),
+            json!({ "composition": "burst", "start_frame": 30, "duration_frames": 12, "on_end": "hold" }),
             30.0,
             30.0
         ),
         None
     );
+    // A clip that reverses or ping-pongs its template is silent.
+    for playback in [json!({ "reverse": true }), json!({ "on_end": "ping_pong" })] {
+        let mut clip = json!({ "composition": "burst", "start_frame": 30 });
+        clip.as_object_mut()
+            .unwrap()
+            .extend(playback.as_object().unwrap().clone());
+        assert_eq!(burst_span(clip, 30.0, 30.0), None, "{playback}");
+    }
 }
 
 #[test]
@@ -906,7 +913,9 @@ fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
         48,
         None,
         json!({ "card": card }),
-        vec![clip_node(json!({ "composition": "card", "start": 5e-11 }))],
+        vec![clip_node(
+            json!({ "composition": "card", "start_frame": 5e-11 }),
+        )],
     );
     let segments = plan(&composition(&late), None, 0, RATE as u64)
         .unwrap()
@@ -915,15 +924,25 @@ fn a_template_at_another_rate_starts_a_clip_on_the_sample_it_names() {
 }
 
 #[test]
-fn speed_resamples_the_source_so_pitch_follows() {
+fn a_time_remap_resamples_the_source_so_pitch_follows() {
     let provider = TestProvider::with(&[("ramp", ramp(2.0))]);
-    let document = document(
-        30.0,
-        90,
-        None,
-        json!({ "burst": burst_template(30.0, "ramp", json!({})) }),
-        vec![clip_node(json!({ "composition": "burst", "speed": 0.8 }))],
-    );
+    let (nodes, connections) = graph(vec![]);
+    let mut nodes = nodes.as_array().unwrap().clone();
+    let mut connections = connections.as_array().unwrap().clone();
+    nodes.push(json!({ "id": 5, "type": "clip", "params": { "composition": "burst" } }));
+    nodes.push(json!({ "id": 6, "type": "time_remap", "params": { "frame": "=frame * 0.8" } }));
+    connections.retain(|connection| connection["to_node"] != 2);
+    connections.extend([
+        json!({ "from_node": 5, "to_node": 6, "to_port": "source" }),
+        json!({ "from_node": 6, "to_node": 2, "to_port": "source" }),
+    ]);
+    let document = json!({
+        "timeline": { "fps": 30, "duration_frames": 90 },
+        "render_settings": { "width": 4, "height": 4 },
+        "compositions": { "burst": burst_template(30.0, "ramp", json!({})) },
+        "nodes": nodes,
+        "connections": connections
+    });
     let composition = composition(&document);
     let mixed = mix(&composition, &provider, 0, 3 * RATE, 3 * RATE);
     // The burst starts at 0.5 s of the template, 0.625 s of the root at 0.8x. Away from its edges
@@ -947,10 +966,10 @@ fn looped_and_nested_clips_compose() {
         None,
         json!({
             "burst": burst_template(30.0, "tone", json!({})),
-            "outer": template(30.0, 120, None, vec![clip_node(json!({ "composition": "burst", "start": 15 }))])
+            "outer": template(30.0, 120, None, vec![clip_node(json!({ "composition": "burst", "start_frame": 15 }))])
         }),
         vec![clip_node(
-            json!({ "composition": "outer", "start": 30, "duration": 45, "end": "loop" }),
+            json!({ "composition": "outer", "start_frame": 30, "range_end_frame": 45, "on_end": "loop" }),
         )],
     );
     let composition = composition(&document);
@@ -981,14 +1000,14 @@ fn each_instance_has_its_own_props_and_time() {
         vec![
             clip_node(json!({ "composition": "sound", "props": { "level": 0.5 } })),
             clip_node(
-                json!({ "composition": "sound", "start": 30, "speed": 2, "props": { "level": 0.25 } }),
+                json!({ "composition": "sound", "start_frame": 30, "props": { "level": 0.25 } }),
             ),
         ],
     );
     let composition = composition(&document);
     let mixed = mix(&composition, &provider, 0, 4 * RATE, 4 * RATE);
     assert!((mixed[5 * RATE / 8] - 0.5).abs() < 1e-6);
-    assert!((mixed[21 * RATE / 16] - 0.25).abs() < 1e-6);
+    assert!((mixed[13 * RATE / 8] - 0.25).abs() < 1e-6);
 }
 
 #[test]
@@ -1178,11 +1197,11 @@ fn nested_audio_sounds_right_after_a_parent_loop_restarts() {
                 30.0,
                 30,
                 None,
-                vec![clip_node(json!({ "composition": "blip", "duration": 1 }))],
+                vec![clip_node(json!({ "composition": "blip", "duration_frames": 1 }))],
             ),
         }),
         vec![clip_node(
-            json!({ "composition": "outer", "duration": 30, "end": "loop" }),
+            json!({ "composition": "outer", "on_end": "loop" }),
         )],
     );
     let composition = composition(&document);
@@ -1191,45 +1210,6 @@ fn nested_audio_sounds_right_after_a_parent_loop_restarts() {
     assert!(mixed[..384].iter().all(|sample| *sample == 0.0));
     assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
     assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
-}
-
-#[test]
-fn a_loop_restart_reads_the_props_of_the_frame_it_begins_on() {
-    let provider = TestProvider::with(&[("tone", constant(1.0, 1.0))]);
-    let mut outer = template(
-        30.0,
-        30,
-        None,
-        vec![clip_node(
-            json!({ "composition": "blip", "duration": 1, "start": "=prop('at')" }),
-        )],
-    );
-    outer["props"] = json!({ "at": { "type": "number", "default": 0 } });
-    let document = document(
-        30.0,
-        120,
-        None,
-        json!({
-            "blip": template(
-                30.0,
-                30,
-                Some(audio(vec![audio_clip("c", "tone", 0, 200, json!({}))])),
-                vec![],
-            ),
-            "outer": outer,
-        }),
-        vec![clip_node(json!({
-            "composition": "outer",
-            "duration": 30,
-            "end": "loop",
-            "props": { "at": "=if(frame >= 30, 0, 2)" },
-        }))],
-    );
-    let composition = composition(&document);
-    // The restart at sample 48000 is the first frame whose props start the blip at once.
-    let mixed = mix(&composition, &provider, 47_616, 512, 512);
-    assert!(mixed[..384].iter().all(|sample| *sample == 0.0));
-    assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
 }
 
 #[test]
@@ -1263,7 +1243,7 @@ fn props_set_by_expression_move_the_gain_between_control_points() {
         None,
         json!({ "inner": inner, "outer": outer }),
         vec![clip_node(
-            json!({ "composition": "outer", "speed": 2, "props": { "level": "=time" } }),
+            json!({ "composition": "outer", "props": { "level": "=time" } }),
         )],
     );
     let composition = composition(&document);
@@ -1277,47 +1257,6 @@ fn props_set_by_expression_move_the_gain_between_control_points() {
             mixed[sample]
         );
     }
-}
-
-#[test]
-fn a_looping_time_remap_keeps_sounding_across_its_wrap() {
-    let provider = TestProvider::with(&[("tone", constant(1.0, 3.0))]);
-    let (nodes, connections) = graph(vec![]);
-    let mut nodes = nodes.as_array().unwrap().clone();
-    let mut connections = connections.as_array().unwrap().clone();
-    nodes.push(json!({ "id": 5, "type": "clip", "params": { "composition": "burst" } }));
-    nodes.push(json!({
-        "id": 6, "type": "time_remap",
-        "params": { "frame": "=frame", "loop_enabled": true, "loop_start": 0, "loop_end": 30 }
-    }));
-    nodes.push(json!({ "id": 7, "type": "merge" }));
-    connections.retain(|connection| connection["to_node"] != 2);
-    connections.extend([
-        json!({ "from_node": 5, "to_node": 6, "to_port": "source" }),
-        json!({ "from_node": 1, "to_node": 7, "to_port": "base" }),
-        json!({ "from_node": 6, "to_node": 7, "to_port": "overlay" }),
-        json!({ "from_node": 7, "to_node": 2, "to_port": "source" }),
-    ]);
-    let burst = template(
-        30.0,
-        90,
-        Some(audio(vec![audio_clip("c", "tone", 0, 2_000, json!({}))])),
-        vec![],
-    );
-    let document = json!({
-        "timeline": { "fps": 30, "duration_frames": 120 },
-        "render_settings": { "width": 4, "height": 4 },
-        "compositions": { "burst": burst },
-        "nodes": nodes,
-        "connections": connections
-    });
-    let composition = composition(&document);
-    // The loop restarts at sample 48000, 384 samples into the interval.
-    let mixed = mix(&composition, &provider, 47_616, 512, 512);
-    assert!(mixed[..384].iter().all(|sample| *sample == 1.0));
-    assert!(mixed[384].abs() < 1e-6);
-    assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
-    assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
 }
 
 /// `levels` templates, each playing the one before it twice, the first of which has sound, and a
@@ -1442,11 +1381,9 @@ fn chained(chain: Vec<Value>) -> Composition {
     }))
 }
 
-fn looping_remap(end: i64) -> Value {
-    json!({
-        "type": "time_remap",
-        "params": { "frame": "=frame", "loop_enabled": true, "loop_start": 0, "loop_end": end }
-    })
+/// A clip that loops the first `end` frames of its source.
+fn looping_clip(end: i64) -> Value {
+    clip_node(json!({ "range_end_frame": end, "on_end": "loop" }))
 }
 
 fn burst_clip() -> Value {
@@ -1454,12 +1391,12 @@ fn burst_clip() -> Value {
 }
 
 #[test]
-fn a_switch_under_a_looping_time_remap_sounds_after_the_wrap() {
+fn a_switch_under_a_looping_clip_sounds_after_the_wrap() {
     let switch = json!({
         "type": "switch", "params": { "selected_layer": "=if(frame >= 0, 0, 1)" }
     });
-    let bare = chained(vec![looping_remap(30), burst_clip()]);
-    let switched = chained(vec![looping_remap(30), switch, burst_clip()]);
+    let bare = chained(vec![looping_clip(30), burst_clip()]);
+    let switched = chained(vec![looping_clip(30), switch, burst_clip()]);
     // The loop restarts at sample 48000, 384 samples into the interval.
     let expected = plan(&bare, None, 47_616, 512).unwrap();
     assert!(
@@ -1478,37 +1415,18 @@ fn a_loop_inside_a_loop_sounds_after_the_outer_wrap() {
         "type": "switch", "params": { "selected_layer": "=if(frame >= 0, 0, 1)" }
     });
     let composition = chained(vec![
-        looping_remap(30),
-        looping_remap(10),
+        looping_clip(30),
+        looping_clip(10),
         switch,
         burst_clip(),
     ]);
     let mixed = mix(&composition, &provider, 47_616, 512, 512);
-    assert!(mixed[..384].iter().all(|sample| *sample == 1.0));
+    // Both loops restart at sample 48000, 384 samples into the interval, and the cut fades out
+    // into it.
+    assert!((f64::from(mixed[100]) - 284.0 / 384.0).abs() < 1e-6);
     assert!(mixed[384].abs() < 1e-6);
     assert!((f64::from(mixed[384 + 100]) - 100.0 / 384.0).abs() < 1e-6);
     assert!((f64::from(mixed[511]) - 127.0 / 384.0).abs() < 1e-6);
-}
-
-#[test]
-fn a_loop_spanning_every_frame_plans_without_overflow() {
-    let wide = json!({
-        "type": "time_remap",
-        "params": {
-            "frame": "=frame", "loop_enabled": true,
-            "loop_start": i64::MIN, "loop_end": i64::MAX
-        }
-    });
-    let unlooped = chained(vec![
-        json!({ "type": "time_remap", "params": { "frame": "=frame" } }),
-        burst_clip(),
-    ]);
-    let expected = plan(&unlooped, None, 47_616, 512).unwrap();
-    assert!(!expected.segments.is_empty());
-    assert_eq!(
-        plan(&chained(vec![wide, burst_clip()]), None, 47_616, 512).unwrap(),
-        expected
-    );
 }
 
 #[test]
@@ -2000,22 +1918,15 @@ fn mix_fixtures() -> Vec<MixCase> {
         ),
         mix_fixture(
             "a template plays at its clip's placement",
-            templated(json!({ "composition": "burst", "start": 10 })),
+            templated(json!({ "composition": "burst", "start_frame": 10 })),
             tone(),
             39_000,
             2_000,
         ),
         mix_fixture(
-            "a faster template resamples between source samples",
-            templated(json!({ "composition": "burst", "speed": 1.5, "props": { "lift": 0.25 } })),
-            tone(),
-            15_500,
-            1_000,
-        ),
-        mix_fixture(
             "a looped window cuts and restarts its template",
             templated(
-                json!({ "composition": "burst", "offset": 10, "duration": 10, "end": "loop" }),
+                json!({ "composition": "burst", "range_start_frame": 10, "range_end_frame": 20, "on_end": "loop" }),
             ),
             tone(),
             15_600,

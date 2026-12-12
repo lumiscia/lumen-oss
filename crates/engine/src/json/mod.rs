@@ -12,7 +12,7 @@
 
 mod evaluate;
 mod property;
-mod timing;
+pub(crate) mod timing;
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
@@ -1558,6 +1558,7 @@ fn build_template(
         props.insert(name.clone(), PropDef { kind, default });
     }
     CompositionTemplate {
+        has_duration: template.timeline.is_some(),
         scene: Scene {
             graph: build_nodes(&template.nodes, errors),
             timeline,

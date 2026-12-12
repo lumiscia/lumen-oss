@@ -223,7 +223,7 @@ describe("defineComposition with node values", () => {
 
   test("builds the template from the returned value and nests its clip", () => {
     const composition = new Composition().addOutput(
-      n.glow({ radius: 12, source: card.clip({ start: 5, props: { title: "One" } }) }),
+      n.glow({ radius: 12, source: card.clip({ start_frame: 5, props: { title: "One" } }) }),
     );
     const json = composition.toJSON();
 
@@ -236,7 +236,7 @@ describe("defineComposition with node values", () => {
     expect(json.nodes.map((node) => node.type)).toEqual(["clip", "glow", "media_output"]);
     expect(json.nodes[0]?.params).toEqual({
       composition: "card",
-      start: 5,
+      start_frame: 5,
       props: { title: "One" },
     });
   });

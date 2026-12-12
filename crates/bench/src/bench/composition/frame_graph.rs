@@ -692,9 +692,7 @@ fn motion_blur() -> Value {
 fn remapped_media() -> Value {
     let nodes = vec![
         json!({ "id": 1, "type": "media_in", "params": { "kind": "video", "source": "video" } }),
-        json!({ "id": 2, "type": "time_remap", "params": {
-            "frame": "=frame * 0.5", "loop_enabled": true, "loop_start": 0, "loop_end": 120
-        } }),
+        json!({ "id": 2, "type": "time_remap", "params": { "frame": "=mod(frame * 0.5, 120)" } }),
         json!({ "id": 3, "type": "exposure", "params": { "exposure": "=sin(frame / 30) * 0.5" } }),
         json!({ "id": 4, "type": "blur", "params": { "radius": 6 } }),
         json!({ "id": 5, "type": "transform", "params": {

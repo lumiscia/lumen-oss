@@ -8,6 +8,7 @@ mod video;
 
 #[cfg(feature = "demux")]
 pub mod demux;
+pub mod frames;
 
 pub use audio::{
     AUDIO_JITTER_SAMPLES, AUDIO_RATE, AUDIO_TIME_BASE, AudioTimeline, ResampleStart,

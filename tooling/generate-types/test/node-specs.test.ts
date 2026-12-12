@@ -98,8 +98,7 @@ test("carries the bounds and replaced params the engine enforces", () => {
   expect(nodeSpecByKind.render_3d.outputs.find((p) => p.name === "matte")?.semantic).toBe(
     "packed_mattes",
   );
-  expect(param("clip", "speed")?.constraints).toEqual({ min: 0, exclusiveMin: true, step: 0.1 });
-  expect(param("clip", "duration")?.constraints?.gap).toEqual([-1, 0]);
+  expect(param("clip", "duration_frames")?.constraints).toEqual({ min: -1, gap: [-1, 0], step: 1 });
   expect(param("instance_3d", "copies")?.replaces).toEqual([
     "count",
     "position",
