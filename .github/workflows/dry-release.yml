@@ -5,6 +5,7 @@ on:
   # A full release build, so only for changes to what is published or how. The Version Packages
   # workflow starts it on its branch, which is where source changes get their dry run.
   pull_request:
+    branches-ignore: ["integration/*"]
     paths:
       - .github/actions/setup/**
       - .github/workflows/dry-release.yml
