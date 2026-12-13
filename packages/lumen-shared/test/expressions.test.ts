@@ -5,7 +5,9 @@ import {
   Composition,
   expressions as e,
   instanceCount,
+  keyframes,
   nodes as n,
+  num,
   outExpo,
   prop,
   sampledKeys,
@@ -26,6 +28,8 @@ test("shares the named exports' implementations", () => {
   expect(e.when).toBe(when);
   expect(e.prop).toBe(prop);
   expect(e.sampled_keys).toBe(sampledKeys);
+  expect(e.keyframes).toBe(keyframes);
+  expect(e.num).toBe(num);
 });
 
 test("lowers to the engine's names", () => {

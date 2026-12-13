@@ -20,6 +20,7 @@ import {
   cos,
   cubicBezier,
   instanceData,
+  defineAssets,
   defineComposition,
   ease,
   expr,
@@ -72,6 +73,7 @@ import {
   ms,
   node,
   noise,
+  num,
   outBack,
   outBounce,
   outCirc,
@@ -464,6 +466,34 @@ describe("expression helpers", () => {
     expect(String(tween(0, 1, 0, 12, bezier))).toBe(
       "=tween(0, 1, 0, 12, cubic_bezier(vec2(0.4, 0), vec2(0.2, 1)))",
     );
+  });
+
+  test("keyframes takes its keys as one array", () => {
+    const keys = [key(0, 0), key(30, 1)];
+    expect(String(keyframes(frame, keys))).toBe("=keyframes(frame, key(0, 0), key(30, 1))");
+    expect(String(keyframes(frame, ease.hold, keys))).toBe(
+      "=keyframes(frame, 'hold', key(0, 0), key(30, 1))",
+    );
+    expect(() => keyframes(frame, [])).toThrow("at least one key");
+    expect(() => keyframes(frame, ease.hold, [])).toThrow("at least one key");
+    const mixed = keyframes as (...args: readonly unknown[]) => Expr;
+    expect(() => mixed(frame, keys, key(60, 2))).toThrow("not both");
+    expect(() => mixed(frame, key(0, 0), key(30, 1), keys)).toThrow("not both");
+  });
+
+  test("num lifts a number and passes an expression through", () => {
+    expect(String(num(-0.5).add(1))).toBe("=(-0.5 + 1)");
+    const moving = frame.mul(2);
+    expect(num(moving)).toBe(moving);
+  });
+
+  test("text measures take a font asset by its alias", () => {
+    const assets = defineAssets({ Inter: "font", clip: "video" });
+    expect(String(textWidth("Hi", 64, 0, assets.Inter))).toBe("=text_width('Hi', 64, 0, 'Inter')");
+    expect(String(textHeight("Hi", 64, 0, assets.Inter, 700))).toBe(
+      "=text_height('Hi', 64, 0, 'Inter', 700)",
+    );
+    expect(() => textWidth("Hi", 64, 0, assets.clip as never)).toThrow("takes font assets");
   });
 
   test("sampledKeys emits smooth keys every step and at the end", () => {
