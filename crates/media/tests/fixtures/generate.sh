@@ -44,7 +44,8 @@ vp9() {
 }
 vp9 cfr -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 vp9.webm
 vp9 alpha -pix_fmt yuva420p alpha.webm
-# A minute of video in several Clusters, with Cues at the end.
+# A minute of video exercises streaming across several Clusters with Cues at the end.
+# Compare each repetition directly with the packets in vp9.webm.
 run -stream_loop 14 -i vp9.webm -map 0:v -c copy -fflags +bitexact long.webm
 # Files the index refuses: sound alone, and VP8.
 run -i "$raw/tone.wav" -t 0.5 -c:a aac -b:a 24k -fflags +bitexact sound.mp4
@@ -52,7 +53,7 @@ run -i "$raw/tone.wav" -t 0.5 -c:a libopus -b:a 12k -fflags +bitexact sound.webm
 run -framerate 30 -i "$raw/cfr/%03d.png" -frames:v 3 -c:v libvpx -fflags +bitexact vp8.webm
 
 for file in *.mp4 *.webm; do
-  case $file in sound.* | vp8.*) continue ;; esac
+  case $file in sound.* | vp8.* | long.webm) continue ;; esac
   for stream in v a; do
     rows=$("$probe" -v error -select_streams "$stream:0" -show_entries packet=pts_time,size,pos,flags -of csv=p=0 "$file")
     if [ -n "$rows" ]; then printf '%s\n' "$rows" >"$file.$stream.csv"; else rm -f "$file.$stream.csv"; fi

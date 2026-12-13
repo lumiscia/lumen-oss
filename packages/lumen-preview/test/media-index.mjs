@@ -139,7 +139,7 @@ function checkPackets(name, packets, stream, origin, lead, timescale) {
   });
 }
 
-function checkMovie(name, index, whole) {
+function checkMovie(name, index, whole, bytes) {
   const want = expected[name];
   assert.equal(index.frames(), want.frames, name);
   assert.ok(Math.abs(index.fps() - want.fps) < 1e-5, name);
@@ -161,23 +161,41 @@ function checkMovie(name, index, whole) {
   assert.equal(count, whole.packetCount(false), `${name} video packets against whole file`);
   const video = index.writeBatch(false, 0, count);
   assert.deepEqual(video, whole.writeBatch(false, 0, count), `${name} video against whole file`);
-  // The index starts both tracks at the first picture shown; FFmpeg keeps the container's times.
-  const origin = Math.min(
-    ...probed(name, "v")
-      .filter(([, , , , discard]) => !discard)
-      .map(([pts]) => pts),
-  );
-  // short.mp4's edit starts 138 ticks (1/15360 s) before the first picture it keeps. FFmpeg
-  // moves that picture to zero and leaves the sound where the edit puts it.
-  const lead = name === "short.mp4" ? 138 : 0;
-  checkPackets(
-    name,
-    video,
-    "v",
-    origin,
-    lead,
-    want.timescale ?? (name.endsWith(".mp4") ? 15360 : 1000),
-  );
+  // long.webm is fifteen copies of the VP9 video, remuxed without audio.
+  const reference = name === "long.webm" ? "vp9.webm" : name;
+  const rows = probed(reference, "v");
+  const origin = Math.min(...rows.filter(([, , , , discard]) => !discard).map(([pts]) => pts));
+  if (name === "long.webm") {
+    const original = readFileSync(new URL(reference, fixtures));
+    assert.equal(count, rows.length * 15, `${name} video packet count`);
+    let previousEnd = 0;
+    for (let i = 0; i < count; i++) {
+      const [pts, size, pos, key] = rows[i % rows.length];
+      const [start, end, time, , sync] = video.subarray(i * STRIDE);
+      const packet = `${name} video packet ${i}`;
+      assert.ok(start >= previousEnd && end > start && end <= bytes.length, `${packet} range`);
+      previousEnd = end;
+      assert.deepEqual(
+        bytes.subarray(start, end),
+        original.subarray(pos + 4, pos + 4 + size),
+        `${packet} payload`,
+      );
+      const expectedTime = round((pts - origin + 4 * Math.floor(i / rows.length)) * 1e6);
+      assert.equal(time, expectedTime, `${packet} timestamp`);
+      assert.equal(sync === 1, key, `${packet} sync`);
+    }
+  } else {
+    // FFmpeg moves the first picture of the short edit to zero, leaving sound where it is.
+    const lead = name === "short.mp4" ? 138 : 0;
+    checkPackets(
+      name,
+      video,
+      "v",
+      origin,
+      lead,
+      want.timescale ?? (name.endsWith(".mp4") ? 15360 : 1000),
+    );
+  }
   for (let i = 0; i < count; i++) {
     const [alphaStart, alphaEnd] = video.slice(i * STRIDE + 5, (i + 1) * STRIDE);
     assert.equal(alphaEnd > alphaStart, want.alpha ?? false, `${name} packet ${i} alpha`);
@@ -278,7 +296,7 @@ for (const variant of ["lumen_wasm", "lumen_wasm_2d"]) {
     // The first read takes 4 KiB.
     if (bytes.length > 4096) assert.ok(incremental.reads > whole.reads, `${name} read in ranges`);
     try {
-      checkMovie(name, incremental.index, whole.index);
+      checkMovie(name, incremental.index, whole.index, bytes);
     } finally {
       incremental.index.free();
       whole.index.free();
