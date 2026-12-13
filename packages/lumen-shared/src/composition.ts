@@ -20,6 +20,8 @@ import { isNodeOutput, withAccessors } from "./output.js";
 import type {
   AnyCompositionDefinition,
   AudioClipOptions,
+  AudioClips,
+  AudioInput,
   AudioTrackOptions,
   CompositionAudioOptions,
   ClipValue,
@@ -122,6 +124,22 @@ export function templateComposition(
   const composition = new Composition();
   placing(composition, owner, compositions);
   return composition;
+}
+
+function isClipList(audio: AudioInput): audio is AudioClips {
+  return Array.isArray(audio);
+}
+
+/** Declare tracks before `build` and add the returned clips after it. */
+export function addDeclarations(
+  composition: Composition,
+  functions: readonly FunctionDefinition[] = [],
+  audio: AudioInput = [],
+): AudioClips {
+  for (const definition of functions) composition.addFunction(definition);
+  if (isClipList(audio)) return audio;
+  for (const track of audio.tracks ?? []) composition.addAudioTrack(track);
+  return audio.clips ?? [];
 }
 
 /** Records `definition`, whose template `composition` built, so a composition can register it. */

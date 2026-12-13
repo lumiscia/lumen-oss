@@ -5,8 +5,11 @@ import {
   defineAssets,
   defineComposition,
   defineProps,
+  fn,
   nodes as n,
   prop,
+  tween,
+  type Num,
 } from "../src/index.js";
 
 test("two placements share a template but have independent props and timing", () => {
@@ -55,6 +58,35 @@ test("a template can configure a track before applying its audio placements", ()
     },
   });
   expect(card.template.audio?.tracks).toEqual([{ id: "music", gain: 0.5 }]);
+});
+
+test("functions and audio tracks and clips match their imperative additions", () => {
+  const fade = fn("fade(start)", (start: Num) => tween(0, 1, start, 10));
+  const track = { id: "music", gain: 0.5 };
+  const clip = { source: "theme", track_id: "music", start_seconds: 0, duration_seconds: 2 };
+  const root = n.text({ opacity: fade(5) });
+  const audio = { tracks: [track], clips: [clip] };
+  expect(composition({ functions: [fade], audio, root }).toJSON()).toEqual(
+    new Composition()
+      .addFunction(fade)
+      .addAudioTrack(track)
+      .addAudio(clip)
+      .addOutput(root)
+      .toJSON(),
+  );
+  const card = defineComposition({
+    name: "card",
+    functions: [fade],
+    audio: { tracks: [track] },
+    build(c) {
+      c.addAudio(clip);
+      return root;
+    },
+  });
+  expect(card.template.audio?.tracks).toEqual([track]);
+  expect(composition({ compositions: [card], root: card.clip() }).toJSON().functions).toEqual({
+    "fade(start)": "tween(0, 1, start, 10)",
+  });
 });
 
 test("declared assets are in the JSON by name and kind, and keep their references", () => {

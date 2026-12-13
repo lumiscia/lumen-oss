@@ -47,7 +47,7 @@ export const film = composition({
 }
 ```
 
-The TypeScript keys that describe a composition are the JSON keys: `render_settings`, `blend_space`, `timeline`, `assets`, `compositions`, `audio` and `metadata` on the root, and the node params by their engine names. Every time value carries its unit: `_frame` is a position in frames, `_frames` a count of frames and `_seconds` seconds, which may be fractional. `duration_seconds` becomes the `duration_frames` that cover it at `fps`, counting 29.97 as 30000/1001.
+The TypeScript keys that describe a composition are the JSON keys: `render_settings`, `blend_space`, `timeline`, `assets`, `compositions`, `functions`, `audio` and `metadata` on the root, and the node params by their engine names. Every time value carries its unit: `_frame` is a position in frames, `_frames` a count of frames and `_seconds` seconds, which may be fractional. `duration_seconds` becomes the `duration_frames` that cover it at `fps`, counting 29.97 as 30000/1001.
 
 Render the composition with `@lumiscia/lumen-sdk`, the `lumen` CLI or the browser `Player`.
 
@@ -271,6 +271,23 @@ const composition = new Composition({ assets, timeline: { duration_seconds: 10 }
 ```
 
 `fade_in_curve` and `fade_out_curve` shape the fades: `equal_power`, the default, `linear`, or `s_curve`, which eases in and out. `crossfade_seconds` crossfades into a clip from the one added before it on its track, which fades out over the same seconds, so start the clip that long before the other ends. When the new clip sets `fade_in_curve`, the earlier clip's `fade_out_curve` becomes that curve; otherwise it keeps its own. Equal power keeps the loudness of a crossfade between different sounds, and `linear` or `s_curve` the level of one between takes of the same sound.
+
+`composition()` and `defineComposition()` accept `audio: { tracks, clips }`. Either list can be omitted. For clips alone, `audio: [clip]` still works. Pass expression functions as `functions: [fade]`. Functions declared on a template register at the root when you include it in `compositions`.
+
+```ts
+import { composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
+
+const assets = defineAssets({ music: "audio" });
+export const film = composition({
+  assets,
+  timeline: { duration_seconds: 10 },
+  root: n.background(),
+  audio: {
+    tracks: [{ id: "music", gain: 0.5 }],
+    clips: [{ source: assets.music, track_id: "music", start_seconds: 0, duration_seconds: 10 }],
+  },
+});
+```
 
 `speed` resamples the source, so pitch follows it. `on_end: "loop"` repeats the range from `range_start_seconds` to `range_end_seconds` until the clip ends, and `"hide"`, the default, is silence after it. `reverse` plays the range, or the source the clip covers, backwards, and `pan` places the clip from -1, left, to 1, right, on an equal-power curve:
 
