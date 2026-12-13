@@ -684,17 +684,16 @@ impl FrameGraph {
                 size.as_extent(),
             );
         }
+        // A plane its texture still holds from an earlier frame isn't written again.
         for upload in self.state.media.yuv_uploads.drain(..) {
-            let shape = upload.shape;
-            self.recorder.queue().write_texture(
-                self.recorder.texture(upload.tex).as_image_copy(),
+            self.recorder.write_shared(
+                upload.tex,
                 &upload.frame.data,
                 wgpu::TexelCopyBufferLayout {
                     offset: upload.offset as u64,
                     bytes_per_row: Some(upload.stride),
-                    rows_per_image: Some(shape.height),
+                    rows_per_image: Some(upload.shape.height),
                 },
-                Size::new(shape.width, shape.height).as_extent(),
             );
         }
         if let Some(atlas) = atlas_texture {

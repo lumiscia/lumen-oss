@@ -425,7 +425,7 @@ impl FrameCx<'_> {
                 (_, true) => wgpu::TextureFormat::Rg16Uint,
             };
             let plane_size = Size::new(shape.width, shape.height);
-            let tex = rec.acquire_written_early(
+            let tex = rec.acquire_shared_upload(
                 plane_size,
                 format,
                 wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::{
     FRAME_TEXTURE, FrameError, IDLE_FRAMES, KeyRes, MAX_DYNAMIC_PROGRAMS, MipChain, Recorder,
@@ -24,6 +24,30 @@ pub(super) struct PoolEntry {
     retained: u32,
     /// Adopted from outside, never handed out by `acquire`.
     pub(super) external: bool,
+    /// The `write_shared` the texture holds, when nothing has written it since.
+    contents: Option<SharedWrite>,
+}
+
+impl PoolEntry {
+    pub(super) fn invalidate_write(&mut self) {
+        self.contents = None;
+    }
+}
+
+/// A whole-texture write from an allocation that doesn't change while it is shared. The weak
+/// reference keeps the allocation's address from being reused, so a match is the same bytes.
+struct SharedWrite {
+    data: Weak<Vec<u8>>,
+    layout: wgpu::TexelCopyBufferLayout,
+}
+
+impl PartialEq for SharedWrite {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (self.layout, other.layout);
+        Weak::ptr_eq(&self.data, &other.data)
+            && (a.offset, a.bytes_per_row, a.rows_per_image)
+                == (b.offset, b.bytes_per_row, b.rows_per_image)
+    }
 }
 
 /// Textures of one size and format, handed out in the same order every frame so that a stable
@@ -45,6 +69,7 @@ pub(super) struct FrameTexture {
     retains: u32,
     /// Written outside the passes, before they run, so it cannot share with an earlier pass.
     written_early: bool,
+    shared_upload: bool,
     /// The last pass using it.
     last_use: usize,
     /// Its pooled texture is back in the bucket.
@@ -75,6 +100,7 @@ impl Recorder {
             physical: None,
             retains: 0,
             written_early: false,
+            shared_upload: false,
             last_use: 0,
             released: false,
         });
@@ -99,6 +125,22 @@ impl Recorder {
             .last_mut()
             .expect("frame texture")
             .written_early = true;
+        tex
+    }
+
+    /// An early upload written exclusively by `write_shared`. Ordinary acquisitions discard
+    /// the previous write because their caller can write directly through the queue.
+    pub fn acquire_shared_upload(
+        &mut self,
+        size: Size,
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> TexRef {
+        let tex = self.acquire_written_early(size, format, usage);
+        self.frame_textures
+            .last_mut()
+            .expect("frame texture")
+            .shared_upload = true;
         tex
     }
 
@@ -266,6 +308,12 @@ impl Recorder {
         let key = self.frame_textures[frame].key;
         let tex = self.take_pooled(key);
         self.frame_textures[frame].physical = Some(tex);
+        if !self.frame_textures[frame].shared_upload {
+            self.entries[tex.0 as usize]
+                .as_mut()
+                .expect("texture")
+                .invalidate_write();
+        }
         let bytes = pool_entry_bytes(key);
         *live_bytes += bytes;
         *peak_bytes = (*peak_bytes).max(*live_bytes);
@@ -319,6 +367,7 @@ impl Recorder {
             last_used: self.frame,
             retained: 0,
             external,
+            contents: None,
         };
         match self.free_slots.pop() {
             Some(slot) => {
@@ -433,6 +482,8 @@ impl Recorder {
         let tex = self.physical(tex);
         let entry = self.entries[tex.0 as usize].as_mut().expect("texture");
         entry.retained += 1;
+        // Its holder may write it.
+        entry.invalidate_write();
         let (first, external, key) = (entry.retained == 1, entry.external, entry.key);
         if first
             && !external
@@ -462,6 +513,43 @@ impl Recorder {
             let key = entry.key;
             self.buckets.entry(key).or_default().textures.push(tex);
         }
+    }
+
+    /// Writes a whole texture after resolution and returns whether a transfer was needed.
+    /// Only `acquire_shared_upload` may reuse a previous transfer. Do not write to these
+    /// textures through raw queue handles. The recorder tracks copies made by its passes.
+    pub fn write_shared(
+        &mut self,
+        tex: TexRef,
+        data: &Arc<Vec<u8>>,
+        layout: wgpu::TexelCopyBufferLayout,
+    ) -> bool {
+        let physical = self.physical(tex);
+        let entry = self.entries[physical.0 as usize].as_mut().expect("texture");
+        let write = SharedWrite {
+            data: Arc::downgrade(data),
+            layout,
+        };
+        // A draw or a compute pass may change any attachment or storage texture.
+        let reusable = tex
+            .frame_index()
+            .is_some_and(|i| self.frame_textures[i].shared_upload)
+            && !entry.external
+            && entry.retained == 0
+            && !entry.key.usage.intersects(
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::STORAGE_BINDING,
+            );
+        if reusable && entry.contents.as_ref() == Some(&write) {
+            return false;
+        }
+        self.queue.write_texture(
+            entry.texture.as_image_copy(),
+            data,
+            layout,
+            Size::new(entry.key.width, entry.key.height).as_extent(),
+        );
+        entry.contents = reusable.then_some(write);
+        true
     }
 
     /// A resolved texture.

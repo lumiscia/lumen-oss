@@ -1,4 +1,4 @@
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use lumen_engine_gpu::*;
 
@@ -148,6 +148,141 @@ fn a_copy_keeps_each_texel_where_it_was() {
     assert_eq!(
         submit_and_read(&renderer, &mut recorder, target, size),
         [10, 20, 30, 40]
+    );
+}
+
+const PLANE_SIZE: Size = Size::new(2, 1);
+const PLANE_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
+    .union(wgpu::TextureUsages::COPY_DST)
+    .union(wgpu::TextureUsages::COPY_SRC);
+
+const PLANE_LAYOUT: wgpu::TexelCopyBufferLayout = wgpu::TexelCopyBufferLayout {
+    offset: 0,
+    bytes_per_row: Some(PLANE_SIZE.width * 4),
+    rows_per_image: Some(PLANE_SIZE.height),
+};
+
+/// A shared plane of `PLANE_SIZE` texels with these red values.
+fn plane(reds: [u8; 2]) -> Arc<Vec<u8>> {
+    Arc::new(reds.iter().flat_map(|&red| [red, 0, 0, 255]).collect())
+}
+
+/// Records a frame whose plane, written early from `data`, `passes` reads into the texture it
+/// returns, and returns whether the plane was written and the red channel of that texture.
+fn frame_with_plane(
+    renderer: &Renderer,
+    recorder: &mut Recorder,
+    data: &Arc<Vec<u8>>,
+    passes: impl FnOnce(&mut Recorder, TexRef) -> TexRef,
+) -> (bool, Vec<u8>) {
+    recorder.begin_frame();
+    let plane = recorder.acquire_shared_upload(PLANE_SIZE, FORMAT, PLANE_USAGE);
+    let target = passes(recorder, plane);
+    let output = recorder.resolve(target, None).expect("resolve");
+    let wrote = recorder.write_shared(plane, data, PLANE_LAYOUT);
+    recorder.upload().expect("upload");
+    recorder.submit().expect("submit");
+    let rgba = renderer
+        .read_texture_rgba8(recorder.texture(output), PLANE_SIZE)
+        .expect("read");
+    recorder.end_frame();
+    (wrote, rgba.chunks(4).map(|texel| texel[0]).collect())
+}
+
+#[test]
+fn a_shared_write_its_texture_still_holds_is_skipped() {
+    let (renderer, mut recorder) = setup();
+    let (a, b) = (plane([10, 20]), plane([30, 40]));
+    let mut frame =
+        |data: &Arc<Vec<u8>>| frame_with_plane(&renderer, &mut recorder, data, |_, plane| plane);
+
+    assert_eq!(frame(&a), (true, vec![10, 20]));
+    assert_eq!(frame(&Arc::clone(&a)), (false, vec![10, 20]));
+    // The same bytes in another allocation are written again.
+    assert_eq!(frame(&plane([10, 20])), (true, vec![10, 20]));
+    assert_eq!(frame(&b), (true, vec![30, 40]));
+    assert_eq!(frame(&a), (true, vec![10, 20]));
+
+    recorder.begin_frame();
+    let tex = recorder.acquire_shared_upload(PLANE_SIZE, FORMAT, PLANE_USAGE);
+    let physical = recorder.resolve(tex, None).expect("resolve");
+    assert!(recorder.write_shared(physical, &b, PLANE_LAYOUT));
+    assert!(recorder.write_shared(tex, &a, PLANE_LAYOUT));
+
+    // Abandon after resolution, before uploading a different plane.
+    recorder.begin_frame();
+    let tex = recorder.acquire_shared_upload(PLANE_SIZE, FORMAT, PLANE_USAGE);
+    recorder.resolve(tex, None).expect("resolve");
+    assert_eq!(
+        frame_with_plane(&renderer, &mut recorder, &b, |_, plane| plane),
+        (true, vec![30, 40])
+    );
+}
+
+#[test]
+fn a_shared_write_is_redone_once_a_pass_writes_its_texture() {
+    let (renderer, mut recorder) = setup();
+    let a = plane([10, 20]);
+    let other = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("other"),
+        size: PLANE_SIZE.as_extent(),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    renderer.queue.write_texture(
+        other.as_image_copy(),
+        &plane([50, 60]),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: Some(1),
+        },
+        PLANE_SIZE.as_extent(),
+    );
+    let other = recorder.adopt(Arc::new(other));
+    let mut frame = |passes: fn(&mut Recorder, TexRef, TexRef) -> TexRef| {
+        frame_with_plane(&renderer, &mut recorder, &a, |rec, plane| {
+            passes(rec, plane, other)
+        })
+    };
+
+    assert_eq!(frame(|_, plane, _| plane), (true, vec![10, 20]));
+    // Once the plane is read, its texture goes to a later texture of the frame, which a copy
+    // writes.
+    let reused = frame(|rec, plane, other| {
+        let usage = wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+        let target = rec.acquire(PLANE_SIZE, FORMAT, usage);
+        rec.copy(plane, target, [0, 0], PLANE_SIZE);
+        let later = rec.acquire(PLANE_SIZE, FORMAT, PLANE_USAGE);
+        rec.copy(other, later, [0, 0], PLANE_SIZE);
+        target
+    });
+    assert_eq!(reused, (true, vec![10, 20]));
+    assert_eq!(frame(|_, plane, _| plane), (true, vec![10, 20]));
+    // A copy into the plane itself after its write.
+    let copied = frame(|rec, plane, other| {
+        rec.copy(other, plane, [0, 0], PLANE_SIZE);
+        plane
+    });
+    assert_eq!(copied, (false, vec![50, 60]));
+    assert_eq!(frame(|_, plane, _| plane), (true, vec![10, 20]));
+
+    recorder.begin_frame();
+    let tex = recorder.acquire_shared_upload(PLANE_SIZE, FORMAT, PLANE_USAGE);
+    let physical = recorder.resolve(tex, None).expect("resolve");
+    assert!(!recorder.write_shared(tex, &a, PLANE_LAYOUT));
+    recorder.begin_frame();
+    recorder.copy(other, physical, [0, 0], PLANE_SIZE);
+    recorder.resolve(physical, None).expect("resolve");
+    recorder.upload().expect("upload");
+    recorder.submit().expect("submit");
+    assert_eq!(
+        frame_with_plane(&renderer, &mut recorder, &a, |_, plane| plane),
+        (true, vec![10, 20])
     );
 }
 
