@@ -312,6 +312,31 @@ describe("LumenMediaBridge", () => {
       }
     });
 
+    it.each([[7], [7, 10]].map((frames) => ({ frames })))(
+      "loads $frames when another upload in its speculative batch fails",
+      async ({ frames }) => {
+        const { target } = fakeTarget({
+          setVideoFrame: (_id, frame) => {
+            if (frame === 4) throw new Error("bad frame");
+          },
+        });
+        const bridge = new LumenMediaBridge(target);
+        await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+        const ahead = bridge.loadFrameRequirements({
+          images: [],
+          videos: [{ streamId: "clip", frames: [4, 5, 6, 7] }],
+        });
+        await Promise.resolve();
+        const playhead = bridge.loadFrameRequirements({
+          images: [],
+          videos: [{ streamId: "clip", frames }],
+        });
+        await expect(ahead).rejects.toThrow("bad frame");
+        await expect(playhead).resolves.toBeUndefined();
+        await expect(bridge.loadVideoFrame("clip", 4)).rejects.toThrow("bad frame");
+      },
+    );
+
     it("joins a frame that is still loading instead of decoding it again", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);

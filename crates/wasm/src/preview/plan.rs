@@ -19,7 +19,8 @@ pub(super) struct PlaybackRange {
 }
 
 /// The media missing for the playhead's frame, then for each frame of the decode-ahead window in
-/// the order it plays, leaving out what an earlier entry already names.
+/// the order it plays, leaving out what an earlier entry already names. Frames played backwards
+/// load in blocks, as `group_reverse_runs` describes.
 #[derive(Debug, Default, Serialize)]
 pub(super) struct FramePlan {
     now: FrameRequirements,
@@ -75,12 +76,10 @@ impl PreviewState {
             .composition
             .as_ref()
             .ok_or_else(|| JsValue::from_str("composition not loaded"))?;
-        let mut planned = Planned::default();
         let now = collect_frame_requirements(composition, media, self.current_frame)
             .map_err(|error| js_error(&error))?;
-        let now = planned.missing(media, now);
         let mut window: HashMap<String, HashMap<u32, u32>> = HashMap::new();
-        let mut ahead = Vec::new();
+        let mut steps = Vec::new();
         for (step, frame) in (1..).zip(self.decode_ahead_frames()) {
             let Ok(requirements) = collect_frame_requirements(composition, media, frame) else {
                 break;
@@ -91,13 +90,72 @@ impl PreviewState {
                     frames.entry(*frame).or_insert(step);
                 }
             }
-            let missing = planned.missing(media, requirements);
-            if !missing.images.is_empty() || !missing.videos.is_empty() {
-                ahead.push(missing);
-            }
+            steps.push(requirements);
+        }
+        // Regroup only an uninterrupted reverse run. The eviction order still follows playback.
+        if !steps.is_empty()
+            && plays_backwards(&now, &steps)
+            && media.can_group_reverse(&now.videos, steps.len() + 1)
+        {
+            let cut_off = steps.len() == self.lookahead as usize;
+            group_reverse_runs(&mut steps, cut_off);
         }
         media.set_decode_ahead(window).map_err(JsValue::from_str)?;
+
+        let mut planned = Planned::default();
+        let now = planned.missing(media, now);
+        let ahead = steps
+            .into_iter()
+            .map(|requirements| planned.missing(media, requirements))
+            .filter(|missing| !missing.images.is_empty() || !missing.videos.is_empty())
+            .collect();
         Ok(FramePlan { now, ahead })
+    }
+}
+
+fn plays_backwards(now: &FrameRequirements, steps: &[FrameRequirements]) -> bool {
+    let mut previous = &now.videos;
+    for step in steps {
+        if step.videos.len() != previous.len() {
+            return false;
+        }
+        for (a, b) in previous.iter().zip(&step.videos) {
+            let ([from], [to]) = (&a.frames[..], &b.frames[..]) else {
+                return false;
+            };
+            if a.stream_id != b.stream_id || from.checked_sub(1) != Some(*to) {
+                return false;
+            }
+        }
+        previous = &step.videos;
+    }
+    !previous.is_empty()
+}
+
+/// Keep block boundaries fixed as the playhead advances, so overlapping plans can join
+/// the same decode. The bridge decodes a block in ascending order from one keyframe.
+fn group_reverse_runs(steps: &mut [FrameRequirements], cut_off: bool) {
+    const BLOCK: usize = 4;
+    for stream in 0..steps[0].videos.len() {
+        let mut start = 0;
+        while start < steps.len() {
+            let first = steps[start].videos[stream].frames[0];
+            let count = first as usize % BLOCK + 1;
+            let end = (start + count).min(steps.len());
+            // Wait for the rest of a distant block instead of starting one seek per tick.
+            let defer = cut_off && start >= BLOCK && end - start < count;
+            let (head, rest) = steps[start..end].split_first_mut().expect("nonempty block");
+            let frames = &mut head.videos[stream].frames;
+            for step in rest {
+                frames.append(&mut step.videos[stream].frames);
+            }
+            if defer {
+                frames.clear();
+            } else {
+                frames.reverse();
+            }
+            start = end;
+        }
     }
 }
 
