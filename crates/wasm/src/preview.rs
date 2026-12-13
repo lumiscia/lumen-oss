@@ -1034,6 +1034,72 @@ mod tests {
     }
 
     #[test]
+    fn reverse_playback_asks_for_whole_blocks_of_frames_when_the_window_fits() {
+        let reversed = r#"{
+            "timeline": { "fps": 30, "duration_frames": 200 },
+            "render_settings": { "width": 8, "height": 4 },
+            "assets": { "a": "video" },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": { "source": "a", "reverse": true } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [
+                { "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }
+            ]
+        }"#;
+        let ahead = |controller: &LumenPreviewController| -> Vec<serde_json::Value> {
+            let plan = plan(controller);
+            plan["ahead"]
+                .as_array()
+                .expect("ahead")
+                .iter()
+                .map(|step| step["videos"][0]["frames"].clone())
+                .collect()
+        };
+        // Room for nine frames plus the same amount of headroom.
+        let controller = controller(72);
+        register(&controller, "a", 30.0);
+        controller.load_composition(reversed).expect("load");
+        upload_one(&controller, "a", 199);
+        assert_eq!(ahead(&controller).len(), 8);
+        controller.set_frame(1).expect("advance");
+        upload_one(&controller, "a", 198);
+
+        // 191 waits until the window reaches the rest of its block.
+        assert_eq!(
+            ahead(&controller),
+            [
+                serde_json::json!([196, 197]),
+                serde_json::json!([192, 193, 194, 195])
+            ]
+        );
+        assert_eq!(ahead(&controller).len(), 8, "repeated frame");
+        controller.set_frame(2).expect("advance");
+        upload_one(&controller, "a", 197);
+        assert_eq!(
+            ahead(&controller),
+            [
+                serde_json::json!([196]),
+                serde_json::json!([192, 193, 194, 195])
+            ]
+        );
+
+        controller.set_frame(3).expect("advance");
+        upload_one(&controller, "a", 196);
+        controller
+            .media
+            .set_video_frame_cache_bytes(32)
+            .expect("budget");
+        assert_eq!(
+            ahead(&controller),
+            (188..196)
+                .rev()
+                .map(|frame| serde_json::json!([frame]))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn eviction_keeps_the_planned_window_over_frames_behind_the_playhead() {
         // Room for four frames.
         let controller = controller(16);

@@ -44,7 +44,7 @@ type FileEntry = {
 
 type VideoEntry = {
   /** Frames being decoded and uploaded, which a load of the same frame joins. */
-  loading: Map<number, Promise<void>>;
+  loading: Map<number, { promise: Promise<void>; batch: boolean }>;
   registration: VideoSourceRegistration;
   session: VideoSession;
   syncedMetadata: VideoFrameMetadata | null;
@@ -252,7 +252,16 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     for (const frame of dedupeFrameNumbers(frames)) {
       const loading = entry.loading.get(frame);
       if (loading) {
-        joined.push(loading);
+        // A different picture in a shared batch may have failed. Retry only the
+        // frames this caller needs, even when a seek reads several from one stream.
+        joined.push(
+          loading.batch
+            ? loading.promise.catch((error) => {
+                if (this.videos.get(streamId) !== entry) throw error;
+                return this.decodeAndUpload(streamId, entry, [frame]);
+              })
+            : loading.promise,
+        );
       } else {
         wantedFrames.push(frame);
       }
@@ -260,13 +269,14 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     if (wantedFrames.length > 0) {
       const load = this.decodeAndUpload(streamId, entry, wantedFrames).finally(() => {
         for (const frame of wantedFrames) {
-          if (entry.loading.get(frame) === load) {
+          if (entry.loading.get(frame)?.promise === load) {
             entry.loading.delete(frame);
           }
         }
       });
+      const pending = { promise: load, batch: wantedFrames.length > 1 };
       for (const frame of wantedFrames) {
-        entry.loading.set(frame, load);
+        entry.loading.set(frame, pending);
       }
       joined.push(load);
     }
