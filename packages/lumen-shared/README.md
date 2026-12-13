@@ -114,6 +114,8 @@ In the JSON an expression is a string starting with `=`, and a read of another n
 
 Nodes get their ids when the composition is assembled. A node read only by an expression is added once. A node whose input ports are required, such as `merge`'s `base`, must be given them when it is nested; to wire a graph step by step, see [Adding nodes one at a time](#adding-nodes-one-at-a-time).
 
+`e.keyframes` takes its keys as arguments or as one non-empty array, after an optional easing, as in `e.keyframes(e.frame, "smooth", keys)`. `e.num(value)` makes a number an expression and returns an expression as it is. `e.text_width` and `e.text_height` take a font asset as the font family, as in `e.text_width("Interview", 72, 0, assets.Inter)`, which reads it by its alias, `'Inter'`.
+
 ## Assets
 
 A composition declares every media file it reads, with its kind: `video`, `audio`, `image`, `font`, `model`, `environment` or `lut`. `defineAssets` returns a typed reference for each name, and `composition({ assets })` writes the declarations into the JSON:
