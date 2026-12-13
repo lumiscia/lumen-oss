@@ -857,6 +857,34 @@ fn media_clip_values_out_of_range_are_rejected_at_their_key() {
 }
 
 #[test]
+fn a_timing_prop_forwarded_through_sound_and_picture_stays_static() {
+    let picture = clip_node(json!({ "composition": "card", "start_frame": "=prop('offset')" }));
+    let mut inner = template(30.0, 30, None, vec![picture]);
+    inner["props"] = json!({ "offset": { "type": "number" } });
+
+    let sound = placed(
+        "pass",
+        "inner",
+        json!({ "props": { "offset": "=prop('at')" } }),
+    );
+    let mut outer = template(30.0, 30, Some(audio(vec![sound])), vec![]);
+    outer["props"] = json!({ "at": { "type": "number" } });
+
+    let placement = placed("play", "outer", json!({ "props": { "at": "=frame" } }));
+    let card = template(30.0, 30, None, vec![]);
+    let doc = document(
+        30.0,
+        30,
+        Some(audio(vec![placement])),
+        json!({ "inner": inner, "outer": outer, "card": card }),
+        vec![],
+    );
+    let (code, path, _) = rejected(&doc);
+    assert_eq!(code, "timing.not_static");
+    assert_eq!(path, "/audio/clips/0/props/at");
+}
+
+#[test]
 fn composition_clip_values_it_cant_play_are_rejected_at_their_key() {
     let mut card = template(
         30.0,
