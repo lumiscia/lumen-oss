@@ -1,5 +1,42 @@
 # @lumiscia/lumen-svelte
 
+## 0.8.0
+
+### Minor Changes
+
+- c9ac12a: Bind the browser preview's files through `assets` alone. The `media` and `fonts` options of `mountPreview`, `LumenPreviewSession` and the React and Svelte `Player` are removed, with their types `LumenPreviewMedia`, `LumenPreviewFonts` and `LumenPreviewMediaKind`, and an entry no longer takes a `kind`: each name loads as the kind the composition declares it as, fonts included. An entry is a source, or `{ source, fps?, formats?, track? }` (`LumenPreviewAssetEntry`, which replaces `LumenPreviewMediaEntry`). Every declared asset needs a binding, audio included, and the load fails as `media.not_found` without one, and a binding of a name the composition doesn't declare fails the load as `load_failed`. A composition that declares no assets takes no `assets` entries in its type. A font binding whose bytes hold no font face fails the load, as `media.wrong_kind` when they are another kind of file and otherwise as `media.decode`. A WAV, MP3, FLAC or Ogg file, or an MP4 or WebM with sound and no video track, bound where a video is declared fails as `media.wrong_kind` with `found: "audio"`, and a video without sound bound where audio is declared fails as `media.wrong_kind` with `found: "video"`. A `{ kind: "url" }` or `{ kind: "blob" }` source written again with equal `options` no longer loads again.
+- b256fef: Use plain source names and bind files, URLs or uploaded media outside the composition. Direct `asset:` and `lumen:` references and the SDK's `assetSource` helper are removed. Template asset props are required. Declaring `assets` on a composition gives the SDK and players a list of required names. Batch uploads report progress.
+- d6d0ead: Mix preview and exported audio with the same Rust code and support configurable fade curves and crossfades. The preview runtime no longer includes an audio worker, and the serialized audio plan types are removed. Update self-hosted runtime files together.
+- d5fba67: Declare assets in the composition document. A composition's root `assets` maps each media name to its kind (`video`, `audio`, `image`, `font`, `model`, `environment` or `lut`), and every media source it reads must be declared as a kind it can be read as, or check fails with `asset.undeclared` or `asset.wrong_kind`; a declared asset nothing reads is an `asset.unused` warning. `composition({ assets })` and `new Composition({ assets })` write it. `media_in.kind` is removed, as is the media inventory's `dynamic`, and a playback param (`range_start_frame`, `range_end_frame`, `reverse`, `on_end`) on an image `media_in` is an error. Media bound to a declared name must be of its declared kind however it is read, timing expressions included; a still image is never a video; a name both shown and heard needs a video with sound; and an empty source is an error where media must play. A `font_family`, or a literal family `text_width` or `text_height` measures in, that names a declared `font` must resolve on every host, and on the CLI a font family bound with `--assets` must load, `Roboto` included. A clip binds a video asset to an audio asset prop. The CLI resolves a declared name `--assets` doesn't bind as a path under `--media-root`; `lumen-server` and the browser never read media from the filesystem and refuse an unbound name, and `lumen-server` takes `--system-fonts false` to stop looking fonts up among the host's. In TypeScript, `render` and `check` don't require bindings for declared fonts, the preview players do, and `uploadAssets` uploads any subset of the declared assets.
+
+### Patch Changes
+
+- Updated dependencies [6c0a273]
+- Updated dependencies [f8808de]
+- Updated dependencies [fb401df]
+- Updated dependencies [b072f81]
+- Updated dependencies [8f4090d]
+- Updated dependencies [eabb3e9]
+- Updated dependencies [5e3538f]
+- Updated dependencies [538402a]
+- Updated dependencies [91b067c]
+- Updated dependencies [ad23aa7]
+- Updated dependencies [39d358b]
+- Updated dependencies [62672f3]
+- Updated dependencies [c9ac12a]
+- Updated dependencies [8fc9936]
+- Updated dependencies [75a1a0e]
+- Updated dependencies [c82a247]
+- Updated dependencies [b256fef]
+- Updated dependencies [9f10ace]
+- Updated dependencies [53dcce0]
+- Updated dependencies [dbf0d23]
+- Updated dependencies [d6d0ead]
+- Updated dependencies [34a0373]
+- Updated dependencies [d5fba67]
+- Updated dependencies [bad350b]
+  - @lumiscia/lumen-preview@0.8.0
+
 ## 0.7.1
 
 ### Patch Changes
