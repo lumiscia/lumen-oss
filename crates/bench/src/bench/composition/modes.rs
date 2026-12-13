@@ -223,8 +223,8 @@ fn render_frame(
             RenderTarget::Owned,
         )
     })?;
-    timed(phases, "upload", || renderer.upload_frame(&bound))?;
-    Ok(timed(phases, "submit", || renderer.submit_frame(&bound))?)
+    let uploaded = timed(phases, "upload", || bound.upload())?;
+    Ok(timed(phases, "submit", || uploaded.submit())?)
 }
 
 /// Waits for the GPU to finish `rendered`, then copies it to the CPU.

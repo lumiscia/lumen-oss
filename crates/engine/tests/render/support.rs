@@ -14,7 +14,7 @@ use std::thread::{self, ThreadId};
 use lumen_engine::{
     composition::Composition,
     error::MediaError,
-    gpu::{BoundFrame, GpuCompositionRenderer, RenderTarget, WORKING_COLOR_FORMAT},
+    gpu::{BoundFrame, GpuCompositionRenderer, RenderTarget, UploadedFrame, WORKING_COLOR_FORMAT},
     media::{
         CpuMediaFrame, FileKind, FileResolver, FontResolver, ImageMetadata, ImageResolver,
         MediaFrame, MediaIdentity, MediaStore, ResolvedMedia, TextSession, VideoFrameResolver,
@@ -804,15 +804,15 @@ pub fn render_inspecting(
     scene: &Composition,
     at: f64,
     media: &impl MediaStore,
-    inspect: impl FnOnce(&GpuCompositionRenderer, &BoundFrame),
+    inspect: impl FnOnce(&BoundFrame),
 ) -> Frame {
     let bound = renderer
         .bind_frame(scene, at, media, RenderTarget::Owned)
         .unwrap_or_else(|error| panic!("frame {at} does not bind: {error}"));
-    inspect(renderer, &bound);
-    let raster = renderer
-        .upload_frame(&bound)
-        .and_then(|()| renderer.submit_frame(&bound))
+    inspect(&bound);
+    let raster = bound
+        .upload()
+        .and_then(UploadedFrame::submit)
         .unwrap_or_else(|error| panic!("frame {at} does not render: {error}"))
         .raster;
     let size = raster.domain.storage_size;

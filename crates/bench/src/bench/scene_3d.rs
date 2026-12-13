@@ -387,11 +387,10 @@ async fn measure(case: &Case, args: &Args) -> anyhow::Result<String> {
         let bound =
             renderer.bind_frame(&case.composition, frame, &case.media, RenderTarget::Owned)?;
         let bound_at = Instant::now();
-        renderer.upload_frame(&bound)?;
+        let uploaded = bound.upload()?;
         let uploaded_at = Instant::now();
-        let submission = renderer.submit_frame(&bound)?.submission;
+        let submission = uploaded.submit()?.submission;
         let submitted_at = Instant::now();
-        drop(bound);
         renderer
             .gpu_renderer()
             .device

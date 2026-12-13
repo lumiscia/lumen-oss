@@ -44,9 +44,10 @@ pub use target::VulkanVideoTarget;
 pub use target::{CudaNvencTarget, CudaNvencTargetPool};
 #[cfg(all(target_os = "macos", feature = "ffmpeg", feature = "metal"))]
 pub use target::{MetalVideoToolboxTarget, MetalVideoToolboxTargetPool};
-pub(crate) use types::MediaTextureKey;
 pub use types::{
     BoundFrame, CameraLens, CameraProjection, CapturedCamera, CapturedObject, NodeTiming,
     RasterHandle, RenderTarget, RenderedFrame, SceneBounds, SceneCamera, SceneCapture,
+    UploadedFrame,
 };
+pub(crate) use types::{MediaTextureKey, TextUploads};
 pub use yuv::{BitDepth, EncodeYuvFormat, EncodeYuvLayout, YuvConverter};

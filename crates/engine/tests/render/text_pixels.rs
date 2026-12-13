@@ -95,7 +95,7 @@ pub fn frame_checked(
     media: &TestMedia,
     check: impl FnOnce(&[u32]),
 ) -> Frame {
-    render_inspecting(renderer, &scene.into(), 0.0, media, |_, bound| {
+    render_inspecting(renderer, &scene.into(), 0.0, media, |bound| {
         check(&glyph_modes(bound));
     })
 }

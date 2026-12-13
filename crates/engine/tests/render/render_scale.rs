@@ -258,19 +258,17 @@ fn a_renderer_moves_between_scales_without_stale_output() {
     let mut renderer = gpu.renderer();
     let full = render(&mut renderer, &composition, 0.0, &media);
 
-    let bound = renderer
-        .bind_frame(
-            &composition,
-            0.0,
-            &media,
-            lumen_engine::gpu::RenderTarget::Owned,
-        )
-        .expect("binds");
-    scaled(&mut renderer, 0.5);
-    assert!(
-        renderer.upload_frame(&bound).is_err(),
-        "a frame bound before the change is stale"
+    drop(
+        renderer
+            .bind_frame(
+                &composition,
+                0.0,
+                &media,
+                lumen_engine::gpu::RenderTarget::Owned,
+            )
+            .expect("binds"),
     );
+    scaled(&mut renderer, 0.5);
 
     let half = render(&mut renderer, &composition, 0.0, &media);
     let fresh = render(scaled(&mut gpu.renderer(), 0.5), &composition, 0.0, &media);
@@ -280,6 +278,13 @@ fn a_renderer_moves_between_scales_without_stale_output() {
         "half scale matches a new renderer's"
     );
 
+    let kept = renderer.output_desc().expect("a rendered frame");
+    scaled(&mut renderer, 0.5);
+    assert_eq!(
+        renderer.output_desc(),
+        Some(kept),
+        "the same scale changes nothing"
+    );
     let bound = renderer
         .bind_frame(
             &composition,
@@ -288,14 +293,13 @@ fn a_renderer_moves_between_scales_without_stale_output() {
             lumen_engine::gpu::RenderTarget::Owned,
         )
         .expect("binds");
-    scaled(&mut renderer, 0.5);
-    assert!(
-        renderer.upload_frame(&bound).is_ok(),
-        "the same scale changes nothing"
-    );
-    renderer.submit_frame(&bound).expect("submits");
+    bound.upload().expect("uploads").submit().expect("submits");
 
     scaled(&mut renderer, 1.0);
+    assert!(
+        renderer.output_desc().is_none(),
+        "a new scale drops what was recorded"
+    );
     let again = render(&mut renderer, &composition, 0.0, &media);
     assert!(
         again.rgba == full.rgba,

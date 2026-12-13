@@ -32,9 +32,9 @@ use crate::{
 #[cfg(feature = "ffmpeg")]
 use super::media::{GpuMediaFrameImporter, GpuMediaImports};
 use super::{
-    BoundFrame,
     color::WORKING_COLOR_FORMAT as WORKING,
     renderer::{MediaTextureCache, OutputEncoding, fit_frame_to_rgba8},
+    types::TextUploads,
 };
 use retention::Retention;
 use state::{RecordState, VideoUpload};
@@ -484,7 +484,7 @@ impl FrameGraph {
     }
 
     /// Records the frame, returning what it wrote for later upload.
-    pub(crate) fn record(&mut self, input: RecordInput<'_>) -> crate::Result<BoundFrame> {
+    pub(crate) fn record(&mut self, input: RecordInput<'_>) -> crate::Result<TextUploads> {
         let RecordInput {
             composition,
             frame,
@@ -541,7 +541,7 @@ impl FrameGraph {
                 settings,
                 retention: Retention::default(),
                 depth: crate::scope::Depth::default(),
-                bound: BoundFrame::new(),
+                text_uploads: TextUploads::default(),
                 text_atlas,
                 atlas_texture: &mut *atlas_texture,
                 #[cfg(feature = "ffmpeg")]
@@ -553,7 +553,7 @@ impl FrameGraph {
             };
             let output = cx.scope.output;
             let raster = cx.input(output.into());
-            let bound = cx.bound;
+            let text_uploads = cx.text_uploads;
             // A font loaded during the walk may have changed what it measured.
             if font_generation(media) == generation {
                 let raster = raster?;
@@ -561,7 +561,7 @@ impl FrameGraph {
                 let captured = std::mem::take(&mut self.state.pending_captures);
                 self.state.captures.extend(captured);
                 self.state.trim(&mut self.recorder, &self.budgets);
-                return Ok(bound);
+                return Ok(text_uploads);
             }
             if rebinds == settings.max_rebinds {
                 return Err(internal(&format!(
@@ -605,8 +605,8 @@ impl FrameGraph {
         Ok(())
     }
 
-    /// Drops what a frame that failed recorded, and lets go of the images and target it bound so
-    /// the media cache can free them.
+    /// Drops what a frame that won't be submitted recorded, lets go of the images and target it
+    /// bound so the media cache can free them, and frees the pooled textures it left idle.
     pub(crate) fn abandon_frame(&mut self) {
         self.drop_pending();
         self.state.retained.release_replaced(&mut self.recorder);
@@ -618,12 +618,13 @@ impl FrameGraph {
         self.state
             .media
             .forget_textures(&mut self.recorder, |last_used| last_used == tick);
-        if let Some(external) = &self.external {
+        if let Some(external) = self.external.take() {
             let key = Arc::as_ptr(&external.texture_arc()) as usize;
             if let Some(tex) = self.state.externals.remove(&key) {
                 self.recorder.forget(tex);
             }
         }
+        self.recorder.end_frame();
     }
 
     /// Builds every program a frame of `composition` may record with.
@@ -655,20 +656,22 @@ impl FrameGraph {
         Ok(())
     }
 
-    /// Makes the next frame recorded render into `external`.
-    pub(crate) fn set_external(&mut self, external: lumen_gpu::ExternalTexture) {
-        self.external = Some(external);
+    /// Makes the next frame recorded render into `external`, or into a texture of its own.
+    pub(crate) fn set_external(&mut self, external: Option<lumen_gpu::ExternalTexture>) {
+        self.external = external;
     }
 
-    /// Takes the target the frame was recorded for.
-    pub(crate) fn take_external(&mut self) -> Option<lumen_gpu::ExternalTexture> {
-        self.external.take()
+    /// The texture of the target the frame was recorded for.
+    pub(crate) fn external_texture(&self) -> Option<Arc<wgpu::Texture>> {
+        self.external
+            .as_ref()
+            .map(lumen_gpu::ExternalTexture::texture_arc)
     }
 
     /// Writes what the frame recorded to the GPU.
     pub(crate) fn upload(
         &mut self,
-        bound: &BoundFrame,
+        text: &TextUploads,
         atlas_texture: Option<&wgpu::Texture>,
     ) -> crate::Result<()> {
         for VideoUpload { tex, frame, size } in self.state.media.video_uploads.drain(..) {
@@ -697,9 +700,9 @@ impl FrameGraph {
             );
         }
         if let Some(atlas) = atlas_texture {
-            bound.write_atlas_regions(self.recorder.queue(), atlas);
+            text.write_atlas_regions(self.recorder.queue(), atlas);
         }
-        bound.mark_uploaded()?;
+        text.mark_uploaded()?;
         self.recorder.upload().map_err(gpu_error)?;
         self.forget_unbound_media();
         Ok(())
@@ -715,6 +718,7 @@ impl FrameGraph {
 
     /// Commits what the frame retained after submitting its passes, and sweeps what idled.
     pub(crate) fn finish_frame(&mut self) {
+        self.external = None;
         self.state.retained.pending.clear();
         self.state.mips.commit();
         self.state.retained.evict(
@@ -940,7 +944,7 @@ pub(crate) struct FrameCx<'a> {
     retention: Retention,
     /// How many nodes that count towards the depth limit the walk is recording inside.
     depth: crate::scope::Depth,
-    pub(crate) bound: BoundFrame,
+    pub(crate) text_uploads: TextUploads,
     text_atlas: &'a Arc<Mutex<lumen_text::GlyphAtlas>>,
     atlas_texture: &'a mut Option<Arc<wgpu::Texture>>,
     #[cfg(feature = "ffmpeg")]
@@ -1012,7 +1016,7 @@ impl<'a> FrameCx<'a> {
         let draw = text.bind(
             expr,
             &|family| composition.requires_font(family),
-            &mut self.bound,
+            &mut self.text_uploads,
             self.rec,
             &mut fallbacks,
             self.settings.max_text_glyphs,
@@ -1385,13 +1389,13 @@ impl<'a> FrameCx<'a> {
 
     /// The shared text atlas, begun for this frame.
     pub(crate) fn atlas(&mut self) -> crate::Result<TexRef> {
-        if self.bound.text_atlas.is_none() {
-            self.bound.text_atlas_frame = self
+        if self.text_uploads.text_atlas.is_none() {
+            self.text_uploads.text_atlas_frame = self
                 .text_atlas
                 .lock()
                 .map_err(|_| internal("text atlas lock was poisoned"))?
                 .begin_frame();
-            self.bound.text_atlas = Some(Arc::clone(self.text_atlas));
+            self.text_uploads.text_atlas = Some(Arc::clone(self.text_atlas));
         }
         if let Some(atlas) = self.st.text.atlas {
             return Ok(atlas);

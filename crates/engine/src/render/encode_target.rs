@@ -544,8 +544,8 @@ pub(super) fn render_raster(
         renderer.bind_frame(composition, frame, media_store, RenderTarget::Owned)
     })
     .map_err(failed)?;
-    timed(&mut timing.upload, || renderer.upload_frame(&bound)).map_err(failed)?;
-    timed(&mut timing.render, || renderer.submit_frame(&bound)).map_err(failed)
+    let uploaded = timed(&mut timing.upload, || bound.upload()).map_err(failed)?;
+    timed(&mut timing.render, || uploaded.submit()).map_err(failed)
 }
 
 /// The size of `raster`, which fails unless it is the renderer's `output` size.

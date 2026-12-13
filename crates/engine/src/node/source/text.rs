@@ -5,7 +5,7 @@ use std::{
 
 use crate::error::{LumenError, RenderError};
 use crate::expr::{ExpressionContext, GlyphScope};
-use crate::gpu::BoundFrame;
+use crate::gpu::TextUploads;
 use crate::gpu::frame_graph::{Staticness, held};
 use crate::node::vector::drawing::{clamp_length, clamp_weight};
 use crate::node::vector::{
@@ -511,7 +511,7 @@ impl TextInstance {
         &self,
         mut expr: ExpressionContext<'_>,
         required_font: &dyn Fn(&str) -> bool,
-        bound: &mut BoundFrame,
+        uploads: &mut TextUploads,
         rec: &mut lumen_gpu::Recorder,
         fallbacks: &mut Vec<String>,
         max_glyphs: usize,
@@ -659,7 +659,7 @@ impl TextInstance {
         }
         let mode = lumen_text::TextRenderMode::from(draw.render_mode);
         let atlas_started = trace_started.map(|_| trace_now_ms());
-        let mut atlas = bound
+        let mut atlas = uploads
             .text_atlas
             .as_ref()
             .expect("frame atlas")
@@ -710,7 +710,7 @@ impl TextInstance {
         }
         for upload in prepared.uploads {
             let [width, height] = upload.size;
-            bound.add_atlas_region(
+            uploads.add_atlas_region(
                 upload.pixels,
                 upload.origin,
                 lumen_gpu::Size::new(width, height),
@@ -834,7 +834,7 @@ impl TextInstance {
         #[cfg(feature = "test-hooks")]
         lists
             .into_iter()
-            .for_each(|list| bound.add_glyph_instances(list));
+            .for_each(|list| uploads.add_glyph_instances(list));
 
         if let Some(started) = trace_started {
             trace_text_bind(

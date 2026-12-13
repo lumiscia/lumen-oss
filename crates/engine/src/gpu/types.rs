@@ -183,21 +183,44 @@ pub(super) fn create_text_atlas_texture(
     })
 }
 
-/// A recorded frame, waiting to be uploaded and submitted.
-#[derive(Debug, Clone, Default)]
-pub struct BoundFrame {
-    /// Which recording this was, so that only the renderer's latest is uploaded.
-    pub(crate) sequence: u64,
+/// A recorded frame, waiting to be uploaded. It holds its renderer until it is submitted, so it is
+/// always the renderer's latest frame, and dropping it before then abandons it.
+pub struct BoundFrame<'r> {
+    pub(super) open: OpenFrame<'r>,
+    pub(super) text: TextUploads,
+}
+
+/// A frame written to the GPU, waiting to be submitted. Dropping it abandons it.
+pub struct UploadedFrame<'r>(pub(super) OpenFrame<'r>);
+
+impl std::fmt::Debug for BoundFrame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundFrame")
+            .field("text", &self.text)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for UploadedFrame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadedFrame").finish_non_exhaustive()
+    }
+}
+
+/// The renderer of a frame not yet submitted, which abandons the frame when dropped.
+pub(super) struct OpenFrame<'r>(pub(super) &'r mut super::GpuCompositionRenderer);
+
+/// What text placed in the atlas while a frame was recorded, for its upload.
+#[derive(Debug, Default)]
+pub(crate) struct TextUploads {
     atlas_regions: Vec<AtlasRegion>,
     #[cfg(feature = "test-hooks")]
     glyph_instances: Vec<lumen_text::GpuGlyphInstance>,
     pub(crate) text_atlas: Option<Arc<Mutex<lumen_text::GlyphAtlas>>>,
     pub(crate) text_atlas_frame: u64,
-    /// The texture of the external target the frame was recorded for.
-    pub(crate) external: Option<Arc<lumen_gpu::wgpu::Texture>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct AtlasRegion {
     data: Vec<u8>,
     origin: [u32; 3],
@@ -213,11 +236,7 @@ pub struct MediaTextureKey {
     pub height: u32,
 }
 
-impl BoundFrame {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
+impl TextUploads {
     /// Adds a region of tightly packed RGBA8 that text placed in the atlas this frame.
     pub(crate) fn add_atlas_region(
         &mut self,
@@ -278,17 +297,20 @@ impl BoundFrame {
         }
         Ok(())
     }
+}
 
+impl BoundFrame<'_> {
     /// How many regions text placed in the atlas this frame.
     #[cfg(feature = "test-hooks")]
     pub fn atlas_region_count(&self) -> usize {
-        self.atlas_regions.len()
+        self.text.atlas_regions.len()
     }
 
     /// Where each region text placed in the atlas this frame goes, and its size.
     #[cfg(feature = "test-hooks")]
     pub fn atlas_region_rects(&self) -> Vec<([u32; 2], [u32; 2])> {
-        self.atlas_regions
+        self.text
+            .atlas_regions
             .iter()
             .map(|region| {
                 (
@@ -302,6 +324,6 @@ impl BoundFrame {
     /// The glyph, stroke and decoration instances the frame draws, in draw order per text.
     #[cfg(feature = "test-hooks")]
     pub fn glyph_instances(&self) -> &[lumen_text::GpuGlyphInstance] {
-        &self.glyph_instances
+        &self.text.glyph_instances
     }
 }

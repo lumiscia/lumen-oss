@@ -1,11 +1,15 @@
 //! Output kept between frames: what static layers keep, and how it survives switches between
 //! layers, edits, external targets and the shared text atlas.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
 use lumen_engine::{
     composition::Composition,
     expr::evaluation_count,
     gpu::{GpuCompositionRenderer, RenderTarget},
 };
+use lumen_gpu::{ExternalTexture, wgpu};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -100,15 +104,14 @@ fn a_zero_budget_keeps_what_a_bound_frame_renders_with() {
     let media = TestMedia::default();
     let composition: Composition = static_under_animated().into();
     assert!(nonblank(&at(&mut renderer, &composition, 0.0)));
-    let bound = renderer
-        .bind_frame(&composition, 1.0, &media, RenderTarget::Owned)
-        .unwrap();
     renderer.set_cache_budgets(lumen_engine::gpu::CacheBudgets {
         pooled_textures: 0,
         ..renderer.cache_budgets()
     });
-    renderer.upload_frame(&bound).unwrap();
-    let raster = renderer.submit_frame(&bound).unwrap().raster;
+    let bound = renderer
+        .bind_frame(&composition, 1.0, &media, RenderTarget::Owned)
+        .unwrap();
+    let raster = bound.upload().unwrap().submit().unwrap().raster;
     let pixels = read_raster(&renderer, raster);
     assert!(pixels == uncached(&mut reference, &composition, 1.0));
     assert_eq!(pixel(&pixels, 20, 2), [200, 30, 30, 255]);
@@ -349,7 +352,7 @@ fn a_layer_past_the_retained_budget_renders_again_when_revisited() {
 }
 
 #[test]
-fn discarded_binds_keep_nothing_and_stale_uploads_are_still_rejected() {
+fn discarded_binds_keep_nothing() {
     let gpu = gpu();
     let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
     // `static_under_animated` with text for its static square.
@@ -368,11 +371,10 @@ fn discarded_binds_keep_nothing_and_stale_uploads_are_still_rejected() {
         let bound = renderer
             .bind_frame(&composition, frame, &media, RenderTarget::Owned)
             .unwrap();
-        renderer.upload_frame(&bound).unwrap();
-        let raster = renderer.submit_frame(&bound).unwrap().raster;
+        let raster = bound.upload().unwrap().submit().unwrap().raster;
         read_raster(renderer, raster)
     };
-    for (discarded, submitted) in [(0, 1), (2, 3)] {
+    for (discarded, submitted) in [(0, 1), (2, 3), (4, 5)] {
         renderer
             .bind_frame(&composition, discarded, &media, RenderTarget::Owned)
             .unwrap();
@@ -384,18 +386,118 @@ fn discarded_binds_keep_nothing_and_stale_uploads_are_still_rejected() {
         assert_eq!(pixel(&pixels, 20, 2), [200, 30, 30, 255]);
     }
     assert!(renderer.skipped_pass_count() > 0);
+}
 
-    let older = renderer
-        .bind_frame(&composition, 4, &media, RenderTarget::Owned)
-        .unwrap();
-    let current = renderer
-        .bind_frame(&composition, 5, &media, RenderTarget::Owned)
-        .unwrap();
-    let stale = renderer.upload_frame(&older).unwrap_err();
-    assert_eq!(stale.code(), "render.internal", "{stale}");
-    renderer.upload_frame(&current).unwrap();
-    let raster = renderer.submit_frame(&current).unwrap().raster;
-    assert!(read_raster(&renderer, raster) == uncached(&mut reference, &composition, 5.0));
+/// A canvas `width` wide with a square moving over a background.
+fn wide(width: u32) -> Composition {
+    scene(
+        (width, 16),
+        json!([
+            { "id": 1, "type": "background", "params": {
+                "paint": [200, 30, 30, 255], "width": width, "height": 16
+            } },
+            square(2, json!("=vec2(frame * 2, 6)"), 4, [30, 220, 60, 255]),
+            merge(3, &[1, 2]),
+        ]),
+    )
+    .frames(12)
+    .into()
+}
+
+#[test]
+fn dropped_binds_of_any_size_leave_nothing_pooled_under_a_zero_budget() {
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    renderer.set_cache_budgets(lumen_engine::gpu::CacheBudgets {
+        pooled_textures: 0,
+        ..renderer.cache_budgets()
+    });
+    let media = TestMedia::default();
+    let composition = wide(32);
+    let first = renderer
+        .render(&composition, 0, &media, RenderTarget::Owned)
+        .unwrap()
+        .raster;
+    assert!(renderer.cache_stats().pooled_textures > 0);
+    drop(
+        renderer
+            .bind_frame(&composition, 1, &media, RenderTarget::Owned)
+            .unwrap(),
+    );
+    assert!(read_raster(&renderer, first) == uncached(&mut reference, &composition, 0.0));
+    for width in [40, 48, 56] {
+        drop(
+            renderer
+                .bind_frame(&wide(width), 1, &media, RenderTarget::Owned)
+                .unwrap(),
+        );
+        assert_eq!(renderer.cache_stats().pooled_textures, 0, "width {width}");
+    }
+    assert!(at(&mut renderer, &composition, 2.0) == uncached(&mut reference, &composition, 2.0));
+}
+
+#[test]
+fn abandoned_external_frames_release_the_target_and_allow_a_retry() {
+    #[derive(Debug)]
+    enum Failure {
+        Unwind,
+        Forgotten,
+        Submit,
+    }
+    let gpu = gpu();
+    let (mut renderer, mut reference) = (gpu.renderer(), gpu.renderer());
+    renderer.set_cache_budgets(lumen_engine::gpu::CacheBudgets {
+        pooled_textures: 0,
+        ..renderer.cache_budgets()
+    });
+    let media = TestMedia::default();
+    let composition = wide(32);
+    let expected = uncached(&mut reference, &composition, 3.0);
+    let desc = reference.output_desc().unwrap();
+    for failure in [Failure::Unwind, Failure::Forgotten, Failure::Submit] {
+        let texture = Arc::new(renderer.gpu_renderer().device.create_texture(
+            &wgpu::TextureDescriptor {
+                label: Some("external target"),
+                size: desc.domain.storage_size.as_extent(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: desc.format,
+                usage: desc.usage | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        ));
+        let target = RenderTarget::External(ExternalTexture::new(Arc::clone(&texture)));
+        let bound = renderer
+            .bind_frame(&composition, 1, &media, target)
+            .unwrap();
+        match failure {
+            Failure::Unwind => {
+                let unwound = catch_unwind(AssertUnwindSafe(|| {
+                    let _bound = bound;
+                    panic!("a host fails with a frame bound");
+                }));
+                assert!(unwound.is_err());
+            }
+            Failure::Forgotten => std::mem::forget(bound),
+            Failure::Submit => {
+                let uploaded = bound.upload().unwrap();
+                texture.destroy();
+                assert!(uploaded.submit().is_err());
+                assert_eq!(Arc::strong_count(&texture), 1);
+            }
+        }
+        if !matches!(failure, Failure::Submit) {
+            assert!(Arc::strong_count(&texture) > 1, "the target is still held");
+        }
+        let rendered = at(&mut renderer, &composition, 3.0);
+        assert!(rendered == expected, "{failure:?}");
+        assert_eq!(
+            Arc::strong_count(&texture),
+            1,
+            "the renderer let the target go, {failure:?}"
+        );
+    }
 }
 
 #[test]
