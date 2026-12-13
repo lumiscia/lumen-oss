@@ -67,7 +67,7 @@ const DEFAULT_FPS: f64 = 30.0;
 
 /// The `major.minor` of the Lumen release line this engine reads. A composition's
 /// `lumenSchemaVersion` must name it, as `major.minor` or `major.minor.patch`.
-pub const SCHEMA_VERSION: &str = "0.7";
+pub const SCHEMA_VERSION: &str = "0.8";
 
 /// A struct read only from a JSON object. A derived `Deserialize` alone also reads a positional
 /// array, which the schema rejects.
