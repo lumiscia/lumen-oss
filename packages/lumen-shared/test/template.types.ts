@@ -90,6 +90,12 @@ const placed = card.place({ props: { photo: "a.png", reel: "b.mp4" }, track_id: 
 new Composition({ compositions: [card] }).addAudio(placed.audio).addNode(placed.visual);
 // @ts-expect-error asset props are bound by every placement
 card.place({ track_id: "sfx" });
+// @ts-expect-error playback options do not make the asset props optional
+card.place({ reverse: true, duration_frames: 10, props: { photo: "a.png" } });
+// @ts-expect-error a placement takes only declared props
+card.place({ props: { photo: "a.png", reel: "b.mp4", titel: "Shapes" } });
+// @ts-expect-error speed is not a placement option
+plain.place({ start_frame: 10, speed: 2 });
 // @ts-expect-error a placement's gain is a number or an expression
 card.place({ props: { photo: "a.png", reel: "b.mp4" }, gain: "loud" });
 defineComposition({
