@@ -1,6 +1,8 @@
 # Migrating to Lumen 0.8
 
-Lumen 0.8 changes the composition document, the TypeScript builder and the browser preview's options. There is no migration tool and no compatibility layer. A 0.7 document that uses only unchanged nodes and keys still loads, `lumenSchemaVersion: "0.7"` included. One that uses a changed field fails to load: a removed node param is `node.unknown_param` at that param, a removed audio clip key is `document.invalid` at the first such key, and a media source the document doesn't declare is `asset.undeclared`. 0.7 TypeScript that uses a changed API fails to type-check. This guide lists each change with the code before and after.
+Lumen 0.8 changes the composition document, the TypeScript builder and the browser preview's options. There is no migration tool and no compatibility layer. The 0.8 engine rejects documents that explicitly declare a 0.7 schema, even when every node is unchanged. Regenerate documents with the 0.8 builder, or migrate the fields below and update `lumenSchemaVersion` to `"0.8"`. The field remains optional.
+
+The engine checks the rest of the document separately. A removed node param is `node.unknown_param` at that param, a removed audio clip key is `document.invalid` at the first such key, and a media source the document doesn't declare is `asset.undeclared`. 0.7 TypeScript that uses a changed API fails to type-check. This guide lists each change with the code before and after.
 
 ## Imports
 
