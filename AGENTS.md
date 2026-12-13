@@ -51,4 +51,4 @@
 - Fix shared bugs on the oldest affected active line first. After a patch ships, merge `main` forward into each newer integration branch by PR. If conflicts need resolving, use `sync/main-into-X.Y.Z` and preserve the merge commit.
 - Keep patches compatible with the existing composition schema. Use patch changesets for fixes. For internal source edits with no release impact, use `pnpm changeset --empty`. Leave package and schema version bumps to Version Packages on `main`.
 - Integration PRs run a lightweight release check. Run focused tests before merging and check full CI on the latest integration push before promotion.
-- Promote to `main` by PR with full CI. Prefer rebase merge for a linear batch of fixes. Squash the promotion if merge commits prevent a clean rebase. Enter or exit beta in a separate PR on `main`.
+- Promote to `main` by PR with full CI. Prefer rebase merge for a linear batch of fixes. Squash the promotion if merge commits prevent a clean rebase. Run both release workflows on `main`. For betas, give Version Packages the full beta version from the integration line, then give Release its run ID. Keep prerelease state off both branches.

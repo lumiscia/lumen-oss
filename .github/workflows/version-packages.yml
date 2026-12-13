@@ -2,6 +2,10 @@ name: Version Packages
 
 on:
   workflow_dispatch:
+    inputs:
+      beta:
+        description: "Optional beta version (e.g. 0.8.0-beta.0) from integration/X.Y.Z. Leave blank for main."
+        type: string
 
 concurrency:
   group: version-packages
@@ -15,12 +19,26 @@ permissions:
 jobs:
   version:
     name: Version Packages
-    # The release branch and its pull request always target main.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      BETA: ${{ inputs.beta }}
+      RELEASE_BRANCH: ${{ inputs.beta && format('changeset-release/beta-{0}', github.run_id) || 'changeset-release/main' }}
 
     steps:
       - uses: actions/checkout@v5
+
+      - name: Select tested integration commit
+        if: inputs.beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$BETA" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.(0|[1-9][0-9]*)$ ]] || exit 1
+          branch="integration/${BETA%-beta.*}"
+          git fetch --depth=1 origin "refs/heads/$branch"
+          sha=$(git rev-parse FETCH_HEAD)
+          bash .github/scripts/require-check.sh ci.yml "$branch" "$sha" push
+          git switch --detach "$sha"
 
       - uses: pnpm/action-setup@v4
 
@@ -32,8 +50,33 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Enter beta on the candidate only
+        if: inputs.beta
+        run: |
+          pnpm changeset pre enter beta
+          # Each candidate starts from stable manifests. Changesets increments the previous beta.
+          number=${BETA##*.}
+          if (( number > 0 )); then
+            previous="${BETA%.*}.$((number - 1))"
+            git ls-remote --exit-code origin "refs/tags/v$previous"
+            node - "$previous" <<'EOF'
+          const fs = require("node:fs");
+          for (const name of require("./.changeset/config.json").fixed[0]) {
+            const path = `./packages/${name.split("/")[1]}/package.json`;
+            fs.writeFileSync(path, JSON.stringify({ ...require(path), version: process.argv[2] }, null, 2) + "\n");
+          }
+          EOF
+          fi
+
       - name: Apply changesets
-        run: pnpm release:version
+        run: |
+          pnpm release:version
+          version=$(node -p "require('./packages/lumen-types/package.json').version")
+          if [[ -n "$BETA" ]]; then
+            [[ "$version" == "$BETA" ]]
+          else
+            [[ "$version" != *-* && ! -f .changeset/pre.json ]]
+          fi
 
       # A new release line moves the schema version, which rewrites fixtures and docs and
       # regenerates the definitions with the Rust generator. Other releases skip all of it.
@@ -68,18 +111,23 @@ jobs:
             exit 1
           fi
 
-      - name: Create or update version pull request
+      - name: Commit version changes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_BRANCH: changeset-release/main
           RELEASE_TITLE: "chore: version packages"
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin "$RELEASE_BRANCH":"refs/remotes/origin/$RELEASE_BRANCH" || true
           git checkout -B "$RELEASE_BRANCH"
           git add .
-          git commit -m "$RELEASE_TITLE"
+          git commit -m "$RELEASE_TITLE${BETA:+ for $BETA}"
+          if [[ -n "$BETA" ]]; then
+            git push origin "$RELEASE_BRANCH"
+            git rev-parse HEAD > "$RUNNER_TEMP/candidate"
+            echo "Prepared $BETA at $(git rev-parse HEAD). Use beta_run=$GITHUB_RUN_ID in Release after checks pass." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch origin "$RELEASE_BRANCH":"refs/remotes/origin/$RELEASE_BRANCH" || true
           git push --force-with-lease=refs/heads/"$RELEASE_BRANCH" origin "$RELEASE_BRANCH"
 
           pr_number="$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number')"
@@ -89,10 +137,17 @@ jobs:
             gh pr create --base main --head "$RELEASE_BRANCH" --title "$RELEASE_TITLE" --body "Version packages from pending changesets."
           fi
 
+      - name: Record the beta commit for Release
+        if: inputs.beta
+        uses: actions/upload-artifact@v7
+        with:
+          name: beta-commit
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
       - name: Trigger release branch checks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_BRANCH: changeset-release/main
         run: |
           gh workflow run ci.yml --ref "$RELEASE_BRANCH"
           gh workflow run dry-release.yml --ref "$RELEASE_BRANCH"

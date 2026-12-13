@@ -47,8 +47,8 @@ function checkPullRequest(base: string, head: string) {
   const files = git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD")
     .split("\0")
     .filter(Boolean);
-  if (files.includes(".changeset/pre.json") && (base !== "main" || files.length !== 1)) {
-    throw new Error("Enter or exit prerelease mode in a dedicated PR to main.");
+  if (files.includes(".changeset/pre.json")) {
+    throw new Error("Use the beta input of Version Packages to prepare a prerelease.");
   }
 
   const promotion = internal && base === "main" ? integrationVersion(head) : undefined;
