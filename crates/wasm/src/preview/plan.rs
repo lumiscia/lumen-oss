@@ -34,6 +34,7 @@ impl PreviewState {
         let protected = self
             .composition
             .as_ref()
+            .filter(|_| self.reads_frames)
             .and_then(|composition| {
                 collect_frame_requirements(composition, media, self.current_frame).ok()
             })
@@ -58,7 +59,8 @@ impl PreviewState {
         } else {
             end - first
         };
-        (0..remaining.min(i64::from(self.lookahead))).map(move |offset| {
+        let lookahead = if self.reads_frames { self.lookahead } else { 0 };
+        (0..remaining.min(i64::from(lookahead))).map(move |offset| {
             let position = first + offset;
             if position >= end {
                 (start + (position - start).rem_euclid(end - start)) as u32

@@ -10,6 +10,7 @@ use lumen_engine::{
     media::{
         AssetKind, MediaMetadata, VideoMetadata, check_font_files, collect_frame_requirements,
     },
+    node::NodeKind,
 };
 use wasm_bindgen::prelude::*;
 
@@ -45,6 +46,7 @@ enum GpuSlot {
 
 struct PreviewState {
     composition: Option<Composition>,
+    reads_frames: bool,
     gpu: GpuSlot,
     gpu_generation: u64,
     render_canvas: Option<JsValue>,
@@ -65,6 +67,7 @@ impl Default for PreviewState {
     fn default() -> Self {
         Self {
             composition: None,
+            reads_frames: false,
             gpu: GpuSlot::Empty,
             gpu_generation: 0,
             render_canvas: None,
@@ -84,6 +87,7 @@ impl PreviewState {
     /// Unloads everything and destroys the GPU device; an in-flight device request is discarded.
     fn clear(&mut self) {
         self.composition = None;
+        self.reads_frames = false;
         self.gpu = GpuSlot::Empty;
         self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.render_canvas = None;
@@ -99,6 +103,11 @@ impl PreviewState {
         self.height = composition.render_settings().height as usize;
         self.duration_frames = composition.timeline().duration_frames;
         self.fps = composition.timeline().fps();
+        // Only media_in reads image or video frames, including inside templates.
+        self.reads_frames = std::iter::once(composition.graph())
+            .chain(composition.compositions().values().map(|t| &t.scene.graph))
+            .flat_map(|graph| graph.nodes.values())
+            .any(|node| matches!(node, NodeKind::MediaIn(_)));
         self.composition = Some(composition);
         self.invalidate_renderer();
         self.current_frame = 0;
