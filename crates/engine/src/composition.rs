@@ -5,7 +5,7 @@ mod expressions;
 mod nesting;
 mod timing;
 
-pub(crate) use assets::{MetadataRead, metadata_reads, unused_assets};
+pub(crate) use assets::{MetadataRead, MetadataReads, check_assets};
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -285,13 +285,17 @@ impl PropDef {
     }
 }
 
+pub(crate) fn can_read_as(declared: AssetKind, read: AssetKind) -> bool {
+    declared == read || (declared == AssetKind::Video && read == AssetKind::Audio)
+}
+
 /// The kinds among `reads` that an asset of `kind` is read as: its own, and the sound of a
 /// video where audio is read, since a video file can carry an audio stream.
 pub(crate) fn asset_reads(kind: AssetKind, reads: &[AssetKind]) -> Vec<AssetKind> {
     reads
         .iter()
         .copied()
-        .filter(|read| *read == kind || (kind == AssetKind::Video && *read == AssetKind::Audio))
+        .filter(|&read| can_read_as(kind, read))
         .collect()
 }
 
@@ -340,10 +344,12 @@ pub(crate) fn media_expression_problem(
     let def = props?.get(name)?;
     let wanted = reads.first().map_or("image", |kind| kind.name());
     match def.kind {
-        PropKind::Asset(kind) if asset_reads(kind, reads).is_empty() => Some(format!(
-            "asset prop `{name}` holds {kind}, and this param reads {}",
-            asset_kind_list(reads)
-        )),
+        PropKind::Asset(kind) if !reads.iter().any(|&read| can_read_as(kind, read)) => {
+            Some(format!(
+                "asset prop `{name}` holds {kind}, and this param reads {}",
+                asset_kind_list(reads)
+            ))
+        }
         PropKind::Asset(_) => None,
         other => Some(format!(
             "`={source}` reads {} prop `{name}`; media is read from an asset prop, declared as \
@@ -601,7 +607,14 @@ impl CompositionBuilder {
     /// graphs, the clips that instantiate templates, the props its expressions read, that no
     /// template instantiates itself, the defaults of template props, its audio timeline, its
     /// shaders, and that the media it reads is declared in `assets`.
-    pub fn build(mut self) -> Result<Composition, Vec<LumenError>> {
+    pub fn build(self) -> Result<Composition, Vec<LumenError>> {
+        self.build_with_assets(None)
+    }
+
+    pub(crate) fn build_with_assets(
+        mut self,
+        checked: Option<assets::AssetProblems>,
+    ) -> Result<Composition, Vec<LumenError>> {
         let validated = self.validate();
         let shaders = match (validated, resolve_shaders(&mut self)) {
             (Ok(()), Ok(shaders)) => shaders,
@@ -615,7 +628,9 @@ impl CompositionBuilder {
             }
         };
         let (shaders, shader_sources) = shaders;
-        assets::assign_media_kinds(&mut self);
+        checked
+            .unwrap_or_else(|| check_assets(&self, None, None))
+            .finish(&mut self)?;
         self.scene.graph.index_reads();
         for template in self.compositions.values_mut() {
             template.scene.graph.index_reads();
@@ -632,10 +647,6 @@ impl CompositionBuilder {
                 .collect(),
             parts: self,
         };
-        let asset_errors = assets::asset_problems(&composition);
-        if !asset_errors.is_empty() {
-            return Err(asset_errors);
-        }
         compile_recorded_shaders(&composition)?;
         Ok(composition)
     }

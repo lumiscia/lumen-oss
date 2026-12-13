@@ -153,14 +153,13 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
         ("song", AssetKind::Audio),
     ]
     .map(|(name, kind)| (name.to_string(), kind));
-    assert_eq!(
-        dependencies(&root).unwrap().metadata,
-        BTreeMap::from(expected.clone())
-    );
+    let dependencies = dependencies(&root).unwrap();
+    assert_eq!(dependencies.metadata, BTreeMap::from(expected.clone()));
     let (composition, asked) = parse(&root);
     assert_eq!(asked, expected);
 
     let composition = composition.unwrap();
+    assert_eq!(dependencies.inventory, composition.media_dependencies());
     assert_eq!(composition.timeline().duration_frames, 301);
     let crate::audio::AudioContent::Media(song) = &composition.audio().unwrap().clips[0].content
     else {
@@ -369,4 +368,82 @@ fn a_check_without_media_evaluates_no_metadata() {
         errors.len() == 1 && errors[0].contains("gives 0; it must be from 1"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn browser_fonts_come_from_declarations_while_host_fonts_must_resolve() {
+    let root = document(
+        json!([
+            { "id": 1, "type": "text", "params": { "content": "a", "font_family": "Display" } },
+            { "id": 2, "type": "text", "params": { "content": "b", "font_family": "System" } },
+            { "id": 3, "type": "text", "params": { "content": "c", "font_family": "Roboto" } }
+        ]),
+        json!({ "assets": { "Display": "font", "spare/~": "image" } }),
+    );
+    let json = format!("\u{feff}{root}");
+    let browser = super::check_with_declared_fonts(&json);
+    let composition = super::parse_value(&root).unwrap();
+    let host = super::check_composition(
+        &composition,
+        &root,
+        Some(&|family| family == "System"),
+        None,
+    );
+    let paths = |diagnostics: Vec<crate::diagnostic::Diagnostic>| {
+        diagnostics
+            .into_iter()
+            .map(|d| (d.code, d.path))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(browser),
+        [
+            ("font.fallback", "/nodes/1/params/font_family".to_string()),
+            ("asset.unused", "/assets/spare~1~0".to_string()),
+        ]
+    );
+    assert_eq!(
+        paths(host),
+        [
+            ("media.not_found", "/nodes/0/params/font_family".to_string()),
+            ("asset.unused", "/assets/spare~1~0".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn metadata_errors_precede_source_errors_and_rebuilding_checks_both() {
+    let mut root = document(
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "logo" } }]),
+        json!({ "timeline": { "duration_frames": "=media_frames('intro')" } }),
+    );
+    let mut builder = parse(&root).0.unwrap().into_builder();
+    builder.assets.clear();
+    let errors = builder.build().unwrap_err();
+    let diagnostics = super::ParseError::new(&root, errors).into_diagnostics();
+    let paths: Vec<_> = diagnostics
+        .iter()
+        .map(|d| (d.code, d.path.as_str()))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("asset.undeclared", "/nodes/0/params/source"),
+            ("asset.undeclared", "/timeline/duration_frames"),
+        ]
+    );
+
+    root["assets"] = json!({});
+    let (parsed, asked) = parse(&root);
+    assert!(asked.is_empty());
+    let errors = parsed.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("asset.undeclared /timeline/duration_frames:"));
+
+    root["assets"]["intro"] = json!("video");
+    let (parsed, asked) = parse(&root);
+    assert_eq!(asked, [("intro".to_string(), AssetKind::Video)]);
+    let errors = parsed.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("asset.undeclared /nodes/0/params/source:"));
 }
