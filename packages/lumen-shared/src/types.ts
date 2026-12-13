@@ -34,7 +34,7 @@ import type {
 
 import type { Composition } from "./composition.js";
 import type { DefinedProps } from "./template.js";
-import type { Expr, Vec3Value } from "./expression.js";
+import type { Expr, FunctionDefinition, Vec3Value } from "./expression.js";
 
 export interface CompositionOptions<Assets extends AssetRefRecord = AssetRefRecord> {
   /**
@@ -544,6 +544,13 @@ export type TimelineInput<TDuration = number | Expr<number>> = { readonly fps?: 
     }
 );
 
+export type AudioClips = readonly (AudioClipOptions | CompositionAudioOptions)[];
+
+/** A list of clips is shorthand for `{ clips }`. */
+export type AudioInput =
+  | AudioClips
+  | { readonly tracks?: readonly AudioTrackOptions[]; readonly clips?: AudioClips };
+
 /** A template's timeline, whose duration is a number. */
 export type TemplateTimelineInput = TimelineInput<number>;
 
@@ -855,8 +862,9 @@ interface TemplateSettings<
    * `duration_seconds` needs `fps`.
    */
   readonly timeline?: TemplateTimelineInput;
-  /** Media clips and the audio of placed definitions, as `addAudio` takes them. */
-  readonly audio?: readonly (AudioClipOptions | CompositionAudioOptions)[];
+  /** Registered on the root together with this definition. */
+  readonly functions?: readonly FunctionDefinition[];
+  readonly audio?: AudioInput;
 }
 
 export interface CompositionDefinitionOptions<
@@ -878,7 +886,7 @@ export interface RootDefinitionOptions<
   TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
 > extends TemplateSettings<TAssets, TDefinitions> {
   readonly props?: DefinedProps<TProps>;
-  readonly root: TSource & object;
+  readonly root: Exclude<TSource, number>;
   readonly build?: never;
 }
 

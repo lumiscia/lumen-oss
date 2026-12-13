@@ -1,10 +1,10 @@
 import type { AssetRefRecord } from "@lumiscia/lumen-types";
 
-import { Composition } from "./composition.js";
+import { Composition, addDeclarations } from "./composition.js";
+import type { FunctionDefinition } from "./expression.js";
 import type {
   AnyCompositionDefinition,
-  AudioClipOptions,
-  CompositionAudioOptions,
+  AudioInput,
   CompositionOptions,
   DefinitionAssets,
   NodeSource,
@@ -14,9 +14,10 @@ export interface RootOptions<
   Assets extends AssetRefRecord = AssetRefRecord,
   TDefinitions extends readonly AnyCompositionDefinition[] = readonly AnyCompositionDefinition[],
 > extends Omit<CompositionOptions<Assets>, "audio" | "compositions"> {
-  readonly root: NodeSource<"raster"> & object;
-  /** Media clips and the audio of placed definitions, as `addAudio` takes them. */
-  readonly audio?: readonly (AudioClipOptions | CompositionAudioOptions)[];
+  readonly root: Exclude<NodeSource<"raster">, number>;
+  /** Expression functions created with `fn`. */
+  readonly functions?: readonly FunctionDefinition[];
+  readonly audio?: AudioInput;
   /**
    * The definitions the composition places. They register with the definitions they list in
    * turn, and their assets join `assets`.
@@ -34,6 +35,7 @@ export function composition<
   const TDefinitions extends readonly AnyCompositionDefinition[] = readonly [],
 >({
   root,
+  functions,
   audio,
   ...options
 }: RootOptions<Assets, TDefinitions>): Composition<Assets & DefinitionAssets<TDefinitions>> {
@@ -42,6 +44,6 @@ export function composition<
   const result = new Composition(options as CompositionOptions) as Composition<
     Assets & DefinitionAssets<TDefinitions>
   >;
-  for (const clip of audio ?? []) result.addAudio(clip);
+  for (const clip of addDeclarations(result, functions, audio)) result.addAudio(clip);
   return result.addOutput(root);
 }

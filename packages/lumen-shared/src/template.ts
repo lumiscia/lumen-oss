@@ -10,6 +10,7 @@ import type {
 } from "@lumiscia/lumen-types";
 
 import {
+  addDeclarations,
   clipDefinition,
   recordDefinition,
   registry,
@@ -144,6 +145,7 @@ export function defineComposition<
     throw new TypeError("A template takes exactly one of `root` and `build`.");
   }
   const composition = templateComposition(name, compositions);
+  const clips = addDeclarations(composition, options.functions, options.audio);
   let props: PropDeclarations;
   let root: TSource;
   if (options.build !== undefined) {
@@ -158,7 +160,7 @@ export function defineComposition<
     props = options.props?.[declarations] ?? {};
     root = options.root;
   }
-  for (const clip of options.audio ?? []) composition.addAudio(clip);
+  for (const clip of clips) composition.addAudio(clip);
   // A template's `media_output` may read a scene too.
   composition.addOutput(root as NodeSource<"raster">);
 
