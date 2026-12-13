@@ -1,5 +1,9 @@
 # @lumiscia/lumen-cli-linux-x64
 
+## 0.8.0-beta.1
+
+No changes in this release.
+
 ## 0.7.1
 
 No changes in this release.
