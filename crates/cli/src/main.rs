@@ -130,7 +130,7 @@ fn print_warnings(diagnostics: &[Diagnostic]) {
 
 fn run(args: &RenderArgs) -> Result<()> {
     let plan = args.plan()?;
-    let composition = load_composition(&args.source)?;
+    let composition = load_composition(&args.source, true)?;
     let render_plan = args.render_plan(&plan.output, &composition)?;
     let media_store = args
         .source
@@ -163,12 +163,20 @@ fn run(args: &RenderArgs) -> Result<()> {
     )
 }
 
-/// The composition `source` names, with the metadata of the media its expressions read.
-fn load_composition(source: &SourceArgs) -> Result<Composition> {
+/// Load the composition and its metadata. Only render reports document warnings.
+fn load_composition(source: &SourceArgs, warn: bool) -> Result<Composition> {
+    use lumen_engine::json;
+
     let raw = source.read_composition()?;
     let media_store = source.media_store()?.explaining_missing_sources();
-    lumen_engine::json::read_document(&raw)
-        .and_then(|root| lumen_engine::json::parse_value_with_store(&root, &media_store))
+    json::read_document(&raw)
+        .and_then(|root| {
+            let composition = json::parse_value_with_store(&root, &media_store)?;
+            if warn {
+                print_warnings(&json::check_composition(&composition, &root, None, None));
+            }
+            Ok(composition)
+        })
         .with_context(|| format!("failed to parse composition {}", source.composition_name()))
 }
 

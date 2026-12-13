@@ -37,6 +37,7 @@ fn write_composition(directory: &Path) -> PathBuf {
     let composition = json!({
         "timeline": { "fps": 30, "duration_frames": 30 },
         "render_settings": { "width": 64, "height": 48 },
+        "assets": { "spare.png": "image" },
         "nodes": [
             {
                 "id": 1,
@@ -115,6 +116,14 @@ fn writes_stills_sequences_and_ranged_videos() {
             output.status.success(),
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr
+                .matches("warning asset.unused at /assets/spare.png:")
+                .count(),
+            1,
+            "{stderr}"
         );
         String::from_utf8(output.stdout).expect("utf-8 stdout")
     };

@@ -193,7 +193,7 @@ fn sample_frames(range: Range<u32>, count: u32) -> Vec<u32> {
 
 pub(crate) fn preview(args: &PreviewArgs) -> Result<()> {
     let format = SheetFormat::of(&args.output)?;
-    let composition = load_composition(&args.source)?;
+    let composition = load_composition(&args.source, false)?;
     let output = RenderOutput {
         format: OutputFormat::PngSequence,
         frames: args.frames.unwrap_or_default(),
