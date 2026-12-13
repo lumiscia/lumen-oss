@@ -1,7 +1,8 @@
 import type { AssetKind } from "@lumiscia/lumen-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PreviewInventory } from "../src/media/dependencies.js";
+import { probeAudio } from "../src/media/indexed-media.js";
+import type { PreviewInventory, PreviewInput } from "../src/media/dependencies.js";
 import type { FileMediaKind } from "../src/media/types.js";
 import type { LumenPreviewBindings } from "../src/runtime.js";
 import {
@@ -19,6 +20,7 @@ function deferred<T = void>() {
 }
 
 const video = vi.hoisted(() => ({
+  audioIndex: vi.fn<() => Promise<unknown>>(),
   disposed: 0,
   /** Holds back every frame decode until it resolves, when set. */
   frames: null as Promise<void> | null,
@@ -33,6 +35,7 @@ vi.mock("../src/media/video-session.js", async (original) => ({
     constructor(readonly streamId: string) {
       video.opened += 1;
     }
+    audioIndex = video.audioIndex;
     async loadMetadata() {
       await video.metadata.get(this.streamId);
       return { fps: 30, frameCount: 30, height: 1, width: 1 };
@@ -46,6 +49,11 @@ vi.mock("../src/media/video-session.js", async (original) => ({
     }
   },
 }));
+
+vi.mock("../src/media/indexed-media.js", async (original) => {
+  const actual = await original<typeof import("../src/media/indexed-media.js")>();
+  return { ...actual, probeAudio: vi.fn(actual.probeAudio) };
+});
 
 const calls: string[] = [];
 const drawn: string[] = [];
@@ -221,12 +229,15 @@ function needs(json: string, assets: [source: string, kind: AssetKind][]) {
 const sent: LumenPreviewWorkerEvent[] = [];
 let receive: (data: LumenPreviewWorkerCommand) => void = () => {};
 
-function load(loadId: number, compositionJson: string, media: string[] = []) {
+function load(loadId: number, compositionJson: string, media: (string | PreviewInput)[] = []) {
+  const changed = media.map((input) =>
+    typeof input === "string" ? { name: input, source: `https://a.test/${input}` } : input,
+  );
   receive({
-    changed: media.map((name) => ({ name, source: `https://a.test/${name}` })),
+    changed,
     clock: { atEpochMs: 0, originMs: 0, rate: 0 },
     compositionJson,
-    names: media,
+    names: changed.map((input) => input.name),
     loadId,
     type: "load",
   });
@@ -253,6 +264,8 @@ async function startWorker() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  video.audioIndex.mockReset();
+  vi.mocked(probeAudio).mockClear();
   calls.length = 0;
   drawn.length = 0;
   shown.length = 0;
@@ -339,21 +352,80 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn.at(-1)).toBe("B");
   });
 
-  it("leaves standalone audio to Web Audio without a video index", async () => {
-    gpuReady.resolve();
-    await startWorker();
-    receive({
-      type: "engine-call",
-      requestId: 7,
-      call: { kind: "audio-index", blob: new Blob(["RIFF....WAVE"]) },
+  describe("a movie's audio index", () => {
+    async function probeSong(source: Blob | string) {
+      gpuReady.resolve();
+      await startWorker();
+      needs("A", [["song", "audio"]]);
+      Object.assign(inventories.get("A")!, { assets: { song: "video" } });
+      load(1, "A", [{ name: "song", source }]);
+      await settle();
+      const request = sent.find((event) => event.type === "audio-source");
+      if (request?.type !== "audio-source") throw new Error("missing song");
+      const blob =
+        source instanceof Blob ? structuredClone(request.input) : new Blob(["RIFF....WAVE"]);
+      if (!(blob instanceof Blob)) throw new Error("expected a Blob");
+      const probe = (requestId: number) =>
+        receive({
+          call: { audioRequest: request.requestId, blob, kind: "audio-index" },
+          requestId,
+          type: "engine-call",
+        });
+      probe(1);
+      await settle();
+      return probe;
+    }
+
+    it("uses the picture index even when setup finishes after the page requests it", async () => {
+      const pending = deferred<{ packets: Float64Array }>();
+      video.audioIndex.mockReturnValue(pending.promise);
+      await probeSong(new Blob(["movie"]));
+      const result = { packets: new Float64Array(7) };
+      pending.resolve(result);
+      await settle();
+      expect(sent).toContainEqual({
+        type: "engine-call-settled",
+        requestId: 1,
+        error: null,
+        result,
+      });
+      expect(probeAudio).not.toHaveBeenCalled();
     });
-    await settle();
-    expect(sent).toContainEqual({
-      type: "engine-call-settled",
-      requestId: 7,
-      error: null,
-      result: null,
-    });
+
+    it.each(["https://a.test/song", new Blob(["RIFF....WAVE"])])(
+      "leaves standalone sound to Web Audio when no index is shared (%s)",
+      async (source) => {
+        await probeSong(source);
+        expect(probeAudio).toHaveBeenCalledTimes(1);
+        expect(sent).toContainEqual({
+          type: "engine-call-settled",
+          requestId: 1,
+          error: null,
+          result: null,
+        });
+      },
+    );
+
+    it.each(["unload", "cancel"] as const)(
+      "stops a pending probe on %s without opening the page's Blob",
+      async (action) => {
+        const pending = deferred<undefined>();
+        video.audioIndex.mockReturnValue(pending.promise);
+        const probe = await probeSong(new Blob(["movie"]));
+        expect(video.audioIndex).toHaveBeenCalledTimes(1);
+        if (action === "unload") {
+          receive({ loadId: 2, type: "unload" });
+          probe(2);
+        } else receive({ requestId: 1, type: "cancel-audio-index" });
+        pending.resolve(undefined);
+        await settle();
+        const replies = sent.filter((event) => event.type === "engine-call-settled");
+        expect(replies).toHaveLength(action === "unload" ? 2 : 1);
+        for (const reply of replies)
+          expect(reply).toMatchObject({ result: null, error: expect.anything() });
+        expect(probeAudio).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it("mixes chunks from the audio sources it holds, sending the samples back", async () => {

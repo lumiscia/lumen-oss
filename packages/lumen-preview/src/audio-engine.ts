@@ -1,3 +1,4 @@
+import type { AudioIndexProbe } from "./audio-decode.js";
 import { toMediaError, type LumenMediaError } from "./media/errors.js";
 import type { MediaSourceInput } from "./media/types.js";
 import {
@@ -37,10 +38,6 @@ export interface LumenAudioMixer {
 /** The engine's options, with its mixer and where its worklet is served. */
 export interface LumenAudioEngineConfig extends LumenAudioEngineOptions {
   mixer: LumenAudioMixer;
-  probeAudio?: (
-    blob: Blob,
-    signal: AbortSignal,
-  ) => Promise<import("./audio-decode.js").AudioIndex | null>;
   workletUrl: string;
 }
 
@@ -79,6 +76,7 @@ type AudioSourceEntry = {
   failure: Promise<LumenMediaError | null>;
   /** The mixer holds samples under this id, possibly from the source this entry replaced. */
   mixed: boolean;
+  probe: AudioIndexProbe | undefined;
   source: MediaSourceInput;
 };
 
@@ -143,15 +141,16 @@ export class LumenAudioEngine {
 
   /**
    * Decodes `source` for the clips that play `id`, replacing what `id` held, and restarts the mix
-   * at its position to add it. Rejects with a media error when it can't be decoded, and the clips
+   * at its position to add it. A movie's sound is timed from its picture by what `probe` indexes.
+   * Rejects with a media error when it can't be decoded, and the clips
    * then play silent. Resolves without effect once `removeSource` or another `loadSource` of `id`
    * replaces it, which aborts its fetch.
    */
-  async loadSource(id: string, source: MediaSourceInput): Promise<void> {
+  async loadSource(id: string, source: MediaSourceInput, probe?: AudioIndexProbe): Promise<void> {
     if (this.#disposed) {
       return;
     }
-    const entry = this.#startSourceLoad(id, source, this.#sources.get(id));
+    const entry = this.#startSourceLoad(id, source, probe, this.#sources.get(id));
     const failure = await entry.failure;
     if (failure) throw failure;
   }
@@ -166,6 +165,7 @@ export class LumenAudioEngine {
   #startSourceLoad(
     id: string,
     source: MediaSourceInput,
+    probe: AudioIndexProbe | undefined,
     replaced: AudioSourceEntry | undefined,
   ): AudioSourceEntry {
     replaced?.abort.abort();
@@ -173,6 +173,7 @@ export class LumenAudioEngine {
       abort: new AbortController(),
       failure: Promise.resolve(null),
       mixed: replaced?.mixed ?? false,
+      probe,
       source,
     };
     this.#sources.set(id, entry);
@@ -184,11 +185,7 @@ export class LumenAudioEngine {
     try {
       const { decodeStereo } = await import("./audio-decode.js");
       if (entry.abort.signal.aborted) return null;
-      const samples = await decodeStereo(
-        entry.source,
-        entry.abort.signal,
-        this.#options.probeAudio,
-      );
+      const samples = await decodeStereo(entry.source, entry.abort.signal, entry.probe);
       if (this.#sources.get(id) !== entry) {
         return null;
       }

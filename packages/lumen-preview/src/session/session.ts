@@ -5,6 +5,7 @@ import type {
   MediaInventory,
 } from "@lumiscia/lumen-types";
 
+import type { AudioIndexProbe } from "../audio-decode.js";
 import { LumenAudioEngine } from "../audio-engine.js";
 import {
   DEFAULT_PLAYBACK,
@@ -251,7 +252,6 @@ export class LumenPreviewSession {
     attachment.transport.audio = new LumenAudioEngine({
       ...this.#audioOptions,
       mixer: { postMessage: (message, transfer) => attachment.post(message, transfer) },
-      probeAudio: (blob, signal) => this.#callEngine(() => ({ kind: "audio-index", blob }), signal),
       workletUrl: this.#runtime.audioWorklet,
       onClockChange: () => attachment.transport.correctClock(),
       onError: (message) => this.#reportError("audio_failed", "audio", message),
@@ -699,7 +699,9 @@ export class LumenPreviewSession {
       return;
     }
     // Request ids restart with each worker, so only the worker that asked may hear the answer.
-    audio.loadSource(source, input).then(
+    const probe: AudioIndexProbe = (blob, signal) =>
+      this.#callEngine(() => ({ audioRequest: requestId, blob, kind: "audio-index" }), signal);
+    audio.loadSource(source, input, probe).then(
       () => {
         if (live === this.#live) {
           live.post({

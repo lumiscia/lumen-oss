@@ -63,10 +63,22 @@ describe("LumenPreviewSession: engine calls", () => {
 
   it("rejects an audio probe with the media error the worker read the file with", async () => {
     const { worker } = await started();
-    const { probeAudio } = audio.instances.at(-1)!.options as unknown as {
-      probeAudio(blob: Blob, signal: AbortSignal): Promise<unknown>;
-    };
-    const probed = probeAudio(new Blob(["mp4"]), new AbortController().signal);
+    worker.emit({
+      input: "https://a.test/song",
+      requestId: 5,
+      source: "song",
+      type: "audio-source",
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+    const probe = audio.instances.at(-1)!.loadSource.mock.calls[0]![2]!;
+    const blob = new Blob(["mp4"]);
+    const probed = probe(blob, new AbortController().signal);
+    // The worker holds the audio request that asked, to answer from the picture's index.
+    expect(worker.ofType("engine-call")[0]!.call).toEqual({
+      audioRequest: 5,
+      blob,
+      kind: "audio-index",
+    });
     worker.emit({
       error: {
         diagnostics: [],

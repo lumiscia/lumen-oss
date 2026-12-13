@@ -1,7 +1,8 @@
+import type { AudioIndex } from "../audio-decode.js";
 import type { MediaIndex } from "./indexed-media.js";
 import { createUprightVideoFrame, createVideoFramePayload, isYuvVideoFrame } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
-import { openIndexedMedia } from "./indexed-media.js";
+import { audioIndexOf, openIndexedMedia } from "./indexed-media.js";
 import type { MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
 import type {
@@ -75,6 +76,13 @@ export class VideoSession {
       const setup = await this.setupPromise?.catch(() => null);
       setup?.index.free();
     });
+  }
+
+  /** Share an existing picture index only while its session owns it. */
+  async audioIndex(signal: AbortSignal): Promise<AudioIndex | undefined> {
+    const setup = await this.setupPromise?.catch(() => undefined);
+    signal.throwIfAborted();
+    return setup && !this.disposed ? audioIndexOf(setup.index) : undefined;
   }
 
   async loadMetadata(): Promise<VideoFrameMetadata> {

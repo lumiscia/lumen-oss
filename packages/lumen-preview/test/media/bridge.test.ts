@@ -16,6 +16,7 @@ type FakeFrame = {
 };
 
 const mock = vi.hoisted(() => ({
+  audio: { packets: new Float64Array() } as never,
   frames: [] as { closed: boolean }[],
   inputs: [] as { disposed: boolean }[],
   decode: null as
@@ -32,6 +33,9 @@ vi.mock("../../src/media/video-session.js", async (importOriginal) => ({
     }
     dispose() {
       this.disposed = true;
+    }
+    async audioIndex() {
+      return mock.audio;
     }
     async loadMetadata() {
       return { fps: 10, width: 1, height: 1, frameCount: 100 };
@@ -136,6 +140,28 @@ describe("LumenMediaBridge", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  describe("audio index", () => {
+    it("is answered from a video only for the very blob it reads", async () => {
+      const bridge = new LumenMediaBridge(fakeTarget().target);
+      const blob = new Blob(["movie"]);
+      const signal = new AbortController().signal;
+      await bridge.registerVideoSource("clip", { kind: "blob", blob }, FPS);
+      await bridge.registerVideoSource("remote", "https://a.test/v.mp4", FPS);
+
+      expect(await bridge.audioIndex("clip", blob, signal)).toBe(mock.audio);
+      expect(await bridge.audioIndex("clip", { kind: "blob", blob }, signal)).toBe(mock.audio);
+      expect(await bridge.audioIndex("clip", new Blob(["movie"]), signal)).toBeUndefined();
+      expect(await bridge.audioIndex("other", blob, signal)).toBeUndefined();
+      expect(await bridge.audioIndex("remote", "https://a.test/v.mp4", signal)).toBeUndefined();
+      expect(
+        await bridge.audioIndex("remote", { kind: "url", url: "https://a.test/v.mp4" }, signal),
+      ).toBe(undefined);
+
+      await bridge.registerVideoSource("clip", new Blob(["replaced"]), FPS);
+      expect(await bridge.audioIndex("clip", blob, signal)).toBeUndefined();
+    });
   });
 
   describe("video frames", () => {

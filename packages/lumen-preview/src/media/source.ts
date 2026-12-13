@@ -15,6 +15,14 @@ export function isBlob(value: unknown): value is Blob {
   return typeof Blob !== "undefined" && value instanceof Blob;
 }
 
+/** The blob an input is, whose bytes can't change. Other inputs read bytes by address or copy. */
+export function inputBlob(input: MediaSourceInput): Blob | undefined {
+  if (isBlob(input)) return input;
+  return typeof input === "object" && "kind" in input && input.kind === "blob"
+    ? input.blob
+    : undefined;
+}
+
 export function isUrlLike(value: unknown): value is string | URL {
   return typeof value === "string" || value instanceof URL;
 }

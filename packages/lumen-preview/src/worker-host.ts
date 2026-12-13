@@ -49,7 +49,8 @@ export interface LumenPreviewWorkerHostOptions {
 
 /** A read-only call to the worker. */
 export type LumenPreviewEngineCall =
-  | { blob: Blob; kind: "audio-index" }
+  /** The movie's sound, indexed from `blob` for the audio source request `audioRequest`. */
+  | { audioRequest: number; blob: Blob; kind: "audio-index" }
   | { compositionJson: string; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
@@ -247,7 +248,15 @@ export function createLumenPreviewWorkerHost({
 }: LumenPreviewWorkerHostOptions): void {
   const scope = globalThis as PreviewWorkerScope;
   const probes = new Map<number, AbortController>();
-  const audioRequests = new Map<number, (failure: MediaFailure | null) => void>();
+  const audioRequests = new Map<
+    number,
+    {
+      input: MediaSourceInput;
+      settle: (failure: MediaFailure | null) => void;
+      signal: AbortSignal;
+      source: string;
+    }
+  >();
   // The page's inputs, by name, as the last load left them.
   let inputs = new Map<string, PreviewInput>();
   const playbackFps = new PlaybackFpsMeter();
@@ -413,8 +422,7 @@ export function createLumenPreviewWorkerHost({
         });
         break;
       case "audio-source-settled":
-        audioRequests.get(message.requestId)?.(message.failure);
-        audioRequests.delete(message.requestId);
+        audioRequests.get(message.requestId)?.settle(message.failure);
         break;
       case "set-audio-source":
         requireController().setAudioSource(message.id, message.samples);
@@ -552,7 +560,7 @@ export function createLumenPreviewWorkerHost({
           resolve();
         }
       };
-      audioRequests.set(requestId, settle);
+      audioRequests.set(requestId, { input, settle, signal, source });
       signal.addEventListener("abort", () => settle(null), { once: true });
       scope.postMessage({ input, requestId, source, type: "audio-source" });
     });
@@ -610,12 +618,21 @@ export function createLumenPreviewWorkerHost({
   > {
     try {
       if (call.kind === "audio-index") {
+        const request = audioRequests.get(call.audioRequest);
+        if (!request) throw new DOMException("Audio source released", "AbortError");
         const abort = new AbortController();
+        const signal = AbortSignal.any([request.signal, abort.signal]);
         probes.set(requestId, abort);
         try {
+          const shared = await requireController().audioIndex(
+            request.source,
+            request.input,
+            signal,
+          );
+          signal.throwIfAborted();
           return {
             error: null,
-            result: await probeAudio(call.blob, previewBindings.MediaIndexer, abort.signal),
+            result: shared ?? (await probeAudio(call.blob, previewBindings.MediaIndexer, signal)),
           };
         } finally {
           probes.delete(requestId);

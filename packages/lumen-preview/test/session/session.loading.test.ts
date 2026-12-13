@@ -613,7 +613,11 @@ describe("LumenPreviewSession: loading", () => {
       worker.emit({ source: "song", type: "audio-source-released" });
       await new Promise((resolve) => setTimeout(resolve));
 
-      expect(engine?.loadSource).toHaveBeenCalledWith("song", "https://a.test/song.wav");
+      expect(engine?.loadSource).toHaveBeenCalledWith(
+        "song",
+        "https://a.test/song.wav",
+        expect.any(Function),
+      );
       expect(engine?.removeSource).toHaveBeenCalledWith("song");
       expect(worker.ofType("audio-source-settled")).toEqual([
         { failure: null, requestId: 1, type: "audio-source-settled" },

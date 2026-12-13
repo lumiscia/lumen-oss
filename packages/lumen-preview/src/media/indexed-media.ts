@@ -121,26 +121,27 @@ export async function probeAudio(
     throw error;
   });
   if (!media) return null;
-  const { index } = media;
   try {
-    if (!index.hasAudio()) {
-      const reason = index.unsupportedAudio();
-      if (reason)
-        throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
-      throw new LumenMediaError("no_audio_track", "the file has no audio track", {
-        found: "video",
-      });
-    }
-    return {
-      channels: index.channels(),
-      codec: index.codec(true),
-      config: index.config(true).slice(),
-      start: index.audioStart(),
-      duration: index.duration(true),
-      packets: index.writeBatch(true, 0, index.packetCount(true)),
-      sampleRate: index.sampleRate(),
-    };
+    return audioIndexOf(media.index);
   } finally {
-    index.free();
+    media.index.free();
   }
+}
+
+/** The sound of an indexed movie, with every packet time relative to its picture. */
+export function audioIndexOf(index: MediaIndex): AudioIndex {
+  if (!index.hasAudio()) {
+    const reason = index.unsupportedAudio();
+    if (reason) throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
+    throw new LumenMediaError("no_audio_track", "the file has no audio track", { found: "video" });
+  }
+  return {
+    channels: index.channels(),
+    codec: index.codec(true),
+    config: index.config(true).slice(),
+    start: index.audioStart(),
+    duration: index.duration(true),
+    packets: index.writeBatch(true, 0, index.packetCount(true)),
+    sampleRate: index.sampleRate(),
+  };
 }

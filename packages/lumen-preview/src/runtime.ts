@@ -6,6 +6,7 @@ import type {
   ModelInfo,
 } from "@lumiscia/lumen-types";
 
+import type { AudioIndex } from "./audio-decode.js";
 import type { PreviewInventory } from "./media/dependencies.js";
 import { LumenMediaBridge, toUint8Array } from "./media/index.js";
 import type {
@@ -81,6 +82,12 @@ export interface LumenPreviewBindings {
 
 /** The wasm controller with each kind's browser-side decode in front of it. */
 export interface LumenPreviewController {
+  /** The sound of video `streamId` when it reads this very blob, from the index its pictures read. */
+  audioIndex(
+    streamId: string,
+    source: MediaSourceInput,
+    signal: AbortSignal,
+  ): Promise<AudioIndex | undefined>;
   clear(): void;
   durationFrames(): number;
   fps(): number;
@@ -213,6 +220,14 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
     ): Promise<void> {
       this.stopDecodeAhead();
       await this.bridge.registerVideoSource(streamId, source, options);
+    }
+
+    audioIndex(
+      streamId: string,
+      source: MediaSourceInput,
+      signal: AbortSignal,
+    ): Promise<AudioIndex | undefined> {
+      return this.bridge.audioIndex(streamId, source, signal);
     }
 
     removeAudioSource(id: string): void {

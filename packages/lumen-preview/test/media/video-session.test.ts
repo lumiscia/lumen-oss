@@ -8,7 +8,10 @@ import type { VideoSourceRegistration } from "../../src/media/types.js";
 import { VideoSession, createVideoRegistration } from "../../src/media/video-session.js";
 import { errorMediaFailure } from "../../src/session/errors.js";
 
-vi.mock("../../src/media/indexed-media.js", () => ({ openIndexedMedia: vi.fn() }));
+vi.mock("../../src/media/indexed-media.js", async (original) => ({
+  ...(await original<typeof import("../../src/media/indexed-media.js")>()),
+  openIndexedMedia: vi.fn(),
+}));
 
 const MICROS = 100_000;
 const PACKET_BYTES = 10;
@@ -43,6 +46,11 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
     fps: () => 10,
     frames: () => packets.length,
     free: vi.fn(),
+    hasAudio: () => true,
+    audioStart: () => 5,
+    channels: () => 2,
+    sampleRate: () => 48_000,
+    unsupportedAudio: (): string | undefined => undefined,
     fullRange: (): boolean | undefined => undefined,
     height: () => 90,
     packetCount: () => packets.length,
@@ -338,6 +346,67 @@ describe("VideoSession decoding", () => {
     session.dispose();
     await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
     expect(frames.every((frame) => frame.closed)).toBe(true);
+  });
+});
+
+describe("VideoSession audio index", () => {
+  const signal = new AbortController().signal;
+
+  it("answers from the index its pictures were set up with, without opening the file again", async () => {
+    const index = openWith(reorderedPackets(4));
+    const session = createSession({ track: 1 });
+    const write = vi.spyOn(index, "writeBatch");
+    const setup = session.loadMetadata();
+    const abort = new AbortController();
+    const cancelled = session.audioIndex(abort.signal);
+    abort.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await setup;
+    expect(write).not.toHaveBeenCalledWith(true, 0, 4);
+
+    const audio = await session.audioIndex(signal);
+    expect(audio).toMatchObject({
+      channels: 2,
+      codec: "avc1.64001f",
+      sampleRate: 48_000,
+      start: 5,
+    });
+    expect(audio?.packets).toHaveLength(4 * 7);
+    expect(openIndexedMedia).toHaveBeenCalledTimes(1);
+    expect(index.free).not.toHaveBeenCalled();
+    session.dispose();
+    await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
+  });
+
+  it("says the file has no audio track as a probe of its own would", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.hasAudio = () => false;
+    const session = createSession();
+    await session.loadMetadata();
+
+    await expect(session.audioIndex(signal)).rejects.toMatchObject({ code: "no_audio_track" });
+    session.dispose();
+  });
+
+  it("answers nothing when setup never started, failed, or the session was disposed", async () => {
+    openWith(reorderedPackets(4));
+    const unstarted = createSession();
+    expect(await unstarted.audioIndex(signal)).toBeUndefined();
+    expect(openIndexedMedia).not.toHaveBeenCalled();
+
+    vi.mocked(openIndexedMedia).mockRejectedValueOnce(new Error("offline"));
+    const failed = createSession();
+    await expect(failed.loadMetadata()).rejects.toThrow("could not be opened");
+    expect(await failed.audioIndex(signal)).toBeUndefined();
+    expect(openIndexedMedia).toHaveBeenCalledTimes(1);
+
+    const index = openWith(reorderedPackets(4));
+    const disposed = createSession();
+    await disposed.loadMetadata();
+    disposed.dispose();
+    expect(await disposed.audioIndex(signal)).toBeUndefined();
+
+    await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
   });
 });
 

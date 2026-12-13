@@ -1,3 +1,4 @@
+import type { AudioIndex } from "../audio-decode.js";
 import { syncVideoFrameToTarget } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
 import { sameFormats } from "./formats.js";
@@ -6,6 +7,7 @@ import { readSceneFile } from "./model.js";
 import {
   DEFAULT_BLOB_CACHE_BYTES,
   DEFAULT_URL_CACHE_BYTES,
+  inputBlob,
   sameMediaInput,
   type MediaSourceDefaults,
 } from "./source.js";
@@ -101,6 +103,22 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     this.files[kind].get(source)?.abort.abort();
     this.files[kind].delete(source);
     this.target.removeFile(kind, source);
+  }
+
+  /**
+   * The sound of video `streamId` from the index its pictures read, when it reads this very blob.
+   * Undefined when it reads anything else, or can't answer.
+   */
+  async audioIndex(
+    streamId: string,
+    source: MediaSourceInput,
+    signal: AbortSignal,
+  ): Promise<AudioIndex | undefined> {
+    const entry = this.videos.get(streamId);
+    const blob = inputBlob(source);
+    return blob && entry && blob === inputBlob(entry.registration.source)
+      ? entry.session.audioIndex(signal)
+      : undefined;
   }
 
   removeVideoSource(streamId: string): void {
