@@ -8,9 +8,10 @@ use lumen_engine::{
     audio::AudioResolver,
     error::{MediaError, MediaFailure},
     media::{
-        AssetKind, CpuMediaFrame, FileKind, FileResolver, FontResolver, ImageMetadata,
-        ImageResolver, MediaFrame, MediaIdentity, MediaMetadata, MediaStore, ResolvedMedia,
-        TextSession, VideoFrameRequirement, VideoFrameResolver, VideoMetadata, YuvFrame,
+        AssetKind, CpuMediaFrame, FileKind, FileResolver, FontResolver, FrameRequirements,
+        ImageMetadata, ImageResolver, MediaFrame, MediaIdentity, MediaMetadata, MediaStore,
+        ResolvedMedia, TextSession, VideoFrameRequirement, VideoFrameResolver, VideoMetadata,
+        YuvFrame,
     },
 };
 /// Total bytes of decoded video frames kept across all streams of one media store.
@@ -145,6 +146,7 @@ impl VideoStore {
         let entry = self.streams.entry(stream_id.clone()).or_default();
         (entry.metadata.width, entry.metadata.height) = image.display_size();
         entry.metadata.frame_count = entry.metadata.frame_count.max(frame.saturating_add(1));
+        entry.recent_uploads = [Some((frame, image.bytes())), entry.recent_uploads[0]];
         entry.frames.insert(frame, image, self.insert_clock);
         // Only the next step gets priority over the window. A larger picture or a
         // late upload from before a seek can evict itself. The playhead is pinned.
@@ -205,6 +207,8 @@ struct StoredVideo {
     exact_fps: f64,
     metadata: VideoMetadata,
     frames: VideoFrameCache,
+    /// The two most recent upload sizes, even after eviction.
+    recent_uploads: [Option<(u32, usize)>; 2],
     identity: MediaIdentity,
     /// What the source's colour tags ask for that its latest YUV frame is read without.
     color_warning: Option<String>,
@@ -216,8 +220,31 @@ impl Default for StoredVideo {
             exact_fps: 0.0,
             metadata: VideoMetadata::default(),
             frames: VideoFrameCache::default(),
+            recent_uploads: [None; 2],
             identity: MediaIdentity::unique(),
             color_warning: None,
+        }
+    }
+}
+
+impl StoredVideo {
+    fn frame_bytes(&self, frame: u32) -> u64 {
+        if let Some(entry) = self.frames.entries.get(&frame) {
+            return entry.image.bytes() as u64;
+        }
+        // Reuse the measured size even after eviction. For unseen pictures allow for
+        // alternating plane sizes, or estimate RGBA until the first upload.
+        let mut estimate = u64::MAX;
+        for &(number, bytes) in self.recent_uploads.iter().flatten() {
+            if frame == number {
+                return bytes as u64;
+            }
+            estimate = estimate.min(bytes as u64);
+        }
+        if estimate == u64::MAX {
+            (u64::from(self.metadata.width) * u64::from(self.metadata.height)).saturating_mul(4)
+        } else {
+            estimate
         }
     }
 }
@@ -417,6 +444,53 @@ impl WasmMediaStore {
         });
         // Leave half the budget for format changes and in-flight frames.
         bytes.is_some_and(|bytes| bytes <= videos.budget_bytes / 2 / steps)
+    }
+
+    /// Admit missing pictures in playback order. Only admitted or resident pictures get
+    /// eviction priority, including when an older request finishes after a budget change.
+    pub fn fit_video_frames(
+        &self,
+        now: &[VideoFrameRequirement],
+        steps: &mut [FrameRequirements],
+    ) -> HashMap<String, HashMap<u32, u32>> {
+        let mut window = HashMap::new();
+        let Ok(videos) = self.inner.videos.read() else {
+            return window;
+        };
+        let mut remaining = videos.budget_bytes as u64;
+        for request in now {
+            if let Some(stream) = videos.streams.get(&request.stream_id) {
+                for &frame in &request.frames {
+                    remaining = remaining.saturating_sub(stream.frame_bytes(frame));
+                }
+            }
+        }
+        for (step, requirements) in (1..).zip(steps) {
+            for request in &mut requirements.videos {
+                let id = &request.stream_id;
+                let Some(stream) = videos.streams.get(id) else {
+                    continue;
+                };
+                // Keep an empty entry when no frame fits. A late upload must still follow the plan.
+                let admitted = window.entry(id.clone()).or_default();
+                let current = now.iter().find(|video| &video.stream_id == id);
+                request.frames.retain(|frame| {
+                    if admitted.contains_key(frame) {
+                        return true;
+                    }
+                    if !current.is_some_and(|video| video.frames.contains(frame)) {
+                        let bytes = stream.frame_bytes(*frame);
+                        if bytes > remaining && !stream.frames.contains(*frame) {
+                            return false;
+                        }
+                        remaining = remaining.saturating_sub(bytes);
+                    }
+                    admitted.insert(*frame, step);
+                    true
+                });
+            }
+        }
+        window
     }
 
     pub fn set_image(&self, source: String, frame: CpuMediaFrame) -> Result<(), &'static str> {
@@ -925,6 +999,106 @@ mod tests {
             assert!(store.has_video_frame("a", 4));
             assert!(store.has_video_frame("a", 5));
         }
+    }
+
+    #[test]
+    fn fitting_frames_keeps_the_affordable_ones_in_playback_order() {
+        let store = WasmMediaStore::default();
+        // Pixels are four bytes each: the playhead's frame takes seven of the budget's eight.
+        let upload = |stream_id: &str, frame: u32, pixels: u32| {
+            let image = crate::utils::raw_frame_from_rgba(pixels, 1, vec![0; pixels as usize * 4])
+                .expect("frame");
+            store
+                .set_video_frame(stream_id.to_string(), frame, image)
+                .expect("upload");
+        };
+        upload("pinned", 0, 7);
+        upload("a", 0, 6);
+        upload("b", 0, 1);
+        let now = vec![VideoFrameRequirement {
+            stream_id: "pinned".to_string(),
+            frames: vec![0],
+        }];
+        store.protect_video_frames(&now).expect("protect");
+        // The evicted frames leave their sizes behind.
+        store.set_video_frame_cache_bytes(0).expect("budget");
+        store.set_video_frame_cache_bytes(32).expect("budget");
+        assert!(!store.has_video_frame("a", 0));
+
+        let step = |videos: &[(&str, &[u32])]| FrameRequirements {
+            images: vec!["image".to_string()],
+            videos: videos
+                .iter()
+                .map(|(stream_id, frames)| VideoFrameRequirement {
+                    stream_id: stream_id.to_string(),
+                    frames: frames.to_vec(),
+                })
+                .collect(),
+        };
+        let mut steps = vec![
+            step(&[("a", &[1])]),
+            step(&[("b", &[1]), ("a", &[1])]),
+            step(&[("b", &[1, 2])]),
+        ];
+        store.fit_video_frames(&now, &mut steps);
+
+        fn frames(step: &FrameRequirements) -> Vec<(&str, Vec<u32>)> {
+            (step.videos.iter())
+                .map(|video| (video.stream_id.as_str(), video.frames.clone()))
+                .collect()
+        }
+        assert_eq!(frames(&steps[0]), [("a", vec![])], "six more don't fit");
+        assert_eq!(frames(&steps[1]), [("b", vec![1]), ("a", vec![])]);
+        assert_eq!(frames(&steps[2]), [("b", vec![1])], "a repeat counts once");
+        assert_eq!(steps[0].images, ["image"], "images have their own budget");
+
+        // After alternating sizes, leave room for the smaller picture following a large one.
+        let next = step(&[("pinned", &[2])]);
+        store
+            .protect_video_frames(&next.videos)
+            .expect("move playhead");
+        upload("pinned", 1, 1);
+        upload("pinned", 2, 7);
+        let mut steps = [step(&[("pinned", &[3])])];
+        store.fit_video_frames(&next.videos, &mut steps);
+        assert_eq!(frames(&steps[0]), [("pinned", vec![3])]);
+
+        upload("pinned", 3, 7);
+        upload("pinned", 4, 1);
+        assert!(!store.has_video_frame("pinned", 3));
+        let mut steps = [step(&[("pinned", &[3, 4])])];
+        store.fit_video_frames(&next.videos, &mut steps);
+        assert_eq!(
+            frames(&steps[0]),
+            [("pinned", vec![4])],
+            "don't retry the evicted large picture"
+        );
+    }
+
+    #[test]
+    fn fitting_frames_does_not_overflow_on_huge_streams() {
+        let store = WasmMediaStore::default();
+        for stream_id in ["x", "y"] {
+            let metadata = VideoMetadata {
+                width: u32::MAX,
+                height: u32::MAX,
+                ..Default::default()
+            };
+            store
+                .set_video_metadata(stream_id.to_string(), metadata, 30.0)
+                .expect("metadata");
+        }
+        let mut steps = vec![FrameRequirements {
+            images: Vec::new(),
+            videos: ["x", "y"]
+                .map(|stream_id| VideoFrameRequirement {
+                    stream_id: stream_id.to_string(),
+                    frames: vec![1],
+                })
+                .to_vec(),
+        }];
+        store.fit_video_frames(&[], &mut steps);
+        assert!(steps[0].videos.iter().all(|video| video.frames.is_empty()));
     }
 
     #[test]

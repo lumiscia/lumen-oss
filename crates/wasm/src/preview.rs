@@ -1098,13 +1098,40 @@ mod tests {
             .media
             .set_video_frame_cache_bytes(32)
             .expect("budget");
+        // Room for the playhead and seven steps, one frame at a time.
         assert_eq!(
             ahead(&controller),
-            (188..196)
+            (189..196)
                 .rev()
                 .map(|frame| serde_json::json!([frame]))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_stale_upload_does_not_evict_near_frames_when_the_window_is_not_requested() {
+        // Room for three frames: the playhead's two and one more.
+        let controller = controller(12);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(2.0).expect("lookahead");
+        upload(&controller.media, 0);
+        upload_one(&controller, "a", 1);
+        // Nothing else fits.
+        assert_eq!(plan(&controller)["ahead"], serde_json::json!([]));
+
+        // Even a next-step upload can be left over from a plan with a larger budget.
+        controller
+            .set_video_frame("b", 1, 2, 1, vec![0; 8])
+            .unwrap();
+        assert!(!controller.media.has_video_frame("b", 1));
+        assert!(controller.media.has_video_frame("a", 1));
+        upload_one(&controller, "b", 150);
+        assert!(!controller.media.has_video_frame("b", 150));
+        assert!(controller.media.has_video_frame("a", 1));
     }
 
     #[test]
