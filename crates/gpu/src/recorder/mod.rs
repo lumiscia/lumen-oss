@@ -26,7 +26,7 @@ pub use program::{
     DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, MAX_EXTRA_TARGETS, PipelineOverrides,
     RenderTargetSpec,
 };
-use program::{ProgramEntry, ProgramKey};
+use program::{ProgramEntry, ProgramKey, StaticShader};
 
 type Result<T, E = FrameError> = std::result::Result<T, E>;
 
@@ -268,6 +268,8 @@ pub struct RecorderStats {
     pub bind_group_hits: u64,
     pub bind_group_misses: u64,
     pub programs_created: u64,
+    /// Shader modules created for successfully built programs.
+    pub shader_modules_created: u64,
     pub textures_created: u64,
     pub clears: u64,
     pub uniform_bytes: u64,
@@ -297,9 +299,9 @@ pub struct Recorder {
     largest_texture: Size,
     programs: Vec<Option<ProgramEntry>>,
     program_keys: foldhash::HashMap<ProgramKey, ProgramRef>,
-    /// Programs by what they're built from. A `'static` shader isn't guaranteed one address, so
-    /// a second key for the same program finds it here.
-    program_contents: foldhash::HashMap<String, ProgramRef>,
+    /// Programs of `'static` shaders by their source. A `'static` shader isn't guaranteed one
+    /// address, so a second key for the same program finds it here.
+    static_shaders: foldhash::HashMap<&'static str, StaticShader>,
     /// The values programs are built with for the pipeline-overridable constants they declare.
     overrides: PipelineOverrides,
     samplers: Vec<(u64, wgpu::Sampler)>,
@@ -331,7 +333,7 @@ impl Recorder {
             largest_texture: Size::new(0, 0),
             programs: Vec::new(),
             program_keys: foldhash::HashMap::default(),
-            program_contents: foldhash::HashMap::default(),
+            static_shaders: foldhash::HashMap::default(),
             overrides: &[],
             samplers: Vec::new(),
             buffers: Vec::new(),
@@ -599,7 +601,7 @@ impl Recorder {
         self.frame_textures = Vec::new();
         self.programs = Vec::new();
         self.program_keys = foldhash::HashMap::default();
-        self.program_contents = foldhash::HashMap::default();
+        self.static_shaders = foldhash::HashMap::default();
         self.samplers = Vec::new();
         self.buffers = Vec::new();
         self.uniforms.release();

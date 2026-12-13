@@ -116,6 +116,44 @@ fn a_frame_using_more_programs_than_the_bound_renders_and_the_excess_goes_later(
     assert_eq!(recorder.program_count(), 64);
 }
 
+const ENTRIES_SHADER: &str = "
+override VALUE: f32 = 1.0;
+@group(0) @binding(0) var output: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(1) fn first() {
+    textureStore(output, vec2<i32>(0, 0), vec4<f32>(VALUE / 255.0, 0.0, 0.0, 1.0));
+}
+@compute @workgroup_size(1) fn second() {
+    textureStore(output, vec2<i32>(1, 0), vec4<f32>(2.0 * VALUE / 255.0, 0.0, 0.0, 1.0));
+}";
+
+#[test]
+fn programs_of_one_static_shader_keep_their_entry_points_and_overrides() {
+    let (renderer, mut recorder) = setup();
+    let size = Size::new(2, 1);
+    let usage = TextureDesc::storage(size, FORMAT).usage;
+    assert!(
+        recorder
+            .compute_program("test", ENTRIES_SHADER, "missing", LAYOUT)
+            .is_err()
+    );
+    let mut frame = |overrides: PipelineOverrides| {
+        recorder.set_overrides(overrides);
+        recorder.begin_frame();
+        let target = recorder.acquire(size, FORMAT, usage);
+        for entry in ["first", "second"] {
+            let program = recorder
+                .compute_program("test", ENTRIES_SHADER, entry, LAYOUT)
+                .expect("program");
+            recorder.compute(program, &[(0, Res::Tex(target))], WHOLE);
+        }
+        submit_and_read(&renderer, &mut recorder, target, size)
+    };
+    assert_eq!(frame(&[("VALUE", 10.0)]), [10, 20]);
+    assert_eq!(frame(&[("VALUE", 30.0)]), [30, 60]);
+    assert_eq!(recorder.stats().programs_created, 4);
+    assert_eq!(recorder.stats().shader_modules_created, 1);
+}
+
 #[test]
 fn a_copy_keeps_each_texel_where_it_was() {
     let (renderer, mut recorder) = setup();
