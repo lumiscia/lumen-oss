@@ -159,6 +159,10 @@ impl Recorder {
                 } => {
                     compute = None;
                     open = None;
+                    self.entries[destination.0 as usize]
+                        .as_mut()
+                        .expect("copy destination")
+                        .invalidate_write();
                     encoder.copy_texture_to_texture(
                         self.texture(*source).as_image_copy(),
                         wgpu::TexelCopyTextureInfo {
