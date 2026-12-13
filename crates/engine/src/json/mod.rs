@@ -7,16 +7,18 @@
 //! # Modules
 //!
 //! - `evaluate` — one param of a node, evaluated at a frame
+//! - `preflight` — checks and dependency discovery without rendering
 //! - `property` — the JSON forms params share: a leading `=`, whole numbers and colors
 //! - `timing` — load expressions, which set root values once when a composition loads
 
 mod evaluate;
+mod preflight;
 mod property;
 pub(crate) mod timing;
 
 use timing::{LoadExpression, Target};
 
-use std::{borrow::Cow, collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
+use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
 
 use serde::{
     Deserialize, Deserializer,
@@ -33,13 +35,12 @@ use crate::{
         MediaAudio, RangeEnd,
     },
     composition::{
-        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, MetadataRead, PropDef,
-        PropKind, RenderSettings, Scene, TimelineSettings, metadata_reads,
+        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, MetadataRead,
+        MetadataReads, PropDef, PropKind, RenderSettings, Scene, TimelineSettings, check_assets,
     },
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{
         At, DocumentError, FromPort, GraphValidationError, InvalidFromPort, LumenError, MediaError,
-        Warning, WarningKind,
     },
     expr::{ExpressionContext, FunctionScope},
     gpu::frame_graph::RecordNode,
@@ -55,6 +56,10 @@ use crate::{
 };
 
 pub use evaluate::{EvaluateRequest, evaluate_param};
+pub use preflight::{
+    Dependencies, check, check_before_media, check_composition, check_value,
+    check_with_declared_fonts, dependencies,
+};
 pub(crate) use property::{
     StringParam, classify_string, expression_unsupported, integer_mismatch, integral_i64,
     reject_expression,
@@ -1347,12 +1352,14 @@ pub fn read_document(json: &str) -> Result<Value, ParseError> {
 /// Parse a [`serde_json::Value`] into a [`Composition`]. A `media_*` read fails: nothing gives
 /// metadata.
 pub fn parse_value(root: &Value) -> Result<Composition, ParseError> {
-    parse_value_with_metadata(root, &mut |name, _| {
-        Err(MediaError::source_not_found(
-            name,
-            "its metadata is not available: nothing gives media",
-        ))
-    })
+    parse_value_with_metadata(root, &mut no_metadata)
+}
+
+fn no_metadata(name: &str, _: AssetKind) -> Result<MediaMetadata, MediaError> {
+    Err(MediaError::source_not_found(
+        name,
+        "its metadata is not available: nothing gives media",
+    ))
 }
 
 /// [`parse_value`], with `metadata` giving the metadata of each declared asset the composition's
@@ -1362,7 +1369,7 @@ pub fn parse_value_with_metadata(
     root: &Value,
     metadata: &mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>,
 ) -> Result<Composition, ParseError> {
-    load(root, Metadata::Read(metadata))
+    load(root, Metadata::Read(metadata), None)
         .map(|(composition, _)| composition)
         .map_err(|errors| ParseError::new(root, errors))
 }
@@ -1376,136 +1383,6 @@ pub fn parse_value_with_store(
     parse_value_with_metadata(root, &mut |name, kind| {
         MediaMetadata::read(store, name, kind)
     })
-}
-
-/// What a composition needs from its host before it loads, found without reading any media.
-#[derive(Debug, Clone)]
-pub struct Dependencies {
-    pub inventory: MediaInventory,
-    /// The declared assets whose metadata its `media_*` calls read, each with its declared kind.
-    pub metadata: BTreeMap<String, AssetKind>,
-    /// The kind each asset is declared as.
-    pub assets: BTreeMap<String, AssetKind>,
-}
-
-/// What `root` needs from its host before it loads, for a host that fetches its media only once
-/// it knows, or the errors [`parse_value_with_metadata`] would find in it with any metadata. No
-/// `media_*` call is evaluated.
-pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
-    let (composition, metadata) =
-        load(root, Metadata::Unchecked).map_err(|errors| ParseError::new(root, errors))?;
-    Ok(Dependencies {
-        inventory: composition.media_dependencies(),
-        metadata: (metadata.into_iter())
-            .map(|(name, read)| (name, read.kind))
-            .collect(),
-        assets: composition.assets().clone(),
-    })
-}
-
-/// Everything wrong with a composition that can be told without rendering it: its errors, or the
-/// warnings of one that parses. `known_font` says whether the host can resolve a font family, and
-/// `sources` checks the media sources and bound font families the composition holds as literals,
-/// such as [`crate::media::BoundSources`] for the names a host binds to its asset store; without
-/// them, fonts and sources aren't checked. A `media_*` call fails as in [`parse_value`]: a host
-/// with media checks with [`parse_value_with_store`] and [`check_composition`]. Values set by
-/// expressions, and anything that only rendering finds, aren't covered.
-pub fn check(
-    json: &str,
-    known_font: Option<&dyn Fn(&str) -> bool>,
-    sources: Option<&dyn SourceChecker>,
-) -> Vec<Diagnostic> {
-    match read_json(json) {
-        Ok(root) => check_value(&root, known_font, sources),
-        Err(error) => vec![Diagnostic::from_error(&error, &Value::Null)],
-    }
-}
-
-/// [`check`] for a [`serde_json::Value`].
-pub fn check_value(
-    root: &Value,
-    known_font: Option<&dyn Fn(&str) -> bool>,
-    sources: Option<&dyn SourceChecker>,
-) -> Vec<Diagnostic> {
-    match parse_value(root) {
-        Ok(composition) => check_composition(&composition, root, known_font, sources),
-        Err(error) => error.into_diagnostics(),
-    }
-}
-
-/// [`check`], for a host that fetches its media only after the check, such as a browser, without
-/// sources. No `media_*` call is evaluated: a timing value that reads one is taken as 1 so the
-/// rest of the document is checked, and the composition is never rendered.
-pub fn check_before_media(
-    json: &str,
-    known_font: Option<&dyn Fn(&str) -> bool>,
-) -> Vec<Diagnostic> {
-    let root = match read_json(json) {
-        Ok(root) => root,
-        Err(error) => return vec![Diagnostic::from_error(&error, &Value::Null)],
-    };
-    match load(&root, Metadata::Unchecked) {
-        Ok((composition, _)) => check_composition(&composition, &root, known_font, None),
-        Err(errors) => ParseError::new(&root, errors).into_diagnostics(),
-    }
-}
-
-/// [`check_value`] for a composition already parsed from `root`.
-pub fn check_composition(
-    composition: &Composition,
-    root: &Value,
-    known_font: Option<&dyn Fn(&str) -> bool>,
-    sources: Option<&dyn SourceChecker>,
-) -> Vec<Diagnostic> {
-    let mut diagnostics = sources.map_or_else(Vec::new, |sources| {
-        source_errors(composition, root, sources)
-    });
-    if let Some(known_font) = known_font {
-        let checked = |family: &str| sources.is_some_and(|sources| sources.checks_font(family));
-        diagnostics.extend(font_fallbacks(composition, root, &|family| {
-            checked(family) || known_font(family)
-        }));
-    }
-    diagnostics.extend(
-        crate::composition::unused_assets(composition)
-            .into_iter()
-            .map(|name| {
-                let warning = Warning {
-                    at: At::default(),
-                    kind: WarningKind::AssetUnused {
-                        name: name.to_string(),
-                    },
-                };
-                let path = format!("/assets/{}", crate::diagnostic::escape(name));
-                Diagnostic::from_warning(&warning, path)
-            }),
-    );
-    diagnostics.extend(composition.unused_templates().into_iter().map(|name| {
-        let warning = Warning {
-            at: At::default(),
-            kind: WarningKind::CompositionUnused {
-                name: name.to_string(),
-            },
-        };
-        let path = format!("/compositions/{}", crate::diagnostic::escape(name));
-        Diagnostic::from_warning(&warning, path)
-    }));
-    diagnostics.extend(composition.silent_placements().into_iter().map(
-        |(template, index, name)| {
-            let warning = Warning {
-                at: At::default().in_template(template),
-                kind: WarningKind::SilentComposition {
-                    name: name.to_string(),
-                },
-            };
-            let scene = template.map_or_else(String::new, |template| {
-                format!("/compositions/{}", crate::diagnostic::escape(template))
-            });
-            Diagnostic::from_warning(&warning, format!("{scene}/audio/clips/{index}"))
-        },
-    ));
-    diagnostics.truncate(MAX_DIAGNOSTICS);
-    diagnostics
 }
 
 /// Reads a JSON document, skipping a UTF-8 byte-order mark at its start.
@@ -1536,6 +1413,7 @@ enum Metadata<'a> {
 fn load(
     root: &Value,
     metadata: Metadata<'_>,
+    record: Option<&mut crate::media::RecordUse<'_>>,
 ) -> Result<(Composition, BTreeMap<String, MetadataRead>), Vec<LumenError>> {
     check_schema_version(root).map_err(|error| vec![error])?;
     let Object(document): Object<DocumentJson> =
@@ -1641,7 +1519,10 @@ fn load(
             .map(|load| (load.target.pointer(), load.expression.clone()))
             .collect(),
     };
-    let reads = metadata_reads(&builder)?;
+    let mut discovered = MetadataReads::default();
+    let checked = check_assets(&builder, Some(&mut discovered), record);
+    end_phase(&mut discovered.errors)?;
+    let reads = discovered.reads;
     match metadata {
         Metadata::Read(read) => {
             let mut table = AssetMetadata::new();
@@ -1694,7 +1575,9 @@ fn load(
             template.scene.timeline.duration_frames = duration_frames;
         }
     }
-    builder.build().map(|composition| (composition, reads))
+    builder
+        .build_with_assets(Some(checked))
+        .map(|composition| (composition, reads))
 }
 
 /// The context a load expression of the root `scene` is evaluated in.
@@ -2078,85 +1961,6 @@ fn build_template(
             .as_ref()
             .map(|audio| audio_timeline(audio, None, errors)),
     }
-}
-
-/// An error for each media source, and each font family `sources` checks, held as a literal that
-/// `sources` finds missing or of another kind than the place using it reads.
-fn source_errors(
-    composition: &Composition,
-    root: &Value,
-    sources: &dyn SourceChecker,
-) -> Vec<Diagnostic> {
-    let mut errors = Vec::new();
-    crate::media::walk_media(composition.parts(), &mut |found| {
-        let (source, checks, at) = match found {
-            Found::Media {
-                source, kinds, at, ..
-            } => match composition.assets().get(source) {
-                // What is bound must be the declared kind however it is read, and must also give
-                // each other kind it is read as: a video read for its sound must have sound.
-                Some(&declared) => {
-                    let mut checks = vec![vec![declared]];
-                    let reads = crate::composition::asset_reads(declared, &kinds);
-                    checks.extend(
-                        (reads.into_iter())
-                            .filter(|read| *read != declared)
-                            .map(|read| vec![read]),
-                    );
-                    (Cow::Borrowed(source), checks, at)
-                }
-                None => (Cow::Borrowed(source), vec![kinds], at),
-            },
-            Found::Font { family, at } if sources.checks_font(&family) => {
-                (family, vec![vec![AssetKind::Font]], MediaLocation::Node(at))
-            }
-            Found::Font { .. } | Found::Metadata { .. } | Found::BadMetadataRead { .. } => return,
-        };
-        for kinds in checks {
-            if let Err(error) = sources.check_source(&source, &kinds) {
-                let error = LumenError::from(error).media_used_as(&kinds, || at.clone());
-                errors.push(Diagnostic::from_error(&error, root));
-                break;
-            }
-        }
-    });
-    errors
-}
-
-/// A diagnostic for each family a text node names as a literal that `known_font` can't resolve:
-/// an error for a family declared as a `font` asset, which must resolve, and a warning for any
-/// other. The bundled family always resolves.
-fn font_fallbacks(
-    composition: &Composition,
-    root: &Value,
-    known_font: &dyn Fn(&str) -> bool,
-) -> Vec<Diagnostic> {
-    let mut warnings = Vec::new();
-    crate::media::walk_media(composition.parts(), &mut |found| {
-        let Found::Font { family, at } = found else {
-            return;
-        };
-        if family == lumen_text::DEFAULT_FONT_FAMILY || known_font(&family) {
-            return;
-        }
-        if composition.requires_font(&family) {
-            let error = LumenError::from(crate::error::MediaError::from(
-                crate::error::MediaFailure::not_found(&family, "no font has this family name"),
-            ))
-            .media_used_as(&[AssetKind::Font], || MediaLocation::Node(at));
-            warnings.push(Diagnostic::from_error(&error, root));
-            return;
-        }
-        let warning = Warning {
-            at: at.at(),
-            kind: WarningKind::FontFallback {
-                family: family.to_string(),
-            },
-        };
-        let path = crate::diagnostic::document_pointer(root, &warning.at, "");
-        warnings.push(Diagnostic::from_warning(&warning, path));
-    });
-    warnings
 }
 
 #[cfg(test)]
