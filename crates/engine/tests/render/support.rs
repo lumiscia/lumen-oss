@@ -16,9 +16,9 @@ use lumen_engine::{
     error::MediaError,
     gpu::{BoundFrame, GpuCompositionRenderer, RenderTarget, WORKING_COLOR_FORMAT},
     media::{
-        AssetKind, CpuMediaFrame, FileResolver, FontResolver, ImageMetadata, ImageResolver,
-        MediaFrame, MediaIdentity, MediaResolver, MediaStore, ResolvedMedia, TextSession,
-        VideoFrameResolver, VideoMetadata, YuvFrame,
+        CpuMediaFrame, FileKind, FileResolver, FontResolver, ImageMetadata, ImageResolver,
+        MediaFrame, MediaIdentity, MediaStore, ResolvedMedia, TextSession, VideoFrameResolver,
+        VideoMetadata, YuvFrame,
     },
     node::NodeKind,
 };
@@ -583,82 +583,63 @@ impl FontResolver for TestFont {
     }
 }
 
+// free-fn: the failure each of `TestMedia`'s resolving methods gives a source it lacks.
+fn missing(source: &str) -> MediaError {
+    MediaError::source_not_found(source, "not registered")
+}
+
 impl MediaStore for TestMedia {
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        let missing = || MediaError::source_not_found(source, "not registered");
-        let by_source = || MediaIdentity::of_key(source);
-        let (identity, resolver) = match kind {
-            AssetKind::Image => {
-                self.image_requests.fetch_add(1, Ordering::Relaxed);
-                let (id, frame) = self.images.get(source).ok_or_else(missing)?;
-                let image = TestImage {
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
+        self.image_requests.fetch_add(1, Ordering::Relaxed);
+        let (id, frame) = self.images.get(source).ok_or_else(|| missing(source))?;
+        let image = TestImage {
+            frame: frame.clone(),
+            color_warning: self.color_warnings.get(source).cloned(),
+        };
+        Ok((MediaIdentity::of_key(id), Box::new(image)))
+    }
+
+    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
+        let video: Box<dyn VideoFrameResolver> =
+            if let Some((size, frame)) = self.still_videos.get(source) {
+                Box::new(StillVideo {
+                    size: *size,
                     frame: frame.clone(),
                     color_warning: self.color_warnings.get(source).cloned(),
-                };
-                (
-                    MediaIdentity::of_key(id),
-                    MediaResolver::Image(Box::new(image)),
-                )
-            }
-            AssetKind::Video => {
-                let video: Box<dyn VideoFrameResolver> =
-                    if let Some((size, frame)) = self.still_videos.get(source) {
-                        Box::new(StillVideo {
-                            size: *size,
-                            frame: frame.clone(),
-                            color_warning: self.color_warnings.get(source).cloned(),
-                        })
-                    } else if self.numbered_video.as_deref() == Some(source) {
-                        Box::new(NumberedVideo)
-                    } else {
-                        return Err(missing());
-                    };
-                (by_source(), MediaResolver::Video(video))
-            }
-            AssetKind::Font => {
-                let (id, data) = self.fonts.get(source).ok_or_else(missing)?;
-                let font = TestFont {
-                    data: Arc::clone(data),
-                    reads: Arc::clone(&self.font_requests),
-                };
-                (
-                    MediaIdentity::of_key(id),
-                    MediaResolver::Font(Box::new(font)),
-                )
-            }
-            AssetKind::Model => {
-                let (id, data) = self.models.get(source).ok_or_else(missing)?;
-                let model = TestFile {
-                    data: Arc::clone(data),
-                    loads: Arc::clone(&self.model_loads),
-                };
-                (
-                    MediaIdentity::of_key(id),
-                    MediaResolver::Model(Box::new(model)),
-                )
-            }
-            AssetKind::Environment => {
-                let (id, data) = self.environments.get(source).ok_or_else(missing)?;
-                let environment = TestFile {
-                    data: Arc::clone(data),
-                    loads: Arc::clone(&self.environment_loads),
-                };
-                (
-                    MediaIdentity::of_key(id),
-                    MediaResolver::Environment(Box::new(environment)),
-                )
-            }
-            AssetKind::Lut => {
-                let (id, data) = self.luts.get(source).ok_or_else(missing)?;
-                let lut = TestFile {
-                    data: Arc::clone(data),
-                    loads: Arc::clone(&self.lut_loads),
-                };
-                (MediaIdentity::of_key(id), MediaResolver::Lut(Box::new(lut)))
-            }
-            AssetKind::Audio => return Err(missing()),
+                })
+            } else if self.numbered_video.as_deref() == Some(source) {
+                Box::new(NumberedVideo)
+            } else {
+                return Err(missing(source));
+            };
+        Ok((MediaIdentity::of_key(source), video))
+    }
+
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+        let (id, data) = self.fonts.get(family).ok_or_else(|| missing(family))?;
+        let font = TestFont {
+            data: Arc::clone(data),
+            reads: Arc::clone(&self.font_requests),
         };
-        Ok(ResolvedMedia::new(identity, resolver))
+        Ok((MediaIdentity::of_key(id), Box::new(font)))
+    }
+
+    fn file(
+        &self,
+        source: &str,
+        kind: FileKind,
+    ) -> Result<ResolvedMedia<dyn FileResolver>, MediaError> {
+        let (files, loads) = match kind {
+            FileKind::Model => (&self.models, &self.model_loads),
+            FileKind::Environment => (&self.environments, &self.environment_loads),
+            FileKind::Lut => (&self.luts, &self.lut_loads),
+        };
+        let (id, data) = files.get(source).ok_or_else(|| missing(source))?;
+        let file = TestFile {
+            data: Arc::clone(data),
+            loads: Arc::clone(loads),
+        };
+        Ok((MediaIdentity::of_key(id), Box::new(file)))
     }
 
     fn text_session(&self) -> Option<&TextSession> {

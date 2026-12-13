@@ -50,10 +50,7 @@ pub use resolver::{
     LinearMediaFrame, MAX_LUT_BYTES, MediaFrame, VideoFrameResolver, VideoMetadata,
 };
 pub use sniff::{Sniff, sniff, sniff_kind};
-pub use store::{
-    EnvironmentFile, LutFile, MediaResolver, MediaStore, ModelFile, ResolvedMedia, ResolverKind,
-    TextSession, resolve_as,
-};
+pub use store::{FileKind, MediaStore, ResolvedMedia, TextSession};
 pub use yuv::{
     ChromaSubsampling, ColorPrimaries, Rotation, TransferFunction, YuvChroma, YuvColor, YuvFormat,
     YuvFrame, YuvLayout, YuvMatrix, YuvPlane, YuvPlanes,

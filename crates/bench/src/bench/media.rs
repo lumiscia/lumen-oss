@@ -3,8 +3,8 @@ use std::sync::Arc;
 use lumen_engine::{
     error::MediaError,
     media::{
-        AssetKind, CpuMediaFrame, ImageMetadata, ImageResolver, MediaFrame, MediaIdentity,
-        MediaResolver, MediaStore, ResolvedMedia,
+        CpuMediaFrame, ImageMetadata, ImageResolver, MediaFrame, MediaIdentity, MediaStore,
+        ResolvedMedia,
     },
 };
 
@@ -16,13 +16,10 @@ pub enum BenchmarkMediaStore {
 }
 
 impl MediaStore for BenchmarkMediaStore {
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
         match self {
-            Self::Image(image) if kind == AssetKind::Image && image.source == source => {
-                Ok(ResolvedMedia::new(
-                    image.identity.clone(),
-                    MediaResolver::Image(Box::new(image.clone())),
-                ))
+            Self::Image(image) if image.source == source => {
+                Ok((image.identity.clone(), Box::new(image.clone())))
             }
             Self::Empty | Self::Image(_) => Err(MediaError::source_not_found(
                 source,
@@ -102,8 +99,8 @@ mod tests {
     #[test]
     fn store_only_resolves_its_registered_image() {
         let store = BenchmarkMediaStore::Image(InMemoryImage::checkerboard("small", 2, 2));
-        assert!(store.resolve("small", AssetKind::Image).is_ok());
-        assert!(store.resolve("missing", AssetKind::Image).is_err());
-        assert!(store.resolve("small", AssetKind::Video).is_err());
+        assert!(store.image("small").is_ok());
+        assert!(store.image("missing").is_err());
+        assert!(store.video("small").is_err());
     }
 }

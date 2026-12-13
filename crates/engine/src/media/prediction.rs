@@ -198,10 +198,7 @@ impl<'a, M: MediaStore> RequirementContext<'a, M> {
                 playback,
                 ..
             } => {
-                let (_, resolver) = super::resolve_as::<dyn super::VideoFrameResolver>(
-                    self.media_store,
-                    &stream_id,
-                )?;
+                let (_, resolver) = self.media_store.video(&stream_id)?;
                 let Some(source_frame) = playback.source_frame(
                     &stream_id,
                     self.frame,

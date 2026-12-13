@@ -39,11 +39,10 @@ impl TestProvider {
 }
 
 impl crate::media::MediaStore for TestProvider {
-    fn resolve(
+    fn audio(
         &self,
         source: &str,
-        _: crate::media::AssetKind,
-    ) -> Result<crate::media::ResolvedMedia, MediaError> {
+    ) -> Result<crate::media::ResolvedMedia<dyn AudioResolver>, MediaError> {
         let (identity, buffer) = self
             .sources
             .read()
@@ -52,10 +51,7 @@ impl crate::media::MediaStore for TestProvider {
             .cloned()
             .ok_or_else(|| MediaError::source_not_found(source, "not registered"))?;
         let reads = Arc::clone(&self.reads);
-        Ok(crate::media::ResolvedMedia::new(
-            identity,
-            crate::media::MediaResolver::Audio(Box::new(TestResolver { buffer, reads })),
-        ))
+        Ok((identity, Box::new(TestResolver { buffer, reads })))
     }
 }
 

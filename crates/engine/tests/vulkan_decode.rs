@@ -24,8 +24,8 @@ use lumen_engine::{
     error::MediaError,
     gpu::{GpuCompositionRenderer, RenderTarget},
     media::{
-        AssetKind, FfmpegResolverOptions, FfmpegVideoResolver, MediaFrame, MediaIdentity,
-        MediaResolver, MediaStore, ResolvedMedia, VideoFrameResolver, VideoMetadata,
+        FfmpegResolverOptions, FfmpegVideoResolver, MediaFrame, MediaIdentity, MediaStore,
+        ResolvedMedia, VideoFrameResolver, VideoMetadata,
     },
 };
 use lumen_gpu::wgpu;
@@ -147,10 +147,10 @@ impl VideoFrameResolver for SharedVideo {
 }
 
 impl MediaStore for Store {
-    fn resolve(&self, source: &str, _: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        Ok(ResolvedMedia::new(
+    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
+        Ok((
             MediaIdentity::of_file(source),
-            MediaResolver::Video(Box::new(SharedVideo(self.resolver(source)))),
+            Box::new(SharedVideo(self.resolver(source))),
         ))
     }
 }

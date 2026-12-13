@@ -9,7 +9,7 @@ use std::{
 use crate::{
     composition::Composition,
     gpu::{GpuCompositionRenderer, NodeTiming},
-    media::VideoFrameResolver,
+    media::MediaStore,
 };
 use anyhow::Context;
 use lumen_ffmpeg::{EncodeCodec, QualityConfig, QualityRequest, VideoEncoderChoice};
@@ -490,9 +490,7 @@ pub(super) fn prefetch_media_frames(
         return;
     };
     for video in requirements.videos {
-        let Ok((_, resolver)) =
-            crate::media::resolve_as::<dyn VideoFrameResolver>(media_store, &video.stream_id)
-        else {
+        let Ok((_, resolver)) = media_store.video(&video.stream_id) else {
             continue;
         };
         let mut frames = video.frames;

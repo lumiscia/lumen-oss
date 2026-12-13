@@ -10,7 +10,7 @@ use lumen_engine::{
     expr::{Expression, ExpressionContext},
     gpu::{GpuCompositionRenderer, RenderTarget},
     graph::Graph,
-    media::{AssetKind, FontResolver, MediaIdentity, MediaResolver, MediaStore, ResolvedMedia},
+    media::{FontResolver, MediaIdentity, MediaStore, ResolvedMedia},
     node::{
         Deferred, NodeId, NodeKind,
         media_output::MediaOutput,
@@ -177,16 +177,16 @@ struct BenchMedia {
 }
 
 impl MediaStore for BenchMedia {
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        if kind != AssetKind::Font || self.fonts.is_empty() {
+    fn font(&self, source: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+        if self.fonts.is_empty() {
             return Err(MediaError::source_not_found(
                 source,
                 "the bench has no media",
             ));
         }
-        Ok(ResolvedMedia::new(
+        Ok((
             MediaIdentity::of_key("bench"),
-            MediaResolver::Font(Box::new(BenchFonts(Arc::clone(&self.fonts)))),
+            Box::new(BenchFonts(Arc::clone(&self.fonts))),
         ))
     }
 }
@@ -455,11 +455,8 @@ mod tests {
         let media = BenchMedia {
             fonts: Arc::new(vec![vec![0; 1 << 20]]),
         };
-        let resolved = media.resolve("Any", AssetKind::Font).unwrap();
+        let (_, font) = media.font("Any").unwrap();
         assert_eq!(Arc::strong_count(&media.fonts), 2);
-        let MediaResolver::Font(font) = resolved.resolver else {
-            panic!("a font");
-        };
         assert_eq!(font.data().unwrap(), *media.fonts);
     }
 }

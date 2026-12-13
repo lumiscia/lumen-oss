@@ -18,7 +18,7 @@ use super::{
 use crate::{
     composition::Composition,
     error::MediaError,
-    media::{AssetKind, MediaIdentity, MediaStore, resolve_as},
+    media::{AssetKind, MediaIdentity, MediaStore},
 };
 
 /// Samples each clip ramps over at its start and end, and where a window cuts it, so it never
@@ -150,7 +150,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
 
     /// Resolves `source` again, and forgets what was read of it if its identity changed.
     fn resolve(&mut self, source: &str) -> crate::Result<()> {
-        let (identity, resolver) = resolve_as::<dyn AudioResolver>(self.provider, source)?;
+        let (identity, resolver) = self.provider.audio(source)?;
         if self
             .resolvers
             .get(source)

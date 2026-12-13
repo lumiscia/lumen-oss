@@ -8,8 +8,7 @@ use lumen_engine::{
     graph::{Connection, Graph},
     media::{
         AssetKind, CpuMediaFrame, ImageMetadata, ImageResolver, MediaFrame, MediaIdentity,
-        MediaResolver, MediaStore, ResolvedMedia, VideoFrameResolver, VideoMetadata,
-        collect_frame_requirements,
+        MediaStore, ResolvedMedia, VideoFrameResolver, VideoMetadata, collect_frame_requirements,
     },
     node::{
         Deferred, Node, NodeId, NodeKind, OutputPort,
@@ -89,17 +88,14 @@ impl TestMediaStore {
 }
 
 impl MediaStore for TestMediaStore {
-    fn resolve(
+    fn image(
         &self,
         source: &str,
-        _: AssetKind,
-    ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+    ) -> Result<ResolvedMedia<dyn ImageResolver>, lumen_engine::error::MediaError> {
         (source == self.id)
             .then(|| {
-                ResolvedMedia::new(
-                    MediaIdentity::of_key(&self.id),
-                    MediaResolver::Image(Box::new(self.clone())),
-                )
+                let image: Box<dyn ImageResolver> = Box::new(self.clone());
+                (MediaIdentity::of_key(&self.id), image)
             })
             .ok_or_else(|| {
                 lumen_engine::error::MediaError::source_not_found(source, "not the test image")
@@ -121,11 +117,8 @@ impl ImageResolver for TestMediaStore {
 }
 
 /// `video` as the source `clip`.
-fn clip(video: impl VideoFrameResolver + 'static) -> ResolvedMedia {
-    ResolvedMedia::new(
-        MediaIdentity::of_key("clip"),
-        MediaResolver::Video(Box::new(video)),
-    )
+fn clip(video: impl VideoFrameResolver + 'static) -> ResolvedMedia<dyn VideoFrameResolver> {
+    (MediaIdentity::of_key("clip"), Box::new(video))
 }
 
 fn build(graph: Graph) -> Result<Composition, Vec<LumenError>> {
@@ -412,11 +405,11 @@ fn media_prediction_visits_shared_inputs_once() {
     #[derive(Debug, Default)]
     struct CountingStore(AtomicUsize);
     impl MediaStore for CountingStore {
-        fn resolve(
+        fn video(
             &self,
             _: &str,
-            _: AssetKind,
-        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError>
+        {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(clip(OneFrameVideo))
         }
@@ -455,11 +448,11 @@ fn media_prediction_follows_a_videos_range_and_on_end() {
     #[derive(Debug)]
     struct TenFrameStore;
     impl MediaStore for TenFrameStore {
-        fn resolve(
+        fn video(
             &self,
             _: &str,
-            _: AssetKind,
-        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError>
+        {
             Ok(clip(TenFrameVideo))
         }
     }
@@ -530,11 +523,11 @@ fn a_video_in_a_template_at_another_rate_keeps_its_frames() {
     #[derive(Debug)]
     struct Store;
     impl MediaStore for Store {
-        fn resolve(
+        fn video(
             &self,
             _: &str,
-            _: AssetKind,
-        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError>
+        {
             Ok(clip(Video))
         }
     }
@@ -590,11 +583,11 @@ fn a_time_remap_maps_whole_frames_of_an_ntsc_video_exactly() {
     #[derive(Debug)]
     struct Store;
     impl MediaStore for Store {
-        fn resolve(
+        fn video(
             &self,
             _: &str,
-            _: AssetKind,
-        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError>
+        {
             Ok(clip(Video))
         }
     }
@@ -652,11 +645,11 @@ fn media_prediction_sees_a_video_shown_on_an_image_plane() {
     #[derive(Debug)]
     struct Store;
     impl MediaStore for Store {
-        fn resolve(
+        fn video(
             &self,
             _: &str,
-            _: AssetKind,
-        ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+        ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError>
+        {
             Ok(clip(Video))
         }
     }
@@ -753,20 +746,16 @@ struct Videos(&'static [(&'static str, u32, f32)]);
 struct Video(u32, f32);
 
 impl MediaStore for Videos {
-    fn resolve(
+    fn video(
         &self,
         source: &str,
-        _: AssetKind,
-    ) -> Result<ResolvedMedia, lumen_engine::error::MediaError> {
+    ) -> Result<ResolvedMedia<dyn VideoFrameResolver>, lumen_engine::error::MediaError> {
         let &(name, frames, fps) = self
             .0
             .iter()
             .find(|(name, ..)| *name == source)
             .ok_or_else(|| lumen_engine::error::MediaError::source_not_found(source, "unknown"))?;
-        Ok(ResolvedMedia::new(
-            MediaIdentity::of_key(name),
-            MediaResolver::Video(Box::new(Video(frames, fps))),
-        ))
+        Ok((MediaIdentity::of_key(name), Box::new(Video(frames, fps))))
     }
 }
 

@@ -5,10 +5,11 @@ use std::{
 };
 
 use lumen_engine::{
+    audio::AudioResolver,
     error::{MediaError, MediaFailure},
     media::{
-        AssetKind, CpuMediaFrame, FileResolver, FontResolver, ImageMetadata, ImageResolver,
-        MediaFrame, MediaIdentity, MediaMetadata, MediaResolver, MediaStore, ResolvedMedia,
+        AssetKind, CpuMediaFrame, FileKind, FileResolver, FontResolver, ImageMetadata,
+        ImageResolver, MediaFrame, MediaIdentity, MediaMetadata, MediaStore, ResolvedMedia,
         TextSession, VideoFrameRequirement, VideoFrameResolver, VideoMetadata, YuvFrame,
     },
 };
@@ -575,9 +576,11 @@ impl WasmMediaStore {
         };
         found.ok_or_else(|| metadata_unavailable(name, kind))
     }
+}
 
+impl MediaStore for WasmMediaStore {
     /// An image, which resolves before it is set so that a frame can be laid out while it loads.
-    fn image(&self, source: &str) -> Result<ResolvedMedia, MediaError> {
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
         let identity = self
             .inner
             .images
@@ -585,17 +588,17 @@ impl WasmMediaStore {
             .map_err(|_| MediaError::source_not_found(source, "media store lock poisoned"))?
             .get(source)
             .map(|image| image.identity.clone());
-        Ok(ResolvedMedia::new(
+        Ok((
             identity.unwrap_or_else(|| unset("image", source)),
-            MediaResolver::Image(Box::new(WasmImageResolver {
+            Box::new(WasmImageResolver {
                 source: source.to_string(),
                 store: Arc::clone(&self.inner),
-            })),
+            }),
         ))
     }
 
     /// A stream, which resolves before any of it is set, as its frames arrive one by one.
-    fn video(&self, stream_id: &str) -> Result<ResolvedMedia, MediaError> {
+    fn video(&self, stream_id: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
         let (identity, color_warning) = self
             .inner
             .videos
@@ -605,49 +608,49 @@ impl WasmMediaStore {
             .get(stream_id)
             .map(|video| (Some(video.identity.clone()), video.color_warning.clone()))
             .unwrap_or_default();
-        Ok(ResolvedMedia::new(
+        Ok((
             identity.unwrap_or_else(|| unset("video", stream_id)),
-            MediaResolver::Video(Box::new(WasmVideoResolver {
+            Box::new(WasmVideoResolver {
                 id: stream_id.to_string(),
                 store: Arc::clone(&self.inner),
                 color_warning,
-            })),
+            }),
         ))
     }
 
-    /// A model, environment map or `.cube` file, whose bytes `wrap` hands to the engine.
+    /// A model, environment map or `.cube` file, whose bytes the engine reads.
     fn file(
         &self,
         source: &str,
-        kind: AssetKind,
-        wrap: fn(Box<WasmFileResolver>) -> MediaResolver,
-    ) -> Result<ResolvedMedia, MediaError> {
+        kind: FileKind,
+    ) -> Result<ResolvedMedia<dyn FileResolver>, MediaError> {
         let files = self
             .inner
             .files
             .read()
             .map_err(|_| MediaError::source_not_found(source, "media store lock poisoned"))?;
-        let file = files.get(&(kind, source.to_string())).ok_or_else(|| {
+        let wanted = AssetKind::from(kind);
+        let file = files.get(&(wanted, source.to_string())).ok_or_else(|| {
             let what = match kind {
-                AssetKind::Environment => "environment map",
-                AssetKind::Lut => ".cube LUT",
-                _ => "model",
+                FileKind::Model => "model",
+                FileKind::Environment => "environment map",
+                FileKind::Lut => ".cube LUT",
             };
             MediaFailure::not_found(
                 source,
                 format!("the preview has no {what} by this name in `media`"),
             )
-            .wanting(&[kind])
+            .wanting(&[wanted])
         })?;
-        Ok(ResolvedMedia::new(
+        Ok((
             file.identity.clone(),
-            wrap(Box::new(WasmFileResolver {
+            Box::new(WasmFileResolver {
                 data: Arc::clone(&file.data),
-            })),
+            }),
         ))
     }
 
-    fn font(&self, font_family: &str) -> Result<ResolvedMedia, MediaError> {
+    fn font(&self, font_family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
         let fonts =
             self.inner.fonts.read().map_err(|_| {
                 MediaError::source_not_found(font_family, "media store lock poisoned")
@@ -655,12 +658,23 @@ impl WasmMediaStore {
         let font = fonts.get(font_family).ok_or_else(|| {
             MediaError::source_not_found(font_family, "the preview has no font by this name")
         })?;
-        Ok(ResolvedMedia::new(
+        Ok((
             font.identity.clone(),
-            MediaResolver::Font(Box::new(WasmFontResolver {
+            Box::new(WasmFontResolver {
                 data: Arc::clone(&font.data),
-            })),
+            }),
         ))
+    }
+
+    fn audio(&self, source: &str) -> Result<ResolvedMedia<dyn AudioResolver>, MediaError> {
+        Err(MediaError::source_not_found(
+            source,
+            "the browser preview plays audio itself",
+        ))
+    }
+
+    fn text_session(&self) -> Option<&TextSession> {
+        Some(&self.inner.text)
     }
 }
 
@@ -688,29 +702,6 @@ pub(crate) fn metadata_unavailable(name: &str, kind: AssetKind) -> MediaError {
 
 fn unset(kind: &str, source: &str) -> MediaIdentity {
     MediaIdentity::of_key(&format!("wasm-unset-{kind}:{source}"))
-}
-
-impl MediaStore for WasmMediaStore {
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        match kind {
-            AssetKind::Image => self.image(source),
-            AssetKind::Video => self.video(source),
-            AssetKind::Model => self.file(source, kind, |file| MediaResolver::Model(file)),
-            AssetKind::Font => self.font(source),
-            AssetKind::Environment => {
-                self.file(source, kind, |file| MediaResolver::Environment(file))
-            }
-            AssetKind::Lut => self.file(source, kind, |file| MediaResolver::Lut(file)),
-            AssetKind::Audio => Err(MediaError::source_not_found(
-                source,
-                "the browser preview plays audio itself",
-            )),
-        }
-    }
-
-    fn text_session(&self) -> Option<&TextSession> {
-        Some(&self.inner.text)
-    }
 }
 
 // ── Resolvers ─────────────────────────────────────────────────────────────────
@@ -833,23 +824,11 @@ impl FontResolver for WasmFontResolver {
 
 #[cfg(test)]
 mod tests {
-    use lumen_engine::media::{EnvironmentFile, LutFile, ModelFile, ResolverKind, resolve_as};
-
     use super::*;
 
-    fn resolver<K: ResolverKind + ?Sized>(
-        store: &WasmMediaStore,
-        source: &str,
-    ) -> Box<K::Resolver> {
-        match resolve_as::<K>(store, source) {
-            Ok((_, resolver)) => resolver,
-            Err(error) => panic!("{source}: {error}"),
-        }
-    }
-
     fn identity(store: &WasmMediaStore, source: &str, kind: AssetKind) -> MediaIdentity {
-        match store.resolve(source, kind) {
-            Ok(resolved) => resolved.identity,
+        match (store as &dyn MediaStore).identity(source, kind) {
+            Ok(identity) => identity,
             Err(error) => panic!("{source}: {error}"),
         }
     }
@@ -1011,7 +990,7 @@ mod tests {
         assert!(!store.has_video_frame("a", 0), "two frames fit the budget");
         assert!(store.has_video_frame("a", 1));
         assert!(store.has_video_frame("a", 2));
-        let resolver = resolver::<dyn VideoFrameResolver>(&store, "a");
+        let resolver = store.video("a").unwrap().1;
         assert!(matches!(resolver.frame(2), Ok(MediaFrame::Yuv(_))));
         assert_eq!(
             (resolver.metadata().width, resolver.metadata().height),
@@ -1024,7 +1003,7 @@ mod tests {
         store
             .set_video_frame_yuv("b".to_string(), 0, yuv(), (3, 4), Some(warning.to_string()))
             .expect("set frame");
-        let tagged = self::resolver::<dyn VideoFrameResolver>(&store, "b");
+        let tagged = store.video("b").unwrap().1;
         assert_eq!(tagged.color_warning(), Some(warning));
     }
 
@@ -1111,7 +1090,7 @@ mod tests {
             .expect("set font");
 
         let first = identity(&store, "Inter", AssetKind::Font);
-        let font = resolver::<dyn FontResolver>(&store, "Inter");
+        let font = store.font("Inter").unwrap().1;
         assert_eq!(font.data().expect("font data"), vec![vec![1, 2, 3]]);
         assert_eq!(identity(&store, "Inter", AssetKind::Font), first);
 
@@ -1119,7 +1098,7 @@ mod tests {
             .set_font("Inter".to_string(), vec![4, 5, 6])
             .expect("replace font");
         assert_ne!(identity(&store, "Inter", AssetKind::Font), first);
-        let font = resolver::<dyn FontResolver>(&store, "Inter");
+        let font = store.font("Inter").unwrap().1;
         assert_eq!(font.data().expect("font data"), vec![vec![4, 5, 6]]);
     }
 
@@ -1143,31 +1122,20 @@ mod tests {
 
     #[test]
     fn a_file_serves_the_set_bytes_with_an_identity_each_set_changes_until_it_is_removed() {
-        type Read = fn(&WasmMediaStore, &str) -> Vec<u8>;
-        let rows: [(AssetKind, &str, Read); 3] = [
-            (AssetKind::Model, "fox", |store, source| {
-                resolver::<ModelFile>(store, source)
-                    .data()
-                    .unwrap()
-                    .into_owned()
-            }),
-            (AssetKind::Lut, "warm.cube", |store, source| {
-                resolver::<LutFile>(store, source)
-                    .data()
-                    .unwrap()
-                    .into_owned()
-            }),
-            (AssetKind::Environment, "sky.hdr", |store, source| {
-                resolver::<EnvironmentFile>(store, source)
-                    .data()
-                    .unwrap()
-                    .into_owned()
-            }),
+        let rows = [
+            (FileKind::Model, "fox"),
+            (FileKind::Lut, "warm.cube"),
+            (FileKind::Environment, "sky.hdr"),
         ];
-        for (kind, source, read) in rows {
+        for (file_kind, source) in rows {
+            let kind = AssetKind::from(file_kind);
+            let read = |store: &WasmMediaStore, source: &str| {
+                let (_, file) = store.file(source, file_kind).unwrap();
+                file.data().unwrap().into_owned()
+            };
             let store = WasmMediaStore::default();
             let missing = store
-                .resolve(source, kind)
+                .file(source, file_kind)
                 .err()
                 .and_then(|error| error.failure().cloned())
                 .expect("a missing file is a media failure");
@@ -1187,7 +1155,7 @@ mod tests {
 
             store.remove_file(kind, source).unwrap();
             assert!(!store.has_file(kind, source));
-            assert!(store.resolve(source, kind).is_err());
+            assert!(store.file(source, file_kind).is_err());
         }
     }
 

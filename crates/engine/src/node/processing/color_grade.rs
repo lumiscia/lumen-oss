@@ -5,7 +5,7 @@ use lumen_gpu::{Recorder, TexRef, wgpu};
 
 use super::inline_lut;
 use crate::error::{LumenError, MediaError, MediaFailure};
-use crate::media::{AssetKind, FileResolver, LutFile, MediaIdentity, resolve_as};
+use crate::media::{AssetKind, FileKind, FileResolver, MediaIdentity};
 use crate::node::processing::cube_lut::{CubeError, CubeLut};
 use crate::node::{
     Deferred, DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef,
@@ -283,7 +283,7 @@ impl ColorGrade {
                 "this render has no media store",
             ))
         })?;
-        let (identity, resolver) = resolve_as::<LutFile>(media, source).map_err(in_node)?;
+        let (identity, resolver) = media.file(source, FileKind::Lut).map_err(in_node)?;
         let tick = cx.tick();
         let (rec, cache) = cx.lut_cache();
         let loaded = cache

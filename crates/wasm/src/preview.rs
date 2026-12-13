@@ -674,7 +674,7 @@ fn validate_frame(state: &PreviewState, frame: u32) -> Result<(), JsValue> {
 
 #[cfg(test)]
 mod tests {
-    use lumen_engine::media::{MediaFrame, VideoFrameResolver, resolve_as};
+    use lumen_engine::media::{MediaFrame, MediaStore};
 
     use super::*;
 
@@ -899,8 +899,7 @@ mod tests {
             .set_video_frame("a", 0, 1, 1, source.clone())
             .expect("set frame");
 
-        let (_, resolver) =
-            resolve_as::<dyn VideoFrameResolver>(&controller.media, "a").expect("resolver");
+        let (_, resolver) = controller.media.video("a").expect("resolver");
         let Ok(MediaFrame::RawRgba(frame)) = resolver.frame(0) else {
             panic!("an RGBA video frame should stay unpremultiplied");
         };

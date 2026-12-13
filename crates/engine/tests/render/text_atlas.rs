@@ -10,10 +10,7 @@ use lumen_engine::{
     error::MediaError,
     expr::{Expression, ExpressionContext},
     gpu::{DEFAULT_MAX_TEXT_GLYPHS, GpuCompositionRenderer, MAX_TEXT_GLYPHS_CEILING, RenderTarget},
-    media::{
-        AssetKind, FontResolver, MediaIdentity, MediaResolver, MediaStore, ResolvedMedia,
-        TextSession,
-    },
+    media::{FontResolver, MediaIdentity, MediaStore, ResolvedMedia, TextSession},
     node::NodeId,
 };
 use lumen_gpu::wgpu;
@@ -1001,14 +998,14 @@ impl FontResolver for ChurningResolver {
 }
 
 impl MediaStore for ChurningFont {
-    fn resolve(&self, family: &str, _: AssetKind) -> Result<ResolvedMedia, MediaError> {
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
         if family != "Churn" {
             return Err(MediaError::source_not_found(family, "not served"));
         }
         let asked = self.asked.fetch_add(1, Ordering::Relaxed);
-        Ok(ResolvedMedia::new(
+        Ok((
             MediaIdentity::of_key(&format!("churn-{asked}")),
-            MediaResolver::Font(Box::new(ChurningResolver)),
+            Box::new(ChurningResolver),
         ))
     }
 

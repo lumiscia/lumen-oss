@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AssetKind, ImageResolver, MediaStore, VideoFrameResolver, resolve_as};
-use crate::{audio::AudioResolver, error::MediaError, expr::BuiltinFn};
+use super::{AssetKind, MediaStore};
+use crate::{error::MediaError, expr::BuiltinFn};
 
 /// The metadata of one asset. A value the asset doesn't have is `None`, and a read of it fails.
 #[derive(
@@ -31,24 +31,20 @@ impl MediaMetadata {
     /// The metadata of `name`, an asset declared as `kind`, as `store` resolves it as that kind.
     pub fn read(store: &dyn MediaStore, name: &str, kind: AssetKind) -> Result<Self, MediaError> {
         match kind {
-            AssetKind::Video => {
-                resolve_as::<dyn VideoFrameResolver>(store, name).map(|(_, video)| {
-                    let metadata = video.metadata();
-                    Self::video(
-                        metadata.width,
-                        metadata.height,
-                        metadata.frame_count,
-                        video.exact_fps(),
-                    )
-                })
-            }
-            AssetKind::Audio => {
-                resolve_as::<dyn AudioResolver>(store, name).map(|(_, audio)| Self {
-                    duration_seconds: audio.duration_seconds(),
-                    ..Self::default()
-                })
-            }
-            AssetKind::Image => resolve_as::<dyn ImageResolver>(store, name).map(|(_, image)| {
+            AssetKind::Video => store.video(name).map(|(_, video)| {
+                let metadata = video.metadata();
+                Self::video(
+                    metadata.width,
+                    metadata.height,
+                    metadata.frame_count,
+                    video.exact_fps(),
+                )
+            }),
+            AssetKind::Audio => store.audio(name).map(|(_, audio)| Self {
+                duration_seconds: audio.duration_seconds(),
+                ..Self::default()
+            }),
+            AssetKind::Image => store.image(name).map(|(_, image)| {
                 let metadata = image.metadata();
                 Self::image(metadata.width, metadata.height)
             }),

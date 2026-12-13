@@ -13,8 +13,8 @@ use lumen_engine::{
     error::MediaError,
     gpu::{GpuCompositionRenderer, RenderTarget},
     media::{
-        AssetKind, CpuMediaFrame, FileResolver, ImageMetadata, ImageResolver, MediaFrame,
-        MediaIdentity, MediaResolver, MediaStore, ResolvedMedia,
+        CpuMediaFrame, FileKind, FileResolver, ImageMetadata, ImageResolver, MediaFrame,
+        MediaIdentity, MediaStore, ResolvedMedia,
     },
 };
 use serde_json::{Value, json};
@@ -487,25 +487,32 @@ impl FileResolver for Bytes {
 
 impl MediaStore for Scene3dMedia {
     // Each source is set once, before the run, so it is named by its source alone.
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        let missing = || MediaError::source_not_found(source, "not benchmark media");
-        let resolver = match kind {
-            AssetKind::Model => {
-                let data = self.models.get(source).ok_or_else(missing)?;
-                MediaResolver::Model(Box::new(Bytes(Arc::clone(data))))
-            }
-            AssetKind::Environment => {
-                let data = self.environments.get(source).ok_or_else(missing)?;
-                MediaResolver::Environment(Box::new(Bytes(Arc::clone(data))))
-            }
-            AssetKind::Image => {
-                let image = self.images.get(source).ok_or_else(missing)?;
-                MediaResolver::Image(Box::new(image.clone()))
-            }
-            _ => return Err(missing()),
-        };
-        Ok(ResolvedMedia::new(MediaIdentity::of_key(source), resolver))
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
+        let image = self.images.get(source).ok_or_else(|| missing(source))?;
+        Ok((MediaIdentity::of_key(source), Box::new(image.clone())))
     }
+
+    fn file(
+        &self,
+        source: &str,
+        kind: FileKind,
+    ) -> Result<ResolvedMedia<dyn FileResolver>, MediaError> {
+        let files = match kind {
+            FileKind::Model => &self.models,
+            FileKind::Environment => &self.environments,
+            FileKind::Lut => return Err(missing(source)),
+        };
+        let data = files.get(source).ok_or_else(|| missing(source))?;
+        Ok((
+            MediaIdentity::of_key(source),
+            Box::new(Bytes(Arc::clone(data))),
+        ))
+    }
+}
+
+// free-fn: the failure each of `Scene3dMedia`'s resolving methods gives a source it lacks.
+fn missing(source: &str) -> MediaError {
+    MediaError::source_not_found(source, "not benchmark media")
 }
 
 /// An opaque image of single-texel black and white squares, the finest pattern a raster holds.

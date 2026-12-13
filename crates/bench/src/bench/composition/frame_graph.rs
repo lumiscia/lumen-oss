@@ -17,8 +17,8 @@ use lumen_engine::{
     error::MediaError,
     gpu::{GpuCompositionRenderer, RenderTarget},
     media::{
-        AssetKind, CpuMediaFrame, FontResolver, MediaFrame, MediaIdentity, MediaResolver,
-        MediaStore, ResolvedMedia, VideoFrameResolver, VideoMetadata,
+        CpuMediaFrame, FontResolver, ImageResolver, MediaFrame, MediaIdentity, MediaStore,
+        ResolvedMedia, VideoFrameResolver, VideoMetadata,
     },
 };
 use serde_json::{Value, json};
@@ -824,26 +824,26 @@ impl std::fmt::Debug for Fixture {
 }
 
 impl MediaStore for Fixture {
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        let missing = || MediaError::source_not_found(source, "the bench has no such media");
-        match kind {
-            AssetKind::Image => self.bench.resolve(source, kind),
-            AssetKind::Video => {
-                let video = self.video.as_ref().filter(|_| source == "video");
-                let video = video.ok_or_else(missing)?;
-                Ok(ResolvedMedia::new(
-                    video.identity.clone(),
-                    MediaResolver::Video(Box::new(video.clone())),
-                ))
-            }
-            AssetKind::Font => self
-                .fonts
-                .as_ref()
-                .and_then(|fonts| fonts.resolve(source))
-                .ok_or_else(missing),
-            _ => Err(missing()),
-        }
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
+        self.bench.image(source)
     }
+
+    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
+        let video = self.video.as_ref().filter(|_| source == "video");
+        let video = video.ok_or_else(|| missing(source))?;
+        Ok((video.identity.clone(), Box::new(video.clone())))
+    }
+
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+        (self.fonts.as_ref())
+            .and_then(|fonts| fonts.resolve(family))
+            .ok_or_else(|| missing(family))
+    }
+}
+
+// free-fn: the failure each of `Fixture`'s resolving methods gives a source it lacks.
+fn missing(source: &str) -> MediaError {
+    MediaError::source_not_found(source, "the bench has no such media")
 }
 
 /// Fonts of one directory, matched by family name.
@@ -878,16 +878,15 @@ impl FontDir {
     }
 
     /// The faces of `family`, which are read only when a text system loads them.
-    fn resolve(&self, family: &str) -> Option<ResolvedMedia> {
+    fn resolve(&self, family: &str) -> Option<ResolvedMedia<dyn FontResolver>> {
         let faces = self.faces(family);
         (!faces.is_empty()).then(|| {
-            ResolvedMedia::new(
-                MediaIdentity::of_key(&format!("bench-font:{family}:{}", self.source)),
-                MediaResolver::Font(Box::new(FontFaces {
-                    database: Arc::clone(&self.database),
-                    faces,
-                })),
-            )
+            let font: Box<dyn FontResolver> = Box::new(FontFaces {
+                database: Arc::clone(&self.database),
+                faces,
+            });
+            let identity = format!("bench-font:{family}:{}", self.source);
+            (MediaIdentity::of_key(&identity), font)
         })
     }
 }

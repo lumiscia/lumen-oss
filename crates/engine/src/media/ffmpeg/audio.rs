@@ -187,16 +187,16 @@ mod tests {
     struct OneFile(String);
 
     impl crate::media::MediaStore for OneFile {
-        fn resolve(
+        fn audio(
             &self,
             _: &str,
-            _: crate::media::AssetKind,
-        ) -> Result<crate::media::ResolvedMedia, crate::error::MediaError> {
-            Ok(crate::media::ResolvedMedia::new(
+        ) -> Result<
+            crate::media::ResolvedMedia<dyn crate::audio::AudioResolver>,
+            crate::error::MediaError,
+        > {
+            Ok((
                 crate::media::MediaIdentity::of_key("chirp"),
-                crate::media::MediaResolver::Audio(Box::new(FfmpegAudioResolver::open(
-                    self.0.as_str(),
-                )?)),
+                Box::new(FfmpegAudioResolver::open(self.0.as_str())?),
             ))
         }
     }

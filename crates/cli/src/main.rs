@@ -9,7 +9,7 @@ use lumen_engine::render::{
 use lumen_engine::{
     composition::Composition,
     diagnostic::{Diagnostic, Severity},
-    media::{AssetKind, MediaStore},
+    media::MediaStore,
 };
 use lumen_ffmpeg::VideoEncoderChoice;
 use tracing_subscriber::EnvFilter;
@@ -74,7 +74,7 @@ fn failure_line(error: &anyhow::Error) -> String {
 fn check(args: &CheckArgs) -> Result<bool> {
     let raw = args.source.read_composition()?;
     let media_store = args.source.media_store()?.explaining_missing_sources();
-    let known_font = |family: &str| media_store.resolve(family, AssetKind::Font).is_ok();
+    let known_font = |family: &str| media_store.font(family).is_ok();
     let checked = lumen_engine::json::read_document(&raw).and_then(|root| {
         let composition = lumen_engine::json::parse_value_with_store(&root, &media_store)?;
         Ok(lumen_engine::json::check_composition(

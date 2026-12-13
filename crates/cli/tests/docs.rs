@@ -2,7 +2,7 @@
 
 use lumen_engine::{
     json::check_value,
-    media::{AssetKind, MediaStore},
+    media::MediaStore,
     render::{LocalMediaStore, RenderConfig},
 };
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ fn the_3d_guides_compositions_pass_check() {
 
     let dir = tempfile::tempdir().expect("temp dir");
     let store = LocalMediaStore::new(dir.path().to_path_buf(), &RenderConfig::default());
-    let known_font = |family: &str| store.resolve(family, AssetKind::Font).is_ok();
+    let known_font = |family: &str| store.font(family).is_ok();
     for (index, mut block) in blocks.into_iter().enumerate() {
         // The guide shows `nodes` and `connections`; the rest is the same for every example.
         block["timeline"] = json!({ "duration_frames": 30 });
