@@ -145,7 +145,14 @@ impl VideoStore {
         (entry.metadata.width, entry.metadata.height) = image.display_size();
         entry.metadata.frame_count = entry.metadata.frame_count.max(frame.saturating_add(1));
         entry.frames.insert(frame, image, self.insert_clock);
-        self.evict_to_budget(Some((&stream_id, frame)));
+        // Only the next step gets priority over the window. A larger picture or a
+        // late upload from before a seek can evict itself. The playhead is pinned.
+        let next = self
+            .ahead
+            .get(&stream_id)
+            .and_then(|frames| frames.get(&frame))
+            == Some(&1);
+        self.evict_to_budget((self.ahead.is_empty() || next).then_some((&stream_id, frame)));
     }
 
     /// Evicts unprotected frames until the cache fits its byte budget. Protected frames and the
@@ -386,6 +393,29 @@ impl WasmMediaStore {
             .map_err(|_| "media store lock poisoned")?
             .ahead = ahead;
         Ok(())
+    }
+
+    /// Group only when playback advanced as planned. A repeated frame or a seek
+    /// shouldn't start a block that could delay the next seek.
+    pub fn can_group_reverse(&self, streams: &[VideoFrameRequirement], steps: usize) -> bool {
+        let Ok(videos) = self.inner.videos.read() else {
+            return false;
+        };
+        let bytes = streams.iter().try_fold(0usize, |total, stream| {
+            let &[current] = stream.frames.as_slice() else {
+                return None;
+            };
+            if videos.ahead.get(&stream.stream_id)?.get(&current) != Some(&1) {
+                return None;
+            }
+            let video = videos.streams.get(&stream.stream_id)?;
+            let frame = video.frames.entries.get(&current)?;
+            let pixels =
+                (video.metadata.width as usize).checked_mul(video.metadata.height as usize)?;
+            total.checked_add(frame.image.bytes().max(pixels.checked_mul(4)?))
+        });
+        // Leave half the budget for format changes and in-flight frames.
+        bytes.is_some_and(|bytes| bytes <= videos.budget_bytes / 2 / steps)
     }
 
     pub fn set_image(&self, source: String, frame: CpuMediaFrame) -> Result<(), &'static str> {
@@ -905,6 +935,17 @@ mod tests {
         assert!(store.has_video_frame("a", 0));
         assert!(store.has_video_frame("a", 4));
         assert!(store.has_video_frame("a", 5));
+
+        // A distant frame and a stale upload from outside the current window.
+        for frame in [3, 9] {
+            let large = crate::utils::raw_frame_from_rgba(3, 1, vec![0; 12]).expect("frame");
+            store
+                .set_video_frame("a".to_string(), frame, large)
+                .expect("upload");
+            assert!(!store.has_video_frame("a", frame));
+            assert!(store.has_video_frame("a", 4));
+            assert!(store.has_video_frame("a", 5));
+        }
     }
 
     #[test]
