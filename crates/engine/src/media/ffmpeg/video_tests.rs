@@ -774,7 +774,7 @@ fn a_source_settled_on_the_gpu_keeps_failing_across_a_reopen() {
     let mut decoder = failing_hardware_decoder(&path);
     let (request_tx, _request_rx) = mpsc::channel();
     decoder.worker = Some(request_tx);
-    decoder.origin.set(PixelOrigin::Gpu).ok();
+    assert!(decoder.origin.set(PixelOrigin::Gpu).is_ok());
     let origin = Arc::clone(&decoder.origin);
     let mut cache = FrameLruCache::default();
 

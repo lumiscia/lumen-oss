@@ -1,0 +1,63 @@
+id: rust-function-owner
+language: Rust
+severity: warning
+message: "Move this function to its owning type or explain why with // free-fn: <reason>."
+files: ["crates/*/src/**/*.rs"]
+ignores:
+  - crates/{bench,generators}/**
+  - crates/engine/src/gpu/shader_layouts.rs
+  - crates/engine/src/media/failures.rs
+  - "**/{tests,test_*}/**"
+  - "**/{tests,test_*,*_tests}.rs"
+utils:
+  exempt:
+    follows:
+      any:
+        - kind: attribute_item
+          regex: '^#\[\s*((\w+::)*(test|proc_macro(_attribute|_derive)?|wasm_bindgen)\b|cfg\(\s*test\s*\))'
+        - kind: attribute_item
+          regex: '^#\[\s*cfg\(\s*all\('
+          has:
+            kind: attribute
+            has:
+              kind: token_tree
+              has:
+                kind: token_tree
+                has:
+                  kind: identifier
+                  regex: "^test$"
+        - kind: line_comment
+          regex: '^//\s*free-fn:\s*\S'
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment
+rule:
+  kind: identifier
+  inside:
+    kind: function_item
+    field: name
+    any:
+      - not:
+          inside:
+            kind: declaration_list
+      - inside:
+          kind: declaration_list
+          inside:
+            kind: mod_item
+            has:
+              field: name
+              pattern: $MODULE
+    not:
+      any:
+        - matches: exempt
+        - inside:
+            stopBy: end
+            any:
+              - kind: impl_item
+              - kind: trait_item
+              - kind: function_item
+              - kind: mod_item
+                matches: exempt

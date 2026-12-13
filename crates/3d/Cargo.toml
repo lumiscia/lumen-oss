@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Scene maths, meshes and glTF models for the Lumen engine's 3D nodes."
 
+[lints]
+workspace = true
+
 [lib]
 name = "lumen_3d"
 path = "src/lib.rs"

@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Text layout and glyph data helpers for the Lumen engine."
 
+[lints]
+workspace = true
+
 [lib]
 name = "lumen_text"
 path = "src/lib.rs"

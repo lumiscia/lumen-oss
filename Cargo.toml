@@ -24,6 +24,17 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/lumiscia/lumen-oss"
 
+[workspace.lints.clippy]
+fallible_impl_from = "deny"
+fn_params_excessive_bools = "deny"
+invalid_upcast_comparisons = "deny"
+unused_result_ok = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+ignore_without_reason = "deny"
+should_panic_without_expect = "deny"
+
 [profile.release]
 lto = true
 codegen-units = 1

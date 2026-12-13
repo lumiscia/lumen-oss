@@ -7,6 +7,9 @@ repository.workspace = true
 description = "Local HTTP render server for Lumen."
 publish = false
 
+[lints]
+workspace = true
+
 [features]
 metal = ["lumen-engine/metal", "lumen-ffmpeg/metal"]
 vulkan = ["lumen-engine/vulkan", "lumen-ffmpeg/vulkan"]

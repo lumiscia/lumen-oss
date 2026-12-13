@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "GPU rendering infrastructure for the Lumen engine."
 
+[lints]
+workspace = true
+
 [features]
 metal = ["dep:objc2", "dep:objc2-metal", "dep:wgpu-hal", "wgpu/metal", "wgpu-hal/metal"]
 vulkan = ["dep:ash", "dep:wgpu-hal", "wgpu/vulkan", "wgpu-hal/vulkan"]

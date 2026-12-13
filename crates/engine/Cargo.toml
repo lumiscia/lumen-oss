@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Core composition model and rendering orchestration for Lumen."
 
+[lints]
+workspace = true
+
 [lib]
 name = "lumen_engine"
 path = "src/lib.rs"

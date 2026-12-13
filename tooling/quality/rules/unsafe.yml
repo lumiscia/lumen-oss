@@ -1,0 +1,28 @@
+id: rust-unsafe-reason
+language: Rust
+severity: warning
+message: "Explain the invariants that make the unsafe block sound with // SAFETY: <reason>."
+utils:
+  documented:
+    follows:
+      kind: line_comment
+      regex: '^//\s*SAFETY:\s*\S'
+      stopBy:
+        not:
+          kind: line_comment
+rule:
+  any:
+    - kind: unsafe_block
+    - kind: token_tree
+      regex: '^\{'
+      follows:
+        regex: "^unsafe$"
+        not:
+          matches: documented
+  not:
+    any:
+      - matches: documented
+      - inside:
+          matches: documented
+          stopBy:
+            kind: block

@@ -30,7 +30,18 @@ try {
 
   if (mode === "release") {
     await Promise.all(
-      [wasm, wasm2d].map((file) => run("pnpm", ["exec", "wasm-opt", "-Oz", "-o", file, file])),
+      [wasm, wasm2d].map((file) =>
+        run("pnpm", [
+          "-C",
+          "tooling/generate-bindings",
+          "exec",
+          "wasm-opt",
+          "-Oz",
+          "-o",
+          file,
+          file,
+        ]),
+      ),
     );
   }
 

@@ -1,4 +1,3 @@
-import { composition, defineAssets, nodes as n } from "@lumiscia/lumen-shared";
 import type { AssetRef } from "@lumiscia/lumen-types";
 import { describe, expect, expectTypeOf, test } from "vitest";
 
@@ -220,34 +219,5 @@ describe("Lumen uploadAssets", () => {
     void host.lumen.uploadAssets(assets, { closing: file("b.mp4") }).catch(() => {});
     // @ts-expect-error a lut doesn't upload
     void host.lumen.uploadAssets(graded, { look: file("look.cube") }).catch(() => {});
-  });
-});
-
-describe("declared composition assets", () => {
-  const declared = defineAssets({ interview: "video", logo: "image", serif: "font" });
-  const film = composition({ assets: declared, root: n.media_in({ source: declared.interview }) });
-  const binding = { media: "m_1" };
-  const lumen = new Lumen({ apiKey: "k", fetch: (() => Promise.reject(new Error("x"))) as never });
-  const settle = (promise: Promise<unknown>) => void promise.catch(() => {});
-
-  test("render and check need a binding for each declared name but fonts", () => {
-    settle(lumen.render(film, { assets: { interview: binding, logo: binding } }));
-    settle(lumen.render(film, { assets: { interview: binding, logo: binding, serif: binding } }));
-    settle(
-      lumen.check(film, { assets: { logo: binding }, media: { interview: "https://x/a.mp4" } }),
-    );
-    settle(lumen.check(film, { media: { interview: "https://x/a.mp4", logo: "https://x/b.png" } }));
-    // @ts-expect-error `logo` is unbound
-    settle(lumen.render(film, { assets: { interview: binding } }));
-    // @ts-expect-error `closing` isn't declared
-    settle(lumen.render(film, { assets: { interview: binding, logo: binding, closing: binding } }));
-    // @ts-expect-error a declared composition needs its bindings
-    settle(lumen.check(film));
-    // A composition that declares nothing takes no names; plain JSON takes any or none.
-    const loose = composition({ root: n.text() });
-    settle(lumen.render(loose));
-    // @ts-expect-error nothing is declared
-    settle(lumen.render(loose, { assets: { anything: binding } }));
-    settle(lumen.check(loose.toJSON(), { assets: { anything: binding } }));
   });
 });
