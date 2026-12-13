@@ -3,6 +3,9 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      beta_run:
+        description: "Optional Version Packages run ID for a tested beta. Leave blank to publish stable from main."
+        type: string
       exclude:
         description: Space-separated crates to skip, for resuming after a partly failed publish.
         type: string
@@ -17,23 +20,74 @@ permissions:
   id-token: write
 
 jobs:
+  source:
+    name: Select release commit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Verify the versioning run and candidate checks
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_RUN: ${{ inputs.beta_run }}
+        run: |
+          if [[ -z "$BETA_RUN" ]]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$BETA_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BETA_RUN" | jq -e '
+            .path == ".github/workflows/version-packages.yml" and .head_branch == "main" and
+            .event == "workflow_dispatch" and .conclusion == "success"'
+          gh run download "$BETA_RUN" --name beta-commit --dir "$RUNNER_TEMP/beta"
+          sha=$(cat "$RUNNER_TEMP/beta/candidate")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for workflow in ci.yml dry-release.yml build-cli.yml; do
+            bash .github/scripts/require-check.sh "$workflow" "changeset-release/beta-$BETA_RUN" "$sha" workflow_dispatch
+          done
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   cli:
     name: CLI
-    # Both jobs use the commit the workflow was started on, so the binaries, the packages and
-    # the tag are one commit even when main moves during the build.
-    if: github.ref == 'refs/heads/main'
+    needs: source
     uses: ./.github/workflows/build-cli.yml
+    with:
+      ref: ${{ needs.source.outputs.sha }}
 
   publish:
     name: Release
-    needs: cli
+    needs: [source, cli]
     runs-on: ubuntu-latest
     environment: release
 
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
+
+      - name: Verify release channel
+        env:
+          BETA_RUN: ${{ inputs.beta_run }}
+        run: |
+          version=$(jq -r .version packages/lumen-types/package.json)
+          if git rev-parse --verify --quiet "refs/tags/v$version^{commit}" >/dev/null; then
+            [[ "$(git rev-parse "refs/tags/v$version^{commit}")" == "$(git rev-parse HEAD)" ]]
+          fi
+          if [[ -n "$BETA_RUN" ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+            jq -e '.mode == "pre" and .tag == "beta"' .changeset/pre.json
+          else
+            [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -f .changeset/pre.json ]]
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
 
       - uses: pnpm/action-setup@v4
 
@@ -112,6 +166,12 @@ jobs:
       - name: Check npm packages
         run: pnpm release:pack-check
 
+      - name: Check npm beta tags before publishing
+        if: inputs.beta_run
+        run: |
+          pnpm changeset publish-plan -o "$RUNNER_TEMP/publish-plan.json"
+          jq -e 'all(.plan[][] | select(.kind == "publish"); .tag == "beta")' "$RUNNER_TEMP/publish-plan.json"
+
       # crates.io tokens from trusted publishing expire after 30 minutes, so fetch one after the build.
       - uses: rust-lang/crates-io-auth-action@v1
         id: crates_io_auth
@@ -166,11 +226,15 @@ jobs:
           - lumen-engine@$release_version
           - lumen-engine-3d@$release_version
           - lumen-engine-ffmpeg@$release_version
+          - lumen-engine-media@$release_version
           - lumen-engine-gpu@$release_version
           - lumen-engine-macros@$release_version
           - lumen-engine-text@$release_version
 
           EOF
+          if [[ ! -f crates/media/Cargo.toml ]]; then
+            sed -i '/^- lumen-engine-media@/d' release-notes.md
+          fi
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
