@@ -1,5 +1,5 @@
-import { formatNumber, grouped, type Num } from "./expression-core.js";
-import { Expr, fps, frame, max, mediaDuration, min, mod, sec, time } from "./expression.js";
+import type { Num } from "./expression-core.js";
+import { Expr, fps, frame, max, mediaDuration, min, mod, num, sec, time } from "./expression.js";
 import type { AudioClipOptions, PlayTiming } from "./types.js";
 
 /**
@@ -19,15 +19,11 @@ export interface TimedAudioClip extends AudioClipOptions, PlayTiming {
   readonly source_frame: Expr<number>;
 }
 
-function frames(value: Num): Expr<number> {
-  return value instanceof Expr ? value : grouped<number>(formatNumber(value));
-}
-
 /** Without a duration, playback runs to the parent's end, which expressions cannot read. */
 export function playTiming(start: Num, duration: Num): PlayTiming;
 export function playTiming(start: Num, duration?: Num): PlayTiming | PlayTiming<undefined>;
 export function playTiming(start: Num, duration?: Num): PlayTiming | PlayTiming<undefined> {
-  const start_frame = frames(start);
+  const start_frame = num(start);
   const elapsed_frames = frame.sub(start_frame);
   if (duration === undefined) {
     return {
@@ -39,7 +35,7 @@ export function playTiming(start: Num, duration?: Num): PlayTiming | PlayTiming<
       active: frame.gte(start_frame),
     };
   }
-  const duration_frames = frames(duration);
+  const duration_frames = num(duration);
   const end_frame = start_frame.add(duration_frames);
   return {
     start_frame,

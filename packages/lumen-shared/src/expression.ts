@@ -1,11 +1,14 @@
 import {
   easingNames,
+  type AssetRef,
   type Color,
   type EasingName,
   type Vec2,
   type Vec3,
 } from "@lumiscia/lumen-types";
 
+import { assetAlias } from "./asset-params.js";
+import { isAssetRef } from "./assets.js";
 import {
   Expr,
   binary,
@@ -24,6 +27,7 @@ import {
   type Condition,
   type EasingArg,
   type Key,
+  type KeyValue,
   type Num,
   type Source,
   type Value,
@@ -33,7 +37,7 @@ import {
   ease as applyEasing,
   frame,
   key,
-  keyframes,
+  keyframes as keyframesOf,
   textHeight as measureHeight,
   textWidth as measureWidth,
   tween,
@@ -75,6 +79,27 @@ export const ease = Object.assign(
     readonly [N in EasingName as CamelCase<N>]: N;
   },
 );
+
+/** `value` as a number expression. An expression is returned as it is. */
+export function num(value: Num): Expr<number> {
+  return value instanceof Expr ? value : grouped(formatNumber(value));
+}
+
+/** Pass the keys individually or as one non-empty array after the optional easing. */
+export const keyframes = ((t: Num, ...rest: readonly unknown[]): Expr => {
+  const build = keyframesOf as (...args: readonly unknown[]) => Expr;
+  const index = rest.findIndex(Array.isArray);
+  if (index === -1) return build(t, ...rest);
+  if (index > 1 || index !== rest.length - 1) {
+    throw new TypeError("Pass keyframes as individual keys or one array, not both.");
+  }
+  const keys = rest[index] as readonly unknown[];
+  if (!keys.length) throw new RangeError("keyframes needs at least one key.");
+  return index === 0 ? build(t, ...keys) : build(t, rest[0], ...keys);
+}) as {
+  <T extends KeyValue>(t: Num, keys: readonly Expr<Key<T>>[]): Expr<T>;
+  <T extends KeyValue>(t: Num, ease: EasingArg, keys: readonly Expr<Key<T>>[]): Expr<T>;
+} & typeof keyframesOf;
 
 /**
  * `then` when `condition` is true, otherwise `otherwise`, which lower to `if(..)`. Only the chosen
@@ -121,13 +146,22 @@ export function node<T extends Value = never>(
 /** A node `textWidth` and `textHeight` measure with all its params. */
 export type MeasuredText = TypedNode<"text" | "text_2d">;
 
+/** The measuring builtins' params, with a font asset allowed as `fontFamily`. */
+type FontAssetParams<P extends readonly unknown[]> = {
+  [I in keyof P]: I extends "3" ? P[I] | AssetRef<string, "font"> : P[I];
+};
+
+type Measure<F extends (...args: never[]) => Expr<number>> = F &
+  ((...args: FontAssetParams<Parameters<F>>) => Expr<number>) &
+  ((node: MeasuredText) => Expr<number>);
+
 const measuredKinds: ReadonlySet<string> = new Set(["text", "text_2d"]);
 
 function measured(
   name: string,
   measure: (...args: readonly never[]) => Expr<number>,
 ): (...args: readonly unknown[]) => Expr<number> {
-  return (...args) => {
+  return (...args: unknown[]) => {
     const [text] = args;
     if (
       typeof text === "object" &&
@@ -147,23 +181,26 @@ function measured(
         );
       }
     }
+    if (isAssetRef(args[3])) {
+      args[3] = assetAlias(args[3], ["font"], `\`${name}\` font family`);
+    }
     return (measure as (...args: readonly unknown[]) => Expr<number>)(...args);
   };
 }
 
 /**
  * Laid-out width of a string as a `text` node with these params draws it, or of a `text` or
- * `text_2d` node with all its params: `textWidth(title)` is `text_width(node(id))`.
+ * `text_2d` node with all its params: `textWidth(title)` is `text_width(node(id))`. The font
+ * family may be a font asset, which is read by its alias.
  */
-export const textWidth = measured("textWidth", measureWidth) as typeof measureWidth &
-  ((node: MeasuredText) => Expr<number>);
+export const textWidth = measured("textWidth", measureWidth) as Measure<typeof measureWidth>;
 
 /**
  * Laid-out height of a string as a `text` node with these params draws it, or of a `text` or
- * `text_2d` node with all its params: `textHeight(title)` is `text_height(node(id))`.
+ * `text_2d` node with all its params: `textHeight(title)` is `text_height(node(id))`. The font
+ * family may be a font asset, which is read by its alias.
  */
-export const textHeight = measured("textHeight", measureHeight) as typeof measureHeight &
-  ((node: MeasuredText) => Expr<number>);
+export const textHeight = measured("textHeight", measureHeight) as Measure<typeof measureHeight>;
 
 /** The frames `sampledKeys` samples: `start`, then every `step` frames, and always `end`. */
 export interface SampledKeysOptions {
@@ -205,7 +242,7 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   }
   // `keyframes`, `frame` and `'smooth'`, then each key.
   let nodes = 3;
-  const [first, ...rest] = frames.map((at) => {
+  const keys = frames.map((at) => {
     const value = sample(at);
     const rounded = typeof value === "number" ? round5(value) : value.map(round5);
     nodes +=
@@ -219,7 +256,7 @@ export function sampledKeys<T extends number | Vec2 | Vec3>(
   if (nodes > maxExpressionNodes) {
     throw tooLarge;
   }
-  return keyframes(frame, "smooth", first!, ...rest) as Expr<never>;
+  return keyframes(frame, "smooth", keys) as Expr<never>;
 }
 
 function sampledKey(at: number, value: number | readonly number[]): Expr<Key> {
