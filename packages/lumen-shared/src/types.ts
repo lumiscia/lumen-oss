@@ -559,15 +559,15 @@ export interface AudioTrackOptions {
   readonly gain?: number | Expr<number>;
 }
 
-/** When something plays in the composition it is in, in that composition's frames. */
-export interface PlayTiming {
+/** Timing in the parent's frames. An open placement has no expressions that depend on its end. */
+export interface PlayTiming<TEnd extends Expr<number> | undefined = Expr<number>> {
   readonly start_frame: Expr<number>;
-  readonly end_frame: Expr<number>;
-  readonly duration_frames: Expr<number>;
+  readonly end_frame: TEnd;
+  readonly duration_frames: TEnd;
   /** Frames since the start, negative before it. */
   readonly elapsed_frames: Expr<number>;
   /** From 0 at the start to 1 at the end, held before and after. */
-  readonly progress: Expr<number>;
+  readonly progress: TEnd;
   /** Whether the frame is from the start up to, not including, the end. */
   readonly active: Expr<boolean>;
 }
@@ -893,19 +893,51 @@ export type ClipOptions<TProps extends PropDeclarations> = Omit<
 /** Where `place` plays a template's picture and sound: a clip's options and how its audio mixes. */
 export type PlaceOptions<TProps extends PropDeclarations> = ClipOptions<TProps> & AudioMixOptions;
 
-/**
- * A template placed once, with the timing of where it plays. `visual` and `audio` play the same
- * frames; add either or both.
- */
-export interface Placement<TOutput extends ClipOutput = "raster"> extends PlayTiming {
-  /** The `clip` node that shows the template's picture. It is silent. */
+type PlaceArgs<TProps extends PropDeclarations> = [AssetPropName<TProps>] extends [never]
+  ? [options?: PlaceOptions<TProps> | undefined]
+  : [options: PlaceOptions<TProps>];
+
+type Option<T, K extends PropertyKey> = K extends keyof T ? T[K] : undefined;
+
+// Route extra keys through the non-generic overload so object literals still get typo checks.
+type KnownOptions<TProps extends PropDeclarations, T> = keyof T extends keyof PlaceOptions<TProps>
+  ? keyof Option<T, "props"> extends keyof TProps
+    ? unknown
+    : never
+  : never;
+
+type PlacementAudio<T> = T extends undefined
+  ? CompositionAudioOptions
+  : T extends { reverse: true } | { on_end: "ping_pong" }
+    ? undefined
+    : true extends Option<T, "reverse">
+      ? CompositionAudioOptions | undefined
+      : "ping_pong" extends Option<T, "on_end">
+        ? CompositionAudioOptions | undefined
+        : CompositionAudioOptions;
+
+type PlacementTiming<TDuration> = TDuration extends undefined | -1
+  ? PlayTiming<undefined>
+  : -1 extends TDuration
+    ? PlayTiming | PlayTiming<undefined>
+    : PlayTiming;
+
+/** A placed template. An open duration leaves its end, duration and progress undefined. */
+export interface Placement<TOutput extends ClipOutput = "raster"> extends PlayTiming<
+  Expr<number> | undefined
+> {
+  /** The silent clip node that shows the template's picture. */
   readonly visual: ClipValue<TOutput>;
-  /**
-   * The audio clip that plays the template's sound, for `addAudio` or a definition's `audio`.
-   * Throws for a placement that plays reversed or ping-pong.
-   */
-  readonly audio: CompositionAudioOptions;
+  /** The template's audio clip, undefined for reverse or ping-pong playback. */
+  readonly audio: CompositionAudioOptions | undefined;
 }
+
+type Placed<TOutput extends ClipOutput, T> = T extends unknown
+  ? PlacementTiming<Option<T, "duration_frames">> & {
+      readonly visual: ClipValue<TOutput>;
+      readonly audio: PlacementAudio<T>;
+    }
+  : never;
 
 /** A definition as `compositions` lists it, whatever its props and output. */
 export interface AnyCompositionDefinition<TAssets extends AssetRefRecord = AssetRefRecord> {
@@ -936,14 +968,15 @@ export interface CompositionDefinition<
       : [options: ClipOptions<TProps>]
   ) => ClipValue<TOutput>;
   /**
-   * The template placed once: its silent `clip` node in `visual`, its sound in `audio`, and the
-   * frames they play. `clip(options)` is `place(options).visual`.
+   * Place the template's picture and, for forward playback, its sound.
+   * `clip(options)` is `place(options).visual`.
    */
-  readonly place: (
-    ...options: [AssetPropName<TProps>] extends [never]
-      ? [options?: PlaceOptions<TProps>]
-      : [options: PlaceOptions<TProps>]
-  ) => Placement<TOutput>;
+  readonly place: {
+    <const TArgs extends PlaceArgs<TProps>>(
+      ...options: TArgs & KnownOptions<TProps, TArgs[0]>
+    ): Placed<TOutput, TArgs[0]>;
+    (...options: PlaceArgs<TProps>): Placement<TOutput>;
+  };
 }
 
 type Intersection<T> = (T extends unknown ? (value: T) => void : never) extends (

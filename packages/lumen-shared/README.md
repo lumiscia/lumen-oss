@@ -471,7 +471,9 @@ export const film = composition({
 
 ## Picture and sound, placed independently
 
-A `clip` node is silent. A template's sound plays only where an audio clip places it. `place()` makes both from one set of options: `visual`, the clip node, and `audio`, an audio clip that plays the template's sound over the same frames, with the timing expressions `start_frame`, `end_frame`, `duration_frames`, `elapsed_frames`, `progress` and `active`. Use either or both; `clip(options)` is `place(options).visual`.
+A `clip` node is silent. Use `place()` to put a template's picture and sound on the same frames. Add `visual` to the graph and `audio` to the audio list, or use either one alone. For just the picture, `clip(options)` is shorthand for `place(options).visual`.
+
+Every placement has `start_frame`, `elapsed_frames` and `active` expressions. Give it a duration in the parent's frames to get `duration_frames`, `end_frame` and `progress` too. Here `progress` fades in the picture over the 30 frames of the placement.
 
 ```ts
 import {
@@ -550,7 +552,31 @@ export const film = composition({
 }
 ```
 
-An audio clip of a composition takes the clip node's frame keys, `start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame` and `on_end`, with the same meanings, plus `props`, `track_id`, `gain` and the fade keys. Its `on_end` is `hide`, `hold` or `loop`; `hold` is silence once the range runs out. It has no `speed`, `reverse`, `pan` or ping-pong: those are validation errors, and reading `audio` from a placement with `reverse: true` or `on_end: "ping_pong"` throws. A `time_remap` changes only the picture: sound follows its audio clips. A soloed track inside a template silences only that template's other tracks, and muting a parent track mutes the template sound placed on it. Placing a template that has no sound plays silence and warns `audio.silent_composition`.
+If you omit `duration_frames` or pass `-1`, the placement runs to the end of the parent. Its `duration_frames`, `end_frame` and `progress` are all `undefined`, even if the template has its own duration. A duration expression such as `sec(1)` or `"=fps"` supplies all three.
+
+With `reverse: true` or `on_end: "ping_pong"`, `audio` is `undefined`. You can safely read, destructure or spread the placement.
+
+TypeScript infers which fields are available from literal options. If you store the options in a variable, use `as const` to keep `30` from widening to `number`, which could also be `-1`.
+
+```ts
+const timing = { duration_frames: 30 } as const;
+const fade = whoosh.place(timing).progress.mul(0.5);
+```
+
+For dynamic options, check the fields you use. When passing an options object through a helper, keep its full type or use `PlaceOptions<typeof whoosh.props>`. A narrower type such as `Pick<Options, "start_frame">` can hide playback settings that still affect the result at runtime.
+
+```ts
+function placeHit(reverse: boolean, duration_frames: number) {
+  const { visual, audio, progress } = whoosh.place({ reverse, duration_frames });
+  return composition({
+    compositions: [whoosh],
+    root: n.opacity({ source: visual, opacity: progress ?? 1 }),
+    audio: audio === undefined ? [] : [audio],
+  });
+}
+```
+
+An audio clip of a composition takes the clip node's `start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame` and `on_end`, plus `props`, `track_id`, `gain` and the fade keys. Its `on_end` is `hide`, `hold` or `loop`. With `hold`, the clip plays silence once the range runs out. The engine rejects `speed`, `reverse`, `pan` and ping-pong on a composition audio clip. A `time_remap` changes only the picture. A soloed track inside a template silences only that template's other tracks, and muting a parent track mutes the template sound placed on it. Placing a template that has no sound plays silence and warns `audio.silent_composition`.
 
 Times are placed by sample: frame 31 at 30 fps is sample 49,600 at 48 kHz, through nested templates and differing frame rates.
 
