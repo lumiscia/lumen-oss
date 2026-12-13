@@ -2,6 +2,10 @@ name: CLI
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
   workflow_dispatch:
   pull_request:
     branches-ignore: ["integration/*"]
@@ -37,6 +41,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
