@@ -1,9 +1,10 @@
 //! `instance_2d`: copies of a drawing placed by per-instance expressions, drawn as the same
 //! drawing placed by hand by `merge_2d` nodes would be.
 
+use lumen_engine::composition::Composition;
 use serde_json::{Value, json};
 
-use crate::support::{CLEAR, Case, Expect, Scene, check, scene};
+use crate::support::{CLEAR, Case, Expect, Scene, TestMedia, check, gpu, render, scene};
 
 const SIZE: (u32, u32) = (160, 96);
 const STAR: &str = "M 0 -14 L 4 -4 L 14 -4 L 6 3 L 9 13 L 0 7 L -9 13 L -6 3 L -14 -4 L -4 -4 Z";
@@ -310,4 +311,78 @@ fn a_count_of_the_frame_places_more_copies_as_frames_pass() {
         )
         .frames([3.0, 9.0]),
     ]);
+}
+
+/// Copies of a dashed, trimmed stroke turned apart share one build of its outline and draw as the
+/// same strokes of separate paths turned by merges do. Copies scaled unevenly, scaled apart, or
+/// sheared by a merge around them each build their own.
+#[test]
+fn turned_copies_share_one_build_of_their_outline() {
+    let gpu = gpu();
+    let media = TestMedia::default();
+    let stroked = |path: u32| {
+        [
+            json!({ "id": path, "type": "path_2d", "params": { "data": "M -30 0 C -30 -17 -17 -30 0 -30 C 17 -30 30 -17 30 0 L 10 25", "position": [80, 48] } }),
+            json!({ "id": path + 1, "type": "stroke_2d", "params": { "paint": [255, 255, 255, 255], "width": 3, "dash": [9, 4], "trim_end": 0.85 }, "in": { "geometry": path } }),
+        ]
+    };
+    let turned = |scale: Value, sheared: f64| -> Composition {
+        let copies =
+            json!({ "count": 6, "anchor": [70, 48], "rotation": "=25 * instance", "scale": scale });
+        rendered(vec![
+            json!(stroked(1)),
+            instance(3, 2, copies),
+            json!({ "id": 4, "type": "merge_2d", "params": { "scale": [sheared, 1] }, "in": { "drawings": [3] } }),
+        ])
+        .into()
+    };
+    let cases = [
+        (json!([1, 1]), 1.0, 1),
+        (json!([1.5, 1]), 1.0, 6),
+        (
+            json!("=vec2(1 + instance / 4194304, 1 + instance / 4194304)"),
+            1.0,
+            6,
+        ),
+        (json!([1, 1]), 1.5, 6),
+    ];
+    for (scale, sheared, builds) in cases {
+        let mut renderer = gpu.renderer();
+        render(&mut renderer, &turned(scale.clone(), sheared), 0.0, &media);
+        assert_eq!(
+            renderer.render_2d_paths_built(),
+            builds,
+            "scale {scale}, sheared {sheared}"
+        );
+    }
+
+    let filled = rendered(vec![
+        json!(stroked(1)),
+        fill(3, [255; 4], 1.0),
+        json!({ "id": 4, "type": "merge_2d", "params": { "rotation": 25 }, "in": { "drawings": [3] } }),
+        json!({ "id": 5, "type": "merge_2d", "in": { "drawings": [2, 4] } }),
+    ]);
+    let mut renderer = gpu.renderer();
+    render(&mut renderer, &filled.into(), 0.0, &media);
+    assert_eq!(
+        renderer.render_2d_paths_built(),
+        2,
+        "fill can split stroke edges"
+    );
+
+    let mut separate = Vec::new();
+    for index in 0..6 {
+        let path = 10 + 3 * index;
+        separate.push(json!(stroked(path)));
+        separate.push(json!({ "id": path + 2, "type": "merge_2d", "params": { "anchor": [70, 48], "rotation": 25 * index }, "in": { "drawings": [path + 1] } }));
+    }
+    let merges: Vec<u32> = (0..6).map(|index| 12 + 3 * index).collect();
+    separate.push(json!({ "id": 90, "type": "merge_2d", "in": { "drawings": merges } }));
+    let mut renderer = gpu.renderer();
+    let shared = render(&mut renderer, &turned(json!([1, 1]), 1.0), 0.0, &media);
+    let apart = render(&mut renderer, &rendered(separate).into(), 0.0, &media);
+    assert!(
+        shared.rgba == apart.rgba,
+        "turned copies differ from separate paths"
+    );
 }

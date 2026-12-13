@@ -519,8 +519,9 @@ pub(crate) struct Keeping<'a> {
     pub(crate) tick: u64,
 }
 
-/// The drawables of one outline under placements that differ only by where they move it, and
-/// the dash its points are measured for. One build of the outline serves them all.
+/// The drawables of one outline under placements that share a linear part, or that only turn,
+/// mirror and scale it by one amount, and the dash its points are measured for. One build of the
+/// outline serves them all.
 struct Instance {
     geometry: usize,
     /// The first placement.
@@ -532,6 +533,24 @@ struct Instance {
     uses: Vec<usize>,
     /// Whether a drawable moves within the shutter, so its taps may show any of the outline.
     moves: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum OutlineTransform {
+    Uniform(u64),
+    Linear([u32; 8]),
+}
+
+impl OutlineTransform {
+    fn new(transform: &GpuDrawableTransform, stroke_only: bool) -> Self {
+        let [[x, y], other] = transform.linear;
+        if stroke_only && (other == [-y, x] || other == [y, -x]) {
+            // Use the exact scale that sets the flattening tolerance and grid resolution.
+            Self::Uniform(scales(transform)[0].to_bits())
+        } else {
+            Self::Linear(linear_key(transform))
+        }
+    }
 }
 
 impl Instance {
@@ -1225,22 +1244,30 @@ pub(super) fn build<'t>(
     Ok(drawing)
 }
 
-type InstanceKey = (usize, [u32; 8], Option<(u64, u64)>);
+type InstanceKey = (usize, OutlineTransform, Option<(u64, u64)>);
 
-/// The drawn path drawables grouped by outline and linear part of their placements.
+/// The drawn path drawables grouped by outline and [`OutlineTransform`] of their placements.
 struct Grouped {
     instances: Vec<Instance>,
     /// Each path drawable's group and the transform the shaders measure it with.
     of: Vec<(usize, GpuDrawableTransform)>,
 }
 
-/// Groups the drawn path drawables by outline, linear part of their placement and, for dashed
-/// strokes, the dash their points are measured for.
+/// Groups the drawn path drawables by outline, [`OutlineTransform`] of their placement and, for
+/// dashed strokes, the dash their points are measured for.
 fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Grouped {
     let mut instances: Vec<Instance> = Vec::new();
     let mut of = vec![(usize::MAX, identity()); record.uses.len()];
+    // Fill preprocessing can split edges and change stroke trims. Keep the original linear
+    // groups for every use of a path that has a fill or an offset.
+    let mut strokes = vec![true; record.geometries.len()];
+    for drawable in &record.uses {
+        if matches!(drawable.style, Style::Fill(_)) {
+            strokes[drawable.geometry] = false;
+        }
+    }
     let mut found: HashMap<InstanceKey, usize> = HashMap::default();
-    let mut placements: HashSet<(usize, [u32; 4])> =
+    let mut placements: HashSet<(usize, [u32; 8], [u32; 4])> =
         HashSet::with_capacity_and_hasher(record.uses.len(), Default::default());
     for (index, drawable) in record.uses.iter().enumerate() {
         let Some(transform) = placed[index] else {
@@ -1253,26 +1280,29 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
         {
             continue;
         }
-        let linear = linear_key(&transform);
+        let key = OutlineTransform::new(
+            &transform,
+            strokes[drawable.geometry] && record.geometries[drawable.geometry].offset == 0.0,
+        );
         let dash = match drawable.style {
             Style::Stroke(stroke) if stroke.dash.count > 0 => Some(stroke.dash),
             _ => None,
         };
-        // Fills and solid strokes share the first group of their linear part; a dashed stroke
+        // Fills and solid strokes share the first group of their key; a dashed stroke
         // needs the points measured for its own dash.
-        let first = found.get(&(drawable.geometry, linear, None)).copied();
+        let first = found.get(&(drawable.geometry, key, None)).copied();
         let slot = match (dash, first) {
             (None, first) => first,
             (Some(dash), Some(first)) if instances[first].dash.is_none() => {
                 instances[first].dash = Some(dash);
-                found.insert((drawable.geometry, linear, Some(dash.phase_key())), first);
+                found.insert((drawable.geometry, key, Some(dash.phase_key())), first);
                 Some(first)
             }
             (Some(dash), _) => found
-                .get(&(drawable.geometry, linear, Some(dash.phase_key())))
+                .get(&(drawable.geometry, key, Some(dash.phase_key())))
                 .copied(),
         };
-        // Every group of one linear part measures it the same way.
+        // Every group of one key measures it the same way.
         let measured = first.map_or_else(
             || measured(transform),
             |first| instances[first].measured.moved(transform),
@@ -1288,17 +1318,15 @@ fn instances(record: &Record, placed: &[Option<GpuDrawableTransform>]) -> Groupe
                 uses: Vec::new(),
                 moves: false,
             });
-            found
-                .entry((drawable.geometry, linear, None))
-                .or_insert(slot);
+            found.entry((drawable.geometry, key, None)).or_insert(slot);
             if let Some(dash) = dash {
-                found.insert((drawable.geometry, linear, Some(dash.phase_key())), slot);
+                found.insert((drawable.geometry, key, Some(dash.phase_key())), slot);
             }
             slot
         });
         let ([x, y], [inverse_x, inverse_y]) = (transform.offset, transform.inverse_offset);
         let offsets = [x, y, inverse_x, inverse_y].map(f32::to_bits);
-        if placements.insert((slot, offsets)) {
+        if placements.insert((slot, linear_key(&transform), offsets)) {
             instances[slot].transforms.push(measured.transform);
         }
         instances[slot].uses.push(index);
