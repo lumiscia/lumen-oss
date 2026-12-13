@@ -96,7 +96,7 @@ These flags are for an image output:
 | `--frame <n[,n...]>` | The frame to render as one image (default 0), or a list of frames for a `%d` sequence. Can't go with `--frames`. |
 | `--jpeg-quality <n>` | `.jpg` only, a single image or a sequence. 1 to 100, default 90.                                                 |
 
-Progress, an `output written to <path>` line for each file once it is in place, and the render summary go to stdout. Warnings and errors go to stderr, including a `warning font.fallback` line for each text family that fell back to the bundled font.
+Progress, an `output written to <path>` line for each file once it is in place, and the render summary go to stdout. Warnings and errors go to stderr. Before rendering, the CLI warns about unused assets, unused compositions and silent audio placements. It reports `font.fallback` when it draws text with the bundled fallback font.
 
 ## `lumen check`
 
