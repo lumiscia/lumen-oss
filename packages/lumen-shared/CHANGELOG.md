@@ -1,5 +1,48 @@
 # @lumiscia/lumen-shared
 
+## 0.8.0-beta.0
+
+### Minor Changes
+
+- 4984f58: Calculate root timeline and audio durations from bound media, and use `audioClip` timing expressions to drive picture or other animated properties. Probe media before planning output so native and browser renders use the resolved duration.
+- ea4ada6: Declare named assets, use typed references in compositions and upload batches of files separately from rendering.
+- b051eb9: Build a composition from its root node with `composition({ root })`. Reuse a graph with `defineComposition({ name, props, root })`, `defineProps()` and independently timed clips.
+- d17107b: Register compositions explicitly. `composition({ compositions: [intro, interview] })` and `new Composition({ compositions })` list the definitions a composition places, and `defineComposition({ compositions, assets })` lists the definitions a template places and the assets it reads. The root registers what it lists and what those list in turn, and declares its own assets with those of every registered definition; one asset name with two kinds, two different definitions with one name, and a definition that reaches itself are errors. A clip of a definition the enclosing composition or definition does not list throws where it is added; adding a clip no longer registers its template. A composition exposes `compositions` by name, and a definition its `name`, `props`, `template`, `assets` and `compositions`. A template nothing places is a `composition.unused` warning. Builder keys that describe the composition are the document's: `render_settings`, `blend_space` and `timeline: { fps, duration_frames }` (or `duration_seconds`) on the root and on `defineComposition`, which no longer takes `fps`, `duration` or `size`; `connect` takes `to_port`; and asset references expose `duration_frames` and `duration_seconds`.
+- 59f7bee: `composition()` keeps the asset names of its definitions when it has no `assets` of its own, a spread copy of a placement is still checked against the listed definition, and an audio clip of a composition rejects media clip options.
+- 65b2d52: Place a composition's sound with an audio clip, independent of the picture. A `clip` node is silent; an audio clip with `composition` plays that template's audio timeline with the clip node's frame keys (`start_frame`, `duration_frames`, `range_start_frame`, `range_end_frame`, `on_end` of `hide`, `hold` or `loop`), `props`, `gain` and fades. It has no speed, reverse or ping-pong, and placing a template with no audio warns `audio.silent_composition`. Media audio clips take `source`, `start_seconds`, `duration_seconds`, `range_start_seconds`, `range_end_seconds`, `on_end` (`hide` or `loop`), `speed`, `reverse`, `pan`, `gain`, `fade_in_seconds` and `fade_out_seconds`, in fractional seconds rounded once to 48 kHz samples; the millisecond keys, `source_id`, `source_start_ms` and `loop_ms` are gone. Solo is scoped to its own timeline, and a muted track mutes what its clips place. The planner compiles each audio timeline once and places every clip by sample, so frame 31 at 30 fps starts at sample 49,600 and partial renders match the full render. In TypeScript, `addAudio` and `audioClip` take the same snake_case keys plus `crossfade_seconds`; `audioClip` returns `start_frame`, `end_frame`, `duration_frames`, `elapsed_frames`, `progress`, `active`, `source_seconds` and `source_frame`; and `definition.place(options)` returns the clip node in `visual`, the audio clip in `audio`, and the same timing fields, with `clip(options)` equal to `place(options).visual`.
+- 995b42a: Add audio speed, reverse, looping and stereo pan to clips in the renderer and preview.
+- 9038e9c: Use plain source names and bind files, URLs or uploaded media outside the composition. Direct `asset:` and `lumen:` references and the SDK's `assetSource` helper are removed. Template asset props are required. Declaring `assets` on a composition gives the SDK and players a list of required names. Batch uploads report progress.
+- 1473565: Select a `render_3d` matte by name on `merge` and `lens_blur`. Expose readable node properties and raster output metadata, and reject conflicting instance inputs in typed node constructors.
+- a024ab3: Import authoring helpers from `@lumiscia/lumen-shared`. The `expressions` namespace exposes engine names such as `text_width` and `out_expo`. The SDK now exports only its client APIs and types.
+
+  Use typed node properties in expressions and pass text nodes directly to measurement functions. Nested node constructors now require their mandatory input ports. For incremental wiring, pass a raw node to `addNode` and then call `connect`.
+
+- 7cced71: Mix preview and exported audio with the same Rust code and support configurable fade curves and crossfades. The preview runtime no longer includes an audio worker, and the serialized audio plan types are removed. Update self-hosted runtime files together.
+- 39f5195: Give `media_in` and `clip` one static playback range: `range_start_frame`, `range_end_frame`, `reverse` and `on_end` (`hide`, `hold`, `loop` or `ping_pong`), with `clip` placed by `start_frame` and `duration_frames`. `reverse` and `on_end` take literals; the other timing params take literals and values known before the first frame, including a template param that reads the media a prop names. Speed moves to `time_remap`, which keeps only `frame` and now also remaps a scene.
+- eb66bf3: Declare assets in the composition document. A composition's root `assets` maps each media name to its kind (`video`, `audio`, `image`, `font`, `model`, `environment` or `lut`), and every media source it reads must be declared as a kind it can be read as, or check fails with `asset.undeclared` or `asset.wrong_kind`; a declared asset nothing reads is an `asset.unused` warning. `composition({ assets })` and `new Composition({ assets })` write it. `media_in.kind` is removed, as is the media inventory's `dynamic`, and a playback param (`range_start_frame`, `range_end_frame`, `reverse`, `on_end`) on an image `media_in` is an error. Media bound to a declared name must be of its declared kind however it is read, timing expressions included; a still image is never a video; a name both shown and heard needs a video with sound; and an empty source is an error where media must play. A `font_family`, or a literal family `text_width` or `text_height` measures in, that names a declared `font` must resolve on every host, and on the CLI a font family bound with `--assets` must load, `Roboto` included. A clip binds a video asset to an audio asset prop. The CLI resolves a declared name `--assets` doesn't bind as a path under `--media-root`; `lumen-server` and the browser never read media from the filesystem and refuse an unbound name, and `lumen-server` takes `--system-fonts false` to stop looking fonts up among the host's. In TypeScript, `render` and `check` don't require bindings for declared fonts, the preview players do, and `uploadAssets` uploads any subset of the declared assets.
+
+### Patch Changes
+
+- 9c7405e: Template placements now return `undefined` for unsupported audio and for timing fields that need an explicit duration. Reading or spreading a placement is safe, and TypeScript reflects which fields are available.
+- 0085fda: Building an audio timeline with `addAudio` and `addAudioTrack` now takes linear time as the timeline grows.
+- Updated dependencies [4984f58]
+- Updated dependencies [ea4ada6]
+- Updated dependencies [2b19692]
+- Updated dependencies [d17107b]
+- Updated dependencies [9a2f3dd]
+- Updated dependencies [59f7bee]
+- Updated dependencies [65b2d52]
+- Updated dependencies [995b42a]
+- Updated dependencies [9038e9c]
+- Updated dependencies [ed9b0ac]
+- Updated dependencies [1473565]
+- Updated dependencies [a024ab3]
+- Updated dependencies [7cced71]
+- Updated dependencies [39f5195]
+- Updated dependencies [ee4612e]
+- Updated dependencies [eb66bf3]
+  - @lumiscia/lumen-types@0.8.0-beta.0
+
 ## 0.7.1
 
 ### Patch Changes
