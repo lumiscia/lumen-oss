@@ -526,27 +526,60 @@ describe("Composition audio", () => {
     );
   });
 
-  test("default clip ids skip ids the constructor's audio already uses", () => {
-    const composition = new Composition({
-      audio: {
-        tracks: [{ id: "main" }],
-        clips: [
-          {
-            id: "main-clip-2",
-            source: "a.wav",
-            track_id: "main",
-            start_seconds: 0,
-            duration_seconds: 0.5,
-          },
-        ],
-      },
-    });
+  test("continues seeded tracks and skips ids taken anywhere in the timeline", () => {
+    const clip = { source: "a.wav", start_seconds: 0, duration_seconds: 1 };
+    const audio = {
+      tracks: [{ id: "voice", muted: true }],
+      clips: [
+        { ...clip, track_id: "main", id: "main-clip-2", fade_out_curve: "linear" },
+        { ...clip, track_id: "voice", id: "main-clip-3" },
+      ],
+    } as const;
+    const composition = new Composition({ audio });
+    const before = composition.toJSON().audio;
 
-    composition.addAudio({ source: "b.wav", start_seconds: 1, duration_seconds: 1 });
+    expect(() => composition.addAudioTrack({ id: "voice" })).toThrow("already exists");
+    composition
+      .addAudio({ ...clip, crossfade_seconds: 0.25 })
+      .addAudio({ ...clip, id: "main-clip-2" })
+      .addAudio({ ...clip, track_id: "voice", id: "main-clip-5" })
+      .addAudio(clip)
+      .addAudio({ ...clip, track_id: "voice" });
 
-    expect(composition.toJSON().audio?.clips.map((clip) => clip.id)).toEqual([
+    const after = composition.toJSON().audio;
+    expect(before).toEqual(audio);
+    expect(after?.tracks).toEqual([...audio.tracks, { id: "main" }]);
+    expect(after?.clips[0]).toEqual({ ...audio.clips[0], fade_out_seconds: 0.25 });
+    expect(after?.clips[1]).toEqual(audio.clips[1]);
+    expect(after?.clips.map((entry) => entry.id)).toEqual([
       "main-clip-2",
       "main-clip-3",
+      "main-clip-4",
+      "main-clip-2",
+      "main-clip-5",
+      "main-clip-6",
+      "voice-clip-3",
+    ]);
+  });
+
+  test("a failed gain leaves tracks, crossfades and automatic ids untouched", () => {
+    const composition = new Composition();
+    const gain = new Composition().addNode(nodes.text()).props.opacity;
+    const clip = { source: "a.wav", start_seconds: 0, duration_seconds: 1 };
+
+    expect(() => composition.addAudioTrack({ id: "music", gain })).toThrow("not a node");
+    expect(composition.toJSON().audio).toBeUndefined();
+    composition.addAudioTrack({ id: "music" }).addAudio(clip);
+    const before = composition.toJSON().audio;
+    expect(() => composition.addAudio({ ...clip, gain, crossfade_seconds: 0.5 })).toThrow(
+      "not a node",
+    );
+    expect(composition.toJSON().audio).toEqual(before);
+
+    composition.addAudio({ ...clip, crossfade_seconds: 0.25 });
+    expect(composition.toJSON().audio?.clips).toEqual([
+      { ...clip, id: "main-clip-1", track_id: "main", fade_out_seconds: 0.25 },
+      { ...clip, id: "main-clip-2", track_id: "main", fade_in_seconds: 0.25 },
     ]);
   });
 
