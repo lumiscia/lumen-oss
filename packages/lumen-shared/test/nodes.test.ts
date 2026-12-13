@@ -200,6 +200,12 @@ describe("Composition with node values", () => {
     expect(() => new Composition().addNode(blur)).toThrow(
       "A `blur` node value reads itself through its inputs or expressions.",
     );
+
+    const composition = new Composition();
+    composition.addNode({ id: 3, type: "background" });
+    expect(() =>
+      composition.addNode(n.merge({ base: { ...n.background(), id: 3 }, overlay: blur })),
+    ).toThrow("Node `3` already exists.");
   });
 
   test("rejects a node of another composition", () => {

@@ -429,30 +429,34 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
    * `root` itself is always a new node.
    */
   #add(root: NodeInput): CompositionNode {
-    const reserved = this.#explicitIds(root);
-    // Values whose inputs are being added. Meeting one again means it reads itself.
+    // Values whose inputs are being visited. Meeting one again means it reads itself.
     const reading = new Set<NodeInput>();
+    const reserved = new Set<number>();
+    // Resolve inputs and report errors in dependency order, once all explicit ids are known.
+    const order = new Set<NodeInput>();
+    let cycle: NodeInput | undefined;
     const stack: { readonly node: NodeInput; expanded: boolean }[] = [
       { node: root, expanded: false },
     ];
-    let added: CompositionNode | undefined;
     for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
       const { node } = top;
       if (top.expanded) {
         stack.pop();
         reading.delete(node);
-        added = this.#addResolved(node, node !== root, reserved);
+        if (node !== root) order.add(node);
         continue;
       }
-      if (node !== root && this.#valueNode(node) !== undefined) {
+      if (node !== root && (order.has(node) || this.#valueNode(node) !== undefined)) {
         stack.pop();
         continue;
       }
       if (reading.has(node)) {
-        throw new Error(
-          `A \`${node.type}\` node value reads itself through its inputs or expressions.`,
-        );
+        cycle ??= node;
+        order.add(node);
+        stack.pop();
+        continue;
       }
+      if (node.id !== undefined) reserved.add(node.id);
       reading.add(node);
       top.expanded = true;
       const values = readsOf(node).filter((source) => this.#isValue(source));
@@ -460,29 +464,15 @@ export class Composition<Assets extends AssetRefRecord = AssetRefRecord> {
         stack.push({ node: value as NodeInput, expanded: false });
       }
     }
-    return added as CompositionNode;
-  }
-
-  /** The explicit ids of `root` and of the node values it reads that are yet to be added. */
-  #explicitIds(root: NodeInput): Set<number> {
-    const ids = new Set<number>();
-    const seen = new Set<NodeInput>();
-    const pending = [root];
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (seen.has(node) || (node !== root && this.#valueNode(node) !== undefined)) {
-        continue;
+    for (const node of order) {
+      if (node === cycle) {
+        throw new Error(
+          `A \`${node.type}\` node value reads itself through its inputs or expressions.`,
+        );
       }
-      seen.add(node);
-      if (node.id !== undefined) {
-        ids.add(node.id);
-      }
-      for (const source of readsOf(node)) {
-        if (this.#isValue(source)) {
-          pending.push(source as NodeInput);
-        }
-      }
+      this.#addResolved(node, true, reserved);
     }
-    return ids;
+    return this.#addResolved(root, false, reserved);
   }
 
   /**
