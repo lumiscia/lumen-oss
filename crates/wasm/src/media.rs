@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BinaryHeap, HashMap, HashSet},
     sync::{Arc, RwLock},
 };
 
@@ -16,6 +16,8 @@ use lumen_engine::{
 };
 /// Total bytes of decoded video frames kept across all streams of one media store.
 pub(crate) const DEFAULT_VIDEO_FRAME_CACHE_BYTES: usize = 512 * 1024 * 1024;
+/// The most frames of one stream that show a picture another of its frames already shows.
+const MAX_SHARED_FRAMES: usize = 256;
 
 // ── VideoFrameCache ───────────────────────────────────────────────────────────
 
@@ -33,6 +35,14 @@ impl VideoFrameData {
         match self {
             Self::RawRgba(frame) => frame.rgba.len(),
             Self::Yuv(frame, _) => frame.data.len(),
+        }
+    }
+
+    /// The picture's address, which no other picture has while a frame holds this one.
+    fn picture_key(&self) -> usize {
+        match self {
+            Self::RawRgba(frame) => Arc::as_ptr(frame) as usize,
+            Self::Yuv(frame, _) => Arc::as_ptr(frame) as usize,
         }
     }
 
@@ -61,6 +71,9 @@ struct CachedFrame {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct VideoFrameCache {
     entries: HashMap<u32, CachedFrame>,
+    /// How many frames show each picture, by `picture_key`.
+    pictures: HashMap<usize, usize>,
+    /// Each picture's bytes once, however many frames show it.
     bytes: usize,
 }
 
@@ -74,33 +87,56 @@ impl VideoFrameCache {
     }
 
     fn insert(&mut self, frame: u32, image: VideoFrameData, inserted: u64) {
-        self.bytes += image.bytes();
-        if let Some(previous) = self.entries.insert(frame, CachedFrame { image, inserted }) {
-            self.bytes -= previous.image.bytes();
+        self.remove(frame);
+        let frames = self.pictures.entry(image.picture_key()).or_default();
+        if *frames == 0 {
+            self.bytes += image.bytes();
         }
+        *frames += 1;
+        self.entries.insert(frame, CachedFrame { image, inserted });
     }
 
     fn remove(&mut self, frame: u32) {
-        if let Some(previous) = self.entries.remove(&frame) {
-            self.bytes -= previous.image.bytes();
+        let Some(previous) = self.entries.remove(&frame) else {
+            return;
+        };
+        let key = previous.image.picture_key();
+        if let Some(frames) = self.pictures.get_mut(&key) {
+            *frames -= 1;
+            if *frames == 0 {
+                self.pictures.remove(&key);
+                self.bytes -= previous.image.bytes();
+            }
         }
     }
 
-    /// The unprotected frame to evict first. Frames the decode-ahead window doesn't name go
-    /// before frames it does: those behind the playhead (the earliest protected frame), then those
-    /// ahead of it, farthest first, and in a stream with no playhead the oldest insert first. Of the
-    /// window's frames, the one needed last goes first.
-    fn eviction_candidate(
-        &self,
-        protected: &HashSet<u32>,
-        ahead: Option<&HashMap<u32, u32>>,
+    /// Frames showing a picture another frame shows too.
+    fn shared_frames(&self) -> usize {
+        self.entries.len() - self.pictures.len()
+    }
+
+    /// Whether another frame shows `frame`'s picture too.
+    fn is_shared(&self, frame: u32) -> bool {
+        (self.entries.get(&frame))
+            .and_then(|entry| self.pictures.get(&entry.image.picture_key()))
+            .is_some_and(|frames| *frames > 1)
+    }
+
+    /// The unprotected frames, highest eviction rank first when ordered. Frames the decode-ahead
+    /// window doesn't name go before frames it does: those behind the playhead (the earliest
+    /// protected frame), then those ahead of it, farthest first, and in a stream with no playhead
+    /// the oldest insert first. Of the window's frames, the one needed last goes first.
+    fn eviction_candidates<'a>(
+        &'a self,
+        protected: &'a HashSet<u32>,
+        ahead: Option<&'a HashMap<u32, u32>>,
         keep: Option<u32>,
-    ) -> Option<(EvictionRank, u32)> {
+    ) -> impl Iterator<Item = (EvictionRank, u32)> + 'a {
         let playhead = protected.iter().min().copied();
         self.entries
             .iter()
-            .filter(|(frame, _)| Some(**frame) != keep && !protected.contains(frame))
-            .map(|(frame, entry)| {
+            .filter(move |(frame, _)| Some(**frame) != keep && !protected.contains(frame))
+            .map(move |(frame, entry)| {
                 let rank = match (ahead.and_then(|ahead| ahead.get(frame)), playhead) {
                     (Some(step), _) => (0, u64::from(*step)),
                     (None, None) => (3, u64::MAX - entry.inserted),
@@ -109,7 +145,6 @@ impl VideoFrameCache {
                 };
                 (rank, *frame)
             })
-            .max()
     }
 }
 
@@ -146,11 +181,44 @@ impl Default for VideoStore {
 
 impl VideoStore {
     fn insert_frame(&mut self, stream_id: String, frame: u32, image: VideoFrameData) {
-        self.insert_clock += 1;
         let entry = self.streams.entry(stream_id.clone()).or_default();
         (entry.metadata.width, entry.metadata.height) = image.display_size();
-        entry.metadata.frame_count = entry.metadata.frame_count.max(frame.saturating_add(1));
         entry.recent_uploads = [Some((frame, image.bytes())), entry.recent_uploads[0]];
+        self.place_frame(stream_id, frame, image);
+    }
+
+    /// Shows frame `from`'s picture as `frame` of the same stream too. False when `from` isn't
+    /// held, or the stream has as many shared frames as it keeps and none it can drop.
+    fn share_frame(&mut self, stream_id: &str, from: u32, frame: u32) -> bool {
+        let Some(video) = self.streams.get_mut(stream_id) else {
+            return false;
+        };
+        let Some(image) = video.frames.get(from) else {
+            return false;
+        };
+        if video.frames.shared_frames() >= MAX_SHARED_FRAMES
+            && from != frame
+            && !video.frames.is_shared(frame)
+        {
+            let unprotected = HashSet::new();
+            let protected = self.protected.get(stream_id).unwrap_or(&unprotected);
+            let victim = (video.frames)
+                .eviction_candidates(protected, self.ahead.get(stream_id), Some(from))
+                .filter(|&((tier, _), frame)| tier > 0 && video.frames.is_shared(frame))
+                .max();
+            let Some((_, victim)) = victim else {
+                return false;
+            };
+            video.frames.remove(victim);
+        }
+        self.place_frame(stream_id.to_string(), frame, image);
+        true
+    }
+
+    fn place_frame(&mut self, stream_id: String, frame: u32, image: VideoFrameData) {
+        self.insert_clock += 1;
+        let entry = self.streams.entry(stream_id.clone()).or_default();
+        entry.metadata.frame_count = entry.metadata.frame_count.max(frame.saturating_add(1));
         entry.frames.insert(frame, image, self.insert_clock);
         // Only the next step gets priority over the window. A larger picture or a
         // late upload from before a seek can evict itself. The playhead is pinned.
@@ -190,34 +258,53 @@ impl VideoStore {
     /// the `keep` frame and, with `spare_window`, the decode-ahead window's frames are never
     /// evicted, so the limit can be exceeded by frames in use.
     fn evict_to(&mut self, limit: usize, keep: Option<(&str, u32)>, spare_window: bool) {
-        let unprotected = HashSet::new();
         let mut total: usize = self.streams.values().map(|video| video.frames.bytes).sum();
+        if total <= limit {
+            return;
+        }
+        // Ranks don't change while frames go, so one heap orders every victim. Streams are
+        // sorted, so a tie goes to the later id.
+        let mut ids: Vec<String> = self.streams.keys().cloned().collect();
+        ids.sort_unstable();
+        let unprotected = HashSet::new();
+        let mut victims: BinaryHeap<_> = (ids.iter().enumerate())
+            .flat_map(|(index, stream_id)| {
+                let keep = keep
+                    .filter(|(keep_id, _)| keep_id == stream_id)
+                    .map(|(_, frame)| frame);
+                let protected = self.protected.get(stream_id).unwrap_or(&unprotected);
+                self.streams[stream_id]
+                    .frames
+                    .eviction_candidates(protected, self.ahead.get(stream_id), keep)
+                    .filter(|((tier, _), _)| !spare_window || *tier > 0)
+                    .map(move |(rank, frame)| (rank, index, frame))
+            })
+            .collect();
+        let mut aliases = HashMap::new();
         while total > limit {
-            let victim = self
-                .streams
-                .iter()
-                .filter_map(|(stream_id, video)| {
-                    let keep = keep
-                        .filter(|(keep_id, _)| keep_id == stream_id)
-                        .map(|(_, frame)| frame);
-                    let protected = self.protected.get(stream_id).unwrap_or(&unprotected);
-                    video
-                        .frames
-                        .eviction_candidate(protected, self.ahead.get(stream_id), keep)
-                        .filter(|((tier, _), _)| !spare_window || *tier > 0)
-                        .map(|(rank, frame)| (rank, stream_id, frame))
-                })
-                .max()
-                .map(|(_, stream_id, frame)| (stream_id.clone(), frame));
-            let Some((stream_id, frame)) = victim else {
+            let Some((_, index, frame)) = victims.pop() else {
                 break;
             };
-            let Some(video) = self.streams.get_mut(&stream_id) else {
-                break;
+            let Some(video) = self.streams.get_mut(&ids[index]) else {
+                continue;
             };
-            let before = video.frames.bytes;
-            video.frames.remove(frame);
-            total -= before - video.frames.bytes;
+            // Evict a picture only at its last (most useful) reference. A pinned
+            // reference never enters the heap, so the entire picture stays.
+            let frames = &mut video.frames;
+            let key = frames.entries[&frame].image.picture_key();
+            let count = frames.pictures[&key];
+            if count > 1 {
+                let group = aliases.entry((index, key)).or_insert_with(Vec::new);
+                if group.len() + 1 < count {
+                    group.push(frame);
+                    continue;
+                }
+                for alias in group.drain(..) {
+                    frames.remove(alias);
+                }
+            }
+            total -= frames.entries[&frame].image.bytes();
+            frames.remove(frame);
         }
     }
 }
@@ -499,11 +586,17 @@ impl WasmMediaStore {
         let Ok(videos) = self.inner.videos.read() else {
             return window;
         };
+        // A held picture costs its bytes once, however many frames show it.
+        let mut counted = HashSet::new();
+        let mut cost = |stream: &StoredVideo, frame: u32| match stream.frames.entries.get(&frame) {
+            Some(entry) if !counted.insert(entry.image.picture_key()) => 0,
+            _ => stream.frame_bytes(frame),
+        };
         let mut remaining = videos.budget_bytes as u64;
         for request in now {
             if let Some(stream) = videos.streams.get(&request.stream_id) {
                 for &frame in &request.frames {
-                    remaining = remaining.saturating_sub(stream.frame_bytes(frame));
+                    remaining = remaining.saturating_sub(cost(stream, frame));
                 }
             }
         }
@@ -521,7 +614,7 @@ impl WasmMediaStore {
                         return true;
                     }
                     if !current.is_some_and(|video| video.frames.contains(frame)) {
-                        let bytes = stream.frame_bytes(*frame);
+                        let bytes = cost(stream, *frame);
                         if bytes > remaining && !stream.frames.contains(*frame) {
                             return false;
                         }
@@ -651,6 +744,22 @@ impl WasmMediaStore {
             video.color_warning = color_warning;
         }
         Ok(())
+    }
+
+    /// Shows frame `from`'s held picture as `frame` of the same stream too, without a copy. False
+    /// when `from` isn't held, so `frame` needs an upload of its own.
+    pub fn share_video_frame(
+        &self,
+        stream_id: &str,
+        from: u32,
+        frame: u32,
+    ) -> Result<bool, &'static str> {
+        Ok(self
+            .inner
+            .videos
+            .write()
+            .map_err(|_| "media store lock poisoned")?
+            .share_frame(stream_id, from, frame))
     }
 
     fn set_video_frame_data(
@@ -1078,6 +1187,90 @@ mod tests {
         );
         insert_frames(&store, "a", 4..5);
         assert!((1..5).all(|frame| store.has_video_frame("a", frame)));
+    }
+
+    #[test]
+    fn frames_showing_one_picture_count_and_plan_its_bytes_once() {
+        let store = WasmMediaStore::default();
+        store
+            .set_video_frame_cache_bytes(2 * FRAME_BYTES)
+            .expect("set budget");
+        insert_frames(&store, "a", 0..1);
+        assert!(!store.share_video_frame("a", 1, 2).expect("share"));
+        assert!(!store.share_video_frame("b", 0, 1).expect("share"));
+        for frame in 1..4 {
+            assert!(store.share_video_frame("a", 0, frame).expect("share"));
+        }
+        insert_frames(&store, "a", 4..5);
+        assert!((0..5).all(|frame| store.has_video_frame("a", frame)));
+        {
+            let (_, resolver) = store.video("a").expect("resolver");
+            let (Ok(MediaFrame::RawRgba(first)), Ok(MediaFrame::RawRgba(last))) =
+                (resolver.frame(0), resolver.frame(3))
+            else {
+                panic!("shared frames resolve");
+            };
+            assert!(Arc::ptr_eq(&first, &last));
+        }
+
+        // The playhead's two frames show one picture, so a step's new picture still fits.
+        let now = [VideoFrameRequirement {
+            stream_id: "a".to_string(),
+            frames: vec![2, 3],
+        }];
+        let mut steps = [FrameRequirements {
+            images: vec![],
+            videos: vec![VideoFrameRequirement {
+                stream_id: "a".to_string(),
+                frames: vec![9],
+            }],
+        }];
+        store.fit_video_frames(&now, &mut steps);
+        assert_eq!(steps[0].videos[0].frames, [9]);
+
+        store.protect_video_frames(&now[..]).expect("protect");
+        store
+            .set_video_frame_cache_bytes(FRAME_BYTES)
+            .expect("set budget");
+        assert!((0..4).all(|frame| store.has_video_frame("a", frame)));
+        assert!(!store.has_video_frame("a", 4));
+        store.protect_video_frames(&[]).expect("unprotect");
+        store
+            .set_decode_ahead(
+                HashMap::from([("a".to_string(), HashMap::from([(3, 1)]))]),
+                HashMap::new(),
+            )
+            .expect("set window");
+        insert_frames(&store, "a", 4..5);
+        assert!((0..4).all(|frame| store.has_video_frame("a", frame)));
+        assert!(!store.has_video_frame("a", 4));
+        store
+            .set_decode_ahead(HashMap::new(), HashMap::new())
+            .expect("clear window");
+        insert_frames(&store, "a", 5..6);
+        assert!(
+            (0..4).all(|frame| !store.has_video_frame("a", frame)),
+            "a picture goes with the last frame showing it"
+        );
+        let videos = store.inner.videos.read().expect("lock");
+        assert_eq!(videos.streams["a"].frames.bytes, FRAME_BYTES);
+        drop(videos);
+
+        store
+            .set_video_frame_cache_bytes(2 * FRAME_BYTES)
+            .expect("set budget");
+        for frame in 6..(7 + MAX_SHARED_FRAMES as u32) {
+            assert!(store.share_video_frame("a", 5, frame).expect("share"));
+        }
+        assert!(store.share_video_frame("a", 5, 8).expect("replace alias"));
+        let videos = store.inner.videos.read().expect("lock");
+        let frames = &videos.streams["a"].frames;
+        assert_eq!(
+            frames.shared_frames(),
+            MAX_SHARED_FRAMES,
+            "the oldest share goes"
+        );
+        assert!(frames.contains(5) && !frames.contains(6));
     }
 
     #[test]

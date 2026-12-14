@@ -284,6 +284,11 @@ describe("VideoSession decoding", () => {
       [3, 1],
     ]);
     expect(FakeVideoDecoder.resets).toBe(0);
+    const decoded = await session.decodeFrames([4, 5, 6]);
+    const [first, again, next] = [...decoded.values()].map(({ picture }) => picture.identity);
+    expect(first).toBe(again);
+    expect(next).not.toBe(first);
+    for (const payload of decoded.values()) payload.picture.close();
     session.dispose();
   });
 

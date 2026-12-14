@@ -50,6 +50,8 @@ type VideoEntry = {
   registration: VideoSourceRegistration;
   session: VideoSession;
   syncedMetadata: VideoFrameMetadata | null;
+  /** The frame handed over last and its picture's identity, which a frame showing it shares. */
+  lastUpload: { frame: number; identity: object } | null;
 };
 
 /** Hands each kind of media to the wasm target: images and video frames decoded, files as bytes. */
@@ -164,6 +166,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
       registration,
       session: new VideoSession(streamId, registration, this.options),
       syncedMetadata: null,
+      lastUpload: null,
     });
     return this.loadVideoMetadata(streamId);
   }
@@ -276,7 +279,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
           loading.batch
             ? loading.promise.catch((error) => {
                 if (this.videos.get(streamId) !== entry) throw error;
-                return this.decodeAndUpload(streamId, entry, [frame]);
+                return this.syncDecodedFrames(streamId, [frame]);
               })
             : loading.promise,
         );
@@ -325,15 +328,31 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
         if (!isCurrent()) {
           break;
         }
+        const { identity } = payload.picture;
+        const last = entry.lastUpload;
+        const shared =
+          last?.identity === identity && this.target.shareVideoFrame?.(streamId, last.frame, frame);
         decodedFrames.delete(frame);
-        await syncVideoFrameToTarget(
-          this.target,
-          streamId,
-          frame,
-          payload,
-          this.transferBuffers,
-          isCurrent,
-        );
+        // Publish the identity in the same turn as the write, even when uploads overlap.
+        const uploaded = () => {
+          entry.lastUpload = { frame, identity };
+        };
+        if (shared) {
+          uploaded();
+          payload.picture.close();
+        } else {
+          // A frame being replaced mustn't be shared as the picture it showed before.
+          entry.lastUpload = null;
+          await syncVideoFrameToTarget(
+            this.target,
+            streamId,
+            frame,
+            payload,
+            this.transferBuffers,
+            isCurrent,
+            uploaded,
+          );
+        }
       }
     } finally {
       for (const payload of decodedFrames.values()) {
