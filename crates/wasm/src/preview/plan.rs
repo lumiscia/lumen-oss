@@ -1,7 +1,7 @@
 //! What the playhead and the decode-ahead window need: the frames the media store keeps, the
 //! frames played after the playhead, and the media to load for them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use lumen_engine::media::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
 use serde::Serialize;
@@ -159,7 +159,7 @@ fn group_reverse_runs(steps: &mut [FrameRequirements], cut_off: bool) {
 #[derive(Default)]
 struct Planned {
     images: HashSet<String>,
-    videos: HashMap<(String, u32), u64>,
+    videos: HashSet<(String, u32)>,
 }
 
 impl Planned {
@@ -183,10 +183,7 @@ impl Planned {
                     .into_iter()
                     .filter(|frame| {
                         !media.has_video_frame(&video.stream_id, *frame)
-                            && self
-                                .videos
-                                .insert((video.stream_id.clone(), *frame), 0)
-                                .is_none()
+                            && self.videos.insert((video.stream_id.clone(), *frame))
                     })
                     .collect();
                 (!frames.is_empty()).then_some(VideoFrameRequirement {
