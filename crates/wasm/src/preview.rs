@@ -509,7 +509,9 @@ impl LumenPreviewController {
             return Err(JsValue::from_str("invalid video rgba buffer length"));
         }
         let image = raw_frame_from_rgba(width, height, rgba).map_err(|e| JsValue::from_str(&e))?;
-        self.change_media(|media| media.set_video_frame(stream_id.to_string(), frame, image))
+        self.upload(stream_id, |media| {
+            media.set_video_frame(stream_id.to_string(), frame, image)
+        })
     }
 
     /// Stores a frame copied from a `VideoFrame` in its native YUV `format` (a WebCodecs pixel
@@ -559,7 +561,7 @@ impl LumenPreviewController {
         };
         let color_warning = unsupported_color(&input);
         let yuv = yuv_frame(input, data).map_err(|e| JsValue::from_str(&e))?;
-        self.change_media(|media| {
+        self.upload(stream_id, |media| {
             media.set_video_frame_yuv(
                 stream_id.to_string(),
                 frame,
@@ -579,7 +581,9 @@ impl LumenPreviewController {
         from: u32,
         frame: u32,
     ) -> Result<bool, JsValue> {
-        self.change_media(|media| media.share_video_frame(stream_id, from, frame))
+        self.upload(stream_id, |media| {
+            media.share_video_frame(stream_id, from, frame)
+        })
     }
 
     #[wasm_bindgen(js_name = "setVideoMetadata")]
@@ -642,8 +646,8 @@ impl LumenPreviewController {
     }
 
     /// Applies a media change, then re-derives the protected frames so registration, removal and
-    /// timing changes take effect. Every playback and media change ends this way, so a change
-    /// starts from protected frames that match the current playhead.
+    /// timing changes take effect. Every playback change and every media change but an upload
+    /// ends this way, so a change starts from protected frames that match the current playhead.
     fn change_media<T>(
         &self,
         change: impl FnOnce(&WasmMediaStore) -> Result<T, &'static str>,
@@ -651,6 +655,22 @@ impl LumenPreviewController {
         let state = self.state()?;
         let value = change(&self.media).map_err(JsValue::from_str)?;
         state.refresh_pins(&self.media)?;
+        Ok(value)
+    }
+
+    /// Stores an upload to stream `stream_id`. Pixels don't change which frames the playhead
+    /// needs, so the protected frames are re-derived only when the upload changed the stream's
+    /// size or frame count, which frame requirements and expressions read.
+    fn upload<T>(
+        &self,
+        stream_id: &str,
+        upload: impl FnOnce(&WasmMediaStore) -> Result<T, &'static str>,
+    ) -> Result<T, JsValue> {
+        let extent = self.media.video_extent(stream_id);
+        let value = upload(&self.media).map_err(JsValue::from_str)?;
+        if self.media.video_extent(stream_id) != extent {
+            self.state()?.refresh_pins(&self.media)?;
+        }
         Ok(value)
     }
 
@@ -1214,6 +1234,25 @@ mod tests {
         upload_one(&controller, "b", 150);
         assert!(!controller.media.has_video_frame("b", 150));
         assert!(controller.media.has_video_frame("a", 1));
+    }
+
+    #[test]
+    fn uploads_leave_the_protected_frames_alone() {
+        // Room for one frame.
+        let controller = controller(4);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.media.protect_video_frames(&[]).expect("unpin");
+
+        // Re-pinning the playhead after an upload would keep both of its frames.
+        upload_one(&controller, "a", 0);
+        upload_one(&controller, "b", 0);
+        assert!(controller.share_video_frame("b", 0, 1).expect("share"));
+        assert!(!controller.media.has_video_frame("a", 0));
+        assert!(controller.media.has_video_frame("b", 1));
     }
 
     #[test]
