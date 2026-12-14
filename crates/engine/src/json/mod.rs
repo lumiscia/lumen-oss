@@ -790,6 +790,7 @@ fn load(
     record: Option<&mut crate::media::RecordUse<'_>>,
 ) -> Result<Loaded, Vec<LumenError>> {
     check_schema_version(root).map_err(|error| vec![error])?;
+    check_template_count(root).map_err(|error| vec![error])?;
     let Object(document): Object<DocumentJson> =
         serde_path_to_error::deserialize(root).map_err(|error| {
             let pointer = error
@@ -994,6 +995,27 @@ fn end_phase(errors: &mut Vec<LumenError>) -> Result<(), Vec<LumenError>> {
 /// The longest name a template in `compositions` may have. Whatever lists a composition's parts
 /// repeats the name for each, so it is kept short.
 const MAX_TEMPLATE_NAME_BYTES: usize = 256;
+
+/// The most templates `compositions` may declare. Each costs far more to load than its JSON, so
+/// a document with many is rejected before they are read.
+const MAX_TEMPLATES: usize = 1024;
+
+fn check_template_count(root: &Value) -> Result<(), LumenError> {
+    match root.get("compositions") {
+        Some(Value::Object(templates)) if templates.len() > MAX_TEMPLATES => {
+            Err(DocumentError::Invalid {
+                at: At::default(),
+                pointer: "/compositions".to_string(),
+                details: format!(
+                    "`compositions` declares {} templates; the most is {MAX_TEMPLATES}",
+                    templates.len()
+                ),
+            }
+            .into())
+        }
+        _ => Ok(()),
+    }
+}
 
 fn check_schema_version(root: &Value) -> Result<(), LumenError> {
     let details = match root.get("lumenSchemaVersion") {
