@@ -1,7 +1,7 @@
 import type { AssetKind, MediaFailure, MediaInventory, MediaLocation } from "@lumiscia/lumen-types";
 import { sameFormats } from "./formats.js";
 import type { MediaDependency } from "./lifecycle.js";
-import { sameMediaInput } from "./source.js";
+import { sameMediaInput, wrapMediaInput } from "./source.js";
 import type { VideoSourceRegistration } from "./types.js";
 
 /** What the wasm lists a composition needing, with the kind each asset is declared as. */
@@ -11,7 +11,7 @@ export type PreviewInventory = MediaInventory & {
 };
 
 /** What a dependency loads: the host's source, with how to read it for a video. */
-export type PreviewMediaInput = VideoSourceRegistration;
+export type PreviewMediaInput = VideoSourceRegistration & { movieAudio?: boolean };
 
 /** One entry of the host's `assets`, with its source made absolute. */
 export interface PreviewInput extends PreviewMediaInput {
@@ -64,7 +64,19 @@ export function previewDependencies(
   const dependencies = new Map<string, PreviewMediaDependency>();
   const add = (source: string, kind: AssetKind, at?: MediaLocation) => {
     const added = dependency(source, kind, at, assets.get(source));
-    if (!dependencies.has(added.key)) {
+    // A URL movie's sound shares its picture reader only while the declaration keeps it alive.
+    if (dependencies.has(added.key)) return;
+    if (
+      kind === "audio" &&
+      declared[source] === "video" &&
+      "input" in added.load &&
+      wrapMediaInput(added.load.input.source).kind === "url"
+    ) {
+      dependencies.set(added.key, {
+        ...added,
+        load: { input: { ...added.load.input, movieAudio: true } },
+      });
+    } else {
       dependencies.set(added.key, added);
     }
   };
@@ -86,6 +98,7 @@ export function previewDependencies(
 export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMediaInput): boolean {
   return (
     sameMediaInput(left.source, right.source) &&
+    left.movieAudio === right.movieAudio &&
     left.fps === right.fps &&
     left.track === right.track &&
     sameFormats(left.formats, right.formats)

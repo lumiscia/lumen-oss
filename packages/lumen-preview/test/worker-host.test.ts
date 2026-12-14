@@ -7,6 +7,7 @@ import type { FileMediaKind } from "../src/media/types.js";
 import type { LumenPreviewBindings } from "../src/runtime.js";
 import {
   createLumenPreviewWorkerHost,
+  type LumenPreviewEngineCall,
   type LumenPreviewWorkerCommand,
   type LumenPreviewWorkerEvent,
 } from "../src/worker-host.js";
@@ -21,6 +22,7 @@ function deferred<T = void>() {
 
 const video = vi.hoisted(() => ({
   audioIndex: vi.fn<() => Promise<unknown>>(),
+  sharedAudio: vi.fn<() => Promise<unknown>>(),
   disposed: 0,
   /** Holds back every frame decode until it resolves, when set. */
   frames: null as Promise<void> | null,
@@ -36,6 +38,7 @@ vi.mock("../src/media/video-session.js", async (original) => ({
       video.opened += 1;
     }
     audioIndex = video.audioIndex;
+    sharedAudio = video.sharedAudio;
     async loadMetadata() {
       await video.metadata.get(this.streamId);
       return { fps: 30, frameCount: 30, height: 1, width: 1 };
@@ -309,6 +312,7 @@ async function startWorker() {
 beforeEach(() => {
   vi.useFakeTimers();
   video.audioIndex.mockReset();
+  video.sharedAudio.mockReset();
   vi.mocked(probeAudio).mockClear();
   calls.length = 0;
   discarded.length = 0;
@@ -471,6 +475,56 @@ describe("createLumenPreviewWorkerHost", () => {
         });
       },
     );
+
+    it("shares a URL movie's index and bytes with its sound until the sound is released", async () => {
+      const index = { packets: new Float64Array(7) };
+      const data = new Blob(["movie"]);
+      const audio = vi.fn(async (start: number, end: number) => data.slice(start, end));
+      const change = new AbortController();
+      const reader: { audio?: typeof audio; invalidated: AbortSignal } = {
+        audio,
+        invalidated: change.signal,
+      };
+      video.sharedAudio.mockImplementation(async () => reader.audio && { index, source: reader });
+      gpuReady.resolve();
+      await startWorker();
+      needs("A", [["song", "audio"]]);
+      Object.assign(inventories.get("A")!, { assets: { song: "video" } });
+      load(1, "A", [{ name: "song", source: "https://a.test/song.mp4" }]);
+      await settle();
+      const request = sent.find((event) => event.type === "audio-source");
+      if (request?.type !== "audio-source") throw new Error("missing song");
+      const call = (requestId: number, engineCall: LumenPreviewEngineCall) =>
+        receive({ call: engineCall, requestId, type: "engine-call" });
+      const bytes = {
+        audioRequest: request.requestId,
+        end: 4,
+        kind: "audio-bytes",
+        start: 1,
+      } as const;
+
+      expect(request.index).toEqual(index);
+      receive({ frames: 480_000, id: "song", type: "open-audio-source" });
+      receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
+      call(1, bytes);
+      await settle();
+      delete reader.audio;
+      change.abort();
+      await settle();
+      expect(sent.filter((event) => event.type === "audio-source-released")).toHaveLength(1);
+      const fresh = sent.filter((event) => event.type === "audio-source").at(-1);
+      expect(fresh?.requestId).not.toBe(request.requestId);
+      expect(fresh?.index).toBeUndefined();
+      call(2, bytes);
+      await settle();
+      const replies = sent.filter((event) => event.type === "engine-call-settled");
+      expect(replies).toMatchObject([
+        { error: null, requestId: 1, result: expect.any(Blob) },
+        { error: expect.anything(), requestId: 2, result: null },
+      ]);
+      expect(audio).toHaveBeenCalledWith(1, 4, expect.any(AbortSignal));
+      expect(probeAudio).not.toHaveBeenCalled();
+    });
 
     it.each(["unload", "cancel"] as const)(
       "stops a pending probe on %s without opening the page's Blob",

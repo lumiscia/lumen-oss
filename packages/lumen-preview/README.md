@@ -105,7 +105,11 @@ The preview worker keeps decoded audio in JavaScript memory. The Rust mixer read
 
 Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
 
-URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once. Audio loads the whole source.
+URL entries can include `requestInit` with credentials and headers. For efficient seeking, serve byte ranges and expose `Content-Range` to cross-origin callers. Without usable range responses the preview downloads the whole file. A WebM index reads through the file once.
+
+For a URL declared as `video`, the preview can use the picture's index to fetch a short AAC excerpt. Each window reads one span of the movie, including any interleaved picture data. It reuses cached bytes at either end. Range responses must have the same final URL, file size and strong `ETag`. For cross-origin requests, expose both `Content-Range` and `ETag`. If the server returns the whole file, the picture and sound can share that download.
+
+When a range loses its version information, the preview drops the shared sound and indexes a fresh whole download for audio. Standalone audio URLs, older controllers and tracks that need whole-track decoding use the usual full download.
 
 The preview loads every declared asset as its declared kind, whether or not the output reaches it, and also each kind a node or audio clip reads a name as, such as a video's sound. To vary the picture over time, use a `switch` between nodes with fixed sources.
 

@@ -1,3 +1,4 @@
+import type { AudioIndex } from "./audio-decode.js";
 import {
   LUMEN_AUDIO_CHANNELS,
   LUMEN_AUDIO_SAMPLE_RATE,
@@ -5,6 +6,7 @@ import {
   type AudioMixerMessage,
   type AudioWindowsMessage,
 } from "./audio-protocol.js";
+import type { ByteSource } from "./media/byte-source.js";
 import { probeAudio } from "./media/indexed-media.js";
 import type {
   AssetKind,
@@ -42,6 +44,8 @@ export interface LumenPreviewWorkerHostOptions {
 export type LumenPreviewEngineCall =
   /** The movie's sound, indexed from `blob` for the audio source request `audioRequest`. */
   | { audioRequest: number; blob: Blob; kind: "audio-index" }
+  /** A window of the movie indexed by the picture for this audio request. */
+  | { audioRequest: number; end: number; kind: "audio-bytes"; start: number }
   | { compositionJson: string; kind: "check" }
   | { compositionJson: string; kind: "evaluate"; request: EvaluateRequest }
   | { compositionJson: string; kind: "media-dependencies" };
@@ -188,6 +192,7 @@ export type LumenPreviewWorkerEvent =
       requestId: number;
       source: string;
       type: "audio-source";
+      index?: AudioIndex;
       /** Whether the mixer can hold it by window, which it then asks for with `audio-windows`. */
       windowed?: boolean;
     }
@@ -246,6 +251,7 @@ export function createLumenPreviewWorkerHost({
     number,
     {
       input: MediaSourceInput;
+      reader?: ByteSource | undefined;
       settle: (failure: MediaFailure | null) => void;
       signal: AbortSignal;
       source: string;
@@ -554,8 +560,19 @@ export function createLumenPreviewWorkerHost({
             }
             return;
           }
-          case "audio":
-            return requestAudio(source, input, signal, target.holdsAudioWindows());
+          case "audio": {
+            const windowed = target.holdsAudioWindows();
+            if (windowed && video.movieAudio) {
+              // sync starts every dependency before we join the picture's setup.
+              await Promise.resolve();
+              signal.throwIfAborted();
+              const shared = await target.bridge.sharedAudio(source, input, signal);
+              signal.throwIfAborted();
+              if (shared?.source.audio)
+                return requestAudio(source, input, signal, windowed, shared);
+            }
+            return requestAudio(source, input, signal, windowed);
+          }
         }
       },
       release: ({ kind, source }) => {
@@ -584,20 +601,37 @@ export function createLumenPreviewWorkerHost({
     input: MediaSourceInput,
     signal: AbortSignal,
     windowed: boolean,
+    shared?: { index: AudioIndex; source: ByteSource },
   ) {
     const requestId = ++host.audioRequestId;
+    const reader = shared?.source;
     return new Promise<void>((resolve, reject) => {
       const settle = (failure: MediaFailure | null) => {
-        audioRequests.delete(requestId);
+        if (failure || signal.aborted || !reader || !windowedAudio.has(source))
+          audioRequests.delete(requestId);
         if (failure) {
           reject(failedMedia(failure));
         } else {
           resolve();
         }
       };
-      audioRequests.set(requestId, { input, settle, signal, source });
+      audioRequests.set(requestId, { input, settle, signal, source, reader });
+      reader?.invalidated?.addEventListener(
+        "abort",
+        () => {
+          if (audioRequests.has(requestId)) requireLifecycle().reload(`audio:${source}`);
+        },
+        { once: true, signal },
+      );
       signal.addEventListener("abort", () => settle(null), { once: true });
-      scope.postMessage({ input, requestId, source, type: "audio-source", windowed });
+      scope.postMessage({
+        input,
+        requestId,
+        source,
+        type: "audio-source",
+        windowed,
+        ...(shared && { index: shared.index }),
+      });
     });
   }
 
@@ -675,28 +709,20 @@ export function createLumenPreviewWorkerHost({
     Pick<Extract<LumenPreviewWorkerEvent, { type: "engine-call-settled" }>, "error" | "result">
   > {
     try {
-      if (call.kind === "audio-index") {
-        const request = audioRequests.get(call.audioRequest);
-        if (!request) throw new DOMException("Audio source released", "AbortError");
-        const abort = new AbortController();
-        const signal = AbortSignal.any([request.signal, abort.signal]);
-        probes.set(requestId, abort);
-        try {
-          const shared = await requireController().bridge.audioIndex(
-            request.source,
-            request.input,
-            signal,
-          );
-          signal.throwIfAborted();
-          return {
-            error: null,
-            result: shared ?? (await probeAudio(call.blob, previewBindings.MediaIndexer, signal)),
-          };
-        } finally {
-          probes.delete(requestId);
+      switch (call.kind) {
+        case "audio-index":
+        case "audio-bytes": {
+          const abort = new AbortController();
+          probes.set(requestId, abort);
+          try {
+            return { error: null, result: await audioCall(call, abort.signal) };
+          } finally {
+            probes.delete(requestId);
+          }
         }
+        default:
+          return { error: null, result: engineResult(call) };
       }
-      return { error: null, result: engineResult(call) };
     } catch (error) {
       if (isEngineTrap(error)) {
         throw error;
@@ -718,7 +744,28 @@ export function createLumenPreviewWorkerHost({
     }
   }
 
-  function engineResult(call: Exclude<LumenPreviewEngineCall, { kind: "audio-index" }>): unknown {
+  /** Answers the page decoding a movie's sound, until `cancel` or the audio request is released. */
+  async function audioCall(
+    call: Extract<LumenPreviewEngineCall, { audioRequest: number }>,
+    cancel: AbortSignal,
+  ): Promise<unknown> {
+    const request = audioRequests.get(call.audioRequest);
+    if (!request) throw new DOMException("Audio source released", "AbortError");
+    const signal = AbortSignal.any([request.signal, cancel]);
+    if (call.kind === "audio-bytes") {
+      const read = request.reader?.audio;
+      if (!read) throw new DOMException("Audio source released", "AbortError");
+      const bytes = await read(call.start, call.end, signal);
+      signal.throwIfAborted();
+      return bytes;
+    }
+    const { bridge } = requireController();
+    const shared = await bridge.audioIndex(request.source, request.input, signal);
+    signal.throwIfAborted();
+    return shared ?? (await probeAudio(call.blob, previewBindings.MediaIndexer, signal));
+  }
+
+  function engineResult(call: Exclude<LumenPreviewEngineCall, { audioRequest: number }>): unknown {
     switch (call.kind) {
       case "check":
         return previewBindings.check(call.compositionJson);
