@@ -5,7 +5,7 @@ import type {
   MediaInventory,
 } from "@lumiscia/lumen-types";
 
-import type { AudioIndexProbe } from "../audio-decode.js";
+import type { AudioBytes, AudioIndex, AudioIndexProbe, AudioShare } from "../audio-decode.js";
 import { LumenAudioEngine } from "../audio-engine.js";
 import {
   DEFAULT_PLAYBACK,
@@ -690,7 +690,19 @@ export class LumenPreviewSession {
     // Request ids restart with each worker, so only the worker that asked may hear the answer.
     const probe: AudioIndexProbe = (blob, signal) =>
       this.#callEngine(() => ({ audioRequest: requestId, blob, kind: "audio-index" }), signal);
-    audio.loadSource(source, input, probe, windowed).then(
+    const read: AudioBytes = (start, end, signal) =>
+      this.#callEngine(
+        () => ({ audioRequest: requestId, end, kind: "audio-bytes", start }),
+        signal,
+      );
+    const share: AudioShare = async (signal) => {
+      const index = await this.#callEngine<AudioIndex | null>(
+        () => ({ audioRequest: requestId, kind: "audio-share" }),
+        signal,
+      );
+      return index && { index, read };
+    };
+    audio.loadSource(source, input, probe, windowed, share).then(
       () => {
         if (live === this.#live) {
           live.post({

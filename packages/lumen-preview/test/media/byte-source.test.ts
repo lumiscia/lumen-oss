@@ -123,6 +123,47 @@ describe("openByteSource", () => {
     await expect(source.read(2 * MiB, 2 * MiB + 10)).rejects.toThrow(/different range/);
   });
 
+  it("reads only the version its strong ETag names, and is unstable without one", async () => {
+    let tag: string | null = '"v1"';
+    serve((request) => {
+      const response = ranged(request);
+      if (tag) response.headers.set("ETag", tag);
+      return response;
+    });
+    const open = () =>
+      openByteSource("https://media.test/a.mp4", defaults, new AbortController().signal);
+    const source = await open();
+    expect(source.stable).toBe(true);
+    tag = '"v2"';
+    await expect(source.read(2 * MiB, 2 * MiB + 10)).rejects.toThrow(/another version/);
+
+    for (const unproven of ['W/"v1"', null]) {
+      tag = unproven;
+      expect((await open()).stable).toBe(false);
+    }
+  });
+
+  it("reads exactly the bytes asked for, and a miss stops at the bytes it holds", async () => {
+    const requests = serve(ranged);
+    const source = await openByteSource(
+      "https://media.test/a.mp4",
+      defaults,
+      new AbortController().signal,
+    );
+
+    expect(await source.read(2 * MiB, 2 * MiB + 10, true)).toEqual(
+      file.slice(2 * MiB, 2 * MiB + 10),
+    );
+    const bytes = await source.read(MiB + 5, 2 * MiB + 20);
+    expect(Buffer.compare(bytes, file.subarray(MiB + 5, 2 * MiB + 20))).toBe(0);
+    expect(requests.map(range)).toEqual([
+      "bytes=0-1048575",
+      `bytes=${2 * MiB}-${2 * MiB + 9}`,
+      `bytes=${MiB + 5}-${2 * MiB - 1}`,
+      `bytes=${2 * MiB + 10}-${3 * MiB - 1}`,
+    ]);
+  });
+
   it("fails reads once its signal aborts", async () => {
     const controller = new AbortController();
     const source = await openByteSource(new Blob([file]), defaults, controller.signal);

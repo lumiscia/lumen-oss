@@ -172,6 +172,7 @@ function openWith(packets: FakePacket[], format: "mp4" | "webm" = "mp4", alpha =
     format,
     source: {
       size: packets.length * PACKET_BYTES,
+      stable: true,
       read: async (start: number, end: number) => {
         reads.push([start, end]);
         return new Uint8Array(end - start);

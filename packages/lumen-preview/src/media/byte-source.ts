@@ -5,8 +5,16 @@ import type { MediaRequestInit, MediaSourceInput } from "./types.js";
 /** Random access to the bytes of a media file. */
 export interface ByteSource {
   readonly size: number;
-  /** The bytes from `start` up to but not including `end`. Reads can share storage. Never mutate or transfer the view. */
-  read(start: number, end: number): Promise<Uint8Array>;
+  /**
+   * Whether every read is of one version of the file: bytes held whole, or ranges each answered
+   * with the strong `ETag` of the first.
+   */
+  readonly stable: boolean;
+  /**
+   * The bytes from `start` up to but not including `end`, and ahead of them on a miss unless
+   * `exact`. Reads can share storage. Never mutate or transfer the view.
+   */
+  read(start: number, end: number, exact?: boolean): Promise<Uint8Array>;
 }
 
 const MAX_READ_AHEAD_BYTES = 4 * 1024 * 1024;
@@ -49,6 +57,7 @@ function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource
     : new Uint8Array(source);
   return {
     size: bytes.byteLength,
+    stable: true,
     read: async (start, end) => {
       signal.throwIfAborted();
       checkRange(start, end, bytes.byteLength);
@@ -58,7 +67,7 @@ function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource
 }
 
 function blobByteSource(blob: Blob, cacheBytes: number, signal: AbortSignal): ByteSource {
-  return cachedByteSource(blob.size, cacheBytes, signal, async (start, end) => {
+  return cachedByteSource(blob.size, cacheBytes, signal, true, async (start, end) => {
     const bytes = new Uint8Array(await blob.slice(start, end).arrayBuffer());
     signal.throwIfAborted();
     return bytes;
@@ -101,6 +110,7 @@ async function urlByteSource(
     return loadWhole(probe);
   }
   const size = probeRange.size;
+  const validator = strongValidator(probe);
 
   const readRange = async (start: number, end: number) => {
     const response = await request([start, end]);
@@ -115,10 +125,26 @@ async function urlByteSource(
         `media source answered bytes ${start}-${end - 1} with a different range or file size`,
       );
     }
+    if (validator !== null && strongValidator(response) !== validator) {
+      await response.body?.cancel();
+      throw new LumenMediaError(
+        "invalid_source",
+        `media source changed while it was read: bytes ${start}-${end - 1} came from another version`,
+      );
+    }
     return bodyBytes(response, end - start);
   };
   const probeBytes = await bodyBytes(probe, probeRange.end);
-  return cachedByteSource(size, cacheBytes, signal, readRange, probeBytes);
+  return cachedByteSource(size, cacheBytes, signal, validator !== null, readRange, probeBytes);
+}
+
+/**
+ * The response's `ETag` when it is strong, which names these exact bytes. A cross-origin server
+ * must expose it for the preview to see it.
+ */
+function strongValidator(response: Response): string | null {
+  const tag = response.headers.get("ETag")?.trim() ?? "";
+  return /^"[^"]*"$/.test(tag) ? tag : null;
 }
 
 async function loadFailed(response: Response): Promise<LumenMediaError> {
@@ -186,6 +212,7 @@ function cachedByteSource(
   size: number,
   cacheBytes: number,
   signal: AbortSignal,
+  stable: boolean,
   load: (start: number, end: number) => Promise<Uint8Array>,
   first?: Uint8Array,
 ): ByteSource {
@@ -213,14 +240,16 @@ function cachedByteSource(
     }
     chunk.bytes.catch(() => remove(chunk));
   };
-  const chunkAt = (position: number, end: number): Chunk => {
+  const chunkAt = (position: number, end: number, exact: boolean): Chunk => {
     const hit = chunks.find((chunk) => chunk.start <= position && position < chunk.end);
     if (hit) {
       chunks.splice(chunks.indexOf(hit), 1);
       chunks.push(hit);
       return hit;
     }
-    const stop = Math.min(size, Math.max(end, position + readAhead));
+    // A miss stops where the next held chunk starts, so no byte is loaded twice while held.
+    const held = chunks.filter((chunk) => chunk.start > position).map((chunk) => chunk.start);
+    const stop = Math.min(size, ...held, exact ? end : Math.max(end, position + readAhead));
     const chunk = { start: position, end: stop, bytes: load(position, stop) };
     add(chunk);
     return chunk;
@@ -232,12 +261,13 @@ function cachedByteSource(
 
   return {
     size,
-    read: async (start, end) => {
+    stable,
+    read: async (start, end, exact = false) => {
       checkRange(start, end, size);
       signal.throwIfAborted();
       const parts: Uint8Array[] = [];
       for (let position = start; position < end;) {
-        const chunk = chunkAt(position, end);
+        const chunk = chunkAt(position, end, exact);
         const stop = Math.min(end, chunk.end);
         parts.push((await chunk.bytes).subarray(position - chunk.start, stop - chunk.start));
         position = stop;
