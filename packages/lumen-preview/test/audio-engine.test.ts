@@ -765,7 +765,7 @@ describe("LumenAudioEngine", () => {
     const added = () =>
       postedOfType(fakes.mixer.posted, "add-audio-window").map(({ start, end }) => [start, end]);
     const open = async (engine: LumenAudioEngine) => {
-      await engine.loadSource("movie", new Uint8Array([1]), undefined, true);
+      await engine.loadSource("movie", new Uint8Array([1]));
       expect(postedOfType(fakes.mixer.posted, "open-audio-source")).toEqual([
         { frames: MINUTES, id: "movie", type: "open-audio-source" },
       ]);

@@ -1,4 +1,4 @@
-import type { AudioIndexProbe, AudioShare, OpenedAudio } from "./audio-decode.js";
+import type { AudioIndexProbe, OpenedAudio } from "./audio-decode.js";
 import { errorMediaFailure, toMediaError, type LumenMediaError } from "./media/errors.js";
 import type { MediaSourceInput } from "./media/types.js";
 import {
@@ -169,21 +169,13 @@ export class LumenAudioEngine {
 
   /**
    * Decodes `source` for the clips that play `id`, replacing what `id` held, and restarts the mix
-   * at its position to add it. A movie's sound is timed from its picture by what `share` or
-   * `probe` indexes, and a shared URL reads one byte span per window. When the mixer
-   * is `windowed`, a long movie's sound may open with just its length, and decode the windows the
-   * worker then asks for with {@link receiveWindows}.
-   * Rejects with a media error when it can't be decoded, and the clips
+   * at its position to add it. A movie's sound is timed from its picture by what `probe` indexes,
+   * and may open with just its length, then decode the windows the worker asks for with
+   * {@link receiveWindows}. Rejects with a media error when it can't be decoded, and the clips
    * then play silent. Resolves without effect once `removeSource` or another `loadSource` of `id`
    * replaces it, which aborts its fetch.
    */
-  async loadSource(
-    id: string,
-    source: MediaSourceInput,
-    probe?: AudioIndexProbe,
-    windowed = false,
-    share?: AudioShare,
-  ): Promise<void> {
+  async loadSource(id: string, source: MediaSourceInput, probe?: AudioIndexProbe): Promise<void> {
     if (this.#disposed) {
       return;
     }
@@ -198,7 +190,7 @@ export class LumenAudioEngine {
       request: 0,
     };
     this.#sources.set(id, entry);
-    const failure = await this.#loadSource(id, entry, source, probe, windowed, share);
+    const failure = await this.#loadSource(id, entry, source, probe);
     if (failure) throw failure;
   }
 
@@ -215,14 +207,12 @@ export class LumenAudioEngine {
     entry: AudioSourceEntry,
     source: MediaSourceInput,
     probe: AudioIndexProbe | undefined,
-    windowed: boolean,
-    share: AudioShare | undefined,
   ): Promise<LumenMediaError | null> {
     const { signal } = entry.abort;
     try {
       const { openAudio } = await import("./audio-decode.js");
       if (signal.aborted) return null;
-      const opened = await openAudio(source, signal, probe, windowed, share);
+      const opened = await openAudio(source, signal, probe);
       if (this.#sources.get(id) !== entry) {
         return null;
       }

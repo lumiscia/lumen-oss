@@ -1,5 +1,4 @@
 import type { AudioIndex } from "../audio-decode.js";
-import type { ByteSource } from "./byte-source.js";
 import type { MediaIndex } from "./indexed-media.js";
 import { createUprightVideoFrame, createVideoFramePayload, isYuvVideoFrame } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
@@ -27,8 +26,6 @@ type VideoSetup = {
   index: MediaIndex;
   packets: VideoPacketReader;
   rotation: Rotation;
-  /** The bytes `index` was read from. */
-  source: ByteSource;
   timeline: VideoTimeline;
 };
 
@@ -81,23 +78,6 @@ export class VideoSession {
     const setup = await this.setupPromise?.catch(() => undefined);
     signal.throwIfAborted();
     return setup && !this.disposed ? audioIndexOf(setup.index) : undefined;
-  }
-
-  /**
-   * The sound of its index, with the bytes it was indexed from, while it owns them and they can't
-   * change under the index. Reads fail once it is disposed.
-   */
-  async sharedAudio(
-    signal: AbortSignal,
-  ): Promise<{ index: AudioIndex; source: ByteSource } | undefined> {
-    const setup = await this.setupPromise?.catch(() => undefined);
-    signal.throwIfAborted();
-    return setup?.source.audio &&
-      !this.disposed &&
-      setup.index.hasAudio() &&
-      setup.index.codec(true).startsWith("mp4a.")
-      ? { index: audioIndexOf(setup.index), source: setup.source }
-      : undefined;
   }
 
   async loadMetadata(): Promise<VideoFrameMetadata> {
@@ -224,7 +204,6 @@ export class VideoSession {
         index,
         packets: new VideoPacketReader(index, opened.source),
         rotation: toRotation(index.rotation()),
-        source: opened.source,
         timeline,
       };
     } catch (error) {
