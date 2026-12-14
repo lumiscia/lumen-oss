@@ -520,7 +520,11 @@ describe("VideoSession failures", () => {
   it("says a codec this browser doesn't decode is unsupported", async () => {
     const index = openWith(reorderedPackets(4));
     index.codec = () => "hvc1";
-    expect(await failure()).toMatchObject({ code: "media.unsupported", source: "clip" });
+    expect(await failure()).toMatchObject({
+      code: "media.unsupported",
+      source: "clip",
+      details: expect.stringContaining("hvc1"),
+    });
   });
 
   it("says a missing track is not found", async () => {

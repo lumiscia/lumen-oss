@@ -60,6 +60,10 @@ lumen render title.json -o title.webm --alpha --quality high
 |                         | `LUMEN_HARDWARE_DECODE` | `1`, `true`, `yes` or `on` decodes video on the GPU when the hardware supports it. Off when unset.                                                                                                                                                                                                                                                                 |
 |                         | `RUST_LOG`              | Log filter. Defaults to `lumen_engine=warn`.                                                                                                                                                                                                                                                                                                                       |
 
+To identify a slow video, run `RUST_LOG=lumen_engine::render::media=info lumen render scene.json -o out.mp4`.
+Each uncached video open logs its composition source name and `open_ms`, including probing and timing lookup.
+This time excludes subsequent frame requests.
+
 `Ctrl-C` (SIGINT) or SIGTERM (on Windows, `Ctrl-C` or `Ctrl-Break`) stops a render before its next frame, removes the temporary file it was writing, and ends `lumen` by that signal. A second one ends it at once, which can leave the temporary file behind.
 
 These variables pick the GPU `render` and `preview` draw on:

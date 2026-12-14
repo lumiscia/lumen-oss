@@ -426,26 +426,34 @@ impl MediaStore for LocalMediaStore {
 
     fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
         let (identity, video) = self.opened(source, AssetKind::Video, &self.videos, |file| {
+            let start = std::time::Instant::now();
             let resolver = FfmpegVideoResolver::open_with_options(
                 file.to_string(),
                 self.video_options.clone(),
             )
+            .and_then(|resolver| {
+                if resolver.is_image() {
+                    return Err(MediaFailure::wrong_kind(
+                        file,
+                        &[AssetKind::Video],
+                        Some(AssetKind::Image),
+                        "the file is an image",
+                    )
+                    .into());
+                }
+                Ok(resolver)
+            })
             .inspect_err(|error| {
-                tracing::warn!(source = file, %error, "failed opening video media resolver");
-            })?;
-            // Uploads classify a file this way too, so a still is never a video on any host.
-            if resolver.is_image() {
-                let wanted = [AssetKind::Video];
-                let failure = MediaFailure::wrong_kind(
-                    file,
-                    &wanted,
-                    Some(AssetKind::Image),
-                    "the file is an image",
+                tracing::warn!(
+                    source,
+                    error = %error.clone().written_as(file, source),
+                    open_ms = start.elapsed().as_secs_f64() * 1000.0,
+                    "failed opening video media resolver"
                 );
-                return Err(failure.into());
-            }
+            })?;
             tracing::info!(
-                source = file,
+                source,
+                open_ms = start.elapsed().as_secs_f64() * 1000.0,
                 width = resolver.metadata().width,
                 height = resolver.metadata().height,
                 frames = resolver.metadata().frame_count,
