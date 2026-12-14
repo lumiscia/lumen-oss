@@ -9,7 +9,7 @@
 //!
 //! Only the `moov` box needs to cross into the reader. Use [`top_level`] to find it with small
 //! range reads, then [`open_movie`]. [`TrackSamples::read`] reads one track's sample tables for any
-//! codec, without the subset above.
+//! codec and orientation, with the same fragment and edit list restrictions.
 use super::{Error, Movie, Result, Track, array, rescale};
 use boxes::{box_header, children, find, get};
 use description::{describe, rotation, timescale};
@@ -65,9 +65,6 @@ pub fn open(file: &[u8]) -> Result<Movie> {
 /// Indexes a whole `moov` box, header included, from a file of `file_len` bytes.
 pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
     let moov = moov_payload(moov)?;
-    if find(moov, b"mvex")?.is_some() {
-        return Err(Error::Unsupported("fragmented MP4"));
-    }
     let movie_scale = timescale(get(moov, b"mvhd")?)?;
     let (mut video, mut audio) = (None, None);
     let mut origin = 0;
@@ -172,10 +169,14 @@ fn moov_payload(moov: &[u8]) -> Result<&[u8]> {
     if size != moov.len() as u64 {
         return Err(Error::Invalid("moov size"));
     }
-    Ok(&moov[start..])
+    let moov = &moov[start..];
+    if find(moov, b"mvex")?.is_some() {
+        return Err(Error::Unsupported("fragmented MP4"));
+    }
+    Ok(moov)
 }
 
-/// One track's sample tables, read without its codec, edit list or matrix.
+/// One track's sample tables, read independently of the codec and matrix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackSamples {
     /// The media timescale from `mdhd`.
@@ -189,7 +190,8 @@ impl TrackSamples {
     /// of a file of `file_len` bytes. Fails if no track or several tracks hold that ID.
     pub fn read(moov: &[u8], file_len: u64, track_id: u32) -> Result<Self> {
         let mut found = None;
-        for child in children(moov_payload(moov)?) {
+        let moov = moov_payload(moov)?;
+        for child in children(moov) {
             let (kind, trak) = child?;
             if &kind != b"trak" {
                 continue;
@@ -208,7 +210,11 @@ impl TrackSamples {
             }
             found = Some(trak);
         }
-        let mdia = get(found.ok_or(Error::Missing("track"))?, b"mdia")?;
+        let trak = found.ok_or(Error::Missing("track"))?;
+        let mdia = get(trak, b"mdia")?;
+        let scale = timescale(get(mdia, b"mdhd")?)?;
+        // Repeated edits can replay the same sample bytes with different composition offsets.
+        edit(trak, timescale(get(moov, b"mvhd")?)?, scale)?;
         let table = get(get(mdia, b"minf")?, b"stbl")?;
         let mut list = Vec::with_capacity(Sample::count(table, file_len)?);
         Sample::each(table, file_len, |sample| {
@@ -216,7 +222,7 @@ impl TrackSamples {
             Ok(())
         })?;
         Ok(Self {
-            timescale: timescale(get(mdia, b"mdhd")?)?,
+            timescale: scale,
             samples: list,
         })
     }

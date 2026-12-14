@@ -582,7 +582,7 @@ impl InputContext {
         // The bytes and reads one lookup may take. A `moov` box for a million samples fits.
         const MAX_BYTES: u64 = 32 << 20;
         const MAX_READS: usize = 32;
-        const BOX_HEADER_BYTES: u64 = 16;
+        const PROBE_BYTES: u64 = 4096;
         const CODECS: [sys::AVCodecID; 2] = [
             sys::AVCodecID::AV_CODEC_ID_H264,
             sys::AVCodecID::AV_CODEC_ID_HEVC,
@@ -614,17 +614,16 @@ impl InputContext {
         }
         // SAFETY: `pb` is a seekable open I/O context. A zero `SEEK_CUR` seek reports its position
         // without moving it.
-        let (position, eof_reached, error, size) = unsafe {
+        let (position, eof_reached, error) = unsafe {
             let position = sys::avio_seek(pb, 0, libc::SEEK_CUR);
-            (position, (*pb).eof_reached, (*pb).error, sys::avio_size(pb))
-        };
-        let Ok(size) = u64::try_from(size) else {
-            return Ok(None);
+            (position, (*pb).eof_reached, (*pb).error)
         };
         if position < 0 {
             return Ok(None);
         }
         let read_moov = || {
+            // SAFETY: The open AVIO context is seekable. The caller restores it even on failure.
+            let size = u64::try_from(unsafe { sys::avio_size(pb) }).ok()?;
             let mut budget = MAX_BYTES;
             let mut read = |at: u64, len: u64| {
                 budget = budget.checked_sub(len)?;
@@ -638,15 +637,22 @@ impl InputContext {
                 };
                 read.then_some(data)
             };
-            // Top-level box headers, then the `moov` box in one read.
+            // Scan adjacent headers together. Leave the last read for the entire movie box.
             let mut pos = 0;
             for _ in 1..MAX_READS {
-                let header = read(pos, BOX_HEADER_BYTES.min(size.checked_sub(pos)?))?;
-                let found = mp4::top_level(&header, pos, size).ok()?;
-                match &found.kind {
-                    b"moov" => return read(pos, found.end - pos),
-                    b"moof" => return None,
-                    _ => pos = found.end,
+                let start = pos;
+                let probe = read(start, PROBE_BYTES.min(size.checked_sub(start)?))?;
+                while pos < size && pos - start + 16 <= PROBE_BYTES {
+                    let header = &probe[(pos - start) as usize..];
+                    let found = mp4::top_level(header, pos, size).ok()?;
+                    match &found.kind {
+                        b"moov" => return Some((read(pos, found.end - pos)?, size)),
+                        b"moof" => return None,
+                        _ => pos = found.end,
+                    }
+                }
+                if pos == size {
+                    return None;
                 }
             }
             None
@@ -664,7 +670,7 @@ impl InputContext {
             }
             ((*pb).eof_reached, (*pb).error) = (eof_reached, error);
         }
-        Ok(moov.and_then(|moov| {
+        Ok(moov.and_then(|(moov, size)| {
             let track = mp4::TrackSamples::read(&moov, size, track_id).ok()?;
             if i64::from(time_base.den) != i64::from(track.timescale)
                 || track.samples.len() != count as usize
