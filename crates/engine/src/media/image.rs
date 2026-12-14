@@ -12,7 +12,8 @@ use super::{
 
 /// The memory the image decoder may use for one image.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
-/// JPEG and BMP can allocate the declared image even when little data follows.
+/// JPEG and BMP can allocate the declared image even when little data follows. TIFF writes only
+/// the strips it decodes, and a Group 4 fax page can hold far more pixels a byte.
 const MAX_PIXELS_PER_BYTE: u64 = 1024;
 /// The start of a file that tells its format.
 const HEAD_BYTES: usize = 64;
@@ -423,6 +424,24 @@ mod tests {
                 matches!(&error, MediaError::Failed(failure)
                     if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
                 "{extension}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tiff_declaring_more_pixels_than_its_strips_hold_fails_to_decode() {
+        for compression in [1u16, 8] {
+            let mut tiff = tiff_pixel([30, 60, 100, 128], 0);
+            // 4000 x 4000 pixels in one strip of 4 bytes, raw or deflated.
+            for value_at in [18, 30, 102] {
+                tiff[value_at..][..2].copy_from_slice(&4000u16.to_le_bytes());
+            }
+            tiff[54..56].copy_from_slice(&compression.to_le_bytes());
+            let error = open(&tiff, "tiff").expect_err("4 bytes of 16 million pixels");
+            assert!(
+                matches!(&error, MediaError::Failed(failure)
+                    if matches!(failure.reason, crate::error::MediaReason::Decode { .. })),
+                "compression {compression}: {error}"
             );
         }
     }

@@ -2199,6 +2199,42 @@ fn diagnostics_are_capped() {
 }
 
 #[test]
+fn too_many_templates_fail_before_any_is_read() {
+    let document = |count: usize| {
+        let templates: serde_json::Map<String, Value> = (0..count)
+            .map(|index| {
+                let template = serde_json::json!({ "nodes": [], "connections": [] });
+                (format!("t{index}"), template)
+            })
+            .collect();
+        serde_json::json!({
+            "timeline": { "duration_frames": 1 },
+            "render_settings": { "width": 1, "height": 1 },
+            "nodes": [],
+            "connections": [],
+            "compositions": templates,
+        })
+    };
+    let message = format!(
+        "`compositions` declares {} templates; the most is {MAX_TEMPLATES}",
+        MAX_TEMPLATES + 1
+    );
+    assert!(
+        diagnostics(&document(MAX_TEMPLATES))
+            .iter()
+            .all(|(_, _, got)| *got != message)
+    );
+    assert_eq!(
+        diagnostics(&document(MAX_TEMPLATES + 1)),
+        [(
+            "document.invalid".to_string(),
+            "/compositions".to_string(),
+            message
+        )]
+    );
+}
+
+#[test]
 fn check_warns_of_literal_families_the_host_cannot_resolve() {
     let document = serde_json::json!({
         "timeline": { "duration_frames": 1 },
