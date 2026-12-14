@@ -732,10 +732,6 @@ export function createLumenPreviewWorkerHost({
     audioPlanned = false;
     const isCurrent = () => generation === loadGeneration;
     composition.loadId = message.loadId;
-    // The plan this load makes can play windows the mixer doesn't hold.
-    for (const id of audioWindowRequests.keys()) {
-      holdAudio(id, "pending");
-    }
     runner.unload();
     followClock(message.clock);
     composition.lastRenderMs = 0;
@@ -758,7 +754,12 @@ export function createLumenPreviewWorkerHost({
       const required = previewDependencies(inventory, inputs);
       // An unbound asset fails the load before any media, audio included, starts loading.
       for (const { load } of required) if ("failure" in load) throw failedMedia(load.failure);
-      activeLifecycle.sync(required);
+      // The plan this load makes can play windows the mixer doesn't hold; reset kept holds
+      // atomically with sync so removed or replaced sources don't publish stale failures.
+      const pendingHolds = new Set(
+        [...audioWindowRequests.keys()].map((id) => dependencyKey("audio", id)),
+      );
+      activeLifecycle.sync(required, pendingHolds);
       const timing = new Set(Object.keys(inventory.timing ?? {}));
       // Picture metadata supplies the duration of a movie even when its sound is still loading.
       for (const dep of required) if (dep.kind === "video") timing.delete(dep.source);

@@ -67,7 +67,7 @@ export class MediaLifecycle<TInput> {
     this.#onChange = onChange;
   }
 
-  sync(dependencies: Iterable<MediaDependency<TInput>>): void {
+  sync(dependencies: Iterable<MediaDependency<TInput>>, pendingHolds?: ReadonlySet<string>): void {
     const desired = new Map<string, MediaDependency<TInput>>();
     for (const dependency of dependencies) {
       desired.set(dependency.key, dependency);
@@ -81,6 +81,9 @@ export class MediaLifecycle<TInput> {
       const current = this.#entries.get(key);
       if (current && current.status !== "failed" && this.#keeps(current.dependency, dependency)) {
         current.dependency = dependency;
+        if (pendingHolds?.has(key)) {
+          current.hold = "pending";
+        }
         continue;
       }
       if (current) {
