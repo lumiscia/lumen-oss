@@ -1,3 +1,4 @@
+import type { AudioBytes } from "../audio-decode.js";
 import { LumenMediaError } from "./errors.js";
 import { wrapMediaInput, type MediaSourceDefaults } from "./source.js";
 import type { MediaRequestInit, MediaSourceInput } from "./types.js";
@@ -5,16 +6,10 @@ import type { MediaRequestInit, MediaSourceInput } from "./types.js";
 /** Random access to the bytes of a media file. */
 export interface ByteSource {
   readonly size: number;
-  /**
-   * Whether every read is of one version of the file: bytes held whole, or ranges each answered
-   * with the strong `ETag` of the first.
-   */
-  readonly stable: boolean;
-  /**
-   * The bytes from `start` up to but not including `end`, and ahead of them on a miss unless
-   * `exact`. Reads can share storage. Never mutate or transfer the view.
-   */
-  read(start: number, end: number, exact?: boolean): Promise<Uint8Array>;
+  /** Reads a movie excerpt only while every range agrees with the index's resource and version. */
+  readonly audio?: AudioBytes | undefined;
+  /** The bytes from `start` up to but not including `end`. Reads can share storage. Never mutate or transfer the view. */
+  read(start: number, end: number): Promise<Uint8Array>;
 }
 
 const MAX_READ_AHEAD_BYTES = 4 * 1024 * 1024;
@@ -57,7 +52,6 @@ function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource
     : new Uint8Array(source);
   return {
     size: bytes.byteLength,
-    stable: true,
     read: async (start, end) => {
       signal.throwIfAborted();
       checkRange(start, end, bytes.byteLength);
@@ -67,11 +61,12 @@ function bufferByteSource(source: BufferSource, signal: AbortSignal): ByteSource
 }
 
 function blobByteSource(blob: Blob, cacheBytes: number, signal: AbortSignal): ByteSource {
-  return cachedByteSource(blob.size, cacheBytes, signal, true, async (start, end) => {
+  const source = cachedByteSource(blob.size, cacheBytes, signal, async (start, end) => {
     const bytes = new Uint8Array(await blob.slice(start, end).arrayBuffer());
     signal.throwIfAborted();
     return bytes;
   });
+  return { ...source, audio: async (start, end) => blob.slice(start, end) };
 }
 
 async function urlByteSource(
@@ -81,12 +76,12 @@ async function urlByteSource(
   cacheBytes: number,
   signal: AbortSignal,
 ): Promise<ByteSource> {
-  const request = (range?: [number, number]) => {
+  const request = (range?: [number, number], abort = signal) => {
     const headers = new Headers(requestInit?.headers);
     if (range) {
       headers.set("Range", `bytes=${range[0]}-${range[1] - 1}`);
     }
-    return fetch(url, { ...requestInit, headers, signal });
+    return fetch(url, { ...requestInit, headers, signal: abort });
   };
   const loadWhole = async (response?: Response) => {
     const whole = response ?? (await request());
@@ -110,41 +105,70 @@ async function urlByteSource(
     return loadWhole(probe);
   }
   const size = probeRange.size;
-  const validator = strongValidator(probe);
 
-  const readRange = async (start: number, end: number) => {
-    const response = await request([start, end]);
+  const tag = probe.headers.get("ETag");
+  let stable = !!probe.url && !!tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(tag);
+  const readRange = async (start: number, end: number, abort = signal) => {
+    const response = await request([start, end], abort);
     if (!response.ok) {
       throw await loadFailed(response);
     }
+    stable &&= response.url === probe.url && response.headers.get("ETag") === tag;
     const range = response.status === 206 ? contentRange(response) : null;
     if (!range || range.start !== start || range.end !== end || range.size !== size) {
+      stable = false;
       await response.body?.cancel();
       throw new LumenMediaError(
         "invalid_source",
         `media source answered bytes ${start}-${end - 1} with a different range or file size`,
       );
     }
-    if (validator !== null && strongValidator(response) !== validator) {
-      await response.body?.cancel();
-      throw new LumenMediaError(
-        "invalid_source",
-        `media source changed while it was read: bytes ${start}-${end - 1} came from another version`,
-      );
-    }
-    return bodyBytes(response, end - start);
+    return response;
   };
   const probeBytes = await bodyBytes(probe, probeRange.end);
-  return cachedByteSource(size, cacheBytes, signal, validator !== null, readRange, probeBytes);
-}
+  const chunks: Chunk[] = [];
+  const source = cachedByteSource(
+    size,
+    cacheBytes,
+    signal,
+    async (start, end) => bodyBytes(await readRange(start, end), end - start),
+    probeBytes,
+    chunks,
+  );
 
-/**
- * The response's `ETag` when it is strong, which names these exact bytes. A cross-origin server
- * must expose it for the preview to see it.
- */
-function strongValidator(response: Response): string | null {
-  const tag = response.headers.get("ETag")?.trim() ?? "";
-  return /^"[^"]*"$/.test(tag) ? tag : null;
+  // Use the picture's cached prefix and suffix. A single independent miss belongs to this
+  // excerpt, so cancelling it never aborts a picture read or changes picture read-ahead.
+  const audio: AudioBytes = async (start, end, abort) => {
+    checkRange(start, end, size);
+    abort.throwIfAborted();
+    const prefix = chunks.find((c) => c.start <= start && start < c.end);
+    const from = prefix ? Math.min(end, prefix.end) : start;
+    const suffix = chunks.find((c) => c.start < end && end <= c.end);
+    const to = suffix ? Math.max(from, suffix.start) : end;
+    const parts: BlobPart[] = [];
+    if (prefix) parts.push((await prefix.bytes).slice(start - prefix.start, from - prefix.start));
+    abort.throwIfAborted();
+    if (from < to && stable) {
+      const response = await readRange(from, to, AbortSignal.any([signal, abort]));
+      if (stable) parts.push(await response.blob());
+      else await response.body?.cancel();
+    }
+    if (suffix && to < end)
+      parts.push((await suffix.bytes).slice(to - suffix.start, end - suffix.start));
+    abort.throwIfAborted();
+    if (!stable)
+      throw new LumenMediaError("invalid_source", "media source changed while it was read");
+    const blob = new Blob(parts);
+    if (blob.size !== end - start)
+      throw new LumenMediaError("invalid_source", "incomplete audio range");
+    return blob;
+  };
+  return {
+    ...source,
+    get audio() {
+      return stable && !signal.aborted ? audio : undefined;
+    },
+  };
 }
 
 async function loadFailed(response: Response): Promise<LumenMediaError> {
@@ -212,14 +236,13 @@ function cachedByteSource(
   size: number,
   cacheBytes: number,
   signal: AbortSignal,
-  stable: boolean,
   load: (start: number, end: number) => Promise<Uint8Array>,
   first?: Uint8Array,
+  chunks: Chunk[] = [],
 ): ByteSource {
   if (!Number.isSafeInteger(cacheBytes) || cacheBytes < 0)
     throw new RangeError("Invalid media cache size");
   const readAhead = readAheadBytes(cacheBytes);
-  const chunks: Chunk[] = [];
   let cached = 0;
 
   const remove = (chunk: Chunk) => {
@@ -240,16 +263,14 @@ function cachedByteSource(
     }
     chunk.bytes.catch(() => remove(chunk));
   };
-  const chunkAt = (position: number, end: number, exact: boolean): Chunk => {
+  const chunkAt = (position: number, end: number): Chunk => {
     const hit = chunks.find((chunk) => chunk.start <= position && position < chunk.end);
     if (hit) {
       chunks.splice(chunks.indexOf(hit), 1);
       chunks.push(hit);
       return hit;
     }
-    // A miss stops where the next held chunk starts, so no byte is loaded twice while held.
-    const held = chunks.filter((chunk) => chunk.start > position).map((chunk) => chunk.start);
-    const stop = Math.min(size, ...held, exact ? end : Math.max(end, position + readAhead));
+    const stop = Math.min(size, Math.max(end, position + readAhead));
     const chunk = { start: position, end: stop, bytes: load(position, stop) };
     add(chunk);
     return chunk;
@@ -261,13 +282,12 @@ function cachedByteSource(
 
   return {
     size,
-    stable,
-    read: async (start, end, exact = false) => {
+    read: async (start, end) => {
       checkRange(start, end, size);
       signal.throwIfAborted();
       const parts: Uint8Array[] = [];
       for (let position = start; position < end;) {
-        const chunk = chunkAt(position, end, exact);
+        const chunk = chunkAt(position, end);
         const stop = Math.min(end, chunk.end);
         parts.push((await chunk.bytes).subarray(position - chunk.start, stop - chunk.start));
         position = stop;

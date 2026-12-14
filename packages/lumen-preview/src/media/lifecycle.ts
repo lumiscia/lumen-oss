@@ -86,6 +86,15 @@ export class MediaLifecycle<TInput> {
     this.#changed();
   }
 
+  /** Reopen a dependency whose underlying reader can no longer serve it. */
+  reload(key: string): void {
+    const entry = this.#entries.get(key);
+    if (!entry) return;
+    this.#release(key, entry);
+    this.#start(key, entry.dependency);
+    this.#changed();
+  }
+
   /** Releases everything. */
   clear(): void {
     this.sync([]);

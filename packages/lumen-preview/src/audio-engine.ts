@@ -170,7 +170,7 @@ export class LumenAudioEngine {
   /**
    * Decodes `source` for the clips that play `id`, replacing what `id` held, and restarts the mix
    * at its position to add it. A movie's sound is timed from its picture by what `share` or
-   * `probe` indexes, and a URL that `share` opens reads only the packets it decodes. When the mixer
+   * `probe` indexes, and a shared URL reads one byte span per window. When the mixer
    * is `windowed`, a long movie's sound may open with just its length, and decode the windows the
    * worker then asks for with {@link receiveWindows}.
    * Rejects with a media error when it can't be decoded, and the clips

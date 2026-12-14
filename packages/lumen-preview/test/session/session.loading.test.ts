@@ -619,7 +619,7 @@ describe("LumenPreviewSession: loading", () => {
         "https://a.test/song.wav",
         expect.any(Function),
         true,
-        expect.any(Function),
+        undefined,
       );
       expect(engine?.removeSource).toHaveBeenCalledWith("song");
       expect(worker.ofType("audio-source-settled")).toEqual([

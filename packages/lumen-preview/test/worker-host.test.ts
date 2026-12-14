@@ -478,10 +478,10 @@ describe("createLumenPreviewWorkerHost", () => {
 
     it("shares a URL movie's index and bytes with its sound until the sound is released", async () => {
       const index = { packets: new Float64Array(7) };
-      const read = vi.fn(async (start: number, end: number) =>
-        new Uint8Array([1, 2, 3, 4, 5]).subarray(start, end),
-      );
-      video.sharedAudio.mockResolvedValue({ index, source: { read, size: 5, stable: true } });
+      const data = new Blob(["movie"]);
+      const audio = vi.fn(async (start: number, end: number) => data.slice(start, end));
+      const reader: { audio?: typeof audio } = { audio };
+      video.sharedAudio.mockImplementation(async () => reader.audio && { index, source: reader });
       gpuReady.resolve();
       await startWorker();
       needs("A", [["song", "audio"]]);
@@ -499,21 +499,27 @@ describe("createLumenPreviewWorkerHost", () => {
         start: 1,
       } as const;
 
-      call(1, { audioRequest: request.requestId, kind: "audio-share" });
+      expect(request.index).toEqual(index);
+      receive({ frames: 480_000, id: "song", type: "open-audio-source" });
+      receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
+      call(1, bytes);
       await settle();
+      delete reader.audio;
       call(2, bytes);
       await settle();
-      receive({ loadId: 2, type: "unload" });
+      expect(sent.filter((event) => event.type === "audio-source-released")).toHaveLength(1);
+      const fresh = sent.filter((event) => event.type === "audio-source").at(-1);
+      expect(fresh?.requestId).not.toBe(request.requestId);
+      expect(fresh?.index).toBeUndefined();
       call(3, bytes);
       await settle();
-
       const replies = sent.filter((event) => event.type === "engine-call-settled");
       expect(replies).toMatchObject([
-        { error: null, requestId: 1, result: index },
-        { error: null, requestId: 2, result: new Uint8Array([2, 3, 4]) },
+        { error: null, requestId: 1, result: expect.any(Blob) },
+        { error: expect.anything(), requestId: 2, result: null },
         { error: expect.anything(), requestId: 3, result: null },
       ]);
-      expect(read).toHaveBeenCalledWith(1, 4, true);
+      expect(audio).toHaveBeenCalledWith(1, 4, expect.any(AbortSignal));
       expect(probeAudio).not.toHaveBeenCalled();
     });
 

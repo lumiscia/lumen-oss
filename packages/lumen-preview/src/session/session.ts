@@ -5,7 +5,7 @@ import type {
   MediaInventory,
 } from "@lumiscia/lumen-types";
 
-import type { AudioBytes, AudioIndex, AudioIndexProbe, AudioShare } from "../audio-decode.js";
+import type { AudioBytes, AudioIndexProbe } from "../audio-decode.js";
 import { LumenAudioEngine } from "../audio-engine.js";
 import {
   DEFAULT_PLAYBACK,
@@ -681,7 +681,7 @@ export class LumenPreviewSession {
 
   #loadAudioSource(
     live: Attachment,
-    { input, requestId, source, windowed }: WorkerEvent<"audio-source">,
+    { index, input, requestId, source, windowed }: WorkerEvent<"audio-source">,
   ): void {
     const audio = live.transport.audio;
     if (!audio) {
@@ -695,14 +695,7 @@ export class LumenPreviewSession {
         () => ({ audioRequest: requestId, end, kind: "audio-bytes", start }),
         signal,
       );
-    const share: AudioShare = async (signal) => {
-      const index = await this.#callEngine<AudioIndex | null>(
-        () => ({ audioRequest: requestId, kind: "audio-share" }),
-        signal,
-      );
-      return index && { index, read };
-    };
-    audio.loadSource(source, input, probe, windowed, share).then(
+    audio.loadSource(source, input, probe, windowed, index && { index, read }).then(
       () => {
         if (live === this.#live) {
           live.post({

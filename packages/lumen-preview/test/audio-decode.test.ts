@@ -294,13 +294,13 @@ describe("openAudio", () => {
     it("reads a URL that a picture shares only where it decodes, and loads anything else whole", async () => {
       const whole = await decode(long);
       const reads: [number, number][] = [];
-      const share = vi.fn<AudioShare>(async () => ({
+      const share: AudioShare = {
         index: long,
         read: async (start, end) => {
           reads.push([start, end]);
-          return new Uint8Array(end - start);
+          return new Blob([new Uint8Array(end - start)]);
         },
-      }));
+      };
       const fetch = vi.fn(async () => new Response(new Uint8Array(4096)));
       vi.stubGlobal("fetch", fetch);
       const signal = new AbortController().signal;
@@ -314,13 +314,14 @@ describe("openAudio", () => {
       expect(end - start).toBeLessThanOrEqual(Math.ceil((2 * RATE) / 1_024) + 22);
       expect(fetch).not.toHaveBeenCalled();
 
-      // A Blob is read where it is, and a URL nothing shares is loaded whole and probed.
       const probe = vi.fn(async () => long);
-      await openAudio(file, signal, probe, true, share);
-      share.mockResolvedValueOnce(null);
-      await openAudio("https://a.test/movie.mp4", signal, probe, true, share);
-      expect(share).toHaveBeenCalledTimes(2);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      await openAudio("https://a.test/movie.mp4", signal, probe, false, share);
+      await openAudio("https://a.test/movie.mp4", signal, probe, true, {
+        ...share,
+        index: { ...long, codec: "opus" },
+      });
+      expect(reads).toHaveLength(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
       expect(probe).toHaveBeenCalledTimes(2);
     });
 

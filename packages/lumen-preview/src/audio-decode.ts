@@ -1,5 +1,5 @@
 import { LUMEN_AUDIO_CHANNELS, LUMEN_AUDIO_SAMPLE_RATE } from "./audio-protocol.js";
-import { sourceInputToBlob, wrapMediaInput } from "./media/source.js";
+import { sourceInputToBlob } from "./media/source.js";
 import { mod } from "./playback-range.js";
 import type { MediaSourceInput } from "./media/types.js";
 
@@ -28,15 +28,8 @@ export type AudioIndex = {
 export type AudioIndexProbe = (blob: Blob, signal: AbortSignal) => Promise<AudioIndex | null>;
 
 /** Bytes `[start, end)` of the file an index was read from. */
-export type AudioBytes = (start: number, end: number, signal: AbortSignal) => Promise<Uint8Array>;
-
-/**
- * The sound of a URL movie whose picture already reads it, with the bytes that picture's index
- * was read from. Null when no such reader holds bytes that can't change under the index.
- */
-export type AudioShare = (
-  signal: AbortSignal,
-) => Promise<{ index: AudioIndex; read: AudioBytes } | null>;
+export type AudioBytes = (start: number, end: number, signal: AbortSignal) => Promise<Blob>;
+export type AudioShare = { index: AudioIndex; read: AudioBytes };
 
 const PACKET_STRIDE = 7;
 
@@ -77,7 +70,7 @@ export type OpenedAudio =
     };
 
 /**
- * Reads `source` for decoding. A URL that `share` opens reads only the packets it decodes, and
+ * Reads `source` for decoding. A shared URL reads one byte span per window, and
  * anything else is loaded whole. Sound that `share` or `probe` indexes is timed from the start of
  * its movie's presentation, and decodes by window when `windowed` and {@link decodesByWindow}.
  * Other sound decodes whole, and without an index plays from its first sample.
@@ -89,14 +82,17 @@ export async function openAudio(
   windowed = false,
   share?: AudioShare,
 ): Promise<OpenedAudio> {
-  const opened = await indexSound(source, signal, probe, share);
+  const opened =
+    windowed && share && decodesByWindow(share.index)
+      ? share
+      : await indexSound(source, signal, probe);
   signal.throwIfAborted();
   if ("blob" in opened) return { samples: await decodeWhole(opened.blob) };
   const { index, read } = opened;
   const config = await decoderConfig(index);
   if (!config) throw new Error(`This browser cannot decode ${index.codec} audio with WebCodecs.`);
   const frames = Math.round(toFrames(index.duration));
-  const aligned = decodesByWindow(index);
+  const aligned = opened === share || decodesByWindow(index);
   const decode = (start: number, end: number, windowSignal: AbortSignal) =>
     decodeIndexed(read, index, config, start, end, windowSignal, aligned);
   if (windowed && aligned) return { frames, decode };
@@ -108,15 +104,11 @@ async function indexSound(
   source: MediaSourceInput,
   signal: AbortSignal,
   probe: AudioIndexProbe | undefined,
-  share: AudioShare | undefined,
 ): Promise<{ index: AudioIndex; read: AudioBytes } | { blob: Blob }> {
-  const shared = share && wrapMediaInput(source).kind === "url" ? await share(signal) : null;
-  if (shared) return shared;
   const blob = await sourceInputToBlob(source, signal);
   const index = probe ? await probe(blob, signal) : null;
   if (!index) return { blob };
-  const read = async (start: number, end: number) =>
-    new Uint8Array(await blob.slice(start, end).arrayBuffer());
+  const read = async (start: number, end: number) => blob.slice(start, end);
   return { index, read };
 }
 
@@ -223,11 +215,7 @@ function toFrames(micros: number): number {
 /** What one packet decoded to, as a range of output frames. */
 export type AudioPiece = { from: number; to: number };
 
-/**
- * Decodes every packet end to end, with few waiting in the decoder at once and the next range
- * read while one decodes. Browsers differ in the times they give decoded sound, so only its order
- * is kept.
- */
+/** Read one span for the window and feed it to WebCodecs in bounded batches. */
 async function decodePackets(
   read: AudioBytes,
   batch: Float64Array,
@@ -235,6 +223,14 @@ async function decodePackets(
   writer: StereoWriter,
   signal: AbortSignal,
 ): Promise<AudioPiece[]> {
+  let from = Infinity;
+  let to = 0;
+  for (let at = 0; at < batch.length; at += PACKET_STRIDE) {
+    from = Math.min(from, batch[at]!);
+    to = Math.max(to, batch[at + 1]!);
+  }
+  const blob = await read(from, to, signal);
+  signal.throwIfAborted();
   const pieces: AudioPiece[] = [];
   const outputs: AudioData[] = [];
   let failure: { error: unknown } | null = null;
@@ -280,18 +276,10 @@ async function decodePackets(
   try {
     check();
     decoder.configure(config);
-    const ranges = [...readRanges(batch)];
-    const readAt = (at: number) => {
-      const range = ranges[at];
-      const bytes = range && read(range.start, range.end, signal);
-      // Awaited in turn, unless an earlier range fails first.
-      bytes?.catch(() => {});
-      return bytes;
-    };
-    let next = readAt(0);
-    for (const [slot, range] of ranges.entries()) {
-      const bytes = await next!;
-      next = readAt(slot + 1);
+    for (const range of readRanges(batch)) {
+      const bytes = new Uint8Array(
+        await blob.slice(range.start - from, range.end - from).arrayBuffer(),
+      );
       for (let at = range.first; at < range.last; at += PACKET_STRIDE) {
         await drain();
         while (decoder.decodeQueueSize >= MAX_QUEUED_PACKETS) {

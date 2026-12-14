@@ -123,45 +123,61 @@ describe("openByteSource", () => {
     await expect(source.read(2 * MiB, 2 * MiB + 10)).rejects.toThrow(/different range/);
   });
 
-  it("reads only the version its strong ETag names, and is unstable without one", async () => {
+  it("requires the original resource and strong validator only for shared sound", async () => {
     let tag: string | null = '"v1"';
+    let url = "https://media.test/a.mp4";
     serve((request) => {
       const response = ranged(request);
+      Object.defineProperty(response, "url", { value: url });
       if (tag) response.headers.set("ETag", tag);
       return response;
     });
-    const open = () =>
-      openByteSource("https://media.test/a.mp4", defaults, new AbortController().signal);
+    const signal = new AbortController().signal;
+    const open = () => openByteSource("https://media.test/a.mp4", defaults, signal);
     const source = await open();
-    expect(source.stable).toBe(true);
-    tag = '"v2"';
-    await expect(source.read(2 * MiB, 2 * MiB + 10)).rejects.toThrow(/another version/);
+    expect(source.audio).toBeDefined();
+    url = "https://media.test/b.mp4";
+    await expect(source.audio!(MiB, MiB + 1, signal)).rejects.toThrow(/changed/);
+    expect(source.audio).toBeUndefined();
 
-    for (const unproven of ['W/"v1"', null]) {
-      tag = unproven;
-      expect((await open()).stable).toBe(false);
+    const picture = await open();
+    tag = null;
+    expect(await picture.read(MiB, MiB + 1)).toEqual(file.slice(MiB, MiB + 1));
+    expect(picture.audio).toBeUndefined();
+    for (const invalid of [null, 'W/"v1"', '"bad tag"']) {
+      tag = invalid;
+      expect((await open()).audio).toBeUndefined();
     }
   });
 
-  it("reads exactly the bytes asked for, and a miss stops at the bytes it holds", async () => {
-    const requests = serve(ranged);
+  it("reads only the missing span for sound and cancels it independently", async () => {
+    const requests = serve((request) => {
+      const response = ranged(request);
+      Object.defineProperty(response, "url", { value: request.url });
+      response.headers.set("ETag", '"a"');
+      return response;
+    });
     const source = await openByteSource(
       "https://media.test/a.mp4",
       defaults,
       new AbortController().signal,
     );
-
-    expect(await source.read(2 * MiB, 2 * MiB + 10, true)).toEqual(
-      file.slice(2 * MiB, 2 * MiB + 10),
-    );
-    const bytes = await source.read(MiB + 5, 2 * MiB + 20);
-    expect(Buffer.compare(bytes, file.subarray(MiB + 5, 2 * MiB + 20))).toBe(0);
+    await source.read(2 * MiB, 2 * MiB + 1);
+    const controller = new AbortController();
+    const part = await source.audio!(MiB - 5, 2 * MiB + 5, controller.signal);
+    expect(
+      Buffer.compare(new Uint8Array(await part.arrayBuffer()), file.subarray(MiB - 5, 2 * MiB + 5)),
+    ).toBe(0);
     expect(requests.map(range)).toEqual([
       "bytes=0-1048575",
-      `bytes=${2 * MiB}-${2 * MiB + 9}`,
-      `bytes=${MiB + 5}-${2 * MiB - 1}`,
-      `bytes=${2 * MiB + 10}-${3 * MiB - 1}`,
+      "bytes=2097152-3145727",
+      "bytes=1048576-2097151",
     ]);
+    const pending = source.audio!(MiB, MiB + 1, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(requests.at(-1)?.signal.aborted).toBe(true);
+    expect(requests[1]?.signal.aborted).toBe(false);
   });
 
   it("fails reads once its signal aborts", async () => {

@@ -92,7 +92,10 @@ export class VideoSession {
   ): Promise<{ index: AudioIndex; source: ByteSource } | undefined> {
     const setup = await this.setupPromise?.catch(() => undefined);
     signal.throwIfAborted();
-    return setup?.source.stable && !this.disposed
+    return setup?.source.audio &&
+      !this.disposed &&
+      setup.index.hasAudio() &&
+      setup.index.codec(true).startsWith("mp4a.")
       ? { index: audioIndexOf(setup.index), source: setup.source }
       : undefined;
   }
