@@ -18,7 +18,7 @@ use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOutput, RenderProgress, RenderReport,
     RenderTiming,
     encode_target::{checked_size, poll, read_back, readback_failed},
-    job::{HeldRenderer, Job, RendererConfig},
+    job::{GpuEncoder, HeldRenderer, Job, RendererConfig},
     media::LocalMediaStore,
     readback::{ReadbackRing, ReadbackSource, texture_bytes, unpad_rows},
     session::RenderSession,
@@ -43,6 +43,8 @@ pub struct ImageRender<'a> {
     frames: Range<u32>,
     /// The frames of the range to render, when not all of them.
     only: Option<Vec<u32>>,
+    /// The session [`run`](Self::run) gives the renderer back to.
+    session: Option<&'a mut RenderSession>,
     job: Job<'a>,
 }
 
@@ -60,7 +62,8 @@ impl<'a> ImageRender<'a> {
         Self::open_with(composition, media_store, renderer, output, cancel, None)
     }
 
-    /// [`Self::open`], with `session`'s renderer when it lends one.
+    /// [`Self::open`], with `session`'s renderer when it lends one. The render doesn't give it
+    /// back: [`Self::run_for_session`] returns it.
     pub(super) fn open_with(
         composition: &'a Composition,
         media_store: LocalMediaStore,
@@ -83,7 +86,7 @@ impl<'a> ImageRender<'a> {
             renderer,
             cancel,
             session,
-            false,
+            GpuEncoder::None,
             |renderer, lent, cancel| {
                 let held = match lent {
                     Some(lent) => lent,
@@ -107,8 +110,17 @@ impl<'a> ImageRender<'a> {
             jpeg_quality: output.jpeg_quality(),
             frames,
             only: None,
+            session: None,
             job,
         })
+    }
+
+    /// This render, giving its renderer to `session` once it has run.
+    pub(super) fn kept_by(self, session: &'a mut RenderSession) -> Self {
+        Self {
+            session: Some(session),
+            ..self
+        }
     }
 
     /// The range this render draws from.
@@ -140,13 +152,20 @@ impl<'a> ImageRender<'a> {
     /// Frames flow through a pipeline: the GPU renders a frame and copies it to a readback slot,
     /// the oldest slot's pixels go to the next encoder thread in turn, and the encoded frames are
     /// collected in the same order, so the images reach `on_image` in frame order.
+    ///
+    /// Once every frame is handed over, a render opened with [`RenderSession::open_image`] gives
+    /// its renderer back to the session.
     pub fn run(
-        self,
+        mut self,
         on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
         on_progress: &mut dyn FnMut(RenderProgress),
     ) -> Result<RenderReport, Error> {
-        self.run_for_session(on_image, on_progress)
-            .map(|(report, _)| report)
+        let session = self.session.take();
+        let (report, held) = self.run_for_session(on_image, on_progress)?;
+        if let (Some(session), Some(held)) = (session, held) {
+            session.keep(held);
+        }
+        Ok(report)
     }
 
     /// [`Self::run`], also returning the renderer when a session may keep it.

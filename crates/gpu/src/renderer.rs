@@ -173,6 +173,65 @@ impl GpuSettings {
             apply_limit_buckets: false,
         }
     }
+
+    /// The adapter `instance`, made with `backends`, picks for these settings. wgpu only logs why
+    /// a backend's instance failed, so when Vulkan was asked for and no adapter is found, the
+    /// error, which starts with `context`, also says what a Vulkan instance of its own reports.
+    pub(crate) async fn request_adapter(
+        &self,
+        instance: &wgpu::Instance,
+        backends: wgpu::Backends,
+        context: &str,
+    ) -> Result<wgpu::Adapter> {
+        let error = match instance.request_adapter(&self.adapter_options()).await {
+            Ok(adapter) => return Ok(adapter),
+            Err(error) => anyhow::Error::new(error),
+        };
+        #[cfg(target_os = "linux")]
+        if backends.contains(wgpu::Backends::VULKAN) {
+            let vulkan = self.vulkan_instance_report();
+            return Err(error.context(format!("{context} ({vulkan})")));
+        }
+        let _ = backends;
+        Err(error.context(context.to_owned()))
+    }
+
+    /// Opens a Vulkan instance with these settings and says why it failed, or which devices it
+    /// lists.
+    #[cfg(target_os = "linux")]
+    fn vulkan_instance_report(&self) -> String {
+        use wgpu_hal::Instance as _;
+
+        let desc = wgpu_hal::InstanceDescriptor {
+            name: "lumen",
+            flags: self.flags,
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            backend_options: self.backend_options.clone(),
+            telemetry: None,
+            display: None,
+        };
+        // SAFETY: The descriptor has no display handle, and the instance is dropped here.
+        match unsafe { wgpu_hal::vulkan::Instance::init(&desc) } {
+            Err(error) => format!(
+                "a Vulkan instance failed to open: {:#}",
+                anyhow::Error::new(error)
+            ),
+            Ok(instance) => {
+                // SAFETY: There is no surface to check the adapters against.
+                let adapters = unsafe { instance.enumerate_adapters(None) };
+                if adapters.is_empty() {
+                    return "a Vulkan instance opened but lists no usable device".to_owned();
+                }
+                let names: Vec<_> = adapters
+                    .iter()
+                    .map(|adapter| {
+                        format!("{} ({:?})", adapter.info.name, adapter.info.device_type)
+                    })
+                    .collect();
+                format!("a Vulkan instance opened and lists {}", names.join(", "))
+            }
+        }
+    }
 }
 
 impl Renderer {
@@ -187,11 +246,12 @@ impl Renderer {
     }
 
     async fn open_device(settings: &GpuSettings) -> Result<(Self, ())> {
-        let instance = wgpu::Instance::new(settings.instance_descriptor());
-        let adapter = instance
-            .request_adapter(&settings.adapter_options())
-            .await
-            .context("no compatible wgpu adapter")?;
+        let descriptor = settings.instance_descriptor();
+        let backends = descriptor.backends;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = settings
+            .request_adapter(&instance, backends, "no compatible wgpu adapter")
+            .await?;
         let adapter_info = adapter.get_info();
         tracing::info!(
             target: "lumen_gpu",

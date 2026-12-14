@@ -48,6 +48,16 @@ pub(super) fn reserve_devices(
     BUDGET.reserve(renderer + upload_encoder, cancel)
 }
 
+/// The room a renderer takes on its own: its device, with the queues FFmpeg uses when
+/// `shares_video`.
+pub(super) fn renderer_contexts(shares_video: bool) -> u32 {
+    if shares_video {
+        LARGE_RENDERER_CONTEXTS
+    } else {
+        RENDERER_CONTEXTS
+    }
+}
+
 /// Waits for room for one render device whose video queues the encoder and decoders share.
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub(super) fn reserve_shared_video_device(
@@ -153,6 +163,25 @@ impl DeviceReservation<'_> {
         true
     }
 
+    /// Gives back the room past `contexts`, if it holds more.
+    pub(super) fn shrink(&mut self, contexts: u32) {
+        let Some(freed) = self
+            .contexts
+            .checked_sub(contexts)
+            .filter(|freed| *freed > 0)
+        else {
+            return;
+        };
+        let mut state = self.budget.lock();
+        state.used -= freed;
+        if self.idle {
+            state.idle -= freed;
+        }
+        self.contexts = contexts;
+        drop(state);
+        self.budget.freed.notify_all();
+    }
+
     /// Marks idle room in use again, unless a render is waiting for room, which this one may not
     /// start ahead of. Returns whether it did.
     pub(super) fn wake(&mut self) -> bool {
@@ -248,6 +277,35 @@ mod tests {
         assert!(kept.wake());
         let state = budget.lock();
         assert_eq!((state.used, state.idle), (1, 0));
+    }
+
+    #[test]
+    fn shrinking_a_reservation_gives_its_room_to_a_waiting_render() {
+        let budget = DeviceBudget::new(10);
+        let mut kept = reserve(&budget, 9);
+        std::thread::scope(|scope| {
+            let budget = &budget;
+            let waiter = scope.spawn(move || drop(reserve(budget, 8)));
+            wait_for_waiting(budget, 1);
+            kept.shrink(12);
+            assert_eq!(budget.lock().used, 9);
+            kept.shrink(1);
+            waiter.join().unwrap();
+        });
+        assert_eq!(budget.lock().used, 1);
+    }
+
+    #[test]
+    fn shrinking_a_kept_reservation_shrinks_its_idle_room() {
+        let budget = DeviceBudget::new(LARGEST_RESERVATION + LARGE_RENDERER_CONTEXTS);
+        let mut kept = reserve(&budget, LARGE_RENDERER_CONTEXTS);
+        assert!(kept.idle());
+        kept.shrink(RENDERER_CONTEXTS);
+        let state = budget.lock();
+        assert_eq!(
+            (state.used, state.idle),
+            (RENDERER_CONTEXTS, RENDERER_CONTEXTS)
+        );
     }
 
     #[test]

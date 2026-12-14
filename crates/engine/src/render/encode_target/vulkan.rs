@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::{
     composition::Composition,
-    gpu::{GpuCompositionRenderer, RenderedFrame, VulkanVideoTarget},
+    gpu::{RenderedFrame, VulkanVideoTarget},
 };
 use anyhow::anyhow;
 use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, GpuVideoInput, MuxedEncoder};
@@ -12,10 +12,7 @@ use super::{
     Error, RenderTiming, checked_size, encode_failed, gpu_texture_encoder, poll, render_failed,
     timed,
 };
-use crate::render::{
-    device_budget::DeviceReservation,
-    job::{HeldRenderer, Job, RendererOpen},
-};
+use crate::render::job::{HeldRenderer, Job};
 
 pub(in crate::render) struct VulkanTarget {
     target: VulkanVideoTarget,
@@ -24,21 +21,22 @@ pub(in crate::render) struct VulkanTarget {
 }
 
 impl VulkanTarget {
-    /// Opens a renderer holding `devices` and an encoder on one Vulkan device, so frames never
-    /// leave the GPU. Decoders share the device too where the hardware has them.
+    /// Opens an encoder on `held`'s Vulkan device, so frames never leave the GPU. Fails when the
+    /// device has no video encode queue, and closes `held` whenever it fails.
     pub(super) fn open(
         composition: &Composition,
-        renderer: RendererOpen<'_>,
-        devices: DeviceReservation<'static>,
+        held: HeldRenderer,
         output: &Path,
         candidate: &EncoderCandidate,
         depth: BitDepth,
     ) -> anyhow::Result<(HeldRenderer, Self)> {
-        let (mut opened, device) = pollster::block_on(
-            GpuCompositionRenderer::new_vulkan_video_with_settings(&renderer.config.gpu),
-        )?;
-        renderer.config.apply(&mut opened)?;
-        let size = opened.output_size(composition);
+        let device = held
+            .video
+            .clone()
+            .filter(|device| device.can_encode())
+            .ok_or_else(|| anyhow!("the renderer's device has no Vulkan Video encode queue"))?;
+        let renderer = &held.renderer;
+        let size = renderer.output_size(composition);
         if !size.width.is_multiple_of(2) || !size.height.is_multiple_of(2) {
             return Err(anyhow!(
                 "YUV 4:2:0 frames for Vulkan encode need even dimensions, got {}x{}",
@@ -46,8 +44,8 @@ impl VulkanTarget {
                 size.height
             ));
         }
-        opened.check_output_size(composition)?;
-        let target = VulkanVideoTarget::new(opened.gpu_renderer(), size, depth.into(), true);
+        renderer.check_output_size(composition)?;
+        let target = VulkanVideoTarget::new(renderer.gpu_renderer(), size, depth.into(), true);
         let encoder = gpu_texture_encoder(
             composition,
             output,
@@ -55,13 +53,8 @@ impl VulkanTarget {
             candidate,
             depth,
             GpuBackend::Vulkan,
-            |config| config.vulkan_device = Some(device.clone()),
+            |config| config.vulkan_device = Some(device),
         )?;
-        let held = HeldRenderer {
-            renderer: opened,
-            decode_device: device.can_decode().then_some(device),
-            devices,
-        };
         Ok((
             held,
             Self {

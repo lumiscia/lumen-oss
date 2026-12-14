@@ -467,6 +467,7 @@ struct SharedDevice {
     device: ash::Device,
     render_queue: Arc<dyn VulkanRenderQueue>,
     can_decode: bool,
+    can_encode: bool,
 }
 
 // FFmpeg device references are refcounted atomically and the Vulkan handles are plain values.
@@ -570,15 +571,19 @@ impl VulkanDevice {
         };
         let instance = unsafe { ash::Instance::load(&static_fn, desc.instance) };
         let device = unsafe { ash::Device::load(instance.fp_v1_0(), desc.device) };
-        let can_decode = desc
-            .queue_families
-            .iter()
-            .any(|(_, _, flags)| flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR));
+        let has_queue = |queue: vk::QueueFlags| {
+            desc.queue_families
+                .iter()
+                .any(|(_, _, flags)| flags.contains(queue))
+        };
+        let can_decode = has_queue(vk::QueueFlags::VIDEO_DECODE_KHR);
+        let can_encode = has_queue(vk::QueueFlags::VIDEO_ENCODE_KHR);
         Ok(Self(Arc::new(SharedDevice {
             hw_device,
             device,
             render_queue,
             can_decode,
+            can_encode,
         })))
     }
 
@@ -596,6 +601,11 @@ impl VulkanDevice {
     /// Whether the device has a video decode queue, so a decoder can share it.
     pub fn can_decode(&self) -> bool {
         self.0.can_decode
+    }
+
+    /// Whether the device has a video encode queue, so an encoder can share it.
+    pub fn can_encode(&self) -> bool {
+        self.0.can_encode
     }
 
     /// Copies `frame` into `target` on the render queue, after the work that wrote `frame`.
