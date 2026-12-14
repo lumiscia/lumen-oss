@@ -1,5 +1,5 @@
 use std::sync::{
-    OnceLock,
+    Once, OnceLock,
     atomic::{AtomicI32, Ordering},
 };
 
@@ -11,23 +11,19 @@ pub(super) struct Interrupt {
 }
 
 static INTERRUPT: OnceLock<Interrupt> = OnceLock::new();
+static INSTALLED: Once = Once::new();
 
 impl Interrupt {
-    /// Installs the handlers once, however often it's called.
+    /// Publishes state before installing handlers once, however often it's called.
     pub(super) fn install() -> CancelToken {
-        INTERRUPT
-            .get_or_init(|| {
-                Self::register_handlers();
-                Self {
-                    cancel: CancelToken::new(),
-                    received: AtomicI32::new(0),
-                }
-            })
-            .cancel
-            .clone()
+        let state = INTERRUPT.get_or_init(|| Self {
+            cancel: CancelToken::new(),
+            received: AtomicI32::new(0),
+        });
+        INSTALLED.call_once(Self::register_handlers);
+        state.cancel.clone()
     }
 
-    /// An interrupt before the state is set takes the default action.
     fn register_handlers() {
         #[cfg(unix)]
         for signal in [libc::SIGINT, libc::SIGTERM] {

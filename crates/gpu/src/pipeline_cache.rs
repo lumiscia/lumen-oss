@@ -6,6 +6,16 @@ use sha2::{Digest, Sha256};
 
 use crate::Renderer;
 
+/// Trusted Vulkan pipeline cache bytes whose SHA-256 matched the deployment's pinned digest.
+#[derive(Clone)]
+pub struct PipelineSeed(Arc<[u8]>);
+
+impl std::fmt::Debug for PipelineSeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PipelineSeed({} bytes)", self.0.len())
+    }
+}
+
 /// How the renderer uses a Vulkan pipeline cache.
 #[derive(Clone, Default)]
 pub enum PipelineCacheMode {
@@ -14,7 +24,7 @@ pub enum PipelineCacheMode {
     /// An empty cache that collects built-in pipelines for export.
     Collect,
     /// A trusted export for one deployment, which never comes from a composition or an asset.
-    Seeded(Arc<[u8]>),
+    Seeded(PipelineSeed),
 }
 
 impl std::fmt::Debug for PipelineCacheMode {
@@ -22,7 +32,7 @@ impl std::fmt::Debug for PipelineCacheMode {
         match self {
             Self::Disabled => f.write_str("Disabled"),
             Self::Collect => f.write_str("Collect"),
-            Self::Seeded(data) => write!(f, "Seeded({} bytes)", data.len()),
+            Self::Seeded(seed) => write!(f, "Seeded({} bytes)", seed.0.len()),
         }
     }
 }
@@ -38,7 +48,7 @@ impl PipelineCacheMode {
             .context("missing LUMEN_PIPELINE_CACHE_SHA256")
             .and_then(|digest| load(Path::new(&path), &digest));
         match seed {
-            Ok(data) => Self::Seeded(data),
+            Ok(data) => Self::Seeded(PipelineSeed(data)),
             Err(error) => {
                 tracing::warn!(target: "lumen_gpu", %error, "ignoring Vulkan pipeline seed");
                 Self::Disabled
@@ -57,7 +67,7 @@ impl PipelineCacheMode {
         let data = match self {
             Self::Disabled => return Ok(None),
             Self::Collect => None,
-            Self::Seeded(data) => Some(&**data),
+            Self::Seeded(seed) => Some(&*seed.0),
         };
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
             return Ok(None);
@@ -140,7 +150,7 @@ mod tests {
         let data = renderer.pipeline_cache_data().unwrap();
         let digest = format!("{:x}", Sha256::digest(&data));
         assert!(read(&data[..data.len() - 1], &digest).is_err());
-        let seed = PipelineCacheMode::Seeded(read(data.as_slice(), &digest).unwrap());
+        let seed = PipelineCacheMode::Seeded(PipelineSeed(read(data.as_slice(), &digest).unwrap()));
         assert!(
             pollster::block_on(seed.open(&renderer.device))
                 .unwrap()
