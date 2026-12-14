@@ -1,4 +1,4 @@
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -68,8 +68,8 @@ function buildWasm(features: string[]) {
   ]);
 }
 
-function bindgen(outName: string) {
-  return run("wasm-bindgen", [
+async function bindgen(outName: string) {
+  await run("wasm-bindgen", [
     ...(mode === "debug" ? ["--debug", "--keep-debug"] : []),
     "--target",
     "web",
@@ -79,6 +79,19 @@ function bindgen(outName: string) {
     outName,
     wasmPath,
   ]);
+
+  // A synchronous caller can install an instance while async init awaits instantiation.
+  // Keep the first instance so its live controllers still reference the right memory.
+  const glue = join(tmpDir, `${outName}.js`);
+  const source = await readFile(glue, "utf8");
+  const finalize = "function __wbg_finalize_init(instance, module) {";
+  if (!source.includes(finalize)) {
+    throw new Error("wasm-bindgen changed its initializer. Check the overlapping init guard.");
+  }
+  await writeFile(
+    glue,
+    source.replace(finalize, `${finalize}\n    if (wasm !== undefined) return wasm;`),
+  );
 }
 
 function parseArgs() {
