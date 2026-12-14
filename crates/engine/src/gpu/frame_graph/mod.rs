@@ -471,9 +471,9 @@ pub(crate) struct RecordInput<'a> {
 }
 
 impl FrameGraph {
-    pub(crate) fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+    pub(crate) fn new(renderer: &lumen_gpu::Renderer) -> Self {
         Self {
-            recorder: Recorder::new(device, queue),
+            recorder: Recorder::for_renderer(renderer),
             state: RecordState::default(),
             held: HeldCache::default(),
             budgets: super::CacheBudgets::default(),

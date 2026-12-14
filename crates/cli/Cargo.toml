@@ -13,6 +13,7 @@ name = "lumen"
 path = "src/main.rs"
 
 [features]
+pipeline-cache = ["lumen-engine/pipeline-cache"]
 default = []
 cuda = ["lumen-engine/cuda"]
 metal = ["lumen-engine/metal"]

@@ -8,6 +8,8 @@
 mod geometry;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod metal;
+#[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+mod pipeline_cache;
 mod recorder;
 mod renderer;
 mod resource;
@@ -20,6 +22,8 @@ mod vulkan_video;
 pub use geometry::*;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 pub use metal::*;
+#[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+pub use pipeline_cache::PipelineSeed;
 pub use recorder::*;
 pub use renderer::*;
 pub use resource::*;

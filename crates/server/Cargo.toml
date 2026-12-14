@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [features]
+pipeline-cache = ["lumen-engine/pipeline-cache"]
 metal = ["lumen-engine/metal", "lumen-ffmpeg/metal"]
 vulkan = ["lumen-engine/vulkan", "lumen-ffmpeg/vulkan"]
 cuda = ["lumen-engine/cuda", "lumen-ffmpeg/cuda"]

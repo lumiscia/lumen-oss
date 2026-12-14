@@ -227,6 +227,7 @@ impl Recorder {
         }
         let created = module.is_none();
         let device = &self.device;
+        let cache = if dynamic { None } else { self.pipeline_cache() };
         let build = || {
             let scope = if dynamic {
                 ValidationScope::push_for_user_shader(device)
@@ -254,7 +255,7 @@ impl Recorder {
                     constants: &constants,
                     ..Default::default()
                 },
-                cache: None,
+                cache,
             });
             scope.finish().map(|()| (pipeline, group, module))
         };
@@ -390,7 +391,7 @@ impl Recorder {
                     targets: &color_targets,
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: self.pipeline_cache(),
             });
         scope.finish()?;
         let program = self.insert_program(key, RuntimeProgram::Render(pipeline, group), false);

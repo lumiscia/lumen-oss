@@ -13,6 +13,8 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     adapter_info: Option<wgpu::AdapterInfo>,
+    #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+    pub(crate) pipeline_cache: Option<wgpu::PipelineCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +77,9 @@ pub struct GpuSettings {
     pub backend_options: wgpu::BackendOptions,
     pub power_preference: wgpu::PowerPreference,
     pub force_fallback_adapter: bool,
+    /// A trusted Vulkan seed, or an empty cache for collecting pipelines offline.
+    #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+    pub pipeline_seed: Option<crate::PipelineSeed>,
 }
 
 impl Default for GpuSettings {
@@ -89,6 +94,8 @@ impl Default for GpuSettings {
             backend_options: wgpu::BackendOptions::default(),
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_seed: None,
         }
     }
 }
@@ -110,7 +117,17 @@ impl GpuSettings {
             power_preference: wgpu::PowerPreference::from_env()
                 .unwrap_or(wgpu::PowerPreference::HighPerformance),
             force_fallback_adapter: env_flag("LUMEN_GPU_FORCE_FALLBACK_ADAPTER"),
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_seed: crate::PipelineSeed::from_env(),
         }
+    }
+
+    pub(crate) fn required_features(&self, _adapter: &wgpu::Adapter) -> wgpu::Features {
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        if self.pipeline_seed.is_some() {
+            return _adapter.features() & wgpu::Features::PIPELINE_CACHE;
+        }
+        wgpu::Features::empty()
     }
 
     pub(crate) fn instance_descriptor(&self) -> wgpu::InstanceDescriptor {
@@ -159,15 +176,12 @@ impl Renderer {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: adapter.limits(),
+                required_features: settings.required_features(&adapter),
                 ..Default::default()
             })
             .await
             .context("create wgpu device")?;
-        Ok(Self::from_device_with_adapter_info(
-            device,
-            queue,
-            Some(adapter_info),
-        ))
+        Ok(Self::from_adapter(device, queue, adapter_info, settings))
     }
 
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
@@ -183,6 +197,26 @@ impl Renderer {
             device,
             queue,
             adapter_info,
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_cache: None,
+        }
+    }
+
+    pub(crate) fn from_adapter(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: wgpu::AdapterInfo,
+        _settings: &GpuSettings,
+    ) -> Self {
+        Self {
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_cache: _settings
+                .pipeline_seed
+                .as_ref()
+                .and_then(|seed| seed.open(&device)),
+            device,
+            queue,
+            adapter_info: Some(info),
         }
     }
 
