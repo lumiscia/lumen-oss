@@ -1,5 +1,12 @@
 # @lumiscia/lumen-shared
 
+## 0.8.1
+
+### Patch Changes
+
+- 7941b8a: `addNode` walks the node values it adds once, instead of a second time to find their explicit ids.
+- @lumiscia/lumen-types@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

@@ -1,5 +1,43 @@
 # @lumiscia/lumen-preview
 
+## 0.8.1
+
+### Patch Changes
+
+- 8db44d8: Ship smaller preview WASM files by leaving line comments out of built-in GPU shaders. Custom shaders and native renders keep their original source.
+- 2a9cbba: The CLI and server now apply the JPEG decode limit of 1024 pixels per file byte to BMP images too. A valid run-length encoded BMP with large skipped regions can return `media.too_large`.
+- c175303: `lumen-server` scans its font directory once instead of twice when it checks or loads a composition, and the CLI and server resolve names bound to uploaded media through one rule.
+- 0c02040: Decode only the parts of a movie's AAC sound that its audio clips play in the preview, so a 10-second excerpt of a 50-minute recording holds about 4 MB instead of 1.15 GB. A short clip of a long loop decodes just what it plays, and a clip past the end of the sound decodes nothing. Parts an edit plays anew decode before playback and `whenReady` go on, replace the parts they overlap, and a part that failed is tried again by the next edit. Other movie sound and audio files still decode whole.
+- 88f2370: On Windows, `Ctrl-C` or `Ctrl-Break` during `lumen render` stops the render before its next frame and removes the temporary output file, as SIGINT and SIGTERM do on Linux and macOS.
+- 82e7cd6: Keep live preview controllers connected to their original WebAssembly instance when synchronous and asynchronous initialization overlap.
+- c65f8ed: Share one decoded picture between consecutive video frames that show it, as a variable-frame-rate source or a faster `fps` does, instead of copying it into the preview's frame cache again. Frames share only the very picture they were decoded as, and the cache and its plans count its bytes once. Controllers without `shareVideoFrame` still copy each frame.
+- 41ff3d7: Native renders can open variable-frame-rate HEVC MP4 and MOV files with B-frames, such as phone recordings, without reading every packet, as H.264 files already could. The times come from the track's own sample tables, so unsupported preview codecs and rotations no longer force a scan. Fragmented files and complex edit lists still use the packet reader.
+- cee6b80: Add `RenderSession` to the Rust render library, which keeps its GPU renderer and built programs between image and software-encoded video renders in one process, so renders after the first skip opening a device.
+- 95cbce1: Stop decoding ahead past what the preview's video frame cache can hold, so a small cache no longer decodes upcoming frames that evict each other and have to be decoded again.
+- a6b0335: Speed up preview loading for compositions that use media metadata. Once the media arrives, the preview reuses the checked graph and resolves the expressions and audio timing that depend on it.
+- bed85e3: Native image and video renders now share GPU setup and cleanup. Server checks build the media store only when timing expressions read uploaded files and scan fonts only when a composition asks for them.
+- 11e4f00: Skip fallback encoders unavailable in the local FFmpeg build before allocating GPU devices. If all available encoders fail, report the last failure from an available encoder.
+- 9248973: Native renders can open variable-frame-rate H.264 MP4 and MOV files with B-frames without scanning every packet when the movie index matches FFmpeg's selected track.
+- 912ba7a: Reuse a built-in shader module across pipelines on the same recorder to speed up preparation of blur-heavy compositions.
+- 3d69730: Remove the unused TrueType hinting instructions from the bundled Roboto font, which makes both preview WebAssembly builds about 62 KB smaller (about 23 KB gzip). Text renders the same, since Lumen draws glyph outlines unhinted.
+- 87b80c8: Skip decode-ahead planning for compositions that read no images or video. The playhead's frame is still checked, so routing errors report as before.
+- 81a0fcc: Preview indexes a movie's sound from the index its pictures already read when both come from the same blob, instead of indexing the file a second time.
+- 889fba7: Reduce temporary memory use during preview playback by making room for planned video uploads before they arrive.
+- e6f0447: For Rust: `GpuCompositionRenderer::bind_frame` returns a `BoundFrame<'_>` that borrows the renderer until it is submitted, so a stale, repeated or other renderer's frame can't be uploaded or submitted. `upload_frame(&bound)` and `submit_frame(&bound)` become `bound.upload()?` and the returned `UploadedFrame::submit()`, and dropping a frame before it is submitted, or a failed upload or submit, abandons it, frees what it bound and sweeps the textures it left idle; a frame a panic or `mem::forget` left open is abandoned by the next bind. `BoundFrame` is no longer `Clone` or `Default`.
+- d25ec7a: Linux CLI and server builds can opt into a trusted Vulkan pipeline seed to reduce shader compilation time in fresh GPU sandboxes.
+- e1bc463: Name the codec when a browser cannot decode a video or FFmpeg has no decoder for an audio track.
+  Native video open logs also report the logical source and elapsed time for each uncached open.
+- 3c3aad4: The engine visits a composition's root and templates through one walk when it validates and reports on them, and reads load expressions and instance node problems through one path each. Diagnostics and their order are unchanged.
+- 709e7d1: Play the picture of a WebM file whose sound track the preview can't read, such as Vorbis, compressed or surround Opus sound, instead of failing to open the whole file. Asking for that file's sound reports `media.unsupported` and names the track, as MP4 files already do; a damaged file still fails to open.
+- bb6ff66: Read and check a composition once when the preview loads it, instead of again after its media arrives, unless its `media_*` calls read media metadata. Loading template-heavy compositions takes about half the time.
+- 65599d6: Reduce GPU work in `multimerge` by drawing separate regions together and updating only the portions of the stack that changed. Overlapping groups keep their rounding boundaries, and downstream effects receive the compact layer bounds.
+- b2955d9: Grow a `multimerge` stack's working textures through sizes set by the canvas rather than by where its layers sit, so stacks of moving or scattered layers keep reusing the same textures instead of creating new ones each frame and holding stale ones in GPU memory.
+- 74d342b: Reduce peak memory when opening 8-bit images in native renders. Concurrent requests for the same image share one decode.
+- 8842faa: The preview worker calls the wasm controller directly instead of through a wrapper that restated each of its methods, and video, file and font sources follow one rule for reading and comparing their inputs. Behaviour is unchanged.
+- 42617b1: Reuse stroke outlines across rotated or mirrored `instance_2d` copies with the same measured uniform scale. Paths with fills, offsets, shear or uneven scale keep their existing grouping.
+- ac85d46: Give the Rust `MediaStore` one method per media kind (`image`, `video`, `audio`, `font`, and `file` with a `FileKind`), so a store can no longer return another kind than asked for. `resolve`, `resolve_as`, `MediaResolver`, `ResolverKind` and the `ModelFile`, `EnvironmentFile` and `LutFile` markers are removed, and `ResolvedMedia<R>` is now an identity and a boxed resolver. Kinds a store leaves out fail as `media.not_found`.
+- @lumiscia/lumen-types@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes
