@@ -634,3 +634,60 @@ fn indexer_reads_box_headers_then_the_moov_box() {
         }
     }
 }
+
+/// Track timing reads the sample tables of a codec that preview indexing rejects.
+#[test]
+fn track_samples_read_any_codec_by_track_id() {
+    let spec = || {
+        let mut spec = iso::Spec::video(vec![(4, 512, 1024, true), (5, 512, 0, false)]);
+        spec.entry[4..8].copy_from_slice(b"hvc1");
+        spec
+    };
+    let moov =
+        |file: &[u8]| file[file.windows(4).position(|w| w == b"moov").unwrap() - 4..].to_vec();
+    let file = iso::file(&[spec()]);
+    assert_eq!(
+        mp4::open(&file).unwrap_err(),
+        Error::Unsupported("MP4 video other than H.264")
+    );
+    let track = mp4::TrackSamples::read(&moov(&file), file.len() as u64, 0).unwrap();
+    assert_eq!(track.timescale, 15360);
+    let sample = |bytes, composition_offset, key| mp4::Sample {
+        bytes,
+        duration: 512,
+        composition_offset,
+        key,
+    };
+    assert_eq!(
+        track.samples,
+        [sample(24..28, 1024, true), sample(28..33, 0, false)]
+    );
+    assert_eq!(
+        mp4::TrackSamples::read(&moov(&file), file.len() as u64, 1).unwrap_err(),
+        Error::Missing("track")
+    );
+    let mut duplicate = moov(&file);
+    let sync = duplicate.windows(4).position(|w| w == b"stss").unwrap();
+    duplicate[sync..sync + 4].copy_from_slice(b"ctts");
+    assert_eq!(
+        mp4::TrackSamples::read(&duplicate, file.len() as u64, 0).unwrap_err(),
+        Error::Invalid("several ctts boxes")
+    );
+    let fragmented = iso::bx(b"moov", &[&moov(&file)[8..], &iso::bx(b"mvex", &[])]);
+    assert_eq!(
+        mp4::TrackSamples::read(&fragmented, file.len() as u64 + 8, 0).unwrap_err(),
+        Error::Unsupported("fragmented MP4")
+    );
+    let mut repeated = spec();
+    repeated.edits = vec![(10, 0), (10, 512)];
+    let file = iso::file(&[repeated]);
+    assert!(matches!(
+        mp4::TrackSamples::read(&moov(&file), file.len() as u64, 0),
+        Err(Error::Unsupported(_))
+    ));
+    let file = iso::file(&[spec(), spec()]);
+    assert_eq!(
+        mp4::TrackSamples::read(&moov(&file), file.len() as u64, 0).unwrap_err(),
+        Error::Invalid("several tracks with one ID")
+    );
+}

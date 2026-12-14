@@ -8,11 +8,14 @@
 //! colour tags are read; clean apertures are not.
 //!
 //! Only the `moov` box needs to cross into the reader. Use [`top_level`] to find it with small
-//! range reads, then [`open_movie`].
+//! range reads, then [`open_movie`]. [`TrackSamples::read`] reads one track's sample tables for any
+//! codec and orientation, with the same fragment and edit list restrictions.
 use super::{Error, Movie, Result, Track, array, rescale};
 use boxes::{box_header, children, find, get};
 use description::{describe, rotation, timescale};
 use index::{edit, index};
+
+pub use index::Sample;
 
 mod boxes;
 mod description;
@@ -61,17 +64,7 @@ pub fn open(file: &[u8]) -> Result<Movie> {
 
 /// Indexes a whole `moov` box, header included, from a file of `file_len` bytes.
 pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
-    let (kind, start, size) = box_header(moov, moov.len() as u64)?;
-    if &kind != b"moov" {
-        return Err(Error::Missing("moov"));
-    }
-    if size != moov.len() as u64 {
-        return Err(Error::Invalid("moov size"));
-    }
-    let moov = &moov[start..];
-    if find(moov, b"mvex")?.is_some() {
-        return Err(Error::Unsupported("fragmented MP4"));
-    }
+    let moov = moov_payload(moov)?;
     let movie_scale = timescale(get(moov, b"mvhd")?)?;
     let (mut video, mut audio) = (None, None);
     let mut origin = 0;
@@ -101,11 +94,6 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
         };
         if is_video {
             track.rotation = rotation(header)?;
-            track.mp4_track_id = match header[0] {
-                0 => Some(u32::from_be_bytes(array(header, 12)?)),
-                1 => Some(u32::from_be_bytes(array(header, 20)?)),
-                _ => None,
-            };
         }
         let edit = edit(trak, movie_scale, scale)?;
         index(&mut track, table, file_len, edit.shift)?;
@@ -162,10 +150,6 @@ fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {
     }
     track.start = (track.start - origin).max(0);
     track.duration -= origin;
-    track.decode_start = track
-        .decode_start
-        .checked_sub(origin)
-        .ok_or(Error::Invalid("timestamp out of range"))?;
     for packet in &mut track.packets {
         packet.pts = packet
             .pts
@@ -173,4 +157,83 @@ fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {
             .ok_or(Error::Invalid("timestamp out of range"))?;
     }
     Ok(())
+}
+
+// free-fn: `open_movie` and `TrackSamples::read` unwrap the `moov` box alike.
+/// The payload of a whole `moov` box, header included.
+fn moov_payload(moov: &[u8]) -> Result<&[u8]> {
+    let (kind, start, size) = box_header(moov, moov.len() as u64)?;
+    if &kind != b"moov" {
+        return Err(Error::Missing("moov"));
+    }
+    if size != moov.len() as u64 {
+        return Err(Error::Invalid("moov size"));
+    }
+    let moov = &moov[start..];
+    if find(moov, b"mvex")?.is_some() {
+        return Err(Error::Unsupported("fragmented MP4"));
+    }
+    Ok(moov)
+}
+
+/// One track's sample tables, read independently of the codec and matrix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackSamples {
+    /// The media timescale from `mdhd`.
+    pub timescale: u32,
+    /// Decode order. Edits are not applied.
+    pub samples: Vec<Sample>,
+}
+
+impl TrackSamples {
+    /// Reads the sample tables of the track whose `tkhd` holds `track_id`, from a whole `moov` box
+    /// of a file of `file_len` bytes. Fails if no track or several tracks hold that ID.
+    pub fn read(moov: &[u8], file_len: u64, track_id: u32) -> Result<Self> {
+        let mut found = None;
+        let moov = moov_payload(moov)?;
+        for child in children(moov) {
+            let (kind, trak) = child?;
+            if &kind != b"trak" {
+                continue;
+            }
+            let header = get(trak, b"tkhd")?;
+            let id_at = match header.first() {
+                Some(0) => 12,
+                Some(1) => 20,
+                _ => continue,
+            };
+            if u32::from_be_bytes(array(header, id_at)?) != track_id {
+                continue;
+            }
+            if found.is_some() {
+                return Err(Error::Invalid("several tracks with one ID"));
+            }
+            found = Some(trak);
+        }
+        let trak = found.ok_or(Error::Missing("track"))?;
+        let mdia = get(trak, b"mdia")?;
+        let scale = timescale(get(mdia, b"mdhd")?)?;
+        // Repeated edits can replay the same sample bytes with different composition offsets.
+        edit(trak, timescale(get(moov, b"mvhd")?)?, scale)?;
+        let table = get(get(mdia, b"minf")?, b"stbl")?;
+        // FFmpeg can use a later offset table while the sample walk reads the first.
+        let mut offset_tables = 0;
+        for child in children(table) {
+            if &child?.0 == b"ctts" {
+                offset_tables += 1;
+            }
+        }
+        if offset_tables > 1 {
+            return Err(Error::Invalid("several ctts boxes"));
+        }
+        let mut list = Vec::with_capacity(Sample::count(table, file_len)?);
+        Sample::each(table, file_len, |sample| {
+            list.push(sample);
+            Ok(())
+        })?;
+        Ok(Self {
+            timescale: scale,
+            samples: list,
+        })
+    }
 }

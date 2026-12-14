@@ -29,11 +29,6 @@ pub struct Track {
     pub start: i64,
     /// The end of presentation in ticks.
     pub duration: i64,
-    /// Track identifier from the MP4 video track header, if present.
-    pub mp4_track_id: Option<u32>,
-    /// The MP4 decode time of the first packet, on the packets' timeline. A packet's composition
-    /// offset is its pts less this and the durations of the packets before it. Zero for WebM.
-    pub decode_start: i64,
     /// Decode order.
     pub packets: Vec<Packet>,
     /// Coded video size, before rotation. Zero for audio.
@@ -102,8 +97,6 @@ impl Track {
             timescale,
             start: 0,
             duration: 0,
-            mp4_track_id: None,
-            decode_start: 0,
             packets: Vec::new(),
             width: 0,
             height: 0,
