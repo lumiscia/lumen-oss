@@ -7,7 +7,8 @@ use std::cell::{Ref, RefCell, RefMut};
 use lumen_engine::{
     audio::PlanMixer,
     composition::Composition,
-    json::{Dependencies, ParseError},
+    error::MediaError,
+    json::{Dependencies, PreparedComposition},
     media::{
         AssetKind, MediaMetadata, VideoMetadata, check_font_files, collect_frame_requirements,
     },
@@ -64,15 +65,7 @@ struct PreviewState {
     /// Kept across loads and `clear`. Without one, lookahead wraps round the timeline.
     playback_range: Option<PlaybackRange>,
     /// The composition `prepareComposition` read, for the next `loadPrepared`.
-    prepared: Option<Prepared>,
-}
-
-/// How a prepared composition loads.
-enum Prepared {
-    /// It reads no metadata, so it loads as it was checked.
-    Ready(Box<Composition>),
-    /// Its `media_*` calls read metadata, so it is read again with the media given by then.
-    ReadsMetadata(Value),
+    prepared: Option<PreparedComposition>,
 }
 
 impl Default for PreviewState {
@@ -154,15 +147,15 @@ pub struct LumenPreviewController {
 }
 
 impl LumenPreviewController {
-    /// The composition `root` describes, with the metadata of the media the page has given, each
-    /// read as the kind the composition declares it as: audio from `mixer`'s sources, and videos
-    /// and images from the media store.
-    fn parse_composition(
+    /// The metadata of asset `name` the page has given, read as `kind`, the kind the composition
+    /// declares it as: audio from `mixer`'s sources, and videos and images from the media store.
+    fn metadata(
         &self,
-        root: &Value,
         mixer: &PlanMixer<PreviewSource>,
-    ) -> Result<Composition, ParseError> {
-        lumen_engine::json::parse_value_with_metadata(root, &mut |name, kind| match kind {
+        name: &str,
+        kind: AssetKind,
+    ) -> Result<MediaMetadata, MediaError> {
+        match kind {
             AssetKind::Audio => (mixer.source_frames(name))
                 .map(|frames| MediaMetadata {
                     duration_seconds: Some(frames as f64 / 48_000.0),
@@ -170,16 +163,19 @@ impl LumenPreviewController {
                 })
                 .ok_or_else(|| metadata_unavailable(name, kind)),
             kind => self.media.metadata(name, kind),
-        })
+        }
     }
 
     /// Loads `root` with the media given so far. A composition that fails to load leaves the
     /// loaded one in place.
     fn load_root(&self, root: &Value) -> Result<(), JsValue> {
-        let composition = self
-            .parse_composition(root, &self.audio_mut()?.mixer)
-            .map_err(|error| js_parse_error(&error))?;
-        self.install(composition)
+        let composition = {
+            let audio = self.audio_mut()?;
+            lumen_engine::json::parse_value_with_metadata(root, &mut |name, kind| {
+                self.metadata(&audio.mixer, name, kind)
+            })
+        };
+        self.install(composition.map_err(|error| js_parse_error(&error))?)
     }
 
     fn install(&self, composition: Composition) -> Result<(), JsValue> {
@@ -226,13 +222,10 @@ impl LumenPreviewController {
         self.state_mut()?.prepared = None;
         let root = lumen_engine::json::read_document(composition_json)
             .map_err(|error| js_parse_error(&error))?;
-        let (dependencies, composition) =
-            Dependencies::with_composition(&root).map_err(|error| js_parse_error(&error))?;
+        let (dependencies, prepared) =
+            Dependencies::with_composition(root).map_err(|error| js_parse_error(&error))?;
         let inventory = crate::Inventory::from(dependencies).to_js()?;
-        self.state_mut()?.prepared = Some(match composition {
-            Some(composition) => Prepared::Ready(Box::new(composition)),
-            None => Prepared::ReadsMetadata(root),
-        });
+        self.state_mut()?.prepared = Some(prepared);
         Ok(inventory)
     }
 
@@ -241,12 +234,13 @@ impl LumenPreviewController {
     /// load fails.
     #[wasm_bindgen(js_name = "loadPrepared")]
     pub fn load_prepared(&self) -> Result<(), JsValue> {
-        let prepared = self.state_mut()?.prepared.take();
-        match prepared {
-            Some(Prepared::Ready(composition)) => self.install(*composition),
-            Some(Prepared::ReadsMetadata(root)) => self.load_root(&root),
-            None => Err(JsValue::from_str("no composition is prepared")),
-        }
+        let prepared = (self.state_mut()?.prepared.take())
+            .ok_or_else(|| JsValue::from_str("no composition is prepared"))?;
+        let composition = {
+            let audio = self.audio_mut()?;
+            prepared.load(&mut |name, kind| self.metadata(&audio.mixer, name, kind))
+        };
+        self.install(composition.map_err(|error| js_parse_error(&error))?)
     }
 
     /// Drops the prepared composition.
@@ -948,8 +942,10 @@ mod tests {
         };
         let parse = |controller: &LumenPreviewController, kind: &str| {
             let root = lumen_engine::json::read_document(&document(kind)).unwrap();
-            controller
-                .parse_composition(&root, &controller.audio.borrow().mixer)
+            let (_, prepared) = Dependencies::with_composition(root).unwrap();
+            let mixer = &controller.audio.borrow().mixer;
+            prepared
+                .load(&mut |name, kind| controller.metadata(mixer, name, kind))
                 .map(|composition| composition.timeline().duration_frames)
                 .map_err(|error| {
                     let diagnostic = &error.diagnostics()[0];

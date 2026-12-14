@@ -6,13 +6,14 @@ mod nesting;
 mod timing;
 
 pub(crate) use assets::{MetadataRead, MetadataReads, check_assets};
+pub(crate) use expressions::MetadataCheck;
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     audio::AudioTimeline,
     error::{At, DocumentError, GraphValidationError, LumenError},
-    expr::{BuiltinFn, ExprNode, Expression, ExpressionValue},
+    expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, ExpressionValue},
     graph::{Graph, TemplateOutputs},
     media::{AssetKind, AssetMetadata},
     node::{
@@ -108,6 +109,23 @@ pub struct Scene {
     pub graph: Graph,
     pub timeline: TimelineSettings,
     pub render_settings: RenderSettings,
+}
+
+impl Scene {
+    /// The context of an expression evaluated once, rather than at a frame, in this scene, with
+    /// `metadata` for the `media_*` calls.
+    pub(crate) fn load_context<'a>(
+        &self,
+        metadata: Option<&'a AssetMetadata>,
+    ) -> ExpressionContext<'a> {
+        ExpressionContext {
+            fps: self.timeline.fps(),
+            width: self.render_settings.width,
+            height: self.render_settings.height,
+            metadata,
+            ..ExpressionContext::default()
+        }
+    }
 }
 
 /// The parts of a composition, assembled or edited before [`CompositionBuilder::build`] validates
@@ -540,6 +558,32 @@ impl Composition {
         self.parts
     }
 
+    /// This composition, built without metadata, after `set` gives it the metadata and the
+    /// values its load expressions give. Only what reads those is checked again: the constant
+    /// expressions in `unchecked`, which [`CompositionBuilder::build_with_assets`] left for the
+    /// metadata, and the root's audio, whose clip durations a load may set. The other checks read
+    /// none of them and passed when it was built.
+    pub(crate) fn resolve(
+        mut self,
+        unchecked: &[MetadataCheck],
+        set: impl FnOnce(&mut CompositionBuilder) -> Result<(), Vec<LumenError>>,
+    ) -> Result<Self, Vec<LumenError>> {
+        set(&mut self.parts)?;
+        let parts = &self.parts;
+        let mut errors: Vec<_> = unchecked
+            .iter()
+            .filter_map(|check| check.problem(parts))
+            .collect();
+        if let Some(audio) = &parts.audio {
+            errors.extend(audio.problems(None, None, &parts.compositions));
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        self.fingerprint = fingerprint(&self.parts);
+        Ok(self)
+    }
+
     /// The `shaders` entry named `name`.
     pub(crate) fn shader(&self, name: &str) -> Option<&Arc<SharedShader>> {
         self.shaders.get(name)
@@ -644,15 +688,18 @@ impl CompositionBuilder {
     /// shaders, and that the media it reads is declared in `assets`.
     pub fn build(self) -> Result<Composition, Vec<LumenError>> {
         self.build_with_assets(None)
+            .map(|(composition, _)| composition)
     }
 
+    /// [`Self::build`] with the asset problems a load found, and the constant expressions it
+    /// leaves unchecked because they read metadata the builder lacks.
     pub(crate) fn build_with_assets(
         mut self,
         checked: Option<assets::AssetProblems>,
-    ) -> Result<Composition, Vec<LumenError>> {
+    ) -> Result<(Composition, Vec<MetadataCheck>), Vec<LumenError>> {
         let validated = self.validate();
-        let shaders = match (validated, resolve_shaders(&mut self)) {
-            (Ok(()), Ok(shaders)) => shaders,
+        let (shaders, unchecked) = match (validated, resolve_shaders(&mut self)) {
+            (Ok(unchecked), Ok(shaders)) => (shaders, unchecked),
             (validated, shaders) => {
                 return Err(validated
                     .err()
@@ -683,11 +730,14 @@ impl CompositionBuilder {
             parts: self,
         };
         compile_recorded_shaders(&composition)?;
-        Ok(composition)
+        Ok((composition, unchecked))
     }
 
-    fn validate(&self) -> Result<(), Vec<LumenError>> {
+    /// Every problem a build reports before its shaders and assets, or the constant expressions
+    /// left unchecked because they read metadata the builder lacks.
+    fn validate(&self) -> Result<Vec<MetadataCheck>, Vec<LumenError>> {
         let mut errors = Vec::new();
+        let mut unchecked = Vec::new();
         let root_problems = settings_problems(&self.scene);
         let outputs = self.template_outputs();
         for part in self.scenes() {
@@ -773,6 +823,7 @@ impl CompositionBuilder {
                 part,
                 &self.compositions,
                 self.metadata.as_ref(),
+                &mut unchecked,
             ));
         }
         errors.extend(self.timing_problems());
@@ -831,7 +882,7 @@ impl CompositionBuilder {
         }
 
         if errors.is_empty() {
-            Ok(())
+            Ok(unchecked)
         } else {
             Err(errors)
         }
