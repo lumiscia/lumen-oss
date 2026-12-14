@@ -1,7 +1,7 @@
 //! What the playhead and the decode-ahead window need: the frames the media store keeps, the
 //! frames played after the playhead, and the media to load for them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use lumen_engine::media::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
 use serde::Serialize;
@@ -71,9 +71,9 @@ impl PreviewState {
     }
 
     /// What to load for the playhead and decode ahead of it. Records the window's video frames in
-    /// the media store, so eviction keeps them. A frame whose requirements can't be collected yet
-    /// ends the window. Video frames that wouldn't fit the cache beside the playhead's aren't
-    /// asked for.
+    /// the media store, which keeps them and makes room for them before they're loaded. A frame
+    /// whose requirements can't be collected yet ends the window. Video frames that wouldn't fit
+    /// the cache beside the playhead's aren't asked for.
     pub(super) fn plan(&self, media: &WasmMediaStore) -> Result<FramePlan, JsValue> {
         let composition = self
             .composition
@@ -94,7 +94,6 @@ impl PreviewState {
             let cut_off = steps.len() == self.lookahead as usize;
             group_reverse_runs(&mut steps, cut_off);
         }
-        media.set_decode_ahead(window).map_err(JsValue::from_str)?;
 
         let mut planned = Planned::default();
         let now = planned.missing(media, now);
@@ -103,6 +102,9 @@ impl PreviewState {
             .map(|requirements| planned.missing(media, requirements))
             .filter(|missing| !missing.images.is_empty() || !missing.videos.is_empty())
             .collect();
+        media
+            .set_decode_ahead(window, planned.videos)
+            .map_err(JsValue::from_str)?;
         Ok(FramePlan { now, ahead })
     }
 }
@@ -157,7 +159,7 @@ fn group_reverse_runs(steps: &mut [FrameRequirements], cut_off: bool) {
 #[derive(Default)]
 struct Planned {
     images: HashSet<String>,
-    videos: HashSet<(String, u32)>,
+    videos: HashMap<(String, u32), u64>,
 }
 
 impl Planned {
@@ -181,7 +183,10 @@ impl Planned {
                     .into_iter()
                     .filter(|frame| {
                         !media.has_video_frame(&video.stream_id, *frame)
-                            && self.videos.insert((video.stream_id.clone(), *frame))
+                            && self
+                                .videos
+                                .insert((video.stream_id.clone(), *frame), 0)
+                                .is_none()
                     })
                     .collect();
                 (!frames.is_empty()).then_some(VideoFrameRequirement {

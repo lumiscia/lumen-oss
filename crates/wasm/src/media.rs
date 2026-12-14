@@ -113,6 +113,7 @@ impl VideoFrameCache {
     }
 }
 
+/// A tier, of which 0 is the decode-ahead window's frames, then the order within it.
 type EvictionRank = (u8, u64);
 
 #[derive(Debug)]
@@ -124,6 +125,8 @@ struct VideoStore {
     /// The frames the decode-ahead window needs, by stream id, with the window step that first
     /// needs each. Eviction keeps them over other unprotected frames.
     ahead: HashMap<String, HashMap<u32, u32>>,
+    /// Only uploads requested this tick. Reverse grouping can defer part of the window.
+    pending: HashMap<(String, u32), u64>,
     budget_bytes: usize,
     insert_clock: u64,
 }
@@ -134,6 +137,7 @@ impl Default for VideoStore {
             streams: HashMap::new(),
             protected: HashMap::new(),
             ahead: HashMap::new(),
+            pending: HashMap::new(),
             budget_bytes: DEFAULT_VIDEO_FRAME_CACHE_BYTES,
             insert_clock: 0,
         }
@@ -156,14 +160,39 @@ impl VideoStore {
             .and_then(|frames| frames.get(&frame))
             == Some(&1);
         self.evict_to_budget((self.ahead.is_empty() || next).then_some((&stream_id, frame)));
+        if self.pending.remove(&(stream_id, frame)).is_none() {
+            self.make_room();
+        }
     }
 
     /// Evicts unprotected frames until the cache fits its byte budget. Protected frames and the
     /// `keep` frame are never evicted, so the budget can be exceeded by frames in use.
     fn evict_to_budget(&mut self, keep: Option<(&str, u32)>) {
+        self.evict_to(self.budget_bytes, keep, false);
+    }
+
+    /// Reserve estimated upload bytes by evicting only frames outside the playback window.
+    fn make_room(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let missing = self
+            .pending
+            .values()
+            .copied()
+            .fold(0u64, u64::saturating_add);
+        let limit =
+            usize::try_from(missing).map_or(0, |missing| self.budget_bytes.saturating_sub(missing));
+        self.evict_to(limit, None, true);
+    }
+
+    /// Evicts unprotected frames until the cache holds at most `limit` bytes. Protected frames,
+    /// the `keep` frame and, with `spare_window`, the decode-ahead window's frames are never
+    /// evicted, so the limit can be exceeded by frames in use.
+    fn evict_to(&mut self, limit: usize, keep: Option<(&str, u32)>, spare_window: bool) {
         let unprotected = HashSet::new();
         let mut total: usize = self.streams.values().map(|video| video.frames.bytes).sum();
-        while total > self.budget_bytes {
+        while total > limit {
             let victim = self
                 .streams
                 .iter()
@@ -175,6 +204,7 @@ impl VideoStore {
                     video
                         .frames
                         .eviction_candidate(protected, self.ahead.get(stream_id), keep)
+                        .filter(|((tier, _), _)| !spare_window || *tier > 0)
                         .map(|(rank, frame)| (rank, stream_id, frame))
                 })
                 .max()
@@ -302,6 +332,7 @@ impl WasmMediaStore {
             .map_err(|_| "media store lock poisoned")?;
         videos.streams.clear();
         videos.ahead.clear();
+        videos.pending.clear();
         drop(videos);
         self.inner
             .text
@@ -335,6 +366,7 @@ impl WasmMediaStore {
             .map_err(|_| "media store lock poisoned")?;
         videos.streams.remove(stream_id);
         videos.ahead.remove(stream_id);
+        videos.pending.retain(|(id, _), _| id != stream_id);
         Ok(())
     }
 
@@ -410,16 +442,26 @@ impl WasmMediaStore {
     }
 
     /// Replaces the frames the decode-ahead window needs, by stream id, with the window step that
-    /// first needs each.
+    /// first needs each, and makes room for those of them and the playhead's not yet uploaded.
     pub fn set_decode_ahead(
         &self,
         ahead: HashMap<String, HashMap<u32, u32>>,
+        mut pending: HashMap<(String, u32), u64>,
     ) -> Result<(), &'static str> {
-        self.inner
+        let mut videos = self
+            .inner
             .videos
             .write()
-            .map_err(|_| "media store lock poisoned")?
-            .ahead = ahead;
+            .map_err(|_| "media store lock poisoned")?;
+        videos.ahead = ahead;
+        // Later uploads can change a stream's size estimate, but not this plan's reservation.
+        for ((id, frame), bytes) in &mut pending {
+            if let Some(video) = videos.streams.get(id) {
+                *bytes = video.frame_bytes(*frame);
+            }
+        }
+        videos.pending = pending;
+        videos.make_room();
         Ok(())
     }
 
@@ -962,10 +1004,10 @@ mod tests {
             .expect("protect frames");
         // A reversed clip: the window needs frames 5, 4 and 3, in that order.
         store
-            .set_decode_ahead(HashMap::from([(
-                "a".to_string(),
-                HashMap::from([(5, 1), (4, 2), (3, 3)]),
-            )]))
+            .set_decode_ahead(
+                HashMap::from([("a".to_string(), HashMap::from([(5, 1), (4, 2), (3, 3)]))]),
+                HashMap::new(),
+            )
             .expect("set window");
 
         store
@@ -999,6 +1041,43 @@ mod tests {
             assert!(store.has_video_frame("a", 4));
             assert!(store.has_video_frame("a", 5));
         }
+    }
+
+    #[test]
+    fn a_new_window_makes_room_for_its_frames_before_they_are_uploaded() {
+        let store = WasmMediaStore::default();
+        store
+            .set_video_frame_cache_bytes(4 * FRAME_BYTES)
+            .expect("set budget");
+        insert_frames(&store, "a", 0..4);
+        store
+            .protect_video_frames(&[VideoFrameRequirement {
+                stream_id: "a".to_string(),
+                frames: vec![2],
+            }])
+            .expect("protect frames");
+        store
+            .set_decode_ahead(
+                HashMap::from([("a".to_string(), HashMap::from([(3, 1), (4, 2)]))]),
+                HashMap::from([(("a".to_string(), 4), 0)]),
+            )
+            .expect("set window");
+        assert!(
+            !store.has_video_frame("a", 0),
+            "a frame neither needs goes before frame 4 arrives"
+        );
+        assert!(
+            store.has_video_frame("a", 1),
+            "only as much as frame 4 needs"
+        );
+
+        insert_frames(&store, "a", 0..1);
+        assert!(
+            !store.has_video_frame("a", 0),
+            "late upload took reserved space"
+        );
+        insert_frames(&store, "a", 4..5);
+        assert!((1..5).all(|frame| store.has_video_frame("a", frame)));
     }
 
     #[test]
