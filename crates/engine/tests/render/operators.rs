@@ -879,6 +879,39 @@ fn multimerge_of_scattered_layers_makes_few_textures() {
     );
 }
 
+/// A shape moving between two fixed ones grows the stack through the same texture sizes on
+/// every frame, so frames after the first make no textures.
+#[test]
+fn multimerge_of_moving_layers_keeps_its_textures() {
+    let gpu = gpu();
+    let shape = |id: u32, x: &str| {
+        json!(filled_shape(
+            id,
+            json!({ "position": format!("=vec2({x}, 0)"), "width": 16, "height": 64 }),
+            json!({ "paint": [200, 10, 10, 150] })
+        ))
+    };
+    let nodes = json!([
+        shape(1, "0"),
+        shape(2, "300 + 4 * frame"),
+        shape(3, "1000"),
+        { "id": 100, "type": "multimerge", "in": { "layers": [1, 2, 3] } },
+    ]);
+    let scene: lumen_engine::composition::Composition = scene((1024, 64), nodes).frames(8).into();
+    let media = TestMedia::default();
+    let mut renderer = gpu.renderer();
+    let made: Vec<u64> = (0..8)
+        .map(|frame| {
+            render(&mut renderer, &scene, f64::from(frame), &media);
+            renderer.frame_graph_stats().recorder.textures_created
+        })
+        .collect();
+    assert!(
+        made.iter().all(|&count| count == made[0]),
+        "textures made by each frame: {made:?}"
+    );
+}
+
 #[test]
 fn boolean_union_and_xor_cover_both_inputs() {
     // `a` is one pixel wide and transparent; `b` fills the two-pixel canvas.

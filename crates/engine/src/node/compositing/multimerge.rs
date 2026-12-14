@@ -4,7 +4,7 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, compositing::BlendMode,
 };
 
-use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
+use crate::gpu::frame_graph::{ComputeProgram, dispatch_for, size_class};
 
 pub(crate) const SHADER: &str = concat!(
     include_str!("../../gpu/shaders/alpha.wgsl"),
@@ -110,29 +110,40 @@ fn pass_len(overlays: &[crate::gpu::frame_graph::Raster]) -> usize {
     len
 }
 
-/// `work` grown to hold `needed` within `display`. Each axis that `needed` leaves at least
-/// doubles, so however a stack's layers spread out, the sizes it grows through sum to a few times
-/// its last.
-fn grown(
-    work: lumen_gpu::RectI,
-    needed: lumen_gpu::RectI,
-    display: lumen_gpu::Size,
-) -> lumen_gpu::RectI {
-    let axis = |start: i32, len: u32, need_start: i32, need_len: u32, limit: u32| {
-        if start <= need_start
-            && i64::from(need_start) + i64::from(need_len) <= i64::from(start) + i64::from(len)
-        {
-            return (start, len);
-        }
-        let len = need_len.max(len.saturating_mul(2)).min(limit);
-        let start = need_start - (len.saturating_sub(need_len) / 2) as i32;
-        (start.clamp(0, limit.saturating_sub(len) as i32), len)
-    };
-    let (x, width) = axis(work.x, work.width, needed.x, needed.width, display.width);
-    let (y, height) = axis(work.y, work.height, needed.y, needed.height, display.height);
-    lumen_gpu::RectI::new(x, y, width, height)
+impl Multimerge {
+    /// Grow through fixed sizes derived from the display so moving layers reuse textures.
+    fn grown(
+        work: lumen_gpu::RectI,
+        needed: lumen_gpu::RectI,
+        display: lumen_gpu::Size,
+        max_side: u32,
+    ) -> lumen_gpu::RectI {
+        let axis = |start: i32, len: u32, need_start: i32, need_len: u32, limit: u32| {
+            if start <= need_start
+                && i64::from(need_start) + i64::from(need_len) <= i64::from(start) + i64::from(len)
+            {
+                return (start, len);
+            }
+            let mut len_to = limit;
+            loop {
+                let half = size_class(len_to.div_ceil(2)).min(limit);
+                if half >= len_to || half <= len || half < need_len {
+                    break;
+                }
+                len_to = half;
+            }
+            // A template can exceed the texture limit while its visible bounds still fit.
+            if len_to > max_side {
+                return (need_start, need_len);
+            }
+            let start = need_start - (len_to.saturating_sub(need_len) / 2) as i32;
+            (start.clamp(0, limit.saturating_sub(len_to) as i32), len_to)
+        };
+        let (x, width) = axis(work.x, work.width, needed.x, needed.width, display.width);
+        let (y, height) = axis(work.y, work.height, needed.y, needed.height, display.height);
+        lumen_gpu::RectI::new(x, y, width, height)
+    }
 }
-
 impl crate::gpu::frame_graph::RecordNode for Multimerge {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&MULTIMERGE)
@@ -198,7 +209,12 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
                 exact
             } else {
                 if !work.data_rect.contains(exact.data_rect) {
-                    let rect = grown(work.data_rect, exact.data_rect, display);
+                    let rect = Self::grown(
+                        work.data_rect,
+                        exact.data_rect,
+                        display,
+                        cx.rec.device().limits().max_texture_dimension_2d,
+                    );
                     work = cx.domain_within(display, Some(rect));
                 }
                 work
