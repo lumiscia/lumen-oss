@@ -14,5 +14,5 @@ pub use audio::{
     AUDIO_JITTER_SAMPLES, AUDIO_RATE, AUDIO_TIME_BASE, AudioTimeline, ResampleStart,
     audio_adjustment, source_samples,
 };
-pub use time::{Rounding, TimeBase, rescale};
+pub use time::{Rounding, TimeBase, checked_rescale, rescale};
 pub use video::{StreamLength, VideoGrid, evenly_spaced};

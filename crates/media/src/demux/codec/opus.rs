@@ -14,10 +14,13 @@ pub(in crate::demux) fn opus_head(head: &[u8]) -> Result<OpusHead> {
         return Err(Error::Unsupported("OpusHead major version"));
     }
     let channels = u32::from(head[9]);
-    if channels == 0 {
+    if channels == 0 || (head[18] == 0 && channels > 2) {
         return Err(Error::Invalid("OpusHead channel count"));
     }
-    if head[18] != 0 || channels > 2 {
+    if head[18] != 0 {
+        if head.len() < 21 + channels as usize {
+            return Err(Error::Invalid("OpusHead channel mapping"));
+        }
         return Err(Error::Unsupported("Opus other than mono or stereo"));
     }
     Ok(OpusHead {

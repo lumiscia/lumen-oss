@@ -82,8 +82,7 @@ fn array<const N: usize>(data: &[u8], at: usize) -> Result<[u8; N]> {
         .ok_or(Error::Truncated)
 }
 
-/// `value` ticks of a `from` Hz clock as ticks of a `to` Hz clock, to the nearest tick. A result
-/// that saturates is out of range.
+/// `value` ticks of a `from` Hz clock as ticks of a `to` Hz clock, to the nearest tick.
 fn rescale(value: i64, from: u64, to: u64) -> Result<i64> {
     let tick = |rate: u64| {
         u32::try_from(rate)
@@ -91,8 +90,6 @@ fn rescale(value: i64, from: u64, to: u64) -> Result<i64> {
             .and_then(|rate| TimeBase::new(1, rate))
             .ok_or(Error::Invalid("zero timescale"))
     };
-    match crate::rescale(value, tick(from)?, tick(to)?, Rounding::Nearest) {
-        i64::MIN | i64::MAX => Err(Error::Invalid("timestamp out of range")),
-        ticks => Ok(ticks),
-    }
+    crate::checked_rescale(value, tick(from)?, tick(to)?, Rounding::Nearest)
+        .ok_or(Error::Invalid("timestamp out of range"))
 }

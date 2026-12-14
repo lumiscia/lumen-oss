@@ -2,6 +2,7 @@ use super::ebml::{Element, int, vint};
 use super::{BLOCK_GROUP, NANOS, OPUS_RATE, Reader};
 use crate::demux::AudioTrack;
 use crate::demux::{Error, Packet, Result, Track, array, codec, rescale};
+use crate::{AUDIO_TIME_BASE, Rounding, TimeBase, checked_rescale};
 use std::ops::Range;
 
 impl Reader {
@@ -77,10 +78,21 @@ impl Reader {
         }
         laces(block.data, payload, flags, &mut self.laces)?;
         let video = self.video.as_ref().ok_or(Error::Missing("Cluster"))?;
-        let ticks = raw
-            .checked_mul(video.step as i64)
-            .ok_or(Error::Invalid("block timestamp"))?;
-        let stamp = rescale(ticks, video.track.timescale.into(), OPUS_RATE.into())?
+        let samples = match u32::try_from(video.step)
+            .ok()
+            .and_then(|step| TimeBase::new(step, video.track.timescale))
+        {
+            Some(from) => checked_rescale(raw, from, AUDIO_TIME_BASE, Rounding::Nearest)
+                .ok_or(Error::Invalid("block timestamp"))?,
+            None => {
+                let ticks = i64::try_from(video.step)
+                    .ok()
+                    .and_then(|step| raw.checked_mul(step))
+                    .ok_or(Error::Invalid("block timestamp"))?;
+                rescale(ticks, video.track.timescale.into(), OPUS_RATE.into())?
+            }
+        };
+        let stamp = samples
             .checked_sub(audio.delay)
             .ok_or(Error::Invalid("block timestamp"))?;
         let track = &mut audio.track;

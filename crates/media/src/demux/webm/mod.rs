@@ -328,9 +328,9 @@ impl Reader {
             .ok_or(Error::Missing("video blocks"))?
             .pts;
         finish_video(&mut track, origin, info_end)?;
-        let shift = rescale(origin, track.timescale.into(), OPUS_RATE.into())?;
         let audio = self.audio.try_map(|audio| {
             let mut audio_track = audio.track;
+            let shift = rescale(origin, track.timescale.into(), OPUS_RATE.into())?;
             for p in &mut audio_track.packets {
                 p.pts = p.pts.saturating_sub(shift);
             }
