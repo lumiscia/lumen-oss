@@ -5,7 +5,7 @@ mod expressions;
 mod nesting;
 mod timing;
 
-pub(crate) use assets::{AssetProblems, MetadataRead, MetadataReads, check_assets};
+pub(crate) use assets::{MetadataRead, MetadataReads, check_assets};
 pub(crate) use expressions::MetadataCheck;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -570,7 +570,10 @@ impl Composition {
     ) -> Result<Self, Vec<LumenError>> {
         set(&mut self.parts)?;
         let parts = &self.parts;
-        let mut errors = expressions::metadata_problems(parts, unchecked);
+        let mut errors: Vec<_> = unchecked
+            .iter()
+            .filter_map(|check| check.problem(parts))
+            .collect();
         if let Some(audio) = &parts.audio {
             errors.extend(audio.problems(None, None, &parts.compositions));
         }
@@ -692,7 +695,7 @@ impl CompositionBuilder {
     /// leaves unchecked because they read metadata the builder lacks.
     pub(crate) fn build_with_assets(
         mut self,
-        checked: Option<AssetProblems>,
+        checked: Option<assets::AssetProblems>,
     ) -> Result<(Composition, Vec<MetadataCheck>), Vec<LumenError>> {
         let validated = self.validate();
         let (shaders, unchecked) = match (validated, resolve_shaders(&mut self)) {

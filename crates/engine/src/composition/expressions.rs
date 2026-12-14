@@ -29,7 +29,7 @@ const GLYPH_PARAMS: [&str; 4] = [
 ];
 
 /// A param or clip prop holding a constant expression that reads metadata, which a check without
-/// the metadata leaves for [`metadata_problems`].
+/// the metadata leaves for [`MetadataCheck::problem`].
 pub(crate) struct MetadataCheck {
     /// The template it is in, or `None` for the root.
     template: Option<String>,
@@ -54,12 +54,22 @@ pub(super) fn expression_problems(
 ) -> Vec<LumenError> {
     let graph = &part.scene.graph;
     let ctx = part.scene.load_context(metadata);
-    let mut defer = |node: NodeId, read: CheckedRead| {
+    let mut check_now = |node: NodeId, expression: &Expression, read: &dyn Fn() -> CheckedRead| {
+        if expression.is_frame_dependent()
+            || expression.reads_state()
+            || first_scoped_read(expression).is_some()
+        {
+            return false;
+        }
+        if metadata.is_some() || !crate::json::timing::reads_metadata(expression) {
+            return true;
+        }
         unchecked.push(MetadataCheck {
             template: part.name().map(str::to_owned),
             node,
-            read,
+            read: read(),
         });
+        false
     };
     let mut reads = Reads {
         graph,
@@ -81,13 +91,11 @@ pub(super) fn expression_problems(
             params.push(expression as *const Expression);
             let problem = match reads.problem(node, Some(param), expression) {
                 Some(details) => Some(locate(details, param)),
-                None if lacks_metadata(expression, &ctx) && is_constant(expression) => {
-                    defer(id, CheckedRead::Param(param));
-                    None
-                }
-                None => {
-                    constant_failure(node, param, expression, &ctx).map(|error| part.locate(error))
-                }
+                None if check_now(id, expression, &|| CheckedRead::Param(param)) => node
+                    .evaluate_property(param, &ctx)
+                    .and_then(Result::err)
+                    .map(|error| part.locate(error)),
+                None => None,
             };
             errors.extend(problem);
         }
@@ -105,14 +113,11 @@ pub(super) fn expression_problems(
                 let def = declared.and_then(|props| props.get(name));
                 let problem = match reads.problem(node, Some(&path), expression) {
                     Some(details) => Some(details),
-                    None if def.is_some()
-                        && lacks_metadata(expression, &ctx)
-                        && is_constant(expression) =>
-                    {
-                        defer(id, CheckedRead::ClipProp(name.clone()));
-                        None
-                    }
-                    None => def.and_then(|def| constant_prop_failure(def, expression, &ctx)),
+                    None => def
+                        .filter(|_| {
+                            check_now(id, expression, &|| CheckedRead::ClipProp(name.clone()))
+                        })
+                        .and_then(|def| constant_prop_failure(def, expression, &ctx)),
                 };
                 errors.extend(problem.map(|details| locate(details, &path)));
             }
@@ -419,20 +424,15 @@ fn first_scoped_read(expression: &Expression) -> Option<String> {
     found
 }
 
-/// The errors of the constant expressions in `unchecked`, with the metadata `composition` now
-/// has, in the order [`expression_problems`] would give them.
-pub(super) fn metadata_problems(
-    composition: &CompositionBuilder,
-    unchecked: &[MetadataCheck],
-) -> Vec<LumenError> {
-    let mut errors = Vec::new();
-    for check in unchecked {
-        let part = (composition.scenes())
-            .find(|part| part.name() == check.template.as_deref())
-            .expect("a check is of a scene of the composition");
-        let ctx = part.scene.load_context(composition.metadata.as_ref());
-        let node = &part.scene.graph.nodes[&check.node];
-        let error = match &check.read {
+impl MetadataCheck {
+    pub(super) fn problem(&self, composition: &CompositionBuilder) -> Option<LumenError> {
+        let scene = match &self.template {
+            Some(name) => &composition.compositions[name].scene,
+            None => &composition.scene,
+        };
+        let ctx = scene.load_context(composition.metadata.as_ref());
+        let node = &scene.graph.nodes[&self.node];
+        let error = match &self.read {
             CheckedRead::Param(param) => node.evaluate_property(param, &ctx).and_then(Result::err),
             CheckedRead::ClipProp(name) => {
                 let NodeKind::Clip(clip) = node else {
@@ -445,40 +445,15 @@ pub(super) fn metadata_problems(
                     .and_then(|template| composition.compositions[template].props.get(name))
                     .expect("an unchecked clip prop is declared");
                 constant_prop_failure(def, expression, &ctx).map(|details| {
-                    LumenError::evaluate(details).located(check.node, &format!("props.{name}"))
+                    LumenError::evaluate(details).located(self.node, &format!("props.{name}"))
                 })
             }
-        };
-        errors.extend(error.map(|error| part.locate(error)));
+        }?;
+        Some(match &self.template {
+            Some(name) => error.in_template(name),
+            None => error,
+        })
     }
-    errors
-}
-
-/// The failure of `param` of `node`, located at it, when `expression`, which the param holds,
-/// reads nothing that changes, so every frame evaluates it the same way.
-fn constant_failure(
-    node: &NodeKind,
-    param: &str,
-    expression: &Expression,
-    ctx: &ExpressionContext<'_>,
-) -> Option<LumenError> {
-    if !is_constant(expression) {
-        return None;
-    }
-    node.evaluate_property(param, ctx)?.err()
-}
-
-/// Whether `expression` evaluates the same at every frame.
-fn is_constant(expression: &Expression) -> bool {
-    !(expression.is_frame_dependent()
-        || expression.reads_state()
-        || first_scoped_read(expression).is_some())
-}
-
-/// Whether `ctx`, of a composition checked without metadata, lacks the metadata `expression`
-/// reads, so a constant `expression` is checked once the metadata is known.
-fn lacks_metadata(expression: &Expression, ctx: &ExpressionContext<'_>) -> bool {
-    ctx.metadata.is_none() && crate::json::timing::reads_metadata(expression)
 }
 
 /// Why the clip prop `expression`, declared by `def`, fails at every frame, when it reads nothing
@@ -488,9 +463,6 @@ fn constant_prop_failure(
     expression: &Expression,
     ctx: &ExpressionContext<'_>,
 ) -> Option<String> {
-    if !is_constant(expression) {
-        return None;
-    }
     match expression.evaluate(ctx) {
         Ok(value) => def.kind.check(value).err(),
         Err(error) => Some(error.to_string()),

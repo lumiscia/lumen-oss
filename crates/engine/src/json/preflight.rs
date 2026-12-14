@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{
     AssetKind, Found, Loaded, MediaInventory, MediaLocation, MediaMetadata, Metadata, ParseError,
-    SourceChecker, load, no_metadata, read_document, read_metadata, set_load_values,
+    SourceChecker, load, no_metadata, read_document,
 };
 use crate::{
     composition::{Composition, MetadataCheck, MetadataRead, can_read_as},
@@ -29,28 +29,28 @@ pub struct Dependencies {
 /// Reports errors that [`super::parse_value_with_metadata`] would find regardless of the
 /// supplied metadata. No `media_*` call is evaluated.
 pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
-    prepare(root).map(|(dependencies, _)| dependencies)
-}
-
-fn prepare(root: &Value) -> Result<(Dependencies, Loaded), ParseError> {
-    let mut inventory = InventoryBuilder::default();
-    let loaded = load(
-        root,
-        Metadata::Unchecked,
-        Some(&mut |assets, found| inventory.record(assets, found)),
-    )
-    .map_err(|errors| ParseError::new(root, errors))?;
-    let dependencies = Dependencies {
-        inventory: inventory.result,
-        metadata: (loaded.reads.iter())
-            .map(|(name, read)| (name.clone(), read.kind))
-            .collect(),
-        assets: loaded.composition.assets().clone(),
-    };
-    Ok((dependencies, loaded))
+    Dependencies::prepare(root).map(|(dependencies, _)| dependencies)
 }
 
 impl Dependencies {
+    fn prepare(root: &Value) -> Result<(Dependencies, Loaded), ParseError> {
+        let mut inventory = InventoryBuilder::default();
+        let loaded = load(
+            root,
+            Metadata::Unchecked,
+            Some(&mut |assets, found| inventory.record(assets, found)),
+        )
+        .map_err(|errors| ParseError::new(root, errors))?;
+        let dependencies = Dependencies {
+            inventory: inventory.result,
+            metadata: (loaded.reads.iter())
+                .map(|(name, read)| (name.clone(), read.kind))
+                .collect(),
+            assets: loaded.composition.assets().clone(),
+        };
+        Ok((dependencies, loaded))
+    }
+
     /// [`dependencies`], with the composition prepared to load once the host has its media, so
     /// the host loads it without reading `root` again.
     pub fn with_composition(root: Value) -> Result<(Self, PreparedComposition), ParseError> {
@@ -61,7 +61,7 @@ impl Dependencies {
                 reads,
                 unchecked,
             },
-        ) = prepare(&root)?;
+        ) = Self::prepare(&root)?;
         let metadata = (!reads.is_empty()).then_some(PendingMetadata {
             root,
             reads,
@@ -104,12 +104,9 @@ impl PreparedComposition {
         let Some(pending) = self.metadata else {
             return Ok(self.composition);
         };
-        read_metadata(&pending.reads, metadata)
-            .and_then(|table| {
-                self.composition.resolve(&pending.unchecked, |parts| {
-                    parts.metadata = Some(table);
-                    set_load_values(parts)
-                })
+        self.composition
+            .resolve(&pending.unchecked, |parts| {
+                parts.apply_metadata(&pending.reads, Metadata::Read(metadata))
             })
             .map_err(|errors| ParseError::new(&pending.root, errors))
     }

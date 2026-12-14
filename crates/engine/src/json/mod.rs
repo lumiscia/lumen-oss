@@ -35,9 +35,9 @@ use crate::node::count_read_problem;
 use crate::{
     audio::AudioContent,
     composition::{
-        AssetProblems, BlendSpace, Composition, CompositionBuilder, CompositionTemplate,
-        MetadataCheck, MetadataRead, MetadataReads, PropDef, PropKind, RenderSettings, Scene,
-        TimelineSettings, check_assets,
+        BlendSpace, Composition, CompositionBuilder, CompositionTemplate, MetadataCheck,
+        MetadataRead, MetadataReads, PropDef, PropKind, RenderSettings, Scene, TimelineSettings,
+        check_assets,
     },
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{
@@ -255,7 +255,7 @@ impl<T: Copy + Default> TimingJson<T> {
             Self::Expr(source) => source,
         };
         match loads {
-            Some(loads) => match timing::parse(target, source) {
+            Some(loads) => match target.parse(source) {
                 Ok(load) => loads.push(load),
                 Err(error) => errors.push(error),
             },
@@ -789,35 +789,6 @@ fn load(
     metadata: Metadata<'_>,
     record: Option<&mut crate::media::RecordUse<'_>>,
 ) -> Result<Loaded, Vec<LumenError>> {
-    let (mut builder, assets, reads) = read(root, record)?;
-    builder.metadata = match metadata {
-        Metadata::Read(read) => Some(read_metadata(&reads, read)?),
-        // A composition reading none has the table a read of none gives.
-        Metadata::Unchecked => reads.is_empty().then(AssetMetadata::new),
-    };
-    set_load_values(&mut builder)?;
-    let (composition, unchecked) = builder.build_with_assets(Some(assets))?;
-    Ok(Loaded {
-        composition,
-        reads,
-        unchecked,
-    })
-}
-
-/// A document read by the phases of [`load`] that need no metadata: the builder, which has no
-/// metadata and whose load expressions have set nothing, the asset problems left for its build,
-/// and the assets whose metadata it reads.
-type Read = (
-    CompositionBuilder,
-    AssetProblems,
-    BTreeMap<String, MetadataRead>,
-);
-
-/// The phases of [`load`] that need no metadata, up to the assets the `media_*` calls read.
-fn read(
-    root: &Value,
-    record: Option<&mut crate::media::RecordUse<'_>>,
-) -> Result<Read, Vec<LumenError>> {
     check_schema_version(root).map_err(|error| vec![error])?;
     let Object(document): Object<DocumentJson> =
         serde_path_to_error::deserialize(root).map_err(|error| {
@@ -893,7 +864,7 @@ fn read(
     }
     end_phase(&mut errors)?;
 
-    let builder = CompositionBuilder {
+    let mut builder = CompositionBuilder {
         scene: Scene {
             graph,
             timeline,
@@ -910,10 +881,17 @@ fn read(
     let mut discovered = MetadataReads::default();
     let checked = check_assets(&builder, Some(&mut discovered), record);
     end_phase(&mut discovered.errors)?;
-    Ok((builder, checked, discovered.reads))
+    let reads = discovered.reads;
+    builder.apply_metadata(&reads, metadata)?;
+    let (composition, unchecked) = builder.build_with_assets(Some(checked))?;
+    Ok(Loaded {
+        composition,
+        reads,
+        unchecked,
+    })
 }
 
-/// The errors `f` adds, located in template `name`, added to `errors`.
+// free-fn: Both node construction and connection collect errors before a template is complete.
 fn in_template<T>(
     name: &str,
     errors: &mut Vec<LumenError>,
@@ -929,73 +907,82 @@ fn in_template<T>(
     value
 }
 
-/// The metadata of each asset in `reads`, from `read`, or every error reading it gives.
-fn read_metadata(
-    reads: &BTreeMap<String, MetadataRead>,
-    read: &mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>,
-) -> Result<AssetMetadata, Vec<LumenError>> {
-    let mut errors = Vec::new();
-    let mut table = AssetMetadata::new();
-    for (name, MetadataRead { kind, reads }) in reads {
-        let located = |error: MediaError, at: &MediaLocation| {
-            LumenError::from(error.used_as(&[*kind], || at.clone()))
+impl Metadata<'_> {
+    fn read(
+        self,
+        reads: &BTreeMap<String, MetadataRead>,
+    ) -> Result<Option<AssetMetadata>, Vec<LumenError>> {
+        let Self::Read(read) = self else {
+            return Ok(reads.is_empty().then(AssetMetadata::new));
         };
-        match read(name, *kind) {
-            Ok(metadata) => {
-                for (builtin, at) in reads {
-                    if let Err(what) = metadata.value(*builtin) {
-                        let error = MediaError::decode(name, format!("its metadata has no {what}"));
-                        errors.push(located(error, at));
+        let mut errors = Vec::new();
+        let mut table = AssetMetadata::new();
+        for (name, MetadataRead { kind, reads }) in reads {
+            let located = |error: MediaError, at: &MediaLocation| {
+                LumenError::from(error.used_as(&[*kind], || at.clone()))
+            };
+            match read(name, *kind) {
+                Ok(metadata) => {
+                    for (builtin, at) in reads {
+                        if let Err(what) = metadata.value(*builtin) {
+                            let error =
+                                MediaError::decode(name, format!("its metadata has no {what}"));
+                            errors.push(located(error, at));
+                        }
                     }
+                    table.insert(name.clone(), metadata);
                 }
-                table.insert(name.clone(), metadata);
+                Err(error) => errors.push(located(error, &reads[0].1)),
             }
-            Err(error) => errors.push(located(error, &reads[0].1)),
         }
+        end_phase(&mut errors)?;
+        Ok(Some(table))
     }
-    end_phase(&mut errors)?;
-    Ok(table)
 }
 
-/// Sets the values the root's load expressions give with the builder's metadata. Without it, one
-/// that reads metadata gives 1 and nothing evaluates its calls. A template without a timeline of
-/// its own then takes the root's duration.
-fn set_load_values(builder: &mut CompositionBuilder) -> Result<(), Vec<LumenError>> {
-    let ctx = builder.scene.load_context(builder.metadata.as_ref());
-    let mut values = Vec::new();
-    let mut errors = Vec::new();
-    for (pointer, expression) in &builder.load_expressions {
-        let target = Target::at(pointer);
-        let value = match ctx.metadata {
-            None if timing::reads_metadata(expression) => Ok(1.0),
-            _ => timing::value(target, expression, &ctx),
-        };
-        match value {
-            Ok(value) => values.push((target, value)),
-            Err(error) => errors.push(error),
-        }
-    }
-    end_phase(&mut errors)?;
-    for (target, value) in values {
-        match target {
-            Target::Duration => builder.scene.timeline.duration_frames = value as u32,
-            Target::ClipDuration(index) => {
-                let clip = &mut (builder.audio.as_mut())
-                    .expect("the clip is in the root's audio")
-                    .clips[index];
-                if let AudioContent::Media(media) = &mut clip.content {
-                    media.duration_seconds = value;
+impl CompositionBuilder {
+    /// Preflight uses a positive placeholder for durations that need missing metadata.
+    fn apply_metadata(
+        &mut self,
+        reads: &BTreeMap<String, MetadataRead>,
+        metadata: Metadata<'_>,
+    ) -> Result<(), Vec<LumenError>> {
+        self.metadata = metadata.read(reads)?;
+        let ctx = self.scene.load_context(self.metadata.as_ref());
+        let mut errors = Vec::new();
+        for (pointer, expression) in &self.load_expressions {
+            let target = Target::at(pointer);
+            let value = if ctx.metadata.is_none() && timing::reads_metadata(expression) {
+                1.0
+            } else {
+                match target.value(expression, &ctx) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
+                    }
+                }
+            };
+            match target {
+                Target::Duration => self.scene.timeline.duration_frames = value as u32,
+                Target::ClipDuration(index) => {
+                    let clip = &mut (self.audio.as_mut())
+                        .expect("the clip is in the root's audio")
+                        .clips[index];
+                    if let AudioContent::Media(media) = &mut clip.content {
+                        media.duration_seconds = value;
+                    }
                 }
             }
         }
-    }
-    let duration_frames = builder.scene.timeline.duration_frames;
-    for template in builder.compositions.values_mut() {
-        if !template.has_duration {
-            template.scene.timeline.duration_frames = duration_frames;
+        let duration_frames = self.scene.timeline.duration_frames;
+        for template in self.compositions.values_mut() {
+            if !template.has_duration {
+                template.scene.timeline.duration_frames = duration_frames;
+            }
         }
+        end_phase(&mut errors)
     }
-    Ok(())
 }
 
 fn end_phase(errors: &mut Vec<LumenError>) -> Result<(), Vec<LumenError>> {

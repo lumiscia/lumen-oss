@@ -171,19 +171,19 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
     assert_eq!(asked, expected);
     let (prepared, prepared_asked) = prepare_and_load(&root);
     assert_eq!(prepared_asked, expected);
-    assert_eq!(
-        prepared.unwrap().fingerprint(),
-        composition.as_ref().unwrap().fingerprint()
-    );
-
     let composition = composition.unwrap();
+    let prepared = prepared.unwrap();
+    assert_eq!(prepared.fingerprint(), composition.fingerprint());
     assert_eq!(dependencies.inventory, composition.media_dependencies());
     assert_eq!(composition.timeline().duration_frames, 301);
-    let crate::audio::AudioContent::Media(song) = &composition.audio().unwrap().clips[0].content
-    else {
-        panic!("a clip of media");
-    };
-    assert_eq!(song.duration_seconds, 4.2005);
+    for composition in [&composition, &prepared] {
+        let crate::audio::AudioContent::Media(song) =
+            &composition.audio().unwrap().clips[0].content
+        else {
+            panic!("a clip of media");
+        };
+        assert_eq!(song.duration_seconds, 4.2005);
+    }
     assert_eq!(param(&composition, 1, "paint"), json!([10, 0, 0, 255]));
 }
 
