@@ -122,6 +122,34 @@ impl GpuSettings {
         }
     }
 
+    pub(crate) async fn open<T>(
+        &self,
+        create: impl AsyncFn(&Self) -> Result<(Renderer, T)>,
+    ) -> Result<(Renderer, T)> {
+        let opened = create(self).await?;
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        if let Some(seed) = &self.pipeline_seed {
+            let (mut renderer, extra) = opened;
+            match seed.open(&renderer.device).await {
+                Ok(cache) => {
+                    renderer.pipeline_cache = cache;
+                    return Ok((renderer, extra));
+                }
+                Err(error) => {
+                    // A failed allocation invalidates the device, including shared video handles.
+                    drop((extra, renderer));
+                    tracing::warn!(target: "lumen_gpu", %error, "retrying without Vulkan pipeline cache");
+                    return create(&Self {
+                        pipeline_seed: None,
+                        ..self.clone()
+                    })
+                    .await;
+                }
+            }
+        }
+        Ok(opened)
+    }
+
     pub(crate) fn required_features(&self, _adapter: &wgpu::Adapter) -> wgpu::Features {
         #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
         if self.pipeline_seed.is_some() {
@@ -156,6 +184,10 @@ impl Renderer {
 
     /// Creates a renderer that reads no environment variables.
     pub async fn new_with_settings(settings: &GpuSettings) -> Result<Self> {
+        Ok(settings.open(Self::open_device).await?.0)
+    }
+
+    async fn open_device(settings: &GpuSettings) -> Result<(Self, ())> {
         let instance = wgpu::Instance::new(settings.instance_descriptor());
         let adapter = instance
             .request_adapter(&settings.adapter_options())
@@ -181,7 +213,10 @@ impl Renderer {
             })
             .await
             .context("create wgpu device")?;
-        Ok(Self::from_adapter(device, queue, adapter_info, settings))
+        Ok((
+            Self::from_device_with_adapter_info(device, queue, Some(adapter_info)),
+            (),
+        ))
     }
 
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
@@ -199,24 +234,6 @@ impl Renderer {
             adapter_info,
             #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
             pipeline_cache: None,
-        }
-    }
-
-    pub(crate) fn from_adapter(
-        device: wgpu::Device,
-        queue: wgpu::Queue,
-        info: wgpu::AdapterInfo,
-        _settings: &GpuSettings,
-    ) -> Self {
-        Self {
-            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-            pipeline_cache: _settings
-                .pipeline_seed
-                .as_ref()
-                .and_then(|seed| seed.open(&device)),
-            device,
-            queue,
-            adapter_info: Some(info),
         }
     }
 

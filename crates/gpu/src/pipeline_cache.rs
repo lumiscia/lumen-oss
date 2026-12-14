@@ -4,7 +4,7 @@ use std::{env, fs, io::Read, path::Path, sync::Arc};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::{Renderer, renderer::ValidationScope};
+use crate::Renderer;
 
 /// An empty cache collects built-in pipelines for export. A loaded seed belongs to one
 /// deployment and never comes from a composition or an asset.
@@ -56,11 +56,16 @@ impl PipelineSeed {
         Ok(Self(Some(data.into())))
     }
 
-    pub(crate) fn open(&self, device: &wgpu::Device) -> Option<wgpu::PipelineCache> {
+    pub(crate) async fn open(
+        &self,
+        device: &wgpu::Device,
+    ) -> Result<Option<wgpu::PipelineCache>, wgpu::Error> {
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
-            return None;
+            return Ok(None);
         }
-        let scope = ValidationScope::push(device);
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // SAFETY: The deployment pins the digest of a trusted wgpu get_data() export.
         // A fresh cache has no initial bytes. wgpu checks adapter and driver compatibility.
         let cache = unsafe {
@@ -70,12 +75,17 @@ impl PipelineSeed {
                 fallback: false,
             })
         };
-        if let Err(error) = scope.finish() {
+        let invalid = validation.pop().await;
+        let failed = internal.pop().await;
+        if let Some(error) = memory.pop().await.or(failed) {
+            return Err(error);
+        }
+        if let Some(error) = invalid {
             tracing::warn!(target: "lumen_gpu", %error, "incompatible Vulkan pipeline seed");
-            return None;
+            return Ok(None);
         }
         tracing::info!(target: "lumen_gpu", seeded = self.0.is_some(), "opened Vulkan pipeline cache");
-        Some(cache)
+        Ok(Some(cache))
     }
 }
 
@@ -109,6 +119,10 @@ mod tests {
         let digest = format!("{:x}", Sha256::digest(&data));
         assert!(PipelineSeed::read(&data[..data.len() - 1], &digest).is_err());
         let seed = PipelineSeed::read(data.as_slice(), &digest).unwrap();
-        assert!(seed.open(&renderer.device).is_some());
+        assert!(
+            pollster::block_on(seed.open(&renderer.device))
+                .unwrap()
+                .is_some()
+        );
     }
 }

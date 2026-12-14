@@ -66,6 +66,15 @@ impl Renderer {
         requirement: VideoRequirement,
         settings: &GpuSettings,
     ) -> Result<(Self, VulkanVideoDevice)> {
+        settings
+            .open(async |settings| Self::open_video_device(requirement, settings).await)
+            .await
+    }
+
+    async fn open_video_device(
+        requirement: VideoRequirement,
+        settings: &GpuSettings,
+    ) -> Result<(Self, VulkanVideoDevice)> {
         let mut instance_desc = settings.instance_descriptor();
         instance_desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(instance_desc);
@@ -109,7 +118,7 @@ impl Renderer {
             }
         };
         Ok((
-            Self::from_adapter(device, queue, adapter_info, settings),
+            Self::from_device_with_adapter_info(device, queue, Some(adapter_info)),
             video,
         ))
     }
