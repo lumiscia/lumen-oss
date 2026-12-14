@@ -526,6 +526,7 @@ impl FrameGraph {
             self.state.begin_frame();
             self.held.begin_frame();
             self.recorder.begin_frame();
+            self.recorder.begin_program_batch();
             let mut cx = FrameCx {
                 rec: &mut self.recorder,
                 st: &mut self.state,
@@ -556,13 +557,21 @@ impl FrameGraph {
             let text_uploads = cx.text_uploads;
             // A font loaded during the walk may have changed what it measured.
             if font_generation(media) == generation {
-                let raster = raster?;
+                let raster = match raster {
+                    Ok(raster) => raster,
+                    Err(error) => {
+                        self.recorder.abort_program_batch();
+                        return Err(error);
+                    }
+                };
+                self.recorder.finish_program_batch().map_err(gpu_error)?;
                 self.resolve(raster)?;
                 let captured = std::mem::take(&mut self.state.pending_captures);
                 self.state.captures.extend(captured);
                 self.state.trim(&mut self.recorder, &self.budgets);
                 return Ok(text_uploads);
             }
+            self.recorder.abort_program_batch();
             if rebinds == settings.max_rebinds {
                 return Err(internal(&format!(
                     "fonts kept loading while frame {frame} was recorded; its text bounds could not settle"
@@ -642,17 +651,23 @@ impl FrameGraph {
             .set_overrides(composition.blend_space().pipeline_overrides());
         // What an earlier compile built stays cached, and no frame in hand still needs it pinned.
         self.recorder.begin_frame();
+        self.recorder.begin_program_batch();
         let mut programs = Programs {
             rec: &mut self.recorder,
             st: &mut self.state,
             output_format,
             reads: OutputSet::default(),
         };
-        composition.try_for_each_recorded_node(|template, graph, node| {
+        let walked = composition.try_for_each_recorded_node(|template, graph, node| {
             programs.reads = reads_of(graph, node);
             node.programs(&mut programs)
                 .map_err(|error| in_scene(error, template))
-        })?;
+        });
+        if let Err(error) = walked {
+            self.recorder.abort_program_batch();
+            return Err(error);
+        }
+        self.recorder.finish_program_batch().map_err(gpu_error)?;
         Ok(())
     }
 

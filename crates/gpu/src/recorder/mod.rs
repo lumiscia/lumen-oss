@@ -26,7 +26,7 @@ pub use program::{
     DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, MAX_EXTRA_TARGETS, PipelineOverrides,
     RenderTargetSpec,
 };
-use program::{ProgramEntry, ProgramKey, StaticShader};
+use program::{PendingProgram, ProgramKey, ProgramSlot, StaticShader};
 
 type Result<T, E = FrameError> = std::result::Result<T, E>;
 
@@ -299,11 +299,15 @@ pub struct Recorder {
     frame_textures: Vec<FrameTexture>,
     /// The widest or tallest texture acquired since it was last replaced.
     largest_texture: Size,
-    programs: Vec<Option<ProgramEntry>>,
+    programs: Vec<Option<ProgramSlot>>,
     program_keys: foldhash::HashMap<ProgramKey, ProgramRef>,
     /// Programs of `'static` shaders by their source. A `'static` shader isn't guaranteed one
     /// address, so a second key for the same program finds it here.
     static_shaders: foldhash::HashMap<&'static str, StaticShader>,
+    /// Whether `'static` program misses queue into `pending_programs` to compile in parallel at
+    /// [`Self::finish_program_batch`].
+    batching_programs: bool,
+    pending_programs: Vec<PendingProgram>,
     /// The values programs are built with for the pipeline-overridable constants they declare.
     overrides: PipelineOverrides,
     samplers: Vec<(u64, wgpu::Sampler)>,
@@ -360,6 +364,8 @@ impl Recorder {
             programs: Vec::new(),
             program_keys: foldhash::HashMap::default(),
             static_shaders: foldhash::HashMap::default(),
+            batching_programs: false,
+            pending_programs: Vec::new(),
             overrides: &[],
             samplers: Vec::new(),
             buffers: Vec::new(),
@@ -418,11 +424,15 @@ impl Recorder {
     }
 
     pub fn program_count(&self) -> usize {
-        self.programs.iter().flatten().count()
+        self.programs
+            .iter()
+            .filter(|slot| matches!(slot, Some(ProgramSlot::Ready(_))))
+            .count()
     }
 
     /// Starts recording a frame, discarding what an abandoned frame recorded.
     pub fn begin_frame(&mut self) {
+        self.abort_program_batch();
         self.frame += 1;
         self.passes.clear();
         self.frame_textures.clear();
@@ -621,6 +631,7 @@ impl Recorder {
     /// [`Self::release_all`], keeping the programs of `'static` shaders, whose refs stay valid.
     /// Runtime shaders' programs go with the rest.
     pub fn release_keeping_programs(&mut self) {
+        self.abort_program_batch();
         for entry in self.entries.drain(..).flatten() {
             if Arc::strong_count(&entry.texture) == 1 {
                 entry.texture.destroy();
@@ -635,7 +646,7 @@ impl Recorder {
         self.adopted_bytes = 0;
         self.frame_textures = Vec::new();
         for program in &mut self.programs {
-            if program.as_ref().is_some_and(|program| program.dynamic) {
+            if matches!(program, Some(ProgramSlot::Ready(entry)) if entry.dynamic) {
                 *program = None;
             }
         }
