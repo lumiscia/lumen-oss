@@ -393,6 +393,15 @@ decode needs more than the 512 MiB the decoder allows one image still fails as
 `media.too_large` before any reduction, as does a JPEG or BMP declaring more than 1024 pixels per
 byte of its file. This limit can reject a valid run-length encoded BMP with large skipped regions.
 
+Concurrent requests for the same resolved path and media kind share one open in a
+`LocalMediaStore`. A failed open can be retried. The store keeps decoded images for its lifetime.
+
+Rust hosts can set `LocalMediaStore::with_image_memory_limit(bytes)` to budget cached image
+samples together with estimated file, decode, orientation and conversion buffers for concurrent
+opens. An open that would exceed the budget fails with `media.too_large`. Changing the budget
+preserves cached images and their charges. Decoder scratch space, color profiles and GPU textures
+are outside this accounting. The aggregate budget is off by default.
+
 The engine asks again on each frame that uses a source, to see whether its identity changed, so a
 store should resolve an opened source cheaply and let font, model and environment resolvers read
 their bytes only when asked. A source the store doesn't have fails as `media.not_found`, which for
