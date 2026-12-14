@@ -3,7 +3,41 @@
 
 mod support;
 
+use std::path::Path;
+
 use lumen_ffmpeg::InputContext;
+
+/// A B-frame HEVC clip with an open GOP.
+const HEVC: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../engine/tests/fixtures/open_gop.mp4"
+);
+
+/// Checks that `stream`'s indexed times are present exactly when `indexed`, and then equal to its
+/// packet times in decode order.
+fn check(path: &Path, stream: Option<usize>, indexed: bool) {
+    let mut input = InputContext::open(path.to_string_lossy()).expect("open");
+    let stream = stream.unwrap_or_else(|| {
+        input
+            .best_video_stream()
+            .expect("video stream")
+            .stream_index
+    });
+    let times = input
+        .indexed_presentation_times(stream)
+        .expect("restore input");
+    let name = path.display();
+    assert_eq!(times.is_some(), indexed, "{name}");
+    let mut packets = Vec::new();
+    while let Some(packet) = input.read_packet().expect("read packet") {
+        if packet.stream_index() == stream {
+            packets.extend(packet.pts());
+        }
+    }
+    if let Some(times) = times {
+        assert_eq!(times, packets, "{name}");
+    }
+}
 
 /// B-frame MP4s with a dropped sample. One has an empty edit. One's edit starts a third of a frame
 /// before its first picture, which FFmpeg still presents at zero. Their H.264 times match their
@@ -54,43 +88,65 @@ fn reordered_mp4_times_match_its_packets() {
             file[at..at + 4].copy_from_slice(&166_i32.to_be_bytes());
             std::fs::write(&path, file).expect("write clip");
         }
-        let mut input = InputContext::open(path.to_string_lossy()).expect("open");
-        let stream = input
-            .best_video_stream()
-            .expect("video stream")
-            .stream_index;
-        let times = input
-            .indexed_presentation_times(stream)
-            .expect("restore input");
-        assert_eq!(times.is_some(), indexed, "{name}");
-        let mut packets = Vec::new();
-        while let Some(packet) = input.read_packet().expect("read packet") {
-            if packet.stream_index() == stream {
-                packets.extend(packet.pts());
-            }
-        }
-        let Some(mut times) = times else { continue };
-        times.sort_unstable();
-        packets.sort_unstable();
-        assert_eq!(times, packets, "{name}");
+        check(&path, None, indexed);
         if name == "early_edit" {
-            assert_eq!(packets[0], 0);
-            drop(input);
-
-            // A second track can reference the same samples with independent timing.
+            // A second track can reference the same samples with its own composition offsets.
             let mut file = std::fs::read(&path).expect("read movie");
-            let at = |tag: &[u8]| file.windows(4).position(|w| w == tag).expect("box") - 4;
-            let (moov, trak, id) = (at(b"moov"), at(b"trak"), at(b"tkhd") + 20);
+            let at =
+                |file: &[u8], tag: &[u8]| file.windows(4).position(|w| w == tag).expect("box") - 4;
+            let (moov, trak) = (at(&file, b"moov"), at(&file, b"trak"));
             let size = |pos| u32::from_be_bytes(file[pos..pos + 4].try_into().unwrap());
             let (movie_size, len) = (size(moov), size(trak));
             let mut extra = file[trak..trak + len as usize].to_vec();
-            extra[id - trak..id - trak + 4].copy_from_slice(&2u32.to_be_bytes());
+            let id = at(&extra, b"tkhd") + 20;
+            extra[id..id + 4].copy_from_slice(&2u32.to_be_bytes());
+            let offset = at(&extra, b"ctts") + 20;
+            let first = u32::from_be_bytes(extra[offset..offset + 4].try_into().unwrap());
+            extra[offset..offset + 4].copy_from_slice(&(first + 50).to_be_bytes());
             file[moov..moov + 4].copy_from_slice(&(movie_size + len).to_be_bytes());
             file.splice(trak..trak, extra);
             std::fs::write(&path, file).expect("write second track");
-            let mut input = InputContext::open(path.to_string_lossy()).expect("open tracks");
-            assert!(input.indexed_presentation_times(0).unwrap().is_some());
-            assert!(input.indexed_presentation_times(1).unwrap().is_none());
+            check(&path, Some(0), true);
+            check(&path, Some(1), true);
         }
+    }
+}
+
+/// HEVC with a dropped picture each second, rotated and with sound in a MOV, as phones record it,
+/// has indexed times with its moov at either end. Negative composition offsets have none.
+#[test]
+fn reordered_hevc_movie_times_match_its_packets() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let cases: [(&str, &[&str], bool); 3] = [
+        ("moov_last", &[], true),
+        ("moov_first", &["-movflags", "faststart"], true),
+        ("negative", &["-movflags", "negative_cts_offsets"], false),
+    ];
+    for (name, extra, indexed) in cases {
+        let path = dir.path().join(format!("{name}.mov"));
+        let mut args = vec![
+            "-display_rotation",
+            "90",
+            "-i",
+            HEVC,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=3",
+            "-c:v",
+            "copy",
+            "-bsf:v",
+            "setts=pts=PTS+floor(PTS/15360)*512:dts=DTS+floor(DTS/15360)*512",
+            "-c:a",
+            "aac",
+            "-tag:v",
+            "hvc1",
+            "-shortest",
+        ];
+        args.extend(extra);
+        if !support::ffmpeg(&args, &path) {
+            continue;
+        }
+        check(&path, None, indexed);
     }
 }
