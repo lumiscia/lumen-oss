@@ -91,12 +91,24 @@ fn parse(root: &Value) -> (Parsed, Vec<(String, AssetKind)>) {
         asked.borrow_mut().push((name.to_string(), kind));
         Ok(metadata(name))
     });
-    let parsed = parsed.map_err(|error| {
-        (error.diagnostics().iter())
-            .map(|d| format!("{} {}: {}", d.code, d.path, d.message))
-            .collect()
+    (parsed.map_err(lines), asked.into_inner())
+}
+
+/// `root` prepared, then loaded as [`parse`] loads it.
+fn prepare_and_load(root: &Value) -> (Parsed, Vec<(String, AssetKind)>) {
+    let (_, prepared) = Dependencies::with_composition(root.clone()).unwrap();
+    let mut asked = Vec::new();
+    let loaded = prepared.load(&mut |name, kind| {
+        asked.push((name.to_string(), kind));
+        Ok(metadata(name))
     });
-    (parsed, asked.into_inner())
+    (loaded.map_err(lines), asked)
+}
+
+fn lines(error: super::ParseError) -> Vec<String> {
+    (error.diagnostics().iter())
+        .map(|d| format!("{} {}: {}", d.code, d.path, d.message))
+        .collect()
 }
 
 /// Param `param` of root node `node` at frame 0.
@@ -153,11 +165,16 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
         ("song", AssetKind::Audio),
     ]
     .map(|(name, kind)| (name.to_string(), kind));
-    let (dependencies, prepared) = Dependencies::with_composition(&root).unwrap();
+    let dependencies = dependencies(&root).unwrap();
     assert_eq!(dependencies.metadata, BTreeMap::from(expected.clone()));
-    assert!(prepared.is_none());
     let (composition, asked) = parse(&root);
     assert_eq!(asked, expected);
+    let (prepared, prepared_asked) = prepare_and_load(&root);
+    assert_eq!(prepared_asked, expected);
+    assert_eq!(
+        prepared.unwrap().fingerprint(),
+        composition.as_ref().unwrap().fingerprint()
+    );
 
     let composition = composition.unwrap();
     assert_eq!(dependencies.inventory, composition.media_dependencies());
@@ -176,10 +193,44 @@ fn dependencies_give_the_loaded_composition_when_it_reads_no_metadata() {
         json!([{ "id": 1, "type": "media_in", "params": { "source": "film" } }]),
         json!({}),
     );
-    let prepared = Dependencies::with_composition(&root).unwrap().1.unwrap();
-    let loaded = parse(&root).0.unwrap();
+    let (prepared, asked) = prepare_and_load(&root);
+    let (prepared, loaded) = (prepared.unwrap(), parse(&root).0.unwrap());
+    assert!(asked.is_empty());
     assert_eq!(prepared.fingerprint(), loaded.fingerprint());
     assert!(prepared.metadata().is_some());
+}
+
+#[test]
+fn a_prepared_composition_fails_where_its_metadata_makes_a_direct_load_fail() {
+    let root = document(
+        json!([
+            { "id": 1, "type": "background", "params": {
+                "paint": "=rgb(255 / (media_width('logo') - 200), 0, 0)"
+            } },
+            { "id": 2, "type": "clip", "params": {
+                "composition": "card",
+                "props": { "film": "film", "len": "=1 / (media_frames('film') - 90)" }
+            } }
+        ]),
+        json!({
+            "compositions": { "card": card(json!([])) },
+            "audio": {
+                "tracks": [{ "id": "t" }],
+                "clips": [{
+                    "id": "s", "source": "song", "track_id": "t", "start_seconds": 0,
+                    "duration_seconds": "=media_duration('song') / 1e9"
+                }]
+            }
+        }),
+    );
+    let direct = parse(&root).0.unwrap_err();
+    assert!(
+        matches!(direct.as_slice(), [paint, len, song]
+            if paint.contains("/nodes/0/params/paint") && len.contains("/props/len")
+                && song.contains("one sample")),
+        "{direct:?}"
+    );
+    assert_eq!(prepare_and_load(&root).0.unwrap_err(), direct);
 }
 
 #[test]

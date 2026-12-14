@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::{
-    AssetKind, Found, MediaInventory, MediaLocation, Metadata, ParseError, SourceChecker, load,
-    no_metadata, read_document,
+    AssetKind, Found, Loaded, MediaInventory, MediaLocation, MediaMetadata, Metadata, ParseError,
+    SourceChecker, load, no_metadata, read_document, read_metadata, set_load_values,
 };
 use crate::{
-    composition::{Composition, can_read_as},
+    composition::{Composition, MetadataCheck, MetadataRead, can_read_as},
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{At, LumenError, MediaError, MediaFailure, Warning, WarningKind},
     media::{InventoryBuilder, walk_media},
@@ -29,28 +29,89 @@ pub struct Dependencies {
 /// Reports errors that [`super::parse_value_with_metadata`] would find regardless of the
 /// supplied metadata. No `media_*` call is evaluated.
 pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
-    Dependencies::with_composition(root).map(|(dependencies, _)| dependencies)
+    prepare(root).map(|(dependencies, _)| dependencies)
+}
+
+fn prepare(root: &Value) -> Result<(Dependencies, Loaded), ParseError> {
+    let mut inventory = InventoryBuilder::default();
+    let loaded = load(
+        root,
+        Metadata::Unchecked,
+        Some(&mut |assets, found| inventory.record(assets, found)),
+    )
+    .map_err(|errors| ParseError::new(root, errors))?;
+    let dependencies = Dependencies {
+        inventory: inventory.result,
+        metadata: (loaded.reads.iter())
+            .map(|(name, read)| (name.clone(), read.kind))
+            .collect(),
+        assets: loaded.composition.assets().clone(),
+    };
+    Ok((dependencies, loaded))
 }
 
 impl Dependencies {
-    /// [`dependencies`], with the composition [`super::parse_value_with_metadata`] gives when
-    /// `root` reads no metadata, so a host loads it without reading `root` again.
-    pub fn with_composition(root: &Value) -> Result<(Self, Option<Composition>), ParseError> {
-        let mut inventory = InventoryBuilder::default();
-        let (composition, metadata) = load(
+    /// [`dependencies`], with the composition prepared to load once the host has its media, so
+    /// the host loads it without reading `root` again.
+    pub fn with_composition(root: Value) -> Result<(Self, PreparedComposition), ParseError> {
+        let (
+            dependencies,
+            Loaded {
+                composition,
+                reads,
+                unchecked,
+            },
+        ) = prepare(&root)?;
+        let metadata = (!reads.is_empty()).then_some(PendingMetadata {
             root,
-            Metadata::Unchecked,
-            Some(&mut |assets, found| inventory.record(assets, found)),
-        )
-        .map_err(|errors| ParseError::new(root, errors))?;
-        let dependencies = Self {
-            inventory: inventory.result,
-            metadata: (metadata.iter())
-                .map(|(name, read)| (name.clone(), read.kind))
-                .collect(),
-            assets: composition.assets().clone(),
+            reads,
+            unchecked,
+        });
+        Ok((
+            dependencies,
+            PreparedComposition {
+                composition,
+                metadata,
+            },
+        ))
+    }
+}
+
+/// A composition read and checked before its media loads, by [`Dependencies::with_composition`].
+pub struct PreparedComposition {
+    /// Built without metadata when [`Self::metadata`] is pending: each load expression that
+    /// reads it gave 1, and it never renders as it is.
+    composition: Composition,
+    metadata: Option<PendingMetadata>,
+}
+
+/// What loading a prepared composition that reads metadata needs.
+struct PendingMetadata {
+    /// The document, which errors are located in.
+    root: Value,
+    reads: BTreeMap<String, MetadataRead>,
+    unchecked: Vec<MetadataCheck>,
+}
+
+impl PreparedComposition {
+    /// The composition [`super::parse_value_with_metadata`] gives with `metadata`, or its errors.
+    /// `metadata` is asked once for each asset the `media_*` calls read and for no other. Only
+    /// what reads the metadata is evaluated and checked again.
+    pub fn load(
+        self,
+        metadata: &mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>,
+    ) -> Result<Composition, ParseError> {
+        let Some(pending) = self.metadata else {
+            return Ok(self.composition);
         };
-        Ok((dependencies, metadata.is_empty().then_some(composition)))
+        read_metadata(&pending.reads, metadata)
+            .and_then(|table| {
+                self.composition.resolve(&pending.unchecked, |parts| {
+                    parts.metadata = Some(table);
+                    set_load_values(parts)
+                })
+            })
+            .map_err(|errors| ParseError::new(&pending.root, errors))
     }
 }
 
@@ -126,7 +187,7 @@ fn check_loaded(
         metadata,
         Some(&mut |_, found| uses.push(found.into_owned())),
     ) {
-        Ok((composition, _)) => diagnostics(&composition, root, &uses, fonts, sources),
+        Ok(Loaded { composition, .. }) => diagnostics(&composition, root, &uses, fonts, sources),
         Err(errors) => ParseError::new(root, errors).into_diagnostics(),
     }
 }
