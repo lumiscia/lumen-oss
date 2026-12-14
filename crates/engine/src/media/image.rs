@@ -87,7 +87,10 @@ impl Reservation<'_> {
         }
         let file = File::open(source).map_err(failure)?;
         let length = file.metadata().map_err(failure)?.len();
-        let mut reader = BufReader::new(file);
+        // Charge the reader even when a stream blocks before its first byte.
+        let staging = if length == 0 { 8192 } else { length.min(8192) };
+        self.resize(source, staging.saturating_add(length))?;
+        let mut reader = BufReader::with_capacity(staging as usize, file);
         let mut encoded = Vec::new();
         // The length is a hint. A stream may report zero and a regular file may grow.
         loop {
@@ -98,7 +101,9 @@ impl Reservation<'_> {
             }
             if encoded.capacity() - encoded.len() < count {
                 let needed = length.max((encoded.len() + count) as u64);
-                self.resize(source, needed)?;
+                if needed > length {
+                    self.resize(source, staging.saturating_add(needed))?;
+                }
                 let size = usize::try_from(needed).unwrap_or(usize::MAX);
                 encoded
                     .try_reserve_exact(size - encoded.len())
