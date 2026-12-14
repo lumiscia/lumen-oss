@@ -2,4 +2,4 @@
 "@lumiscia/lumen-preview": patch
 ---
 
-Make `multimerge` composite eight layers per pass and write only the texels a pass changes, as a list of rectangles rather than one box around them. Stacks of scattered or moving layers now do a fraction of the GPU work and hold less memory, with the same output.
+Reduce GPU work in `multimerge` by drawing separate regions together and updating only the portions of the stack that changed. Overlapping groups keep their rounding boundaries, and downstream effects receive the compact layer bounds.

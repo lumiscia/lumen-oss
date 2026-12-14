@@ -778,14 +778,13 @@ fn multimerge_of_many_layers_matches_a_chain_of_merges() {
             _ => shape(index, [(20 * index) % 240, (9 * index) % 118], [10, 10]),
         })
         .collect();
-    let bars: Vec<Value> = (0..40)
-        .map(|index: u32| {
-            let step = index / 2;
-            if index.is_multiple_of(2) {
-                shape(index, [8 + 32 * (step % 8), 0], [4, 128])
-            } else {
-                shape(index, [0, 4 + 32 * (step % 4)], [256, 4])
-            }
+    let bars: Vec<Value> = (0..23)
+        .map(|index: u32| match index {
+            0 => shape(index, [0, 0], [256, 128]),
+            _ => match (index - 1) % 11 {
+                x @ 0..=6 => shape(index, [8 + 32 * x, 0], [4, 128]),
+                y => shape(index, [0, 8 + 32 * (y - 7)], [256, 4]),
+            },
         })
         .collect();
     let gpu = gpu();
