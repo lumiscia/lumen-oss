@@ -128,11 +128,18 @@ export async function probeAudio(
   }
 }
 
-/** The sound of an indexed movie, with every packet time relative to its picture. */
+/**
+ * The sound of an indexed movie, with every packet time relative to its picture. A sound track the
+ * index left out is `track_not_decodable`, though the picture still plays.
+ */
 export function audioIndexOf(index: MediaIndex): AudioIndex {
   if (!index.hasAudio()) {
     const reason = index.unsupportedAudio();
-    if (reason) throw new LumenMediaError("unsupported_container", `Unsupported audio: ${reason}`);
+    if (reason) {
+      throw new LumenMediaError("track_not_decodable", `unsupported audio track: ${reason}`, {
+        found: "video",
+      });
+    }
     throw new LumenMediaError("no_audio_track", "the file has no audio track", { found: "video" });
   }
   return {

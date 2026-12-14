@@ -55,6 +55,9 @@ struct WebmSpec {
     unknown_sizes: bool,
     video_codec: &'static [u8],
     track_extra: Vec<u8>,
+    audio_codec: &'static [u8],
+    audio_private: Vec<u8>,
+    audio_extra: Vec<u8>,
     /// Children of the Video element after its size and alpha mode.
     video_extra: Vec<u8>,
     second_cluster: Vec<Vec<u8>>,
@@ -67,6 +70,9 @@ impl Default for WebmSpec {
             unknown_sizes: false,
             video_codec: b"V_VP9",
             track_extra: Vec::new(),
+            audio_codec: b"A_OPUS",
+            audio_private: opus_head(),
+            audio_extra: Vec::new(),
             video_extra: Vec::new(),
             second_cluster: vec![
                 ebml::el(0xa3, &[&ebml::block(1, 0, 0x80, &VP9_KEY)]),
@@ -120,10 +126,11 @@ fn webm_file(spec: &WebmSpec) -> Vec<u8> {
         &[
             &uint(0xd7, 2),
             &uint(0x83, 2),
-            &el(0x86, &[b"A_OPUS"]),
-            &el(0x63a2, &[&opus_head()]),
+            &el(0x86, &[spec.audio_codec]),
+            &el(0x63a2, &[&spec.audio_private]),
             &uint(0x56aa, 6_500_000),
             &uint(0x56bb, 80_000_000),
+            &spec.audio_extra,
         ],
     );
     let tracks = el(0x1654_ae6b, &[&video, &audio]);
@@ -424,6 +431,96 @@ fn webm_rejects_unsupported_input_explicitly() {
         ..WebmSpec::default()
     });
     assert!(!webm::open(&file).unwrap().video.packets[2].key);
+}
+
+#[test]
+fn webm_leaves_out_unsupported_sound_and_keeps_the_picture() {
+    let surround = {
+        let mut head = opus_head();
+        head[9] = 6;
+        head[18] = 1;
+        head.extend([4, 2, 0, 4, 1, 2, 3, 5]);
+        head
+    };
+    for (spec, reason) in [
+        (
+            WebmSpec {
+                audio_codec: b"A_VORBIS",
+                ..WebmSpec::default()
+            },
+            "WebM audio other than Opus",
+        ),
+        (
+            WebmSpec {
+                audio_extra: ebml::el(0x6d80, &[]),
+                ..WebmSpec::default()
+            },
+            "compressed or encrypted WebM tracks",
+        ),
+        (
+            WebmSpec {
+                audio_private: surround,
+                ..WebmSpec::default()
+            },
+            "Opus other than mono or stereo",
+        ),
+    ] {
+        let movie = webm::open(&webm_file(&spec)).unwrap();
+        assert!(movie.audio.is_none(), "{reason}");
+        assert_eq!(movie.unsupported_audio, Some(reason));
+        assert_eq!(pts(&movie.video.packets), [0, 33, 67]);
+    }
+    let supported = webm::open(&webm_file(&WebmSpec::default())).unwrap();
+    assert_eq!(supported.unsupported_audio, None);
+    for (index, value) in [(9, 0), (18, 1)] {
+        let mut spec = WebmSpec::default();
+        spec.audio_private[index] = value;
+        assert!(matches!(
+            webm::open(&webm_file(&spec)),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let mut matrix = WebmSpec::default();
+    matrix.audio_private[9] = 4;
+    matrix.audio_private[18] = 3;
+    matrix.audio_private.extend([2, 2]);
+    matrix.audio_private.extend([0, 0x40].repeat(16));
+    assert!(
+        webm::open(&webm_file(&matrix))
+            .unwrap()
+            .unsupported_audio
+            .is_some()
+    );
+    matrix.audio_private[9] = 2;
+    assert!(matches!(
+        webm::open(&webm_file(&matrix)),
+        Err(Error::Invalid(_))
+    ));
+    matrix.audio_private[9] = 4;
+    matrix.audio_private.pop();
+    assert!(matches!(
+        webm::open(&webm_file(&matrix)),
+        Err(Error::Invalid(_))
+    ));
+    let unknown_size = WebmSpec {
+        audio_codec: b"A_VORBIS",
+        audio_extra: vec![0xec, 0xff],
+        ..WebmSpec::default()
+    };
+    assert!(matches!(
+        webm::open(&webm_file(&unknown_size)),
+        Err(Error::Unsupported(
+            "unknown-size element inside a block or header"
+        ))
+    ));
+    let corrupt = WebmSpec {
+        audio_private: b"OpusTail".to_vec(),
+        ..WebmSpec::default()
+    };
+    assert_eq!(
+        webm::open(&webm_file(&corrupt)).unwrap_err(),
+        Error::Invalid("OpusHead")
+    );
 }
 
 #[test]

@@ -82,7 +82,7 @@ fn check_packets(name: &str, track: &Track, stream: char, origin: f64, lead: i64
 }
 
 /// Every committed CSV is compared with the index, and a fixture has an audio CSV exactly when
-/// it has sound.
+/// it has sound the index reads.
 #[test]
 fn every_packet_matches_ffprobe() {
     let mut compared = Vec::new();
@@ -98,6 +98,7 @@ fn every_packet_matches_ffprobe() {
         "ntsc.mp4",
         "vp9.webm",
         "alpha.webm",
+        "vorbis.webm",
     ] {
         let movie = open(name, &fixture(name));
         // The index starts both tracks at the first picture shown; FFmpeg keeps the container's
@@ -339,6 +340,17 @@ fn sound_without_a_video_track_is_audio_only() {
         Indexer::new(wav.len() as u64).feed(&wav).err(),
         Some(Error::AudioOnly)
     );
+}
+
+/// A WebM picture plays without sound the index doesn't read. `every_packet_matches_ffprobe`
+/// compares its packets.
+#[test]
+fn webm_picture_with_unsupported_sound_is_indexed() {
+    let movie = open("vorbis.webm", &fixture("vorbis.webm"));
+    assert!(movie.audio.is_none());
+    assert_eq!(movie.unsupported_audio, Some("WebM audio other than Opus"));
+    assert_eq!(movie.frames(), 30);
+    assert!(movie.seek_frame(29).is_some());
 }
 
 /// A movie whose first box size happens to read as an audio signature is still a movie.

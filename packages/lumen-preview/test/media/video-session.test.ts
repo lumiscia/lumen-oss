@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LumenMediaError } from "../../src/media/errors.js";
+import { LumenMediaError, toMediaError } from "../../src/media/errors.js";
 import { openIndexedMedia } from "../../src/media/indexed-media.js";
 import { DEFAULT_BLOB_CACHE_BYTES, DEFAULT_URL_CACHE_BYTES } from "../../src/media/source.js";
 import type { MediaSourceDefaults } from "../../src/media/source.js";
@@ -385,6 +385,32 @@ describe("VideoSession audio index", () => {
     await session.loadMetadata();
 
     await expect(session.audioIndex(signal)).rejects.toMatchObject({ code: "no_audio_track" });
+    session.dispose();
+  });
+
+  it("names a sound track the index left out while the picture still plays", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.hasAudio = () => false;
+    index.unsupportedAudio = () => "WebM audio other than Opus";
+    const session = createSession();
+    await session.loadMetadata();
+    const error = await session.audioIndex(signal).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({
+      code: "track_not_decodable",
+      found: "video",
+      message: "unsupported audio track: WebM audio other than Opus",
+    });
+    expect(
+      errorMediaFailure(
+        toMediaError("decode_failed", "clip", "not loaded", error, { wanted: ["audio"] }),
+      ),
+    ).toMatchObject({
+      code: "media.unsupported",
+      found: "video",
+      source: "clip",
+      wanted: ["audio"],
+    });
     session.dispose();
   });
 

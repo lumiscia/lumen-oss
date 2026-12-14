@@ -7,9 +7,10 @@
 //! call for a WASM boundary.
 //!
 //! Every reader rejects input outside its documented subset with [`Error::Unsupported`] instead
-//! of guessing. Track timelines start at zero. Keep preroll packets for decoding. Clip decoded
-//! PCM to `[start, duration)` in track ticks, including the audible part of a packet that straddles
-//! either end of an edit.
+//! of guessing, except a sound track, which is left out and named in [`Movie::unsupported_audio`]
+//! so the picture still plays. Track timelines start at zero. Keep preroll packets for decoding.
+//! Clip decoded PCM to `[start, duration)` in track ticks, including the audible part of a packet
+//! that straddles either end of an edit.
 
 mod codec;
 pub mod mp4;
@@ -119,7 +120,7 @@ impl ColorTags {
 pub struct Movie {
     pub video: Track,
     pub audio: Option<Track>,
-    /// The movie can still supply picture when its sound codec is unsupported.
+    /// Why the first sound track was left out: it is well formed but outside the supported subset.
     pub unsupported_audio: Option<&'static str>,
     playback: playback::Playback,
 }

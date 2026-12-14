@@ -97,7 +97,7 @@ Browser video uses the Rust container index and WebCodecs. A video's optional `f
 | MP4 or QuickTime, not fragmented | H.264 Baseline, Main or High, 8-bit 4:2:0, in the first enabled video track          | AAC-LC, mono or stereo, in the first enabled sound track |
 | WebM or Matroska                 | VP9 profile 0 (8-bit 4:2:0), optionally with alpha, in the first enabled video track | Opus, mono or stereo, in the first enabled audio track   |
 
-Sound is optional in both. In an MP4, a sound track in another codec is skipped, so the file still plays as a picture but has no sound. In a WebM, an audio track that isn't Opus fails the whole file at indexing. Tracks with ContentEncodings, laced video, and MP4 edit lists other than one normal edit at rate 1, optionally after one empty edit, are refused.
+Sound is optional in both. A sound track in another codec or layout, or a WebM audio track with ContentEncodings, is skipped, so the file still plays as a picture but has no sound; asking for its sound is `media.unsupported`. Video tracks with ContentEncodings, laced video, and MP4 edit lists other than one normal edit at rate 1, optionally after one empty edit, are refused.
 
 Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
 

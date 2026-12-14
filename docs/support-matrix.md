@@ -117,7 +117,7 @@ What they all need:
 | Audio  | Whatever the browser's `decodeAudioData` reads.                                                                                                                                                                                                                                                   |
 | Images | Whatever the browser's `createImageBitmap` reads.                                                                                                                                                                                                                                                 |
 
-Anything else fails to load, such as other video codecs or profiles, fragmented MP4 and MPEG-TS. An MP4 sound track in another codec is skipped, so the file plays as a silent picture; a WebM audio track that isn't Opus fails the whole file. Only Chromium has been measured. The [preview README](../packages/lumen-preview/README.md) covers bindings, errors and range requests.
+Anything else fails to load, such as other video codecs or profiles, fragmented MP4 and MPEG-TS. A sound track in another codec or layout is skipped, so the file plays as a silent picture, and asking for its sound is `media.unsupported`. Only Chromium has been measured. The [preview README](../packages/lumen-preview/README.md) covers bindings, errors and range requests.
 
 ## CI Coverage
 
