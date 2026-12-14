@@ -29,16 +29,29 @@ interface FramePlan {
 /** The wasm controller, whose media comes from the bridge. */
 export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
   clearPlaybackRange(): void;
+  /** Drops the composition `prepareComposition` read. Given with the other two or not at all. */
+  discardPrepared?(): void;
   durationFrames(): number;
   fps(): number;
   height(): number;
   loadComposition(compositionJson: string): void;
+  /**
+   * Loads the composition `prepareComposition` read, once, with the media given since. Throws
+   * when none is prepared, and keeps the loaded composition when the load throws.
+   */
+  loadPrepared?(): void;
   outputHeight(): number;
   outputWidth(): number;
   /** The JSON of a `FramePlan` for the playhead. */
   planFrames(): string;
   mixAudio(pieces: Float64Array, frames: number): Float32Array;
   planAudio(): number | undefined;
+  /**
+   * Reads and checks a composition before its media loads, for `loadPrepared`, and gives what
+   * `mediaDependencies` does. A later preparation, a load and `clear` replace it. Throws, with
+   * `diagnostics`, on a composition the engine rejects.
+   */
+  prepareComposition?(compositionJson: string): PreviewInventory;
   removeAudioSource(id: string): void;
   renderNow(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<void>;
   setAudioSource(id: string, samples: Float32Array): void;
@@ -89,10 +102,17 @@ export interface LumenPreviewController {
     signal: AbortSignal,
   ): Promise<AudioIndex | undefined>;
   clear(): void;
+  /** Drops the composition `prepareComposition` read. */
+  discardPrepared(): void;
   durationFrames(): number;
   fps(): number;
   height(): number;
   loadComposition(compositionJson: string): void;
+  /**
+   * Loads the composition `prepareComposition` read, once, and keeps the loaded composition when
+   * it throws. Bindings without `prepareComposition` load `compositionJson` instead.
+   */
+  loadPrepared(compositionJson: string): void;
   /**
    * `frames` frames of the planned audio, interleaved stereo: `pieces` holds the output frame,
    * timeline sample and frames of each run of the timeline to play.
@@ -107,6 +127,11 @@ export interface LumenPreviewController {
    * changes only with the plan, or undefined for a composition without sound.
    */
   planAudio(): number | undefined;
+  /**
+   * Reads and checks a composition before its media loads, giving what `mediaDependencies` does
+   * and keeping it for `loadPrepared`. A later preparation, a load and `clear` replace it.
+   */
+  prepareComposition(compositionJson: string): PreviewInventory;
   /** Loads what the playhead's frame needs, then starts decoding the frames after it. */
   prepareFrame(): Promise<void>;
   registerFile(kind: FileMediaKind, sourceId: string, source: MediaSourceInput): Promise<void>;
@@ -144,6 +169,12 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
   class RuntimeLumenPreviewController implements LumenPreviewController {
     private readonly controller = new bindings.LumenPreviewController();
     private readonly bridge = new LumenMediaBridge(this.controller, bindings.MediaIndexer);
+    private readonly preparation =
+      this.controller.prepareComposition &&
+      this.controller.loadPrepared &&
+      this.controller.discardPrepared
+        ? this.controller
+        : undefined;
     /** Bumped to stop the decode-ahead started by an earlier `prepareFrame`. */
     private aheadGeneration = 0;
 
@@ -151,6 +182,10 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       this.controller.clear();
       this.bridge.clear();
       this.stopDecodeAhead();
+    }
+
+    discardPrepared(): void {
+      this.preparation?.discardPrepared?.();
     }
 
     durationFrames(): number {
@@ -170,6 +205,15 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       this.stopDecodeAhead();
     }
 
+    loadPrepared(compositionJson: string): void {
+      if (this.preparation?.loadPrepared) {
+        this.preparation.loadPrepared();
+      } else {
+        this.controller.loadComposition(compositionJson);
+      }
+      this.stopDecodeAhead();
+    }
+
     mixAudio(pieces: Float64Array, frames: number): Float32Array {
       return this.controller.mixAudio(pieces, frames);
     }
@@ -184,6 +228,13 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
 
     planAudio(): number | undefined {
       return this.controller.planAudio();
+    }
+
+    prepareComposition(compositionJson: string): PreviewInventory {
+      return (
+        this.preparation?.prepareComposition?.(compositionJson) ??
+        bindings.mediaDependencies(compositionJson)
+      );
     }
 
     async prepareFrame(): Promise<void> {

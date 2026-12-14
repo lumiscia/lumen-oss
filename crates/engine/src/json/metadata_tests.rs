@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use serde_json::{Value, json};
 
-use super::{check_before_media, dependencies, parse_value_with_metadata};
+use super::{Dependencies, check_before_media, dependencies, parse_value_with_metadata};
 use crate::{
     composition::Composition,
     error::MediaError,
@@ -153,8 +153,9 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
         ("song", AssetKind::Audio),
     ]
     .map(|(name, kind)| (name.to_string(), kind));
-    let dependencies = dependencies(&root).unwrap();
+    let (dependencies, prepared) = Dependencies::with_composition(&root).unwrap();
     assert_eq!(dependencies.metadata, BTreeMap::from(expected.clone()));
+    assert!(prepared.is_none());
     let (composition, asked) = parse(&root);
     assert_eq!(asked, expected);
 
@@ -167,6 +168,18 @@ fn the_metadata_read_is_found_however_the_call_is_written_and_only_it_is_read() 
     };
     assert_eq!(song.duration_seconds, 4.2005);
     assert_eq!(param(&composition, 1, "paint"), json!([10, 0, 0, 255]));
+}
+
+#[test]
+fn dependencies_give_the_loaded_composition_when_it_reads_no_metadata() {
+    let root = document(
+        json!([{ "id": 1, "type": "media_in", "params": { "source": "film" } }]),
+        json!({}),
+    );
+    let prepared = Dependencies::with_composition(&root).unwrap().1.unwrap();
+    let loaded = parse(&root).0.unwrap();
+    assert_eq!(prepared.fingerprint(), loaded.fingerprint());
+    assert!(prepared.metadata().is_some());
 }
 
 #[test]

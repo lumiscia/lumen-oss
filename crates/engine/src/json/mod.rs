@@ -913,7 +913,8 @@ fn load(
             end_phase(&mut errors)?;
             Some(table)
         }
-        Metadata::Unchecked => None,
+        // A composition reading none has the table a read of none gives.
+        Metadata::Unchecked => reads.is_empty().then(AssetMetadata::new),
     };
     for load in &loads {
         let value = match &table {

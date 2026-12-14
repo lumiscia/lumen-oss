@@ -257,6 +257,7 @@ export function createLumenPreviewWorkerHost({
       source: string;
     }
   >();
+  let loadGeneration = 0;
   // The page's inputs, by name, as the last load left them.
   let inputs = new Map<string, PreviewInput>();
   const playbackFps = new PlaybackFpsMeter();
@@ -403,6 +404,7 @@ export function createLumenPreviewWorkerHost({
         await load(message);
         break;
       case "unload":
+        loadGeneration++;
         composition.loadId = message.loadId;
         composition.durationFrames = 0;
         runner.unload();
@@ -676,7 +678,8 @@ export function createLumenPreviewWorkerHost({
   ): Promise<void> {
     const activeController = requireController();
     const activeLifecycle = requireLifecycle();
-    const isCurrent = () => message.loadId === composition.loadId;
+    const generation = ++loadGeneration;
+    const isCurrent = () => generation === loadGeneration;
     composition.loadId = message.loadId;
     runner.unload();
     followClock(message.clock);
@@ -696,7 +699,7 @@ export function createLumenPreviewWorkerHost({
       // A composition the engine rejects fails before any media is fetched. It becomes the one
       // renders draw only once everything but its audio is in, as a render still in flight draws
       // whichever is loaded.
-      const inventory = previewBindings.mediaDependencies(message.compositionJson);
+      const inventory = activeController.prepareComposition(message.compositionJson);
       const required = previewDependencies(inventory, inputs);
       // An unbound asset fails the load before any media, audio included, starts loading.
       for (const { load } of required) if ("failure" in load) throw failedMedia(load.failure);
@@ -714,7 +717,7 @@ export function createLumenPreviewWorkerHost({
         activeLifecycle.cancelPending();
         throw failedMedia(failure);
       }
-      activeController.loadComposition(message.compositionJson);
+      activeController.loadPrepared(message.compositionJson);
       composition.canvasSize = outputSize(activeController);
       composition.bindMs = performance.now() - bindStart;
       scope.postMessage({
@@ -739,6 +742,7 @@ export function createLumenPreviewWorkerHost({
         throw error;
       }
       if (isCurrent()) {
+        activeController.discardPrepared();
         scope.postMessage({
           diagnostics: errorDiagnostics(error),
           loadId: composition.loadId,

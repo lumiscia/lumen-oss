@@ -35,26 +35,42 @@ pub fn media_dependencies(
     let dependencies = lumen_engine::json::read_document(composition_json)
         .and_then(|root| lumen_engine::json::dependencies(&root))
         .map_err(|error| utils::js_parse_error(&error))?;
-    #[derive(serde::Serialize)]
-    struct Inventory {
-        #[serde(flatten)]
-        inventory: lumen_engine::media::MediaInventory,
-        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        timing: std::collections::BTreeMap<String, Vec<lumen_engine::media::AssetKind>>,
-        /// The kind each name is declared as, which is how the page loads what it binds to it.
-        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        assets: std::collections::BTreeMap<String, lumen_engine::media::AssetKind>,
+    Inventory::from(dependencies).to_js()
+}
+
+/// What `mediaDependencies` returns for a composition's `Dependencies`.
+#[derive(serde::Serialize)]
+struct Inventory {
+    #[serde(flatten)]
+    inventory: lumen_engine::media::MediaInventory,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    timing: std::collections::BTreeMap<String, Vec<lumen_engine::media::AssetKind>>,
+    /// The kind each name is declared as, which is how the page loads what it binds to it.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    assets: std::collections::BTreeMap<String, lumen_engine::media::AssetKind>,
+}
+
+impl From<lumen_engine::json::Dependencies> for Inventory {
+    fn from(dependencies: lumen_engine::json::Dependencies) -> Self {
+        Self {
+            inventory: dependencies.inventory,
+            timing: (dependencies.metadata.into_iter())
+                .map(|(name, kind)| (name, vec![kind]))
+                .collect(),
+            assets: dependencies.assets,
+        }
     }
-    serde_json::to_string(&Inventory {
-        inventory: dependencies.inventory,
-        timing: (dependencies.metadata.into_iter())
-            .map(|(name, kind)| (name, vec![kind]))
-            .collect(),
-        assets: dependencies.assets,
-    })
-    .ok()
-    .and_then(|json| js_sys::JSON::parse(&json).ok())
-    .ok_or_else(|| js_sys::Error::new("the composition's media could not be returned").into())
+}
+
+impl Inventory {
+    fn to_js(&self) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> {
+        serde_json::to_string(self)
+            .ok()
+            .and_then(|json| js_sys::JSON::parse(&json).ok())
+            .ok_or_else(|| {
+                js_sys::Error::new("the composition's media could not be returned").into()
+            })
+    }
 }
 
 /// One param of a root node, evaluated as a render would at a frame, without rendering. The

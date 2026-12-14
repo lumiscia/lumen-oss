@@ -29,20 +29,29 @@ pub struct Dependencies {
 /// Reports errors that [`super::parse_value_with_metadata`] would find regardless of the
 /// supplied metadata. No `media_*` call is evaluated.
 pub fn dependencies(root: &Value) -> Result<Dependencies, ParseError> {
-    let mut inventory = InventoryBuilder::default();
-    let (composition, metadata) = load(
-        root,
-        Metadata::Unchecked,
-        Some(&mut |assets, found| inventory.record(assets, found)),
-    )
-    .map_err(|errors| ParseError::new(root, errors))?;
-    Ok(Dependencies {
-        inventory: inventory.result,
-        metadata: (metadata.into_iter())
-            .map(|(name, read)| (name, read.kind))
-            .collect(),
-        assets: composition.into_builder().assets,
-    })
+    Dependencies::with_composition(root).map(|(dependencies, _)| dependencies)
+}
+
+impl Dependencies {
+    /// [`dependencies`], with the composition [`super::parse_value_with_metadata`] gives when
+    /// `root` reads no metadata, so a host loads it without reading `root` again.
+    pub fn with_composition(root: &Value) -> Result<(Self, Option<Composition>), ParseError> {
+        let mut inventory = InventoryBuilder::default();
+        let (composition, metadata) = load(
+            root,
+            Metadata::Unchecked,
+            Some(&mut |assets, found| inventory.record(assets, found)),
+        )
+        .map_err(|errors| ParseError::new(root, errors))?;
+        let dependencies = Self {
+            inventory: inventory.result,
+            metadata: (metadata.iter())
+                .map(|(name, read)| (name.clone(), read.kind))
+                .collect(),
+            assets: composition.assets().clone(),
+        };
+        Ok((dependencies, metadata.is_empty().then_some(composition)))
+    }
 }
 
 /// Report parse errors or, if parsing succeeds, warnings found without rendering.
