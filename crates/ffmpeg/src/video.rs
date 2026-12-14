@@ -391,6 +391,7 @@ pub struct VideoDecoder {
     drops_alpha: bool,
     /// Times frames for inputs without presentation timestamps.
     decode_order: Option<DecodeOrder>,
+    leading_frames: LeadingFrames,
 }
 
 unsafe impl Send for VideoDecoder {}
@@ -431,6 +432,52 @@ impl DecodeOrder {
                 .drain(..position.saturating_sub(MAX_REORDER_DELAY));
         }
         time
+    }
+}
+
+/// An H.264 decoder that starts from a keyframe, after opening or a flush, is sent packets that
+/// follow the keyframe in decode order but show before it: the leading frames of an open GOP. They
+/// reference frames from before the keyframe that the decoder never saw. FFmpeg's software decoder
+/// conceals them and then drops them as unrecovered, while VideoToolbox fails on them, so
+/// [`VideoDecoder::send_packet`] skips them. FFmpeg fills the frame numbers of skipped reference
+/// frames as it does for lost ones. HEVC needs no such care, as FFmpeg skips its RASL frames after
+/// a flush itself.
+#[derive(Clone, Copy)]
+enum LeadingFrames {
+    /// Waiting for the keyframe the decoder starts from.
+    AwaitKeyframe,
+    /// Skipping packets that show before the keyframe sent at this time.
+    Before(i64),
+    Done,
+}
+
+impl LeadingFrames {
+    fn start(codec: VideoCodec) -> Self {
+        if codec == VideoCodec::H264 {
+            Self::AwaitKeyframe
+        } else {
+            Self::Done
+        }
+    }
+
+    /// Whether to skip `packet`. A packet without a timestamp ends the skip, as no time places it.
+    fn skips(&mut self, packet: &Packet) -> bool {
+        match *self {
+            Self::Done => false,
+            Self::AwaitKeyframe => {
+                if packet.is_key() {
+                    *self = packet.pts().map_or(Self::Done, Self::Before);
+                }
+                false
+            }
+            Self::Before(keyframe) => {
+                let leading = !packet.is_key() && packet.pts().is_some_and(|pts| pts < keyframe);
+                if !leading {
+                    *self = Self::Done;
+                }
+                leading
+            }
+        }
     }
 }
 
@@ -572,6 +619,7 @@ impl VideoDecoder {
             discarded_pts: HashSet::new(),
             drops_alpha: alpha_layer && alpha_decoder.is_none(),
             decode_order: (!input.has_presentation_timestamps()).then(DecodeOrder::default),
+            leading_frames: LeadingFrames::start(stable_codec),
         };
 
         unsafe {
@@ -639,7 +687,7 @@ impl VideoDecoder {
     }
 
     pub fn send_packet(&mut self, packet: &Packet) -> Result<()> {
-        if packet.stream_index() != self.stream_index {
+        if packet.stream_index() != self.stream_index || self.leading_frames.skips(packet) {
             return Ok(());
         }
         if let Some(order) = &mut self.decode_order {
@@ -675,6 +723,7 @@ impl VideoDecoder {
     }
 
     /// Forgets all input and output, so the next frame received comes from the next packet sent.
+    /// An H.264 decoder then skips the leading frames of the keyframe it starts from.
     ///
     /// FFmpeg's HEVC decoder doesn't empty its output queue on a flush. An IDR frame releases every
     /// earlier frame into that queue at once, and only frame threads, which hardware decoders and
@@ -682,6 +731,7 @@ impl VideoDecoder {
     pub fn flush(&mut self) -> Result<()> {
         unsafe { sys::avcodec_flush_buffers(self.context) };
         self.discarded_pts.clear();
+        self.leading_frames = LeadingFrames::start(self.codec);
         let mut frame = AvFrame::new()?;
         // These frames are being thrown away, so an error about them doesn't matter either.
         while matches!(self.receive_frame(&mut frame), Ok(ReceiveStatus::Frame)) {}
