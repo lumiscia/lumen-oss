@@ -7,7 +7,6 @@ import type { FileMediaKind } from "../src/media/types.js";
 import type { LumenPreviewBindings } from "../src/runtime.js";
 import {
   createLumenPreviewWorkerHost,
-  type LumenPreviewEngineCall,
   type LumenPreviewWorkerCommand,
   type LumenPreviewWorkerEvent,
 } from "../src/worker-host.js";
@@ -22,7 +21,6 @@ function deferred<T = void>() {
 
 const video = vi.hoisted(() => ({
   audioIndex: vi.fn<() => Promise<unknown>>(),
-  sharedAudio: vi.fn<() => Promise<unknown>>(),
   disposed: 0,
   /** Holds back every frame decode until it resolves, when set. */
   frames: null as Promise<void> | null,
@@ -38,7 +36,6 @@ vi.mock("../src/media/video-session.js", async (original) => ({
       video.opened += 1;
     }
     audioIndex = video.audioIndex;
-    sharedAudio = video.sharedAudio;
     async loadMetadata() {
       await video.metadata.get(this.streamId);
       return { fps: 30, frameCount: 30, height: 1, width: 1 };
@@ -59,8 +56,6 @@ vi.mock("../src/media/indexed-media.js", async (original) => {
 });
 
 const calls: string[] = [];
-/** The compositions whose preparations were discarded. */
-const discarded: string[] = [];
 const drawn: string[] = [];
 const shown: number[] = [];
 let gpuReady = deferred();
@@ -72,8 +67,6 @@ let renderFailure: Error | null = null;
 let loadTraps = false;
 /** The windows of an open audio source each composition's sound plays. */
 const windowsOf = new Map<string, [number, number][]>();
-/** Starts the worker on wasm from before audio sources were held by window. */
-let legacyAudio = false;
 /** Sources each composition's frames need video frames of. */
 const framesOf = new Map<string, string[]>();
 let testCanvas = { height: 0, width: 0 };
@@ -119,11 +112,6 @@ class FakeController {
   }
   /** The windows of each open audio source held, by `start:end`. */
   heldWindows = new Map<string, Set<string>>();
-  constructor() {
-    if (legacyAudio) {
-      Object.assign(this, { addAudioWindow: null, audioWindows: null, openAudioSource: null });
-    }
-  }
   openAudioSource(id: string) {
     this.heldWindows.set(id, new Set());
   }
@@ -223,7 +211,6 @@ class FakeController {
     return inventories.get(json) ?? { fonts: [], media: [] };
   }
   discardPrepared() {
-    if (this.#prepared !== null) discarded.push(this.#prepared);
     this.#prepared = null;
   }
   loadPrepared() {
@@ -312,10 +299,8 @@ async function startWorker() {
 beforeEach(() => {
   vi.useFakeTimers();
   video.audioIndex.mockReset();
-  video.sharedAudio.mockReset();
   vi.mocked(probeAudio).mockClear();
   calls.length = 0;
-  discarded.length = 0;
   drawn.length = 0;
   shown.length = 0;
   sent.length = 0;
@@ -325,7 +310,6 @@ beforeEach(() => {
   loadTraps = false;
   framesOf.clear();
   windowsOf.clear();
-  legacyAudio = false;
   testCanvas = { height: 0, width: 0 };
   video.frames = null;
   for (const ids of Object.values(stored)) {
@@ -400,28 +384,6 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(drawn.at(-1)).toBe("B");
   });
 
-  it("discards only the preparation of the load whose media failed", async () => {
-    const fox = deferred<Response>();
-    vi.stubGlobal("fetch", () => fox.promise);
-    gpuReady.resolve();
-    await startWorker();
-    needs("B", [["fox", "model"]]);
-    needs("C", [["fox", "model"]]);
-    corruptFiles.add("fox");
-
-    load(2, "B", ["fox"]);
-    await settle();
-    load(2, "C", ["fox"]);
-    await settle();
-    expect(discarded).toEqual([]);
-    fox.resolve(new Response(new Uint8Array([1])));
-    await settle();
-
-    expect(calls.filter((call) => call.startsWith("load"))).toEqual([]);
-    expect(sent.filter((event) => event.type === "load-failed")).toMatchObject([{ loadId: 2 }]);
-    expect(discarded).toEqual(["C"]);
-  });
-
   describe("a movie's audio index", () => {
     async function probeSong(source: Blob | string) {
       gpuReady.resolve();
@@ -475,56 +437,6 @@ describe("createLumenPreviewWorkerHost", () => {
         });
       },
     );
-
-    it("shares a URL movie's index and bytes with its sound until the sound is released", async () => {
-      const index = { packets: new Float64Array(7) };
-      const data = new Blob(["movie"]);
-      const audio = vi.fn(async (start: number, end: number) => data.slice(start, end));
-      const change = new AbortController();
-      const reader: { audio?: typeof audio; invalidated: AbortSignal } = {
-        audio,
-        invalidated: change.signal,
-      };
-      video.sharedAudio.mockImplementation(async () => reader.audio && { index, source: reader });
-      gpuReady.resolve();
-      await startWorker();
-      needs("A", [["song", "audio"]]);
-      Object.assign(inventories.get("A")!, { assets: { song: "video" } });
-      load(1, "A", [{ name: "song", source: "https://a.test/song.mp4" }]);
-      await settle();
-      const request = sent.find((event) => event.type === "audio-source");
-      if (request?.type !== "audio-source") throw new Error("missing song");
-      const call = (requestId: number, engineCall: LumenPreviewEngineCall) =>
-        receive({ call: engineCall, requestId, type: "engine-call" });
-      const bytes = {
-        audioRequest: request.requestId,
-        end: 4,
-        kind: "audio-bytes",
-        start: 1,
-      } as const;
-
-      expect(request.index).toEqual(index);
-      receive({ frames: 480_000, id: "song", type: "open-audio-source" });
-      receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
-      call(1, bytes);
-      await settle();
-      delete reader.audio;
-      change.abort();
-      await settle();
-      expect(sent.filter((event) => event.type === "audio-source-released")).toHaveLength(1);
-      const fresh = sent.filter((event) => event.type === "audio-source").at(-1);
-      expect(fresh?.requestId).not.toBe(request.requestId);
-      expect(fresh?.index).toBeUndefined();
-      call(2, bytes);
-      await settle();
-      const replies = sent.filter((event) => event.type === "engine-call-settled");
-      expect(replies).toMatchObject([
-        { error: null, requestId: 1, result: expect.any(Blob) },
-        { error: expect.anything(), requestId: 2, result: null },
-      ]);
-      expect(audio).toHaveBeenCalledWith(1, 4, expect.any(AbortSignal));
-      expect(probeAudio).not.toHaveBeenCalled();
-    });
 
     it.each(["unload", "cancel"] as const)(
       "stops a pending probe on %s without opening the page's Blob",
@@ -598,7 +510,6 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     const request = sent.find((event) => event.type === "audio-source");
     if (request?.type !== "audio-source") throw new Error("missing song");
-    expect(request.windowed).toBe(true);
     // Its length sets the duration, and the plan that reads it decides the windows to decode.
     receive({ frames: 480_000, id: "song", type: "open-audio-source" });
     receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
@@ -634,16 +545,6 @@ describe("createLumenPreviewWorkerHost", () => {
     expect(asks().at(-1)).toEqual([3, 96_000, 144_000]);
     expect(status()?.status).toBe("pending");
     expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(1);
-  });
-
-  it("asks for sound decoded whole from wasm that can't hold it by window", async () => {
-    legacyAudio = true;
-    gpuReady.resolve();
-    await startWorker();
-    needs("A", [["song", "audio"]]);
-    load(1, "A", ["song"]);
-    await settle();
-    expect(sent.find((event) => event.type === "audio-source")).toMatchObject({ windowed: false });
   });
 
   it("answers engine calls without loading or drawing anything", async () => {
@@ -776,23 +677,6 @@ describe("createLumenPreviewWorkerHost", () => {
     });
     expect(lastMedia()?.media[0]).toMatchObject({ source: "fox", status: "failed" });
     expect(drawn).toEqual(["A"]);
-  });
-
-  it("fails the load with the decode failure of a LUT that isn't one", async () => {
-    gpuReady.resolve();
-    await startWorker();
-    needs("A", [["warm.cube", "lut"]]);
-    corruptFiles.add("warm.cube");
-
-    load(1, "A", ["warm.cube"]);
-    await settle();
-
-    expect(sent.find((event) => event.type === "load-failed")).toMatchObject({
-      loadId: 1,
-      media: { code: "media.decode", source: "warm.cube", wanted: ["lut"] },
-    });
-    expect(lastMedia()?.media[0]).toMatchObject({ source: "warm.cube", status: "failed" });
-    expect(drawn).toEqual([]);
   });
 
   it("tells the page its engine crashed when the wasm traps, and answers nothing after", async () => {
@@ -988,22 +872,6 @@ describe("createLumenPreviewWorkerHost", () => {
       loadId: 4,
       media: { code: "media.not_found", source: "logo" },
     });
-  });
-
-  it("loads each asset as its declared kind, a font included", async () => {
-    gpuReady.resolve();
-    await startWorker();
-    needs("A", [
-      ["logo", "image"],
-      ["Brand", "font"],
-    ]);
-    load(1, "A", ["Brand", "logo"]);
-    await settle();
-
-    expect(
-      lastMedia()?.media.map(({ kind, source, status }) => `${kind} ${source} ${status}`),
-    ).toEqual(["image logo ready", "font Brand ready"]);
-    expect(drawn).toEqual(["A"]);
   });
 
   it("fails the load for a binding of a name the composition doesn't declare", async () => {

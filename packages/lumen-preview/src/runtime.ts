@@ -26,9 +26,19 @@ interface FramePlan {
 
 /** The wasm controller, whose media comes from the bridge. */
 export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
+  /**
+   * Holds decoded interleaved stereo at 48 kHz as frames `[start, end)` of the open audio source
+   * `id`, if `audioWindows` names them. Returns whether it held them.
+   */
+  addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean;
+  /**
+   * The frames of open audio source `id` the plan plays and the mixer doesn't hold, in pairs.
+   * Empty for a source held whole.
+   */
+  audioWindows(id: string): Float64Array;
   clearPlaybackRange(): void;
-  /** Drops the composition `prepareComposition` read. Given with the other two or not at all. */
-  discardPrepared?(): void;
+  /** Drops the composition `prepareComposition` read. */
+  discardPrepared(): void;
   durationFrames(): number;
   fps(): number;
   height(): number;
@@ -37,19 +47,21 @@ export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
    * Loads the composition `prepareComposition` read, once, with the media given since. Throws
    * when none is prepared, and keeps the loaded composition when the load throws.
    */
-  loadPrepared?(): void;
+  loadPrepared(): void;
   outputHeight(): number;
   outputWidth(): number;
   /** The JSON of a `FramePlan` for the playhead. */
   planFrames(): string;
   mixAudio(pieces: Float64Array, frames: number): Float32Array;
+  /** Holds nothing yet of audio source `id`, which is `frames` long, until its windows arrive. */
+  openAudioSource(id: string, frames: number): void;
   planAudio(): number | undefined;
   /**
    * Reads and checks a composition before its media loads, for `loadPrepared`, and gives what
    * `mediaDependencies` does. A later preparation, a load and `clear` replace it. Throws, with
    * `diagnostics`, on a composition the engine rejects.
    */
-  prepareComposition?(compositionJson: string): PreviewInventory;
+  prepareComposition(compositionJson: string): PreviewInventory;
   removeAudioSource(id: string): void;
   renderNow(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<void>;
   setAudioSource(id: string, samples: Float32Array): void;
@@ -59,18 +71,6 @@ export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
   setPlaybackRange(start: number, end: number, loop: boolean): void;
   setRenderScale(scale: number): void;
   width(): number;
-}
-
-type PreparationBinding = Pick<
-  LumenPreviewControllerBinding,
-  "discardPrepared" | "loadPrepared" | "prepareComposition"
->;
-
-/** What newer wasm adds to {@link LumenPreviewControllerBinding} to hold sound by window. */
-interface WindowedAudioBinding {
-  addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean;
-  audioWindows(id: string): Float64Array;
-  openAudioSource(id: string, frames: number): void;
 }
 
 export interface LumenPreviewBindings {
@@ -110,23 +110,12 @@ export interface LumenPreviewBindings {
 export class PreviewController {
   readonly wasm: LumenPreviewControllerBinding;
   readonly bridge: LumenMediaBridge<LumenPreviewControllerBinding>;
-  readonly #bindings: LumenPreviewBindings;
-  /** The wasm's preparation API, which bindings give whole or not at all. */
-  readonly #preparation: Required<PreparationBinding> | null;
-  readonly #windows: WindowedAudioBinding | null;
   /** Bumped to stop the decode-ahead started by an earlier `prepareFrame`. */
   #aheadGeneration = 0;
 
   constructor(bindings: LumenPreviewBindings) {
-    this.#bindings = bindings;
     this.wasm = new bindings.LumenPreviewController();
     this.bridge = new LumenMediaBridge(this.wasm, bindings.MediaIndexer);
-    const { discardPrepared, loadPrepared, prepareComposition } = this.wasm;
-    this.#preparation =
-      discardPrepared && loadPrepared && prepareComposition
-        ? (this.wasm as Required<PreparationBinding>)
-        : null;
-    this.#windows = windowedAudio(this.wasm);
   }
 
   clear(): void {
@@ -135,62 +124,10 @@ export class PreviewController {
     this.#stopDecodeAhead();
   }
 
-  /** Drops the composition `prepareComposition` read. */
-  discardPrepared(): void {
-    this.#preparation?.discardPrepared();
-  }
-
-  /**
-   * Loads the composition `prepareComposition` read, once, and keeps the loaded composition when
-   * it throws. Bindings without `prepareComposition` load `compositionJson` instead.
-   */
-  loadPrepared(compositionJson: string): void {
-    if (this.#preparation) {
-      this.#preparation.loadPrepared();
-    } else {
-      this.wasm.loadComposition(compositionJson);
-    }
+  /** Loads the composition `wasm.prepareComposition` read, and keeps the loaded one when it throws. */
+  loadPrepared(): void {
+    this.wasm.loadPrepared();
     this.#stopDecodeAhead();
-  }
-
-  /**
-   * Reads and checks a composition before its media loads, giving what `mediaDependencies` does
-   * and keeping it for `loadPrepared`. A later preparation, a load and `clear` replace it.
-   */
-  prepareComposition(compositionJson: string): PreviewInventory {
-    return (
-      this.#preparation?.prepareComposition(compositionJson) ??
-      this.#bindings.mediaDependencies(compositionJson)
-    );
-  }
-
-  /**
-   * Holds decoded interleaved stereo at 48 kHz as frames `[start, end)` of the open audio source
-   * `id`, if `audioWindows` names them. Returns whether it held them.
-   */
-  addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean {
-    return this.#windows?.addAudioWindow(id, start, end, samples) ?? false;
-  }
-
-  /**
-   * The frames of open audio source `id` the plan plays and the mixer doesn't hold, in pairs.
-   * Empty for a source held whole.
-   */
-  audioWindows(id: string): Float64Array {
-    return this.#windows?.audioWindows(id) ?? new Float64Array();
-  }
-
-  /** Whether the wasm holds audio sources by window. Bindings from before hold them whole. */
-  holdsAudioWindows(): boolean {
-    return this.#windows !== null;
-  }
-
-  /** Holds nothing yet of audio source `id`, which is `frames` long, until its windows arrive. */
-  openAudioSource(id: string, frames: number): void {
-    if (!this.#windows) {
-      throw new Error("this wasm holds audio sources whole");
-    }
-    this.#windows.openAudioSource(id, frames);
   }
 
   /** Loads what the playhead's frame needs, then starts decoding the frames after it. */
@@ -285,13 +222,4 @@ export class PreviewController {
       // The playhead's own load reports persistent media errors.
     }
   }
-}
-
-function windowedAudio(controller: LumenPreviewControllerBinding): WindowedAudioBinding | null {
-  const windowed = controller as LumenPreviewControllerBinding & Partial<WindowedAudioBinding>;
-  return typeof windowed.addAudioWindow === "function" &&
-    typeof windowed.audioWindows === "function" &&
-    typeof windowed.openAudioSource === "function"
-    ? (windowed as LumenPreviewControllerBinding & WindowedAudioBinding)
-    : null;
 }

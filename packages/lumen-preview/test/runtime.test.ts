@@ -46,26 +46,4 @@ describe("preview runtime", () => {
 
     expect(bridge.loads).toEqual(["frame 0", "ahead 1", "frame 5"]);
   });
-
-  it("falls back to JSON when bindings supply only part of the preparation API", () => {
-    const calls: string[] = [];
-    class Controller {
-      loadPrepared() {
-        calls.push("unexpected prepared load");
-      }
-      loadComposition(json: string) {
-        calls.push(`load ${json}`);
-      }
-    }
-    const controller = new PreviewController({
-      LumenPreviewController: Controller,
-      mediaDependencies: (json: string) => ({ fonts: [], media: [], json }),
-    } as unknown as LumenPreviewBindings);
-
-    expect(controller.prepareComposition("A")).toMatchObject({ json: "A" });
-    controller.loadPrepared("A");
-    controller.discardPrepared();
-
-    expect(calls).toEqual(["load A"]);
-  });
 });

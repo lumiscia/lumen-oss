@@ -1,5 +1,4 @@
 import type { AudioIndex } from "../audio-decode.js";
-import type { ByteSource } from "./byte-source.js";
 import { syncVideoFrameToTarget } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
 import { ImageSession } from "./image-session.js";
@@ -120,21 +119,6 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     const blob = inputBlob(source);
     return blob && entry && blob === inputBlob(entry.registration.source)
       ? entry.session.audioIndex(signal)
-      : undefined;
-  }
-
-  /**
-   * The sound of video `streamId` with the bytes its index was read from, when it reads the same
-   * input and those bytes can't change. Undefined otherwise.
-   */
-  async sharedAudio(
-    streamId: string,
-    source: MediaSourceInput,
-    signal: AbortSignal,
-  ): Promise<{ index: AudioIndex; source: ByteSource } | undefined> {
-    const entry = this.videos.get(streamId);
-    return entry && sameMediaInput(entry.registration.source, source)
-      ? entry.session.sharedAudio(signal)
       : undefined;
   }
 
@@ -344,7 +328,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
         const { identity } = payload.picture;
         const last = entry.lastUpload;
         const shared =
-          last?.identity === identity && this.target.shareVideoFrame?.(streamId, last.frame, frame);
+          last?.identity === identity && this.target.shareVideoFrame(streamId, last.frame, frame);
         decodedFrames.delete(frame);
         // Publish the identity in the same turn as the write, even when uploads overlap.
         const uploaded = () => {

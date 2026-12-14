@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  openAudio,
-  pieceTimes,
-  placeRuns,
-  type AudioIndex,
-  type AudioShare,
-} from "../src/audio-decode.js";
+import { openAudio, pieceTimes, placeRuns, type AudioIndex } from "../src/audio-decode.js";
 
 const RATE = 48_000;
 
@@ -190,15 +184,15 @@ describe("openAudio", () => {
   });
 
   const file = new Blob([new Uint8Array(4096)]);
-  const open = (index: AudioIndex | null, signal: AbortSignal, windowed = false) =>
-    openAudio(file, signal, async () => index, windowed);
-  /** The sound decoded whole, or frames `[start, end)` of it as a mixer that holds windows gets them. */
+  const open = (index: AudioIndex | null, signal: AbortSignal) =>
+    openAudio(file, signal, async () => index);
+  /** The sound decoded whole, or frames `[start, end)` of it as the mixer gets them. */
   const decode = async (
     index: AudioIndex | null,
     signal = new AbortController().signal,
     window?: readonly [number, number],
   ) => {
-    const opened = await open(index, signal, window !== undefined);
+    const opened = await open(index, signal);
     if ("samples" in opened) return opened.samples;
     const [start, end] = window ?? [0, opened.frames];
     return opened.decode(start, end, signal);
@@ -291,40 +285,6 @@ describe("openAudio", () => {
       }
     });
 
-    it("reads a URL that a picture shares only where it decodes, and loads anything else whole", async () => {
-      const whole = await decode(long);
-      const reads: [number, number][] = [];
-      const share: AudioShare = {
-        index: long,
-        read: async (start, end) => {
-          reads.push([start, end]);
-          return new Blob([new Uint8Array(end - start)]);
-        },
-      };
-      const fetch = vi.fn(async () => new Response(new Uint8Array(4096)));
-      vi.stubGlobal("fetch", fetch);
-      const signal = new AbortController().signal;
-
-      const opened = await openAudio("https://a.test/movie.mp4", signal, undefined, true, share);
-      if ("samples" in opened) throw new Error("expected sound held by window");
-      const window = await opened.decode(12 * RATE, 14 * RATE, signal);
-      expect(window).toEqual(whole.subarray(12 * RATE * 2, 14 * RATE * 2));
-      expect(reads).toHaveLength(1);
-      const [[start = 0, end = 0] = []] = reads;
-      expect(end - start).toBeLessThanOrEqual(Math.ceil((2 * RATE) / 1_024) + 22);
-      expect(fetch).not.toHaveBeenCalled();
-
-      const probe = vi.fn(async () => long);
-      await openAudio("https://a.test/movie.mp4", signal, probe, false, share);
-      await openAudio("https://a.test/movie.mp4", signal, probe, true, {
-        ...share,
-        index: { ...long, codec: "opus" },
-      });
-      expect(reads).toHaveLength(1);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(probe).toHaveBeenCalledTimes(2);
-    });
-
     it("lines up a window after a decoder that drops sound as it starts", async () => {
       const whole = await decode(long);
       FakeDecoder.trim = 312;
@@ -369,10 +329,9 @@ describe("openAudio", () => {
         20e6,
         { codec: "mp4a.40.2" },
       );
-      expect("frames" in (await open(long, signal, true))).toBe(true);
-      expect("samples" in (await open(long, signal))).toBe(true);
-      expect("samples" in (await open(opus, signal, true))).toBe(true);
-      expect("samples" in (await open(jittery, signal, true))).toBe(true);
+      expect("frames" in (await open(long, signal))).toBe(true);
+      expect("samples" in (await open(opus, signal))).toBe(true);
+      expect("samples" in (await open(jittery, signal))).toBe(true);
     });
   });
 

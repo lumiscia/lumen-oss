@@ -1,3 +1,4 @@
+import type { MediaFailure } from "@lumiscia/lumen-types";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -92,6 +93,28 @@ describe("MediaLifecycle", () => {
       code: "media.not_found",
       source: "b",
     });
+  });
+
+  it("reports a held dependency as pending or failed once loaded, without waiting on it", async () => {
+    const { loader, loads } = fakeLoader();
+    const lifecycle = new MediaLifecycle(loader, () => {});
+    const state = () => lifecycle.entries().map(({ failure, status }) => [status, failure]);
+    const failure: MediaFailure = {
+      code: "media.decode",
+      details: "bad",
+      source: "a",
+      wanted: ["image"],
+    };
+    lifecycle.sync([image("a", "1")]);
+    lifecycle.hold("image:a", "pending");
+    loads.get("image:a")?.resolve();
+
+    await expect(lifecycle.settled()).resolves.toBeNull();
+    expect(state()).toEqual([["pending", null]]);
+    lifecycle.hold("image:a", failure);
+    expect(state()).toEqual([["failed", failure]]);
+    lifecycle.hold("image:a", null);
+    expect(state()).toEqual([["ready", null]]);
   });
 
   it("tries a failed dependency again on the next sync", async () => {

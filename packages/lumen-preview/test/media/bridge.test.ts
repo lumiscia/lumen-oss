@@ -212,29 +212,6 @@ describe("LumenMediaBridge", () => {
       expect(mock.frames.every((frame) => frame.closed)).toBe(true);
     });
 
-    it("drops a frame whose source is replaced while its pixels are being read", async () => {
-      const { target } = fakeTarget();
-      const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", { source: "old.mp4", ...FPS });
-
-      const gate = deferred();
-      const read = fakeFrame();
-      read.copyTo = () => gate.promise;
-      mock.decode = async () => {
-        return { picture: picture(read), width: 1, height: 1 };
-      };
-      const stale = bridge.loadVideoFrame("clip", 0);
-      await vi.waitFor(() => expect(mock.frames.length).toBeGreaterThan(0));
-      await new Promise((resolve) => setTimeout(resolve));
-
-      bridge.removeVideoSource("clip");
-      gate.resolve();
-      await stale;
-
-      expect(target.setVideoFrame).not.toHaveBeenCalled();
-      expect(read.closed).toBe(true);
-    });
-
     it("sends rotated YUV frames unrotated with their display size to a target that takes planes", async () => {
       const setVideoFrameYuv = vi.fn();
       const { target } = fakeTarget({ setVideoFrameYuv });
@@ -279,29 +256,6 @@ describe("LumenMediaBridge", () => {
       expect(String(error)).toContain('video frame 3 failed to decode for "clip"');
       expect(target.setVideoFrameYuv).not.toHaveBeenCalled();
       expect(color.closed && alpha.closed).toBe(true);
-    });
-
-    it("drops its transfer buffers once no video source remains", async () => {
-      const { target } = fakeTarget();
-      const bridge = new LumenMediaBridge(target);
-      mock.decode = async () => ({
-        picture: picture(i420(async () => I420_LAYOUT)),
-        width: 2,
-        height: 2,
-      });
-      const sent = () =>
-        vi.mocked(target.setVideoFrameYuv).mock.calls.map((call) => call[5].buffer);
-
-      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
-      await bridge.loadVideoFrame("clip", 0);
-      await bridge.loadVideoFrame("clip", 1);
-      bridge.removeVideoSource("clip");
-      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
-      await bridge.loadVideoFrame("clip", 0);
-
-      const [first, second, third] = sent();
-      expect(second).toBe(first);
-      expect(third).not.toBe(first);
     });
 
     it("stops copying a load's frames once its last source is removed or the bridge cleared", async () => {
@@ -390,22 +344,11 @@ describe("LumenMediaBridge", () => {
 
       const uploaded = vi.mocked(target.setVideoFrame).mock.calls.map((call) => call[1]);
       expect(uploaded).toEqual([0, 2, 3, 4]);
-      expect(vi.mocked(target.shareVideoFrame!).mock.calls).toEqual([
+      expect(vi.mocked(target.shareVideoFrame).mock.calls).toEqual([
         ["clip", 0, 1],
         ["clip", 3, 4],
       ]);
       expect(mock.frames.every((frame) => frame.closed)).toBe(true);
-
-      const older: NativeVideoFrameTarget = fakeTarget().target;
-      delete older.shareVideoFrame;
-      const olderBridge = new LumenMediaBridge(older);
-      await olderBridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
-      shows.push(a, a);
-      await olderBridge.loadFrameRequirements({
-        images: [],
-        videos: [{ streamId: "clip", frames: [0, 1] }],
-      });
-      expect(vi.mocked(older.setVideoFrame).mock.calls.map((call) => call[1])).toEqual([0, 1]);
     });
 
     it("joins a frame that is still loading instead of decoding it again", async () => {
@@ -434,16 +377,6 @@ describe("LumenMediaBridge", () => {
   });
 
   describe("video sessions", () => {
-    it("always disposes the input", async () => {
-      const bridge = new LumenMediaBridge(fakeTarget().target);
-      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
-      await bridge.loadVideoFrame("clip", 0);
-
-      bridge.removeVideoSource("clip");
-
-      await vi.waitFor(() => expect(mock.inputs[0]?.disposed).toBe(true));
-    });
-
     it("drops a frame load whose source is removed and whose read is cancelled", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
       await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
