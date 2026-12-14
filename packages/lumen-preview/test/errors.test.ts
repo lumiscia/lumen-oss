@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createLumenPreviewRuntime, type LumenPreviewBindings } from "../src/runtime.js";
+import { PreviewController, type LumenPreviewBindings } from "../src/runtime.js";
 import {
   LumenMediaError,
   type LumenMediaErrorCode,
@@ -24,12 +24,9 @@ function controllerFailingWith(error: unknown) {
       return renders.length === 1 ? Promise.reject(error) : Promise.resolve();
     }
   }
-  const { LumenPreviewController } = createLumenPreviewRuntime({
-    LumenMediaStore: Base,
+  const controller = new PreviewController({
     LumenPreviewController: Base,
-    LumenRenderer: Base,
   } as unknown as LumenPreviewBindings);
-  const controller = new LumenPreviewController();
   const canvas = {} as HTMLCanvasElement;
   const render = async () => {
     await controller.prepareFrame();

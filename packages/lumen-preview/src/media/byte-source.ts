@@ -1,5 +1,5 @@
 import { LumenMediaError } from "./errors.js";
-import { isBlob, isBufferSource, isUrlLike, type MediaSourceDefaults } from "./source.js";
+import { wrapMediaInput, type MediaSourceDefaults } from "./source.js";
 import type { MediaRequestInit, MediaSourceInput } from "./types.js";
 
 /** Random access to the bytes of a media file. */
@@ -22,37 +22,24 @@ export async function openByteSource(
   signal: AbortSignal,
 ): Promise<ByteSource> {
   signal.throwIfAborted();
-  if (isBlob(input)) {
-    return blobByteSource(input, defaults.blobCacheBytes, signal);
-  }
-  if (isBufferSource(input)) {
-    return bufferByteSource(input, signal);
-  }
-  if (isUrlLike(input)) {
-    return urlByteSource(input, undefined, defaults, defaults.urlCacheBytes, signal);
-  }
-  if (!input || typeof input !== "object" || !("kind" in input)) {
-    throw new LumenMediaError("invalid_source", "media source input is invalid");
-  }
-  switch (input.kind) {
+  const wrapped = wrapMediaInput(input);
+  switch (wrapped.kind) {
     case "blob":
       return blobByteSource(
-        input.blob,
-        input.options?.maxCacheSize ?? defaults.blobCacheBytes,
+        wrapped.blob,
+        wrapped.options?.maxCacheSize ?? defaults.blobCacheBytes,
         signal,
       );
     case "buffer":
-      return bufferByteSource(input.bytes, signal);
+      return bufferByteSource(wrapped.bytes, signal);
     case "url":
       return urlByteSource(
-        input.url,
-        input.options?.requestInit,
+        wrapped.url,
+        wrapped.options?.requestInit,
         defaults,
-        input.options?.maxCacheSize ?? defaults.urlCacheBytes,
+        wrapped.options?.maxCacheSize ?? defaults.urlCacheBytes,
         signal,
       );
-    default:
-      throw new LumenMediaError("invalid_source", "media source kind is unsupported");
   }
 }
 

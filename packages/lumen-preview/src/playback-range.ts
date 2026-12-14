@@ -95,6 +95,14 @@ export function describeRangeMisfit(
     : null;
 }
 
+/**
+ * The frame playing at `positionMs`. Frame times round-trip through floats, so a frame's own start
+ * mustn't land on the frame before.
+ */
+export function frameAt(positionMs: number, fps: number): number {
+  return Math.floor((positionMs * fps) / 1_000 + 1e-6);
+}
+
 /** The frame a playback at absolute frame position `framePosition` shows. */
 export function rangeFrame(framePosition: number, range: PlaybackRange): number {
   return range.loop

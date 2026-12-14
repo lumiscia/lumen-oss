@@ -1,6 +1,11 @@
 import { toUint8Array } from "./buffer.js";
 import { LumenMediaError } from "./errors.js";
-import type { MediaSourceInput } from "./types.js";
+import type {
+  BlobMediaSourceInput,
+  BufferMediaSourceInput,
+  MediaSourceInput,
+  UrlMediaSourceInput,
+} from "./types.js";
 
 export const DEFAULT_BLOB_CACHE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_URL_CACHE_BYTES = 64 * 1024 * 1024;
@@ -31,35 +36,44 @@ export function isBufferSource(value: unknown): value is BufferSource {
   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
 }
 
+/** `input` as the `kind` wrapper it stands for, which every reader of its bytes switches on. */
+export function wrapMediaInput(
+  input: MediaSourceInput,
+): BlobMediaSourceInput | BufferMediaSourceInput | UrlMediaSourceInput {
+  if (isBlob(input)) {
+    return { kind: "blob", blob: input };
+  }
+  if (isBufferSource(input)) {
+    return { kind: "buffer", bytes: input };
+  }
+  if (isUrlLike(input)) {
+    return { kind: "url", url: input };
+  }
+  if (!input || typeof input !== "object" || !("kind" in input)) {
+    throw new LumenMediaError("invalid_source", "media source input is invalid");
+  }
+  switch (input.kind) {
+    case "blob":
+    case "buffer":
+    case "url":
+      return input;
+    default:
+      throw new LumenMediaError("invalid_source", "media source kind is unsupported");
+  }
+}
+
 export async function sourceInputToBlob(
   input: MediaSourceInput,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  if (isBlob(input)) {
-    return input;
-  }
-
-  if (isBufferSource(input)) {
-    return bytesToBlob(toUint8Array(input));
-  }
-
-  if (isUrlLike(input)) {
-    return fetchBlob(input, undefined, signal);
-  }
-
-  if (!input || typeof input !== "object" || !("kind" in input)) {
-    throw new LumenMediaError("invalid_source", "media source input is invalid");
-  }
-
-  switch (input.kind) {
+  const wrapped = wrapMediaInput(input);
+  switch (wrapped.kind) {
     case "blob":
-      return input.blob;
+      return wrapped.blob;
     case "buffer":
-      return bytesToBlob(toUint8Array(input.bytes));
+      return bytesToBlob(toUint8Array(wrapped.bytes));
     case "url":
-      return fetchBlob(input.url, input.options?.requestInit, signal);
-    default:
-      throw new LumenMediaError("invalid_source", "media source kind is unsupported");
+      return fetchBlob(wrapped.url, wrapped.options?.requestInit, signal);
   }
 }
 

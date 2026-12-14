@@ -22,24 +22,14 @@ import {
 } from "./media/dependencies.js";
 import { LumenMediaError, toMediaError, type LumenMediaErrorCode } from "./media/errors.js";
 import { MediaLifecycle, type MediaEntryState, type MediaLoader } from "./media/lifecycle.js";
-import {
-  createLumenPreviewRuntime,
-  type LumenLogLevel,
-  type LumenPreviewBindings,
-  type LumenPreviewController,
-} from "./runtime.js";
+import { PreviewController, type LumenLogLevel, type LumenPreviewBindings } from "./runtime.js";
 import type { MediaSourceInput } from "./media/index.js";
 import { sourceInputToBlob } from "./media/source.js";
 import type { LumenPreviewErrorCode } from "./preview.js";
 import { resolvePlaybackRange, type LumenPreviewRange } from "./playback-range.js";
 import { PreviewRunner } from "./runner.js";
 import { assetHint } from "./asset-hint.js";
-import {
-  describeError,
-  errorDiagnostics,
-  errorMediaFailure,
-  errorRenderDiagnostics,
-} from "./session/errors.js";
+import { describeError, errorMediaFailure, errorRenderDiagnostics } from "./session/errors.js";
 import { PlaybackFpsMeter } from "./session/stats.js";
 import { readWasmError } from "./wasm-error.js";
 
@@ -277,7 +267,7 @@ export function createLumenPreviewWorkerHost({
     canvas: OffscreenCanvas | null;
     // The newest clock the page sent, which a load starts on.
     clock: PreviewClock;
-    controller: LumenPreviewController | null;
+    controller: PreviewController | null;
     lifecycle: MediaLifecycle<PreviewMediaInput> | null;
     loop: boolean;
     playbackRevision: number;
@@ -333,7 +323,7 @@ export function createLumenPreviewWorkerHost({
         }
         return requireController().renderPrepared(canvas);
       },
-      setFrame: (frame) => requireController().setFrame(frame),
+      setFrame: (frame) => requireController().wasm.setFrame(frame),
     },
     {
       clearTimer: (timer) => clearTimeout(timer),
@@ -352,10 +342,8 @@ export function createLumenPreviewWorkerHost({
           return;
         }
         scope.postMessage({
-          diagnostics: errorRenderDiagnostics(error),
+          ...failureReport(error, errorRenderDiagnostics(error)),
           loadId: composition.loadId,
-          media: errorMediaFailure(error),
-          message: describeError(error),
           type: "render-failed",
         });
       },
@@ -440,11 +428,11 @@ export function createLumenPreviewWorkerHost({
         break;
       case "set-audio-source":
         windowedAudio.delete(message.id);
-        requireController().setAudioSource(message.id, message.samples);
+        requireController().wasm.setAudioSource(message.id, message.samples);
         break;
       case "remove-audio-source":
         windowedAudio.delete(message.id);
-        requireController().removeAudioSource(message.id);
+        requireController().wasm.removeAudioSource(message.id);
         break;
       case "open-audio-source":
         requireController().openAudioSource(message.id, message.frames);
@@ -469,7 +457,7 @@ export function createLumenPreviewWorkerHost({
         break;
       }
       case "mix-audio": {
-        const samples = requireController().mixAudio(message.pieces, message.frames);
+        const samples = requireController().wasm.mixAudio(message.pieces, message.frames);
         scope.postMessage(
           {
             channelCount: LUMEN_AUDIO_CHANNELS,
@@ -508,11 +496,13 @@ export function createLumenPreviewWorkerHost({
     }
   }
 
-  function setOptions(message: Extract<LumenPreviewWorkerCommand, { type: "set-options" }>): void {
+  function setOptions(
+    message: Omit<Extract<LumenPreviewWorkerCommand, { type: "set-options" }>, "type">,
+  ): void {
     const controller = requireController();
-    controller.setLogLevel(message.logLevel);
+    controller.wasm.setLogLevel(message.logLevel);
     controller.setLookaheadCount(message.lookaheadCount);
-    controller.setRenderScale(message.renderScale);
+    controller.wasm.setRenderScale(message.renderScale);
     const scaleChanged = message.renderScale !== host.renderScale;
     host.renderScale = message.renderScale;
     if (composition.durationFrames > 0) {
@@ -525,11 +515,11 @@ export function createLumenPreviewWorkerHost({
   }
 
   /** The size frames render at, which the canvas takes. */
-  function outputSize(controller: LumenPreviewController): { height: number; width: number } {
-    return { height: controller.outputHeight() || 1, width: controller.outputWidth() || 1 };
+  function outputSize({ wasm }: PreviewController): { height: number; width: number } {
+    return { height: wasm.outputHeight() || 1, width: wasm.outputWidth() || 1 };
   }
 
-  function requireController(): LumenPreviewController {
+  function requireController(): PreviewController {
     if (!host.controller) {
       throw new Error("the preview worker has not started");
     }
@@ -544,18 +534,19 @@ export function createLumenPreviewWorkerHost({
   }
 
   /** Each kind's way into the renderer. Audio is decoded by the page, which plays it. */
-  function mediaLoader(target: LumenPreviewController): MediaLoader<PreviewMediaInput> {
+  function mediaLoader(target: PreviewController): MediaLoader<PreviewMediaInput> {
     return {
-      load: async ({ kind, source }, { source: input, ...video }, signal) => {
+      load: async ({ kind, source }, video, signal) => {
+        const input = video.source;
         switch (kind) {
           case "image":
             return target.registerImageSource(source, input);
           case "video":
-            return target.registerVideoSource(source, input, video);
+            return target.registerVideoSource(source, video);
           case "model":
           case "environment":
           case "lut":
-            return target.registerFile(kind, source, input);
+            return target.bridge.registerFile(kind, source, input);
           case "font": {
             const bytes = await readFont(source, input, signal);
             if (!signal.aborted) {
@@ -576,7 +567,7 @@ export function createLumenPreviewWorkerHost({
           case "model":
           case "environment":
           case "lut":
-            return target.removeFile(kind, source);
+            return target.bridge.removeFile(kind, source);
           case "font":
             return target.removeFontFamily(source);
           case "audio":
@@ -662,15 +653,10 @@ export function createLumenPreviewWorkerHost({
 
     try {
       await initPreview({ module_or_path: message.wasmUrl });
-      const { LumenPreviewController: PreviewController } =
-        createLumenPreviewRuntime(previewBindings);
-      const controller = new PreviewController();
+      const controller = new PreviewController(previewBindings);
       host.controller = controller;
       host.lifecycle = new MediaLifecycle(mediaLoader(controller), postMedia);
-      controller.setLogLevel(message.logLevel);
-      controller.setLookaheadCount(message.lookaheadCount);
-      controller.setRenderScale(message.renderScale);
-      host.renderScale = message.renderScale;
+      setOptions(message);
     } catch (error) {
       scope.postMessage({
         code: "worker_failed",
@@ -696,7 +682,7 @@ export function createLumenPreviewWorkerHost({
         const signal = AbortSignal.any([request.signal, abort.signal]);
         probes.set(requestId, abort);
         try {
-          const shared = await requireController().audioIndex(
+          const shared = await requireController().bridge.audioIndex(
             request.source,
             request.input,
             signal,
@@ -789,7 +775,8 @@ export function createLumenPreviewWorkerHost({
         throw failedMedia(failure);
       }
       activeController.loadPrepared(message.compositionJson);
-      const audioRevision = activeController.planAudio() ?? null;
+      const { wasm } = activeController;
+      const audioRevision = wasm.planAudio() ?? null;
       audioPlanned = true;
       for (const id of windowedAudio.keys()) {
         askAudioWindows(id);
@@ -800,17 +787,17 @@ export function createLumenPreviewWorkerHost({
       scope.postMessage({
         audioRevision,
         bindMs: composition.bindMs,
-        fps: activeController.fps(),
-        height: activeController.height(),
+        fps: wasm.fps(),
+        height: wasm.height(),
         loadId: composition.loadId,
-        totalFrames: activeController.durationFrames(),
+        totalFrames: wasm.durationFrames(),
         type: "loaded",
-        width: activeController.width(),
+        width: wasm.width(),
       });
-      composition.durationFrames = activeController.durationFrames();
+      composition.durationFrames = wasm.durationFrames();
       runner.load(
         composition.durationFrames,
-        activeController.fps(),
+        wasm.fps(),
         host.clock,
         applyPlaybackRange(activeController),
       );
@@ -821,17 +808,15 @@ export function createLumenPreviewWorkerHost({
       if (isCurrent()) {
         activeController.discardPrepared();
         scope.postMessage({
-          diagnostics: errorDiagnostics(error),
+          ...failureReport(error, readWasmError(error).diagnostics),
           loadId: composition.loadId,
-          media: errorMediaFailure(error),
-          message: describeError(error),
           type: "load-failed",
         });
       }
     }
   }
 
-  function applyPlaybackRange(activeController: LumenPreviewController) {
+  function applyPlaybackRange(activeController: PreviewController) {
     const resolved = resolvePlaybackRange(host.range, host.loop, composition.durationFrames);
     activeController.setPlaybackRange(resolved);
     return resolved;
@@ -858,6 +843,11 @@ async function readFont(
       wanted: ["font"],
     });
   }
+}
+
+/** What the page is told of a failed load or render. */
+function failureReport(error: unknown, diagnostics: Diagnostic[]) {
+  return { diagnostics, media: errorMediaFailure(error), message: describeError(error) };
 }
 
 function isEngineTrap(error: unknown): boolean {

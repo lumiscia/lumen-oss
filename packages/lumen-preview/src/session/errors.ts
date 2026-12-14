@@ -8,11 +8,6 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The diagnostics a wasm parse failure carries, or none. */
-export function errorDiagnostics(error: unknown): Diagnostic[] {
-  return readWasmError(error).diagnostics;
-}
-
 /**
  * The engine's code on a failed render as the one diagnostic it is, or none for an error that has
  * no `render.*` code, such as a media failure, which `media` says.

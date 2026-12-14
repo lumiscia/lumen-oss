@@ -66,10 +66,6 @@ type PlaybackClock = {
   workletReported: boolean;
 };
 
-function msPastHold(playback: PlaybackClock): number {
-  return Math.max(performance.now() - playback.holdUntil, 0);
-}
-
 // Async work holds on to its entry and publishes only while the map still holds that same object.
 type AudioSourceEntry = {
   abort: AbortController;
@@ -79,16 +75,10 @@ type AudioSourceEntry = {
   decoded: Promise<unknown>;
   /** The windows decoding or waiting to, by `start:end`. */
   decoding: Map<string, AbortController>;
-  /** Resolves to why it failed, or null once loaded or superseded. */
-  failure: Promise<LumenMediaError | null>;
   /** The mixer holds samples under this id, possibly from the source this entry replaced. */
   mixed: boolean;
-  probe: AudioIndexProbe | undefined;
   /** The newest windows the worker asked for. */
   request: number;
-  source: MediaSourceInput;
-  /** Whether the mixer can hold it by window. */
-  windowed: boolean;
 };
 
 const LUMEN_AUDIO_CHUNK_FRAMES = 12_000;
@@ -195,8 +185,18 @@ export class LumenAudioEngine {
     if (this.#disposed) {
       return;
     }
-    const entry = this.#startSourceLoad(id, source, probe, windowed, this.#sources.get(id));
-    const failure = await entry.failure;
+    const replaced = this.#sources.get(id);
+    replaced?.abort.abort();
+    const entry: AudioSourceEntry = {
+      abort: new AbortController(),
+      decode: null,
+      decoded: Promise.resolve(),
+      decoding: new Map(),
+      mixed: replaced?.mixed ?? false,
+      request: 0,
+    };
+    this.#sources.set(id, entry);
+    const failure = await this.#loadSource(id, entry, source, probe, windowed);
     if (failure) throw failure;
   }
 
@@ -207,37 +207,19 @@ export class LumenAudioEngine {
     }
   }
 
-  #startSourceLoad(
+  /** Resolves to why `source` failed, or null once loaded or superseded. */
+  async #loadSource(
     id: string,
+    entry: AudioSourceEntry,
     source: MediaSourceInput,
     probe: AudioIndexProbe | undefined,
     windowed: boolean,
-    replaced: AudioSourceEntry | undefined,
-  ): AudioSourceEntry {
-    replaced?.abort.abort();
-    const entry: AudioSourceEntry = {
-      abort: new AbortController(),
-      decode: null,
-      decoded: Promise.resolve(),
-      decoding: new Map(),
-      failure: Promise.resolve(null),
-      mixed: replaced?.mixed ?? false,
-      probe,
-      request: 0,
-      source,
-      windowed,
-    };
-    this.#sources.set(id, entry);
-    entry.failure = this.#loadSource(id, entry);
-    return entry;
-  }
-
-  async #loadSource(id: string, entry: AudioSourceEntry): Promise<LumenMediaError | null> {
+  ): Promise<LumenMediaError | null> {
     const { signal } = entry.abort;
     try {
       const { openAudio } = await import("./audio-decode.js");
       if (signal.aborted) return null;
-      const opened = await openAudio(entry.source, signal, entry.probe, entry.windowed);
+      const opened = await openAudio(source, signal, probe, windowed);
       if (this.#sources.get(id) !== entry) {
         return null;
       }
@@ -385,7 +367,7 @@ export class LumenAudioEngine {
   #start(fromMs: number, holdUntil: number): void {
     this.#halt();
     this.#pausedMs = this.#fitMs(fromMs);
-    if (this.#disposed || !this.#hasClips()) {
+    if (this.#disposed || this.#timeline === null) {
       return;
     }
 
@@ -455,7 +437,7 @@ export class LumenAudioEngine {
   /** Where the playback has got to, counting on past the end of the range it repeats. */
   #movedMs(playback: PlaybackClock): number {
     if (!playback.workletReported) {
-      return playback.ms + msPastHold(playback) * this.#rate;
+      return playback.ms + Math.max(performance.now() - playback.holdUntil, 0) * this.#rate;
     }
     if (playback.stalled || !this.#context) {
       return playback.ms;
@@ -497,7 +479,10 @@ export class LumenAudioEngine {
     this.#gain?.disconnect();
     this.#gain = null;
     this.#initialization = null;
-    this.#clearSources();
+    for (const entry of this.#sources.values()) {
+      entry.abort.abort();
+    }
+    this.#sources.clear();
     void this.#context?.close();
     this.#context = null;
   }
@@ -554,10 +539,6 @@ export class LumenAudioEngine {
     this.#options.onClockChange?.();
   }
 
-  #hasClips(): boolean {
-    return this.#timeline !== null;
-  }
-
   /** Returns whether the mix changed. */
   #removeSource(id: string): boolean {
     const entry = this.#sources.get(id);
@@ -568,13 +549,6 @@ export class LumenAudioEngine {
     }
     this.#options.mixer.postMessage({ type: "remove-audio-source", id });
     return true;
-  }
-
-  #clearSources(): void {
-    for (const entry of this.#sources.values()) {
-      entry.abort.abort();
-    }
-    this.#sources.clear();
   }
 
   #ensureWorklet(): Promise<AudioWorkletNode | null> {

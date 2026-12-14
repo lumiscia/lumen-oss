@@ -84,16 +84,9 @@ export interface VideoFramePayload {
 export interface VideoFrameMetadata {
   width: number;
   height: number;
-  /** Seconds from the first picture shown to the end of the last. */
-  duration: number;
   fps: number;
   frameCount: number;
-  /** The file time of source frame 0, in seconds. */
-  firstTimestamp: number;
-  mimeType: string | null;
   trackId: number;
-  trackNumber: number;
-  codec: string | null;
 }
 
 /**
@@ -102,7 +95,8 @@ export interface VideoFrameMetadata {
  */
 export type FileMediaKind = Extract<MediaSourceKind, "environment" | "lut" | "model">;
 
-export interface LumenMediaTarget {
+/** Where the bridge hands media: the wasm controller. */
+export interface NativeVideoFrameTarget {
   clear(): void;
   hasFile(kind: FileMediaKind, source: string): boolean;
   hasImage(imageId: string): boolean;
@@ -129,9 +123,6 @@ export interface LumenMediaTarget {
     height: number,
     rgba: Uint8Array,
   ): void;
-}
-
-export interface NativeVideoFrameTarget extends LumenMediaTarget {
   /**
    * Takes a frame's native YUV planes, as `VideoFrame.copyTo` lays them out, for the engine to
    * convert. `data` is reused once the call returns, so the target copies what it keeps. `width`
