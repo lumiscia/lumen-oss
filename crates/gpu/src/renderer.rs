@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, PoisonError};
 use std::{env, sync::Arc};
 
 use crate::FrameError;
@@ -99,6 +101,17 @@ impl Default for GpuSettings {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(PartialEq, Eq)]
+struct InstanceKey {
+    backends: wgpu::Backends,
+    flags: wgpu::InstanceFlags,
+    backend_options: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static INSTANCES: Mutex<Vec<(InstanceKey, wgpu::Instance)>> = Mutex::new(Vec::new());
+
 impl GpuSettings {
     /// The defaults, overridden by wgpu's environment variables (`WGPU_BACKEND`,
     /// `WGPU_POWER_PREF`, ...) and `LUMEN_GPU_FORCE_FALLBACK_ADAPTER`. Set `WGPU_DISCARD_HAL_LABELS=0`
@@ -163,6 +176,33 @@ impl GpuSettings {
         descriptor.flags = self.flags;
         descriptor.backend_options = self.backend_options.clone();
         descriptor
+    }
+
+    /// A [`wgpu::Instance`] for `backends` and these instance settings, kept for the process
+    /// lifetime on native targets so Vulkan's loader does not repeatedly `dlopen`/`dlclose` GPU
+    /// driver libraries across renders (which stops working after ~26 rounds on Linux/NVIDIA).
+    pub(crate) fn instance(&self, backends: wgpu::Backends) -> wgpu::Instance {
+        let mut descriptor = self.instance_descriptor();
+        descriptor.backends = backends;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let key = InstanceKey {
+                backends: descriptor.backends,
+                flags: descriptor.flags,
+                backend_options: format!("{:?}", descriptor.backend_options),
+            };
+            let mut instances = INSTANCES.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, instance)) = instances.iter().find(|(existing, _)| *existing == key) {
+                return instance.clone();
+            }
+            let instance = wgpu::Instance::new(descriptor);
+            instances.push((key, instance.clone()));
+            instance
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            wgpu::Instance::new(descriptor)
+        }
     }
 
     pub(crate) fn adapter_options(&self) -> wgpu::RequestAdapterOptions<'static, 'static> {
@@ -246,9 +286,8 @@ impl Renderer {
     }
 
     async fn open_device(settings: &GpuSettings) -> Result<(Self, ())> {
-        let descriptor = settings.instance_descriptor();
-        let backends = descriptor.backends;
-        let instance = wgpu::Instance::new(descriptor);
+        let backends = settings.backends;
+        let instance = settings.instance(backends);
         let adapter = settings
             .request_adapter(&instance, backends, "no compatible wgpu adapter")
             .await?;
@@ -475,5 +514,32 @@ mod tests {
                 .flags
                 .contains(wgpu::InstanceFlags::DISCARD_HAL_LABELS)
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn instance_cache_reuses_matching_settings_and_separates_distinct_flags() {
+        let count_empty = || {
+            INSTANCES
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|(key, _)| key.backends == wgpu::Backends::empty())
+                .count()
+        };
+        let settings = GpuSettings::default();
+        let _first = settings.instance(wgpu::Backends::empty());
+        let after_first = count_empty();
+        let _second = settings.instance(wgpu::Backends::empty());
+        let after_second = count_empty();
+        assert_eq!(after_first, after_second);
+
+        let other = GpuSettings {
+            flags: wgpu::InstanceFlags::empty(),
+            ..settings
+        };
+        let _third = other.instance(wgpu::Backends::empty());
+        let after_third = count_empty();
+        assert_eq!(after_third, after_second + 1);
     }
 }

@@ -75,9 +75,7 @@ impl Renderer {
         requirement: VideoRequirement,
         settings: &GpuSettings,
     ) -> Result<(Self, VulkanVideoDevice)> {
-        let mut instance_desc = settings.instance_descriptor();
-        instance_desc.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(instance_desc);
+        let instance = settings.instance(wgpu::Backends::VULKAN);
         let adapter = settings
             .request_adapter(&instance, wgpu::Backends::VULKAN, "no Vulkan wgpu adapter")
             .await?;
