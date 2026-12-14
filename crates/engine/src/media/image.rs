@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Cursor, Read},
+    io::{BufRead, BufReader, Cursor},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -51,7 +51,7 @@ impl ImageFileResolver {
 /// What the decoded images of one store, and opening the next ones, may take together.
 #[derive(Debug)]
 pub(crate) struct ImageMemory {
-    limit: u64,
+    pub(crate) limit: u64,
     held: Mutex<u64>,
 }
 
@@ -78,21 +78,49 @@ struct Reservation<'a> {
 }
 
 impl Reservation<'_> {
+    fn read(&mut self, source: &str) -> Result<Vec<u8>, MediaError> {
+        let failure = |err: std::io::Error| {
+            MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image])
+        };
+        if self.memory.limit == u64::MAX {
+            return std::fs::read(source).map_err(|err| failure(err).into());
+        }
+        let file = File::open(source).map_err(failure)?;
+        let length = file.metadata().map_err(failure)?.len();
+        let mut reader = BufReader::new(file);
+        let mut encoded = Vec::new();
+        // The length is a hint. A stream may report zero and a regular file may grow.
+        loop {
+            let chunk = reader.fill_buf().map_err(failure)?;
+            let count = chunk.len();
+            if count == 0 {
+                return Ok(encoded);
+            }
+            if encoded.capacity() - encoded.len() < count {
+                let needed = length.max((encoded.len() + count) as u64);
+                self.resize(source, needed)?;
+                let size = usize::try_from(needed).unwrap_or(usize::MAX);
+                encoded
+                    .try_reserve_exact(size - encoded.len())
+                    .map_err(|_| failure(std::io::ErrorKind::OutOfMemory.into()))?;
+            }
+            encoded.extend_from_slice(chunk);
+            reader.consume(count);
+        }
+    }
+
     /// Holds `bytes` instead, or fails as `media.too_large`, naming `source`, past the limit.
     fn resize(&mut self, source: &str, bytes: u64) -> Result<(), MediaError> {
         let mut held = (self.memory.held.lock()).unwrap_or_else(PoisonError::into_inner);
         let others = held.saturating_sub(self.bytes);
         let total = others.saturating_add(bytes);
         if total > self.memory.limit {
-            let mib = |bytes: u64| bytes.div_ceil(1 << 20);
             return Err(MediaFailure::too_large(
                 source,
                 format!(
-                    "opening it takes {} MiB beside the {} MiB the other images hold, above the \
-                     {} MiB this render's images may take together",
-                    mib(bytes),
-                    mib(others),
-                    self.memory.limit >> 20
+                    "opening this image needs an estimated {bytes} bytes in addition to the \
+                     {others} bytes already reserved, above the store limit of {} bytes",
+                    self.memory.limit
                 ),
                 self.memory.limit,
                 Some(total),
@@ -135,19 +163,9 @@ impl ImageResolver for ImageFileResolver {
 impl CachedImage {
     /// `source` decoded within `memory`, which keeps the bytes of its decoded image.
     fn load(source: &str, memory: &ImageMemory) -> Result<Self, MediaError> {
-        let io_failure = |err: std::io::Error| {
-            MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image])
-        };
-        let mut file = File::open(source).map_err(io_failure)?;
-        let length = file.metadata().map_err(io_failure)?.len();
         let mut reservation = memory.reservation();
-        // The file, and the copy a JPEG decoder makes of it.
-        reservation.resize(source, length.saturating_mul(2))?;
-        let mut encoded = Vec::new();
-        encoded
-            .try_reserve_exact(usize::try_from(length).unwrap_or(usize::MAX))
-            .map_err(|_| io_failure(std::io::ErrorKind::OutOfMemory.into()))?;
-        file.read_to_end(&mut encoded).map_err(io_failure)?;
+        let encoded = reservation.read(source)?;
+        let file_bytes = encoded.capacity() as u64;
         let associated_alpha = declares_associated_alpha(&encoded);
         let head = encoded[..encoded.len().min(HEAD_BYTES)].to_vec();
         let length = encoded.len() as u64;
@@ -159,6 +177,10 @@ impl CachedImage {
             .with_guessed_format()
             .map_err(|err| failure(err.into()))?;
         let format = reader.format();
+        if format == Some(image::ImageFormat::Jpeg) {
+            // The JPEG decoder copies its input, then drops the reader.
+            reservation.resize(source, file_bytes.saturating_add(length))?;
+        }
         let mut decoder = reader.into_decoder().map_err(failure)?;
         let color_type = decoder.color_type();
         let (width, height) = decoder.dimensions();
@@ -227,7 +249,11 @@ impl CachedImage {
             _ if direct => (rgba8, 0),
             Ingest::Rgba8 { .. } if color_type == ColorType::Rgba8 => (decoded, 0),
             Ingest::Rgba8 { .. } => (decoded, decoded.saturating_add(rgba8)),
-            Ingest::Linear16 | Ingest::LinearFloat => (decoded, peak),
+            Ingest::Linear16 => {
+                let linear = pixels.saturating_mul(8).saturating_add(color.table_bytes());
+                (decoded, peak.max(linear))
+            }
+            Ingest::LinearFloat => (decoded, peak),
         };
         // A TIFF decoder decodes into a buffer of its own and copies it out.
         let copied = match format {
@@ -235,7 +261,7 @@ impl CachedImage {
             _ => 0,
         };
         // The file is freed with the decoder, before the samples are turned or converted.
-        let opening = (length.saturating_add(output).saturating_add(copied))
+        let opening = (file_bytes.saturating_add(output).saturating_add(copied))
             .max(turning)
             .max(converting);
         reservation.resize(source, opening)?;

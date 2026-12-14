@@ -2,7 +2,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, OnceLock, PoisonError, RwLock},
 };
 
 use crate::{
@@ -106,12 +106,12 @@ impl LocalMediaStore {
         &*self.assets
     }
 
-    /// Limits what the images this store has decoded, and the ones it is opening, take together to
-    /// `bytes`: each image's decoded samples, and while it opens its file and what decoding and
-    /// converting it take. An image that would take more fails as `media.too_large`. Without a
-    /// limit, each image is only held to the decoder's own limit.
+    /// Sets an optional byte budget for cached image samples and the estimated buffers
+    /// needed by concurrent image opens. Decoder scratch space and GPU textures are excluded.
+    /// New opens that exceed the budget fail with `media.too_large`. Lowering it below the
+    /// current usage leaves existing images available and prevents further opens.
     pub fn with_image_memory_limit(mut self, bytes: u64) -> Self {
-        self.image_memory = ImageMemory::new(bytes);
+        self.image_memory.limit = bytes;
         self
     }
 
@@ -215,8 +215,8 @@ impl LocalMediaStore {
 /// A file opened once per store, and its identity when it was opened.
 type Opened<T> = (MediaIdentity, Arc<T>);
 
-/// Each file's slot, which holds it once it has opened.
-type Resolvers<T> = RwLock<HashMap<String, Arc<Mutex<Option<Opened<T>>>>>>;
+type ResolverSlot<T> = OnceLock<Result<Opened<T>, MediaError>>;
+type Resolvers<T> = RwLock<HashMap<String, Arc<ResolverSlot<T>>>>;
 
 /// A resolver of the file `resolved`, whose failures name `written`, the source as the composition
 /// wrote it, instead: a path in the media root or the asset store means nothing to a client, and
@@ -317,14 +317,19 @@ fn cached_resolver<T>(
         let mut cache = cache.write().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(cache.entry(source.to_string()).or_default())
     });
-    let mut opened = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((identity, resolver)) = &*opened {
-        return Ok((identity.clone(), Arc::clone(resolver)));
-    }
-    let identity = identity.unwrap_or_else(|| MediaIdentity::of_file(source));
-    let resolver = Arc::new(open()?);
-    *opened = Some((identity.clone(), Arc::clone(&resolver)));
-    Ok((identity, resolver))
+    slot.get_or_init(|| {
+        let identity = identity.unwrap_or_else(|| MediaIdentity::of_file(source));
+        open()
+            .map(|resolver| (identity, Arc::new(resolver)))
+            .inspect_err(|_| {
+                // Only this initializer can remove its slot. Current waiters share the error.
+                cache
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(source);
+            })
+    })
+    .clone()
 }
 
 impl std::fmt::Debug for LocalMediaStore {
@@ -1090,9 +1095,34 @@ mod tests {
         for source in ["large.png", "./large.png", "small.png", "large.png"] {
             store.image(source).unwrap();
         }
+        // Changing the budget must preserve the bytes already held.
+        let store = store.with_image_memory_limit(7 << 20);
         let error = store.image("hero").err().unwrap();
         assert_eq!(error.code(), "media.too_large");
         assert!(error.to_string().starts_with("image `hero`"), "{error}");
+        store
+            .with_image_memory_limit(10 << 20)
+            .image("hero")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_16_bit_image_needs_room_for_the_linear_conversion_table() {
+        let root = tempfile::tempdir().unwrap();
+        image::DynamicImage::new_rgba16(256, 256)
+            .save(root.path().join("deep.png"))
+            .unwrap();
+        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
+        // 512 KiB of samples plus one 256 KiB table shared by all three channels.
+        let store = store.with_image_memory_limit(768 * 1024 - 1);
+        assert_eq!(
+            store.image("deep.png").err().unwrap().code(),
+            "media.too_large"
+        );
+        store
+            .with_image_memory_limit(768 * 1024)
+            .image("deep.png")
+            .unwrap();
     }
 
     /// Stored media by id, where `talk` is the one video with sound.
