@@ -178,8 +178,9 @@ export class VideoSession {
       const description = index.config(false);
       const colorSpace = containerColorSpace(index);
       const displaySize = containerDisplaySize(index);
+      const codec = index.codec(false);
       const config = await supportedDecoderConfig({
-        codec: index.codec(false),
+        codec,
         codedWidth: index.width(),
         codedHeight: index.height(),
         ...(description.length > 0 && { description }),
@@ -195,7 +196,7 @@ export class VideoSession {
       if (!config) {
         throw new LumenMediaError(
           "track_not_decodable",
-          `video source "${this.streamId}" cannot be decoded in this browser`,
+          `video source "${this.streamId}" (${codec}) cannot be decoded in this browser`,
           { sourceId: this.streamId, wanted: ["video"] },
         );
       }
