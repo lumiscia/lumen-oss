@@ -58,13 +58,42 @@ pub(super) enum RuntimeProgram {
 /// The programs built from one `'static` shader, which share its validated module, by what else
 /// they're built from.
 pub(super) struct StaticShader {
-    module: wgpu::ShaderModule,
+    module: Option<wgpu::ShaderModule>,
     programs: foldhash::HashMap<StaticProgramKey, ProgramRef>,
+}
+
+/// A slot in [`Recorder::programs`]: either compiled and ready to bind, or reserved by a program
+/// batch waiting to compile in parallel.
+pub(super) enum ProgramSlot {
+    Ready(ProgramEntry),
+    Pending,
+}
+
+/// A `'static` program queued during a batch (`begin_program_batch`..`finish_program_batch`).
+pub(super) struct PendingProgram {
+    id: ProgramRef,
+    label: String,
+    shader: &'static str,
+    parts: StaticProgramKey,
+    layout: &'static [LayoutEntry],
+    constants: Vec<(&'static str, f64)>,
+    kind: PendingKind,
+}
+
+enum PendingKind {
+    Compute {
+        entry: &'static str,
+    },
+    Render {
+        vertex: &'static str,
+        fragment: &'static str,
+        target: RenderTargetSpec,
+    },
 }
 
 /// What a `'static` shader's program is built from beside the shader, by value, since equal
 /// layouts and overrides needn't share an address.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct StaticProgramKey {
     entry: &'static str,
     render: Option<(&'static str, u64, RenderTargetSpec)>,
@@ -181,6 +210,286 @@ impl Recorder {
             .collect()
     }
 
+    /// Queues `'static` program misses until [`Self::finish_program_batch`], so their shader
+    /// modules and pipelines can compile in parallel across CPU cores on native builds. No-op on
+    /// WebAssembly, where compilation is single-threaded.
+    pub fn begin_program_batch(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.batching_programs = true;
+        }
+    }
+
+    /// Discards any uncompiled programs queued since [`Self::begin_program_batch`] and leaves
+    /// batching mode.
+    pub fn abort_program_batch(&mut self) {
+        self.batching_programs = false;
+        if self.pending_programs.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_programs);
+        self.rollback_pending(&pending);
+    }
+
+    /// Compiles every `'static` program queued since [`Self::begin_program_batch`] (in parallel on
+    /// native when more than one is queued) and leaves batching mode. On any compilation error,
+    /// every pending slot from the batch is rolled back cleanly.
+    pub fn finish_program_batch(&mut self) -> Result<()> {
+        self.batching_programs = false;
+        if self.pending_programs.is_empty() {
+            return Ok(());
+        }
+        let pending = std::mem::take(&mut self.pending_programs);
+        if let Err(error) = self.compile_pending(&pending) {
+            self.rollback_pending(&pending);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn rollback_pending(&mut self, pending: &[PendingProgram]) {
+        self.passes.clear();
+        for item in pending {
+            self.programs[item.id.0 as usize] = None;
+            if let Some(shared) = self.static_shaders.get_mut(item.shader) {
+                shared.programs.remove(&item.parts);
+                if shared.module.is_none() && shared.programs.is_empty() {
+                    self.static_shaders.remove(item.shader);
+                }
+            }
+        }
+        let programs = &self.programs;
+        self.program_keys
+            .retain(|_, program| programs[program.0 as usize].is_some());
+    }
+
+    fn compile_pending(&mut self, pending: &[PendingProgram]) -> Result<()> {
+        // Pass 1: compile each uncached static shader module once, in parallel. Keep newly
+        // compiled modules local until Pass 2 succeeds so a failed pipeline rolls back cleanly.
+        let mut needed_shaders: Vec<(&'static str, &str)> = Vec::new();
+        let mut seen_shaders = foldhash::HashSet::default();
+        for item in pending {
+            if self
+                .static_shaders
+                .get(item.shader)
+                .is_none_or(|shared| shared.module.is_none())
+                && seen_shaders.insert(item.shader)
+            {
+                needed_shaders.push((item.shader, item.label.as_str()));
+            }
+        }
+        let mut new_modules = foldhash::HashMap::default();
+        if !needed_shaders.is_empty() {
+            let device = &self.device;
+            let compiled = run_parallel(&needed_shaders, |&(shader, label)| {
+                let scope = ValidationScope::push(device);
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(shader)),
+                });
+                scope.finish().map(|()| module)
+            })?;
+            for ((shader, _), module) in needed_shaders.into_iter().zip(compiled) {
+                new_modules.insert(shader, module);
+            }
+        }
+
+        // Pass 2: compile all queued compute and render pipelines in parallel.
+        let modules: Vec<&wgpu::ShaderModule> = pending
+            .iter()
+            .map(|item| {
+                new_modules
+                    .get(item.shader)
+                    .or_else(|| {
+                        self.static_shaders
+                            .get(item.shader)
+                            .and_then(|shared| shared.module.as_ref())
+                    })
+                    .expect("compiled static shader module")
+            })
+            .collect();
+        let jobs: Vec<(&PendingProgram, &wgpu::ShaderModule)> =
+            pending.iter().zip(modules).collect();
+        let device = &self.device;
+        let cache = self.pipeline_cache();
+        let built = run_parallel(&jobs, |&(item, module)| match item.kind {
+            PendingKind::Compute { entry } => Self::build_compute_pipeline(
+                device,
+                cache,
+                &item.label,
+                module,
+                entry,
+                item.layout,
+                &item.constants,
+            ),
+            PendingKind::Render {
+                vertex,
+                fragment,
+                target,
+            } => Self::build_render_pipeline(
+                device,
+                cache,
+                &item.label,
+                module,
+                vertex,
+                fragment,
+                item.layout,
+                target,
+                &item.constants,
+            ),
+        })?;
+
+        for (shader, module) in new_modules {
+            self.static_shaders
+                .get_mut(shader)
+                .expect("queued static shader entry")
+                .module = Some(module);
+            self.stats.shader_modules_created += 1;
+        }
+        for (item, program) in pending.iter().zip(built) {
+            self.programs[item.id.0 as usize] = Some(ProgramSlot::Ready(ProgramEntry {
+                program,
+                last_used: self.frame,
+                dynamic: false,
+            }));
+            self.stats.programs_created += 1;
+        }
+        Ok(())
+    }
+
+    fn create_compute_pipeline(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        label: &str,
+        module: &wgpu::ShaderModule,
+        entry: &str,
+        layout: &[LayoutEntry],
+        constants: &[(&str, f64)],
+    ) -> RuntimeProgram {
+        let group = Self::bind_group_layout(device, layout);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&group)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            module,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
+            cache,
+        });
+        RuntimeProgram::Compute(pipeline, group)
+    }
+
+    fn build_compute_pipeline(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        label: &str,
+        module: &wgpu::ShaderModule,
+        entry: &str,
+        layout: &[LayoutEntry],
+        constants: &[(&str, f64)],
+    ) -> Result<RuntimeProgram> {
+        let scope = ValidationScope::push(device);
+        let built =
+            Self::create_compute_pipeline(device, cache, label, module, entry, layout, constants);
+        scope.finish().map(|()| built)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a render pipeline's parts, compiled together"
+    )]
+    fn build_render_pipeline(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        label: &str,
+        module: &wgpu::ShaderModule,
+        vertex: &str,
+        fragment: &str,
+        layout: &[LayoutEntry],
+        target: RenderTargetSpec,
+        constants: &[(&str, f64)],
+    ) -> Result<RuntimeProgram> {
+        let scope = ValidationScope::push(device);
+        let color_target = target.format.map(|format| wgpu::ColorTargetState {
+            format,
+            // Replacing is the same as not blending, which unblendable formats need.
+            blend: (target.blend != wgpu::BlendState::REPLACE).then_some(target.blend),
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+        let color_targets: Vec<_> = match color_target {
+            Some(_) => vec![color_target; 1 + target.extra_targets as usize],
+            None => Vec::new(),
+        };
+        let group = Self::bind_group_layout(device, layout);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&group)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vertex),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
+                    ..Default::default()
+                },
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: target.cull,
+                ..Default::default()
+            },
+            depth_stencil: target.depth.map(|depth| wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(depth == DepthTest::Write),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fragment),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
+                    ..Default::default()
+                },
+                targets: &color_targets,
+            }),
+            multiview_mask: None,
+            cache,
+        });
+        scope
+            .finish()
+            .map(|()| RuntimeProgram::Render(pipeline, group))
+    }
+
+    fn queue_static_program(&mut self, key: ProgramKey, mut pending: PendingProgram) -> ProgramRef {
+        let id = self.allocate_program_slot(ProgramSlot::Pending);
+        pending.id = id;
+        self.program_keys.insert(key, id);
+        self.static_shaders
+            .entry(pending.shader)
+            .or_insert_with(|| StaticShader {
+                module: None,
+                programs: foldhash::HashMap::default(),
+            })
+            .programs
+            .insert(pending.parts.clone(), id);
+        self.pending_programs.push(pending);
+        id
+    }
+
     /// A program built from a `'static` shader, cached by that shader's identity.
     pub fn compute_program(
         &mut self,
@@ -196,6 +505,34 @@ impl Recorder {
             render: None,
             overrides: self.overrides_key(),
         };
+        if let Some(&program) = self.program_keys.get(&key) {
+            self.pin_program(program);
+            return Ok(program);
+        }
+        if self.batching_programs {
+            let constants = self.declared_overrides(shader);
+            let parts = StaticProgramKey::new(&key, layout, &constants);
+            if let Some(&program) = self
+                .static_shaders
+                .get(shader)
+                .and_then(|shared| shared.programs.get(&parts))
+            {
+                self.program_keys.insert(key, program);
+                return Ok(program);
+            }
+            return Ok(self.queue_static_program(
+                key,
+                PendingProgram {
+                    id: ProgramRef(0),
+                    label: label.to_owned(),
+                    shader,
+                    parts,
+                    layout,
+                    constants,
+                    kind: PendingKind::Compute { entry },
+                },
+            ));
+        }
         self.compute_with_key(key, label, || Cow::Borrowed(shader), layout)
     }
 
@@ -247,7 +584,7 @@ impl Recorder {
                 self.program_keys.insert(key, program);
                 return Ok(program);
             }
-            module = Some(cached.module.clone());
+            module = cached.module.clone();
         }
         let created = module.is_none();
         let device = &self.device;
@@ -258,40 +595,26 @@ impl Recorder {
             } else {
                 ValidationScope::push(device)
             };
-            let group = Self::bind_group_layout(device, layout);
             let module = module.unwrap_or_else(|| {
                 device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(label),
                     source: wgpu::ShaderSource::Wgsl(source),
                 })
             });
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(&group)],
-                immediate_size: 0,
-            });
-            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some(key.entry),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &constants,
-                    ..Default::default()
-                },
-                cache,
-            });
-            scope.finish().map(|()| (pipeline, group, module))
+            let built = Self::create_compute_pipeline(
+                device, cache, label, &module, key.entry, layout, &constants,
+            );
+            scope.finish().map(|()| (built, module))
         };
         // A runtime source is a user's shader.
-        let (pipeline, group, module) = if dynamic {
+        let (built, module) = if dynamic {
             crate::on_shader_compile_stack(build).map_err(|error| {
                 FrameError::Device(format!("could not start compiling the shader: {error}"))
             })??
         } else {
             build()?
         };
-        let program = self.insert_program(key, RuntimeProgram::Compute(pipeline, group), dynamic);
+        let program = self.insert_program(key, built, dynamic);
         self.stats.shader_modules_created += u64::from(created);
         if let Some((shader, parts)) = shared {
             self.share_program(shader, module, parts, program);
@@ -350,74 +673,52 @@ impl Recorder {
             self.program_keys.insert(key, program);
             return Ok(program);
         }
-        let module = shared.map(|shared| shared.module.clone());
+        if self.batching_programs {
+            return Ok(self.queue_static_program(
+                key,
+                PendingProgram {
+                    id: ProgramRef(0),
+                    label: label.to_owned(),
+                    shader,
+                    parts,
+                    layout,
+                    constants,
+                    kind: PendingKind::Render {
+                        vertex,
+                        fragment,
+                        target,
+                    },
+                },
+            ));
+        }
+        let module = shared.and_then(|shared| shared.module.clone());
         let created = module.is_none();
-        let scope = ValidationScope::push(&self.device);
-        let module = module.unwrap_or_else(|| {
-            self.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(shader.into()),
-                })
-        });
-        let color_target = target.format.map(|format| wgpu::ColorTargetState {
-            format,
-            // Replacing is the same as not blending, which unblendable formats need.
-            blend: (target.blend != wgpu::BlendState::REPLACE).then_some(target.blend),
-            write_mask: wgpu::ColorWrites::ALL,
-        });
-        let color_targets: Vec<_> = match color_target {
-            Some(_) => vec![color_target; 1 + target.extra_targets as usize],
-            None => Vec::new(),
+        let module = match module {
+            Some(module) => module,
+            None => {
+                let scope = ValidationScope::push(&self.device);
+                let module = self
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(label),
+                        source: wgpu::ShaderSource::Wgsl(shader.into()),
+                    });
+                scope.finish()?;
+                module
+            }
         };
-        let group = Self::bind_group_layout(&self.device, layout);
-        let pipeline_layout = self
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(&group)],
-                immediate_size: 0,
-            });
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(vertex),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &constants,
-                        ..Default::default()
-                    },
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: target.cull,
-                    ..Default::default()
-                },
-                depth_stencil: target.depth.map(|depth| wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth == DepthTest::Write),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fragment),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &constants,
-                        ..Default::default()
-                    },
-                    targets: &color_targets,
-                }),
-                multiview_mask: None,
-                cache: self.pipeline_cache(),
-            });
-        scope.finish()?;
-        let program = self.insert_program(key, RuntimeProgram::Render(pipeline, group), false);
+        let built = Self::build_render_pipeline(
+            &self.device,
+            self.pipeline_cache(),
+            label,
+            &module,
+            vertex,
+            fragment,
+            layout,
+            target,
+            &constants,
+        )?;
+        let program = self.insert_program(key, built, false);
         self.stats.shader_modules_created += u64::from(created);
         self.share_program(shader, module, parts, program);
         Ok(program)
@@ -432,14 +733,17 @@ impl Recorder {
         parts: StaticProgramKey,
         program: ProgramRef,
     ) {
-        self.static_shaders
+        let entry = self
+            .static_shaders
             .entry(shader)
             .or_insert_with(|| StaticShader {
-                module,
+                module: Some(module.clone()),
                 programs: foldhash::HashMap::default(),
-            })
-            .programs
-            .insert(parts, program);
+            });
+        if entry.module.is_none() {
+            entry.module = Some(module);
+        }
+        entry.programs.insert(parts, program);
     }
 
     fn bind_group_layout(device: &wgpu::Device, layout: &[LayoutEntry]) -> wgpu::BindGroupLayout {
@@ -510,6 +814,19 @@ impl Recorder {
         })
     }
 
+    fn allocate_program_slot(&mut self, slot_value: ProgramSlot) -> ProgramRef {
+        match self.programs.iter().position(Option::is_none) {
+            Some(slot) => {
+                self.programs[slot] = Some(slot_value);
+                ProgramRef(slot as u32)
+            }
+            None => {
+                self.programs.push(Some(slot_value));
+                ProgramRef(self.programs.len() as u32 - 1)
+            }
+        }
+    }
+
     fn insert_program(
         &mut self,
         key: ProgramKey,
@@ -525,16 +842,7 @@ impl Recorder {
             last_used: self.frame,
             dynamic,
         };
-        let id = match self.programs.iter().position(Option::is_none) {
-            Some(slot) => {
-                self.programs[slot] = Some(entry);
-                ProgramRef(slot as u32)
-            }
-            None => {
-                self.programs.push(Some(entry));
-                ProgramRef(self.programs.len() as u32 - 1)
-            }
-        };
+        let id = self.allocate_program_slot(ProgramSlot::Ready(entry));
         self.program_keys.insert(key, id);
         id
     }
@@ -544,13 +852,20 @@ impl Recorder {
     /// a recorded pass names its program by slot, so a frame using more than the limit holds them
     /// all, and the excess goes once later frames stop using it.
     pub(super) fn evict_dynamic_programs(&mut self, keep: usize) {
-        let mut dynamic = self.programs.iter().flatten().filter(|p| p.dynamic).count();
+        let mut dynamic = self
+            .programs
+            .iter()
+            .filter(|slot| matches!(slot, Some(ProgramSlot::Ready(p)) if p.dynamic))
+            .count();
         while dynamic > keep {
             let oldest = self
                 .programs
                 .iter()
                 .enumerate()
-                .filter_map(|(slot, program)| Some((slot, program.as_ref()?)))
+                .filter_map(|(slot, program)| match program {
+                    Some(ProgramSlot::Ready(entry)) => Some((slot, entry)),
+                    _ => None,
+                })
                 .filter(|(_, program)| program.dynamic && program.last_used < self.frame)
                 .min_by_key(|(_, program)| program.last_used)
                 .map(|(slot, _)| ProgramRef(slot as u32));
@@ -565,8 +880,90 @@ impl Recorder {
     }
 
     pub(super) fn pin_program(&mut self, program: ProgramRef) {
-        if let Some(entry) = &mut self.programs[program.0 as usize] {
+        if let Some(ProgramSlot::Ready(entry)) = &mut self.programs[program.0 as usize] {
             entry.last_used = self.frame;
         }
     }
+}
+
+/// Runs `f` over `items` in parallel across CPU cores on native targets, preserving order.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_parallel<T: Sync, R: Send>(
+    items: &[T],
+    f: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if items.len() <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(items.len())
+        .min(8);
+    if workers <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
+    let mut first_error: Option<FrameError> = None;
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers - 1);
+        for _ in 0..workers - 1 {
+            let spawned = std::thread::Builder::new().spawn_scoped(scope, || {
+                let mut local = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= items.len() {
+                        break;
+                    }
+                    local.push((index, f(&items[index])));
+                }
+                local
+            });
+            match spawned {
+                Ok(handle) => handles.push(handle),
+                Err(_) => break,
+            }
+        }
+        // Calling thread participates as worker #0 to avoid an extra thread spawn.
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= items.len() {
+                break;
+            }
+            match f(&items[index]) {
+                Ok(value) => out[index] = Some(value),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        for handle in handles {
+            for (index, outcome) in handle.join().expect("pipeline compiler thread panicked") {
+                match outcome {
+                    Ok(value) => out[index] = Some(value),
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok(out
+        .into_iter()
+        .map(|value| value.expect("every item compiled"))
+        .collect())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn run_parallel<T, R>(items: &[T], f: impl Fn(&T) -> Result<R>) -> Result<Vec<R>> {
+    items.iter().map(f).collect()
 }

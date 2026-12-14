@@ -17,6 +17,7 @@ struct OpenRender {
 impl Recorder {
     /// Encodes and submits the resolved frame.
     pub fn submit(&mut self) -> Result<wgpu::SubmissionIndex> {
+        self.finish_program_batch()?;
         let scope = ValidationScope::push(&self.device);
         self.resolve_bind_groups()?;
         let mut encoder = self
@@ -37,11 +38,14 @@ impl Recorder {
                 } => {
                     open = None;
                     let group = *resolved.next().expect("resolved bind group");
-                    let RuntimeProgram::Compute(pipeline, _) = &self.programs[program.0 as usize]
-                        .as_ref()
-                        .expect("program")
-                        .program
+                    let Some(super::program::ProgramSlot::Ready(entry)) =
+                        &self.programs[program.0 as usize]
                     else {
+                        return Err(FrameError::Misuse(
+                            "compute pass references an uncompiled or evicted program".to_string(),
+                        ));
+                    };
+                    let RuntimeProgram::Compute(pipeline, _) = &entry.program else {
                         return Err(FrameError::Misuse(
                             "recorded a render program in a compute pass".to_string(),
                         ));
@@ -72,11 +76,14 @@ impl Recorder {
                 } => {
                     compute = None;
                     let group = *resolved.next().expect("resolved bind group");
-                    let RuntimeProgram::Render(pipeline, _) = &self.programs[program.0 as usize]
-                        .as_ref()
-                        .expect("program")
-                        .program
+                    let Some(super::program::ProgramSlot::Ready(entry)) =
+                        &self.programs[program.0 as usize]
                     else {
+                        return Err(FrameError::Misuse(
+                            "render pass references an uncompiled or evicted program".to_string(),
+                        ));
+                    };
+                    let RuntimeProgram::Render(pipeline, _) = &entry.program else {
                         return Err(FrameError::Misuse(
                             "recorded a compute program in a render pass".to_string(),
                         ));
@@ -252,11 +259,13 @@ impl Recorder {
             return Ok(group);
         }
         self.stats.bind_group_misses += 1;
-        let layout = match &self.programs[program.0 as usize]
-            .as_ref()
-            .ok_or_else(|| FrameError::Misuse("bind group for an evicted program".to_string()))?
-            .program
-        {
+        let Some(super::program::ProgramSlot::Ready(entry)) = &self.programs[program.0 as usize]
+        else {
+            return Err(FrameError::Misuse(
+                "bind group for an evicted program".to_string(),
+            ));
+        };
+        let layout = match &entry.program {
             RuntimeProgram::Compute(_, layout) | RuntimeProgram::Render(_, layout) => layout,
         };
         let uniforms = self.uniforms.buffer.as_ref();

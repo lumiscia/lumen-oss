@@ -626,3 +626,100 @@ fn a_frame_with_more_storage_than_the_device_takes_fails_to_upload() {
     recorder.storage_parts(&[&[0u8; 1 << 16]]);
     recorder.upload().expect("a frame within both limits");
 }
+
+const SECOND_SHADER: &str = "
+@group(0) @binding(0) var output: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(1) fn write_third() {
+    textureStore(output, vec2<i32>(2, 0), vec4<f32>(42.0 / 255.0, 0.0, 0.0, 1.0));
+}";
+
+#[test]
+fn batched_static_programs_compile_together_and_share_modules() {
+    let (renderer, mut recorder) = setup();
+    let size = Size::new(3, 1);
+    let usage = TextureDesc::storage(size, FORMAT).usage;
+
+    recorder.set_overrides(&[("VALUE", 10.0)]);
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let first = recorder
+        .compute_program("first", ENTRIES_SHADER, "first", LAYOUT)
+        .expect("queue first");
+    let first_again = recorder
+        .compute_program("first", ENTRIES_SHADER, "first", LAYOUT)
+        .expect("dedup first");
+    assert_eq!(first, first_again);
+    let second = recorder
+        .compute_program("second", ENTRIES_SHADER, "second", LAYOUT)
+        .expect("queue second");
+    let third = recorder
+        .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+        .expect("queue third");
+    assert_eq!(recorder.program_count(), 0);
+    recorder.finish_program_batch().expect("compile batch");
+
+    let target = recorder.acquire(size, FORMAT, usage);
+    recorder.compute(first, &[(0, Res::Tex(target))], WHOLE);
+    recorder.compute(second, &[(0, Res::Tex(target))], WHOLE);
+    recorder.compute(third, &[(0, Res::Tex(target))], WHOLE);
+    assert_eq!(
+        submit_and_read(&renderer, &mut recorder, target, size),
+        [10, 20, 42]
+    );
+    assert_eq!(recorder.stats().programs_created, 3);
+    assert_eq!(recorder.stats().shader_modules_created, 2);
+}
+
+#[test]
+fn a_failed_or_aborted_program_batch_rolls_back_cleanly() {
+    let (renderer, mut recorder) = setup();
+    let size = Size::new(3, 1);
+    let usage = TextureDesc::storage(size, FORMAT).usage;
+
+    // Aborted batch leaves nothing cached, counted, or recorded in passes.
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let aborted = recorder
+        .compute_program("first", ENTRIES_SHADER, "first", LAYOUT)
+        .expect("queue first");
+    let target = recorder.acquire(size, FORMAT, usage);
+    recorder.compute(aborted, &[(0, Res::Tex(target))], WHOLE);
+    recorder.abort_program_batch();
+    assert_eq!(recorder.pass_count(), 0);
+    assert_eq!(recorder.program_count(), 0);
+    assert_eq!(recorder.stats().programs_created, 0);
+    assert_eq!(recorder.stats().shader_modules_created, 0);
+
+    // A batch with a valid shader and a missing entry point fails cleanly on worker threads
+    // without panicking, and rolls back every queued slot.
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let _ = recorder
+        .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+        .expect("queue third");
+    let _ = recorder
+        .compute_program("broken", ENTRIES_SHADER, "missing", LAYOUT)
+        .expect("queue broken");
+    assert!(recorder.finish_program_batch().is_err());
+    assert_eq!(recorder.program_count(), 0);
+    assert_eq!(recorder.stats().programs_created, 0);
+    assert_eq!(recorder.stats().shader_modules_created, 0);
+
+    // Subsequent valid batch on the same recorder still works.
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let third = recorder
+        .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+        .expect("queue third again");
+    recorder
+        .finish_program_batch()
+        .expect("compile valid batch");
+    let target = recorder.acquire(size, FORMAT, usage);
+    recorder.compute(third, &[(0, Res::Tex(target))], WHOLE);
+    assert_eq!(
+        submit_and_read(&renderer, &mut recorder, target, size),
+        [0, 0, 42]
+    );
+    assert_eq!(recorder.stats().programs_created, 1);
+    assert_eq!(recorder.stats().shader_modules_created, 1);
+}
