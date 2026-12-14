@@ -920,23 +920,54 @@ fn a_frame_past_the_end_of_a_cut_mp4_is_out_of_range() {
     let _ = fs::remove_file(path);
 }
 
-/// The fixture is an open GOP, with CRA keyframes every 12 frames and a RASL frame before each:
-/// `ffmpeg -f lavfi -i testsrc2=s=128x72:r=30:d=3 -g 12 -c:v libx265 -preset veryfast -crf 24
-/// -tag:v hvc1 -pix_fmt yuv420p open_gop.mp4`.
+/// The HEVC fixture is an open GOP, with CRA keyframes every 12 frames and a RASL frame before
+/// each: `ffmpeg -f lavfi -i testsrc2=s=128x72:r=30:d=3 -g 12 -c:v libx265 -preset veryfast -crf
+/// 24 -tag:v hvc1 -pix_fmt yuv420p open_gop.mp4`. The H.264 one has a recovery-point I-frame every
+/// 12 frames, each followed in decode order by the three B-frames before it.
 #[test]
 fn stepping_back_before_an_open_gop_keyframe_decodes_the_frame_asked_for() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/open_gop.mp4");
+    let hevc = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/open_gop.mp4"
+    ));
+    let dir = tempfile::tempdir().expect("temp dir");
+    let h264 = dir.path().join("open_gop_h264.mp4");
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=128x72:r=30:d=3",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-bf",
+        "3",
+        "-g",
+        "12",
+        "-x264-params",
+        "open-gop=1:scenecut=0",
+        "-pix_fmt",
+        "yuv420p",
+    ];
+    let clips = [Some(hevc), ffmpeg(&args, &h264).then_some(h264.clone())];
     let mut cache = FrameLruCache::default();
-    let mut stepping = LibavStreamDecoder::open(path, Default::default()).expect("open clip");
-    // Frames 59 and 35 are RASL frames, and a seek to 57 also lands on CRA 60.
-    for frame in [60, 59, 36, 35, 60, 57] {
-        let stepped = yuv_frame(stepping.decode_frame(frame, &mut cache).expect("decode"));
-        let fresh = LibavStreamDecoder::open(path, Default::default())
-            .expect("open clip")
-            .decode_frame(frame, &mut cache)
-            .map(yuv_frame)
-            .expect("decode");
-        assert!(stepped.data == fresh.data, "frame {frame}");
+    for path in clips.iter().flatten() {
+        let path = path.to_string_lossy();
+        let mut stepping =
+            LibavStreamDecoder::open(path.clone(), Default::default()).expect("open clip");
+        // Seeks to the frames that show just before keyframes 60 and 36 (57 to 59 and 33 to 35
+        // in H.264, 59 and 35 in HEVC) land on that keyframe and step back a GOP. 70 decodes on
+        // from 57 into the next GOP.
+        for frame in [60, 59, 36, 35, 34, 60, 58, 57, 70] {
+            let stepped = yuv_frame(stepping.decode_frame(frame, &mut cache).expect("decode"));
+            let fresh = LibavStreamDecoder::open(path.clone(), Default::default())
+                .expect("open clip")
+                .decode_frame(frame, &mut cache)
+                .map(yuv_frame)
+                .expect("decode");
+            assert!(stepped.data == fresh.data, "{path}: frame {frame}");
+        }
     }
 }
 
