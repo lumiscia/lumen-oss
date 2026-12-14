@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     composition::Composition,
-    gpu::{GpuCompositionRenderer, NodeTiming, OutputAlpha},
+    gpu::{DEFAULT_MAX_TEXT_GLYPHS, GpuCompositionRenderer, NodeTiming, OutputAlpha},
 };
 use lumen_ffmpeg::{EncodeCodec, QualityConfig, QualityRequest, VideoEncoderChoice};
 
@@ -18,7 +18,7 @@ use super::{
     archive::{ArchiveError, StoredZip},
     encode_target::EncodeTarget,
     image_render::ImageRender,
-    job::{HeldRenderer, Job},
+    job::{HeldRenderer, Job, RendererConfig, RendererOpen},
     media::{LocalMediaStore, media_root},
     output::{self, archive_frame_name},
     resolve_encoder,
@@ -83,117 +83,125 @@ pub fn render_project_to_path(
     path: &Path,
     on_progress: &mut dyn FnMut(RenderProgress),
 ) -> Result<OutputFormat, Error> {
-    RenderSession::render_with(None, composition, options, path, on_progress)
+    render_to_path(None, composition, options, path, on_progress)
 }
 
-impl RenderSession {
-    /// [`render_project_to_path`], with `session`'s renderer when it lends one.
-    pub(super) fn render_with(
-        session: Option<&mut Self>,
-        composition: &Composition,
-        options: &RenderOptions,
-        path: &Path,
-        on_progress: &mut dyn FnMut(RenderProgress),
-    ) -> Result<OutputFormat, Error> {
-        let format = options.output.format;
-        options.output.validate(
-            composition.timeline().duration_frames,
-            &options.sequence_limits,
-        )?;
-        if options.cancel.is_cancelled() {
-            return Err(Error::cancelled());
-        }
-        let media_root = media_root(options.media_root.as_deref())?;
-        crate::gpu::render_scale::validate(options.config.render_scale).map_err(|_| {
-            Error::new(
-                ErrorCode::InvalidConfig,
-                format!(
-                    "render scale must be a finite number above 0, got {}",
-                    options.config.render_scale
-                ),
-                false,
-            )
-        })?;
-        if let Some(dir) = options.config.font_dir()
-            && !dir.is_dir()
-        {
-            return Err(Error::new(
-                ErrorCode::InvalidConfig,
-                format!("font directory `{}` is not a directory", dir.display()),
-                false,
-            ));
-        }
-        let mut media_store = LocalMediaStore::new(media_root, &options.config)
-            .with_bindings(options.bindings.clone());
-        if let Some(assets) = &options.assets {
-            media_store = media_store.with_assets(Arc::clone(assets));
-        }
-        let partial = partial_file(path, format)?;
-
-        if format.is_video() {
-            let choice = match &options.encoder {
-                Some(choice) => choice.clone(),
-                None => resolve_encoder(
-                    &QualityConfig::built_in(),
-                    composition,
-                    format,
-                    QualityRequest::default(),
-                )?,
-            };
-            let mut render = VideoRender::open_with(
-                composition,
-                media_store,
-                choice,
-                &partial,
-                &options.output,
-                options.cancel.clone(),
-                session,
-            )?;
-            if let Some(glyphs) = options.max_text_glyphs {
-                render.set_max_text_glyphs(glyphs);
-            }
-            render.run(on_progress)?;
-        } else {
-            let mut render = ImageRender::open_with(
-                composition,
-                media_store,
-                &options.output,
-                options.cancel.clone(),
-                session,
-            )?;
-            if let Some(glyphs) = options.max_text_glyphs {
-                render.set_max_text_glyphs(glyphs);
-            }
-            if format.is_still() {
-                let mut still = Vec::new();
-                render.run(
-                    &mut |image| {
-                        still = image.bytes;
-                        Ok(())
-                    },
-                    on_progress,
-                )?;
-                options.cancel.check()?;
-                fs::write(&partial, still)
-                    .map_err(|err| output_io("failed to write the output", err))?;
-            } else {
-                write_archive(
-                    render,
-                    composition.timeline().duration_frames - 1,
-                    &partial,
-                    format,
-                    &options.sequence_limits,
-                    on_progress,
-                )?;
-            }
-        }
-
-        options.cancel.check()?;
-        partial
-            .persist(path)
-            .map_err(|err| output_io("failed to move the output into place", err.error))?;
-        Ok(format)
+/// [`render_project_to_path`], drawing with `session`'s renderer when it lends one, and giving the
+/// renderer to it to keep once the output is in place.
+pub(super) fn render_to_path(
+    mut session: Option<&mut RenderSession>,
+    composition: &Composition,
+    options: &RenderOptions,
+    path: &Path,
+    on_progress: &mut dyn FnMut(RenderProgress),
+) -> Result<OutputFormat, Error> {
+    let format = options.output.format;
+    options.output.validate(
+        composition.timeline().duration_frames,
+        &options.sequence_limits,
+    )?;
+    if options.cancel.is_cancelled() {
+        return Err(Error::cancelled());
     }
+    let media_root = media_root(options.media_root.as_deref())?;
+    crate::gpu::render_scale::validate(options.config.render_scale).map_err(|_| {
+        Error::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "render scale must be a finite number above 0, got {}",
+                options.config.render_scale
+            ),
+            false,
+        )
+    })?;
+    if let Some(dir) = options.config.font_dir()
+        && !dir.is_dir()
+    {
+        return Err(Error::new(
+            ErrorCode::InvalidConfig,
+            format!("font directory `{}` is not a directory", dir.display()),
+            false,
+        ));
+    }
+    let renderer = RendererConfig {
+        gpu: session
+            .as_deref()
+            .map_or(&options.config.gpu, |session| &session.gpu)
+            .clone(),
+        render_scale: options.config.render_scale,
+        max_text_glyphs: options.max_text_glyphs.unwrap_or(DEFAULT_MAX_TEXT_GLYPHS),
+        profile_nodes: false,
+    };
+    let mut media_store =
+        LocalMediaStore::new(media_root, &options.config).with_bindings(options.bindings.clone());
+    if let Some(assets) = &options.assets {
+        media_store = media_store.with_assets(Arc::clone(assets));
+    }
+    let partial = partial_file(path, format)?;
+
+    let held = if format.is_video() {
+        let choice = match &options.encoder {
+            Some(choice) => choice.clone(),
+            None => resolve_encoder(
+                &QualityConfig::built_in(),
+                composition,
+                format,
+                QualityRequest::default(),
+            )?,
+        };
+        let render = VideoRender::open_with(
+            composition,
+            media_store,
+            &renderer,
+            choice,
+            &partial,
+            &options.output,
+            options.cancel.clone(),
+            session.as_deref_mut(),
+        )?;
+        render.run_for_session(on_progress)?.1
+    } else {
+        let render = ImageRender::open_with(
+            composition,
+            media_store,
+            &renderer,
+            &options.output,
+            options.cancel.clone(),
+            session.as_deref_mut(),
+        )?;
+        if format.is_still() {
+            let mut still = Vec::new();
+            let (_, held) = render.run_for_session(
+                &mut |image| {
+                    still = image.bytes;
+                    Ok(())
+                },
+                on_progress,
+            )?;
+            options.cancel.check()?;
+            fs::write(&partial, still)
+                .map_err(|err| output_io("failed to write the output", err))?;
+            held
+        } else {
+            write_archive(
+                render,
+                composition.timeline().duration_frames - 1,
+                &partial,
+                format,
+                &options.sequence_limits,
+                on_progress,
+            )?
+        }
+    };
+
+    options.cancel.check()?;
+    partial
+        .persist(path)
+        .map_err(|err| output_io("failed to move the output into place", err.error))?;
+    if let (Some(session), Some(held)) = (session, held) {
+        session.keep(held);
+    }
+    Ok(format)
 }
 
 /// A new, empty file beside `path` that is removed when dropped. Its name keeps the format's
@@ -223,7 +231,7 @@ fn output_io(context: &str, error: std::io::Error) -> Error {
 }
 
 /// Runs `render` and stores each of its frames in the ZIP at `path`, named for a timeline whose last
-/// frame is `last_frame`.
+/// frame is `last_frame`. Returns the renderer when a session may keep it.
 fn write_archive(
     render: ImageRender<'_>,
     last_frame: u32,
@@ -231,7 +239,7 @@ fn write_archive(
     format: OutputFormat,
     limits: &SequenceLimits,
     on_progress: &mut dyn FnMut(RenderProgress),
-) -> Result<(), Error> {
+) -> Result<Option<HeldRenderer>, Error> {
     let extension = format.image_extension().expect("a sequence is images");
     let file =
         fs::File::create(path).map_err(|err| output_io("failed to create the archive", err))?;
@@ -245,7 +253,7 @@ fn write_archive(
         ),
         ArchiveError::Io(err) => output_io("failed to write the archive", err),
     };
-    render.run(
+    let (_, held) = render.run_for_session(
         &mut |image| {
             total_bytes += image.bytes.len() as u64;
             if total_bytes > limits.max_bytes {
@@ -268,7 +276,7 @@ fn write_archive(
         .map_err(archive_failed)?
         .into_inner()
         .map_err(|err| output_io("failed to write the archive", err.into_error()))?;
-    Ok(())
+    Ok(held)
 }
 
 /// What a finished render did and where its time went.
@@ -344,6 +352,7 @@ impl<'a> VideoRender<'a> {
     pub fn open(
         composition: &'a Composition,
         media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         choice: VideoEncoderChoice,
         output: &Path,
         render: &RenderOutput,
@@ -352,6 +361,7 @@ impl<'a> VideoRender<'a> {
         Self::open_with(
             composition,
             media_store,
+            renderer,
             choice,
             output,
             render,
@@ -361,14 +371,19 @@ impl<'a> VideoRender<'a> {
     }
 
     /// [`Self::open`], with `session`'s renderer when it lends one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what `open` takes, and the session that may lend its renderer"
+    )]
     pub(super) fn open_with(
         composition: &'a Composition,
         media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         choice: VideoEncoderChoice,
         output: &Path,
         render: &RenderOutput,
         cancel: CancelToken,
-        session: Option<&'a mut RenderSession>,
+        session: Option<&mut RenderSession>,
     ) -> Result<Self, Error> {
         if !render.format.is_video() {
             return Err(Error::new(
@@ -403,11 +418,12 @@ impl<'a> VideoRender<'a> {
         let (job, opened) = Job::open(
             composition,
             media_store,
+            renderer,
             cancel,
             session,
             gpu_encoder,
-            |media, lent, cancel| {
-                EncodeTarget::open(&choice, composition, media, output, cancel, lent)
+            |renderer, lent, cancel| {
+                EncodeTarget::open(&choice, composition, renderer, output, cancel, lent)
             },
         )?;
         let mut video = Self {
@@ -445,18 +461,6 @@ impl<'a> VideoRender<'a> {
         Ok(video)
     }
 
-    /// Sets the most glyph, stroke and decoration instances one text node may draw, as
-    /// [`GpuCompositionRenderer::set_max_text_glyphs`] does.
-    pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
-        self.job.renderer.set_max_text_glyphs(glyphs);
-    }
-
-    /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
-    /// reports it in [`RenderReport::node_timing`].
-    pub fn set_profile_nodes(&mut self, profile: bool) {
-        self.job.renderer.set_profile_nodes(profile);
-    }
-
     /// The encoder that opened, which is a later candidate when an earlier one wouldn't.
     pub fn encoder(&self) -> &str {
         &self.encoder
@@ -471,10 +475,15 @@ impl<'a> VideoRender<'a> {
     /// the output, which starts at time 0. Cancelling stops it at the next frame boundary, audio
     /// chunk or drained frame, and before the encoder finishes; once the output is complete it is
     /// too late.
-    pub fn run(
+    pub fn run(self, on_progress: &mut dyn FnMut(RenderProgress)) -> Result<RenderReport, Error> {
+        self.run_for_session(on_progress).map(|(report, _)| report)
+    }
+
+    /// [`Self::run`], also returning the renderer when a session may keep it.
+    pub(super) fn run_for_session(
         mut self,
         on_progress: &mut dyn FnMut(RenderProgress),
-    ) -> Result<RenderReport, Error> {
+    ) -> Result<(RenderReport, Option<HeldRenderer>), Error> {
         let started = Instant::now();
         let total_frames = self.frames.end - self.frames.start;
         let mut timing = RenderTiming::default();
@@ -503,12 +512,17 @@ fn invalid_render_profile(err: lumen_ffmpeg::FfmpegError) -> Error {
     Error::new(ErrorCode::InvalidRenderProfile, err.to_string(), false)
 }
 
-/// Creates a renderer at the media store's render scale that hardware decode can share a device
-/// with, when decode is asked for and the hardware has it.
+/// Creates a renderer with `config` that the media store's hardware decoders share a device with,
+/// when it decodes on hardware and the hardware has it.
 pub fn create_gpu_renderer(
     media_store: &mut LocalMediaStore,
+    config: &RendererConfig,
 ) -> anyhow::Result<GpuCompositionRenderer> {
-    let (renderer, decode_device) = HeldRenderer::renderer_for(media_store)?;
+    let (renderer, decode_device) = RendererOpen {
+        config,
+        hardware_decode: media_store.video_options.prefer_hardware_decode,
+    }
+    .renderer()?;
     media_store.decode_on(&decode_device);
     Ok(renderer)
 }

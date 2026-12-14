@@ -1,21 +1,19 @@
 use std::{collections::VecDeque, path::Path};
 
 use crate::{
-    audio::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE},
     composition::Composition,
     gpu::{
         GpuCompositionRenderer, MetalVideoToolboxTarget, MetalVideoToolboxTargetPool, RenderTarget,
         RenderedFrame,
     },
 };
-use anyhow::Context;
-use lumen_ffmpeg::{
-    AudioEncoderConfig, EncodeMode, Encoder, EncoderQuality, GpuBackend, MuxedEncoder, Rational,
-    VideoEncoderConfig,
-};
+use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
 
-use super::{Error, RenderTiming, encode_failed, has_audio, poll_failed, timed};
-use crate::render::{job::Job, media::LocalMediaStore};
+use super::{Error, RenderTiming, encode_failed, gpu_texture_encoder, poll_failed, timed};
+use crate::render::{
+    device_budget::DeviceReservation,
+    job::{HeldRenderer, Job, RendererOpen},
+};
 
 const FRAMES_IN_FLIGHT: usize = 3;
 
@@ -32,38 +30,31 @@ pub(in crate::render) struct MetalTarget {
 }
 
 impl MetalTarget {
+    /// Opens a renderer holding `devices`, and VideoToolbox on frames it draws into textures the
+    /// encoder reads.
     pub(super) fn open(
         composition: &Composition,
-        media_store: &LocalMediaStore,
+        renderer: RendererOpen<'_>,
+        devices: DeviceReservation<'static>,
         output: &Path,
-        encoder: &Encoder,
-        quality: &EncoderQuality,
-    ) -> anyhow::Result<(GpuCompositionRenderer, Self)> {
-        let mut renderer =
-            pollster::block_on(GpuCompositionRenderer::new_with_settings(&media_store.gpu))
-                .context("failed to initialize wgpu renderer")?;
-        renderer.set_render_scale(media_store.render_scale)?;
-        renderer.check_output_size(composition)?;
-        let lumen_gpu::Size { width, height } = renderer.output_size(composition);
-        let pool = MetalVideoToolboxTargetPool::bgra8(
-            renderer.gpu_renderer(),
-            lumen_gpu::Size::new(width, height),
+        candidate: &EncoderCandidate,
+        depth: BitDepth,
+    ) -> anyhow::Result<(HeldRenderer, Self)> {
+        let held = renderer.held(devices)?;
+        held.renderer.check_output_size(composition)?;
+        let size = held.renderer.output_size(composition);
+        let pool = MetalVideoToolboxTargetPool::bgra8(held.renderer.gpu_renderer(), size)?;
+        let encoder = gpu_texture_encoder(
+            composition,
+            output,
+            size,
+            candidate,
+            depth,
+            GpuBackend::Metal,
+            |_| {},
         )?;
-        let mut config = VideoEncoderConfig::cpu_rgba(
-            width,
-            height,
-            Rational::from_fps(composition.timeline().fps())?,
-            encoder,
-        );
-        config.mode = EncodeMode::GpuTexture(GpuBackend::Metal);
-        config.quality = quality.clone();
-        let audio = has_audio(composition)
-            .then(|| AudioEncoderConfig::aac(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS as u16));
-        let encoder =
-            MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
-                .context("lumen-ffmpeg VideoToolbox encoder failed to start")?;
         Ok((
-            renderer,
+            held,
             Self {
                 pool,
                 pending: VecDeque::new(),

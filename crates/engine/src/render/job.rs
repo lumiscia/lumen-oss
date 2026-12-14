@@ -1,12 +1,12 @@
-use std::ops::{Deref, DerefMut};
-
 use anyhow::Context;
 use lumen_ffmpeg::EncoderFamily;
-use lumen_gpu::wgpu::TextureFormat;
+use lumen_gpu::{GpuSettings, wgpu::TextureFormat};
 
 use crate::{
     composition::Composition,
-    gpu::{GpuCompositionRenderer, OutputAlpha, RenderTarget, RenderedFrame},
+    gpu::{
+        DEFAULT_MAX_TEXT_GLYPHS, GpuCompositionRenderer, OutputAlpha, RenderTarget, RenderedFrame,
+    },
     media::MediaStore,
 };
 
@@ -25,122 +25,163 @@ pub(super) type DecodeDevice = Option<lumen_ffmpeg::VulkanDevice>;
 #[cfg(not(all(target_os = "linux", feature = "vulkan")))]
 pub(super) type DecodeDevice = ();
 
-/// Keep the reservation last so the renderer and decode device drop before another job can start.
-pub(super) struct HeldRenderer {
-    renderer: GpuCompositionRenderer,
-    decode_device: DecodeDevice,
-    pub(super) devices: DeviceReservation<'static>,
+/// How a render opens its renderer, and what it sets on it.
+#[derive(Debug, Clone)]
+pub struct RendererConfig {
+    /// How the GPU instance and adapter are chosen.
+    pub gpu: GpuSettings,
+    /// Device pixels each canvas pixel renders at, as
+    /// [`GpuCompositionRenderer::set_render_scale`] takes it.
+    pub render_scale: f32,
+    /// The most glyph, stroke and decoration instances one text node may draw, as
+    /// [`GpuCompositionRenderer::set_max_text_glyphs`] takes it.
+    pub max_text_glyphs: usize,
+    /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
+    /// reports it in [`RenderReport::node_timing`].
+    pub profile_nodes: bool,
 }
 
-impl HeldRenderer {
-    pub(super) fn new(
-        renderer: GpuCompositionRenderer,
-        decode_device: DecodeDevice,
-        devices: DeviceReservation<'static>,
-    ) -> Self {
+impl Default for RendererConfig {
+    fn default() -> Self {
         Self {
+            gpu: GpuSettings::default(),
+            render_scale: 1.0,
+            max_text_glyphs: DEFAULT_MAX_TEXT_GLYPHS,
+            profile_nodes: false,
+        }
+    }
+}
+
+impl RendererConfig {
+    /// Sets every per-render setting on `renderer`, so one kept from an earlier render starts as a
+    /// new one would. The render sets its output alpha when it compiles.
+    pub(super) fn apply(&self, renderer: &mut GpuCompositionRenderer) -> crate::Result<()> {
+        renderer.set_render_scale(self.render_scale)?;
+        renderer.set_max_text_glyphs(self.max_text_glyphs);
+        renderer.set_profile_nodes(self.profile_nodes);
+        Ok(())
+    }
+}
+
+/// What a render opens renderers with: `config`, on a device hardware decoders share when
+/// `hardware_decode` is set and the hardware has one.
+#[derive(Clone, Copy)]
+pub(super) struct RendererOpen<'a> {
+    pub config: &'a RendererConfig,
+    pub hardware_decode: bool,
+}
+
+impl RendererOpen<'_> {
+    /// Waits for room for the devices of a render encoding with `family`, then opens a renderer
+    /// holding it.
+    pub(super) fn reserve(
+        self,
+        family: EncoderFamily,
+        cancel: &CancelToken,
+    ) -> Result<HeldRenderer, Error> {
+        self.held(reserve_devices(family, self.hardware_decode, cancel)?)
+    }
+
+    /// A renderer holding `devices`.
+    pub(super) fn held(self, devices: DeviceReservation<'static>) -> Result<HeldRenderer, Error> {
+        let (renderer, decode_device) = self.renderer().map_err(gpu_renderer_failed)?;
+        Ok(HeldRenderer {
             renderer,
             decode_device,
             devices,
-        }
+        })
     }
 
-    pub(super) fn open(
-        family: EncoderFamily,
-        media: &LocalMediaStore,
-        cancel: &CancelToken,
-    ) -> Result<Self, Error> {
-        let hardware_decode = media.video_options.prefer_hardware_decode;
-        Self::create(media, reserve_devices(family, hardware_decode, cancel)?)
-    }
-
-    pub(super) fn create(
-        media: &LocalMediaStore,
-        devices: DeviceReservation<'static>,
-    ) -> Result<Self, Error> {
-        let (renderer, decode_device) = Self::renderer_for(media).map_err(gpu_renderer_failed)?;
-        Ok(Self::new(renderer, decode_device, devices))
-    }
-
-    /// Try to share the render device with hardware decoders when requested.
-    pub(super) fn renderer_for(
-        media: &LocalMediaStore,
-    ) -> anyhow::Result<(GpuCompositionRenderer, DecodeDevice)> {
+    pub(super) fn renderer(self) -> anyhow::Result<(GpuCompositionRenderer, DecodeDevice)> {
         #[cfg(all(target_os = "linux", feature = "vulkan"))]
-        if media.video_options.prefer_hardware_decode {
+        if self.hardware_decode {
             match pollster::block_on(GpuCompositionRenderer::new_vulkan_decode_with_settings(
-                &media.gpu,
+                &self.config.gpu,
             )) {
                 Ok((mut renderer, device)) => {
-                    renderer.set_render_scale(media.render_scale)?;
+                    self.config.apply(&mut renderer)?;
                     return Ok((renderer, Some(device)));
                 }
                 Err(error) => tracing::info!(%error, "renderer has no Vulkan decode device"),
             }
         }
         let mut renderer =
-            pollster::block_on(GpuCompositionRenderer::new_with_settings(&media.gpu))
+            pollster::block_on(GpuCompositionRenderer::new_with_settings(&self.config.gpu))
                 .context("failed to initialize wgpu renderer")?;
-        renderer.set_render_scale(media.render_scale)?;
+        self.config.apply(&mut renderer)?;
         Ok((renderer, DecodeDevice::default()))
     }
 }
 
-impl Deref for HeldRenderer {
-    type Target = GpuCompositionRenderer;
-
-    fn deref(&self) -> &GpuCompositionRenderer {
-        &self.renderer
-    }
+/// A renderer between renders, or on its way into one. The reservation is last, so the renderer
+/// and decode device drop before another render can start.
+pub(super) struct HeldRenderer {
+    pub(super) renderer: GpuCompositionRenderer,
+    pub(super) decode_device: DecodeDevice,
+    pub(super) devices: DeviceReservation<'static>,
 }
 
-impl DerefMut for HeldRenderer {
-    fn deref_mut(&mut self) -> &mut GpuCompositionRenderer {
-        &mut self.renderer
-    }
-}
-
-/// Per-render state. On failure or cancellation the media decoders must close before the renderer.
+/// Per-render state. Fields drop in order: the media decoders close before the renderer, and the
+/// reservation goes last.
 pub(super) struct Job<'a> {
     pub(super) composition: &'a Composition,
     pub(super) media: LocalMediaStore,
     pub(super) cancel: CancelToken,
-    session: Option<&'a mut RenderSession>,
-    pub(super) renderer: HeldRenderer,
+    pub(super) renderer: GpuCompositionRenderer,
+    decode_device: DecodeDevice,
+    devices: DeviceReservation<'static>,
+    /// Whether a session may keep the renderer: it holds no device for a hardware encoder or
+    /// decoders.
+    reusable: bool,
 }
 
 impl<'a> Job<'a> {
-    /// Hardware codecs need their own devices. Release the session before waiting for capacity.
-    /// Attach decoders only after encoder fallback has selected the final renderer.
+    /// Opens the render's renderer with `open`, which is given `session`'s renderer, set up for
+    /// `config`, when the render needs no hardware encoder or decoders. Those need devices of their
+    /// own, so the session closes its renderer before the render waits for room. Decoders attach
+    /// only after encoder fallback has chosen the final renderer.
     pub(super) fn open<T>(
         composition: &'a Composition,
         mut media: LocalMediaStore,
+        config: &RendererConfig,
         cancel: CancelToken,
-        mut session: Option<&'a mut RenderSession>,
+        session: Option<&mut RenderSession>,
         gpu_encoder: bool,
         open: impl FnOnce(
-            &LocalMediaStore,
+            RendererOpen<'_>,
             Option<HeldRenderer>,
             &CancelToken,
         ) -> Result<(HeldRenderer, T), Error>,
     ) -> Result<(Self, T), Error> {
-        if (gpu_encoder || media.video_options.prefer_hardware_decode)
-            && let Some(session) = session.take()
-        {
-            session.release();
-        }
-        let lent = match session.as_deref_mut() {
-            Some(session) => session.lend(&mut media)?,
+        let hardware_decode = media.video_options.prefer_hardware_decode;
+        let reusable = !gpu_encoder && !hardware_decode;
+        let lent = match session {
+            Some(session) if reusable => session.lend(config)?,
+            Some(session) => {
+                session.release();
+                None
+            }
             None => None,
         };
-        let (renderer, opened) = open(&media, lent, &cancel)?;
-        media.decode_on(&renderer.decode_device);
+        let renderer = RendererOpen {
+            config,
+            hardware_decode,
+        };
+        let (held, opened) = open(renderer, lent, &cancel)?;
+        let HeldRenderer {
+            renderer,
+            decode_device,
+            devices,
+        } = held;
+        media.decode_on(&decode_device);
         let job = Self {
             composition,
             media,
             cancel,
-            session,
             renderer,
+            decode_device,
+            devices,
+            reusable,
         };
         Ok((job, opened))
     }
@@ -199,18 +240,27 @@ impl<'a> Job<'a> {
         timed(&mut timing.render, || uploaded.submit()).map_err(failed)
     }
 
-    pub(super) fn finish(self, frames: u32, timing: RenderTiming) -> RenderReport {
+    /// What the render did, and its renderer when a session may keep it. The media closes first.
+    pub(super) fn finish(
+        self,
+        frames: u32,
+        timing: RenderTiming,
+    ) -> (RenderReport, Option<HeldRenderer>) {
         let Self {
             media,
-            session,
             mut renderer,
+            decode_device,
+            devices,
+            reusable,
             ..
         } = self;
         let report = RenderReport::finish(&mut renderer, frames, timing);
         drop(media);
-        if let Some(session) = session {
-            session.keep(renderer);
-        }
-        report
+        let held = HeldRenderer {
+            renderer,
+            decode_device,
+            devices,
+        };
+        (report, reusable.then_some(held))
     }
 }

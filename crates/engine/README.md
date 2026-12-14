@@ -396,12 +396,6 @@ byte of its file. This limit can reject a valid run-length encoded BMP with larg
 Concurrent requests for the same resolved path and media kind share one open in a
 `LocalMediaStore`. A failed open can be retried. The store keeps decoded images for its lifetime.
 
-Rust hosts can set `LocalMediaStore::with_image_memory_limit(bytes)` to budget cached image
-samples together with estimated file, decode, orientation and conversion buffers for concurrent
-opens. An open that would exceed the budget fails with `media.too_large`. Changing the budget
-preserves cached images and their charges. Decoder scratch space, color profiles and GPU textures
-are outside this accounting. The aggregate budget is off by default.
-
 The engine asks again on each frame that uses a source, to see whether its identity changed, so a
 store should resolve an opened source cheaply and let font, model and environment resolvers read
 their bytes only when asked. A source the store doesn't have fails as `media.not_found`, which for
@@ -859,7 +853,7 @@ let options = RenderOptions {
 };
 ```
 
-Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `VideoRender` take a `RenderOutput` too, for renders opened by hand: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
+Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `VideoRender` take a `RenderOutput` too, for renders opened by hand, with a `RendererConfig` of the GPU settings, render scale, text glyph limit and node profiling their renderer opens with: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
 
 On the CPU upload path, frames are read back through a ring of three buffers while the next ones render, so memory stays at three frames and frames reach the encoder in order.
 

@@ -104,15 +104,6 @@ impl ImageColor {
             .map(|rows| rows.map(|row| row.map(|value| value as f32)))
     }
 
-    /// The 16-bit conversion shares one lookup table between channels with the same curve.
-    pub(crate) fn table_bytes(&self) -> u64 {
-        let tables = match &self.curves {
-            None => 1,
-            Some([r, g, b]) => 1 + u64::from(r != g) + u64::from(b != r && b != g),
-        };
-        tables * (u64::from(u16::MAX) + 1) * size_of::<f32>() as u64
-    }
-
     /// Each channel's linear light for every 16-bit sample.
     fn tables(&self) -> [std::sync::Arc<[f32]>; 3] {
         let table = |curve: Option<&ToneReprCurve>| -> std::sync::Arc<[f32]> {
@@ -373,7 +364,7 @@ pub(crate) mod tests {
         encoded(ColorProfile::new_display_p3())
     }
 
-    pub(crate) fn adobe_rgb() -> Vec<u8> {
+    fn adobe_rgb() -> Vec<u8> {
         encoded(ColorProfile::new_adobe_rgb())
     }
 

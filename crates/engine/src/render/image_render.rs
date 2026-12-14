@@ -18,7 +18,7 @@ use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOutput, RenderProgress, RenderReport,
     RenderTiming,
     encode_target::{checked_size, poll, read_back, readback_failed},
-    job::{HeldRenderer, Job},
+    job::{HeldRenderer, Job, RendererConfig},
     media::LocalMediaStore,
     readback::{ReadbackRing, ReadbackSource, texture_bytes, unpad_rows},
     session::RenderSession,
@@ -53,19 +53,21 @@ impl<'a> ImageRender<'a> {
     pub fn open(
         composition: &'a Composition,
         media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         output: &RenderOutput,
         cancel: CancelToken,
     ) -> Result<Self, Error> {
-        Self::open_with(composition, media_store, output, cancel, None)
+        Self::open_with(composition, media_store, renderer, output, cancel, None)
     }
 
     /// [`Self::open`], with `session`'s renderer when it lends one.
     pub(super) fn open_with(
         composition: &'a Composition,
         media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         output: &RenderOutput,
         cancel: CancelToken,
-        session: Option<&'a mut RenderSession>,
+        session: Option<&mut RenderSession>,
     ) -> Result<Self, Error> {
         if output.format.image_extension().is_none() {
             return Err(Error::new(
@@ -78,15 +80,16 @@ impl<'a> ImageRender<'a> {
         let (mut job, ()) = Job::open(
             composition,
             media_store,
+            renderer,
             cancel,
             session,
             false,
-            |media, lent, cancel| {
-                let renderer = match lent {
+            |renderer, lent, cancel| {
+                let held = match lent {
                     Some(lent) => lent,
-                    None => HeldRenderer::open(EncoderFamily::Other, media, cancel)?,
+                    None => renderer.reserve(EncoderFamily::Other, cancel)?,
                 };
-                Ok((renderer, ()))
+                Ok((held, ()))
             },
         )?;
         job.renderer
@@ -106,19 +109,6 @@ impl<'a> ImageRender<'a> {
             only: None,
             job,
         })
-    }
-
-    /// Sets the most glyph, stroke and decoration instances one text node may draw, as
-    /// [`crate::gpu::GpuCompositionRenderer::set_max_text_glyphs`] does.
-    pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
-        self.job.renderer.set_max_text_glyphs(glyphs);
-    }
-
-    /// Times each node's own bind, as
-    /// [`crate::gpu::GpuCompositionRenderer::set_profile_nodes`] does, and reports it in
-    /// [`RenderReport::node_timing`].
-    pub fn set_profile_nodes(&mut self, profile: bool) {
-        self.job.renderer.set_profile_nodes(profile);
     }
 
     /// The range this render draws from.
@@ -151,10 +141,20 @@ impl<'a> ImageRender<'a> {
     /// the oldest slot's pixels go to the next encoder thread in turn, and the encoded frames are
     /// collected in the same order, so the images reach `on_image` in frame order.
     pub fn run(
-        mut self,
+        self,
         on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
         on_progress: &mut dyn FnMut(RenderProgress),
     ) -> Result<RenderReport, Error> {
+        self.run_for_session(on_image, on_progress)
+            .map(|(report, _)| report)
+    }
+
+    /// [`Self::run`], also returning the renderer when a session may keep it.
+    pub(super) fn run_for_session(
+        mut self,
+        on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
+        on_progress: &mut dyn FnMut(RenderProgress),
+    ) -> Result<(RenderReport, Option<HeldRenderer>), Error> {
         let started = Instant::now();
         let frames: Box<dyn ExactSizeIterator<Item = u32>> = match self.only.take() {
             Some(frames) => Box::new(frames.into_iter()),

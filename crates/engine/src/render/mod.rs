@@ -40,6 +40,7 @@ pub use gpu::{
     render_project_to_path,
 };
 pub use image_render::{EncodedImage, ImageRender};
+pub use job::RendererConfig;
 pub use lumen_gpu::GpuSettings;
 pub use media::{HARDWARE_DECODE_ENV, LocalMediaStore, is_enabled_flag};
 pub use output::{

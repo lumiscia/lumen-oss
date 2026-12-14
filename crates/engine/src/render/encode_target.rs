@@ -18,8 +18,7 @@ use super::{
     CancelToken, Error, ErrorCode,
     encoder::{AudioCancelled, EncoderSink, has_audio, write_composited_audio},
     gpu::RenderTiming,
-    job::{HeldRenderer, Job},
-    media::LocalMediaStore,
+    job::{HeldRenderer, Job, RendererOpen},
     readback::{ReadbackRing, ReadbackSource},
 };
 
@@ -70,17 +69,17 @@ pub(super) struct OpenedTarget {
 
 impl EncodeTarget {
     /// Opens the choice's encoders in order until one starts at the choice's bit depth and alpha,
-    /// warning for each that won't, and returns it with the renderer that draws for it. Encoders
-    /// taking uploaded frames draw with `renderer` when given one, and pass the renderer one of
-    /// them opened to the next. A cancelled `cancel` ends the wait for GPU device room with the
-    /// cancelled error.
+    /// warning for each that won't, and returns it with the renderer that draws for it, opened as
+    /// `renderer` says. Encoders taking uploaded frames draw with `lent` when given one, and pass
+    /// the renderer one of them opened to the next. A cancelled `cancel` ends the wait for GPU
+    /// device room with the cancelled error.
     pub(super) fn open(
         choice: &VideoEncoderChoice,
         composition: &Composition,
-        media: &LocalMediaStore,
+        renderer: RendererOpen<'_>,
         output: &Path,
         cancel: &CancelToken,
-        mut renderer: Option<HeldRenderer>,
+        mut lent: Option<HeldRenderer>,
     ) -> Result<(HeldRenderer, OpenedTarget), Error> {
         choice
             .open(
@@ -91,10 +90,10 @@ impl EncodeTarget {
                         choice.bit_depth(),
                         choice.alpha(),
                         composition,
-                        media,
+                        renderer,
                         output,
                         cancel,
-                        &mut renderer,
+                        &mut lent,
                     )
                     .map_err(WithCauses)
                 },
@@ -125,7 +124,7 @@ impl EncodeTarget {
 
     /// Opens one encoder on the target its family has, and CPU upload for the rest. A hardware
     /// target that won't open moves to CPU upload with the same encoder. CPU upload by a software
-    /// encoder draws with `renderer` when there is one, and leaves it there when the encoder won't
+    /// encoder draws with `lent` when there is one, and leaves it there when the encoder won't
     /// start; a hardware encoder closes it first, and closes the renderer it opens when it fails.
     /// An encoder that can't write `bit_depth`, or alpha when asked for, fails to open.
     #[allow(
@@ -138,10 +137,10 @@ impl EncodeTarget {
         bit_depth: BitDepth,
         alpha: bool,
         composition: &Composition,
-        media: &LocalMediaStore,
+        renderer: RendererOpen<'_>,
         output: &Path,
         cancel: &CancelToken,
-        renderer: &mut Option<HeldRenderer>,
+        lent: &mut Option<HeldRenderer>,
     ) -> Result<(HeldRenderer, OpenedTarget), Error> {
         if cancel.is_cancelled() {
             return Err(Error::cancelled());
@@ -152,7 +151,7 @@ impl EncodeTarget {
             .map_err(|message| Error::new(ErrorCode::EncodeFailed, message, false))?;
         if family.is_hardware() {
             // It opens a renderer of its own, which decoders share the device of.
-            *renderer = None;
+            *lent = None;
         }
         let on_gpu: Option<anyhow::Result<(HeldRenderer, Self, &'static str)>> = match family {
             #[cfg(all(target_os = "linux", feature = "vulkan"))]
@@ -161,54 +160,43 @@ impl EncodeTarget {
                 Some(
                     vulkan::VulkanTarget::open(
                         composition,
-                        media,
-                        output,
-                        encoder,
-                        &candidate.quality,
-                        bit_depth,
+                        renderer,
                         devices,
+                        output,
+                        candidate,
+                        bit_depth,
                     )
                     .map(|(held, target)| (held, Self::Vulkan(target), "zero_copy")),
                 )
             }
             #[cfg(all(target_os = "linux", feature = "cuda", feature = "vulkan"))]
             EncoderFamily::Nvenc => {
-                let hardware_decode = media.video_options.prefer_hardware_decode;
-                let devices = reserve_devices(family, hardware_decode, cancel)?;
-                let opened = HeldRenderer::create(media, devices).and_then(|held| {
-                    let target = cuda::CudaTarget::open(
+                let devices = reserve_devices(family, renderer.hardware_decode, cancel)?;
+                Some(
+                    cuda::CudaTarget::open(
                         composition,
-                        &held,
+                        renderer,
+                        devices,
                         output,
-                        encoder,
-                        &candidate.quality,
+                        candidate,
                         bit_depth,
-                    )?;
-                    Ok((held, Self::Cuda(target), "cuda"))
-                });
-                match opened {
-                    Err(error) if error.code() == ErrorCode::InvalidRenderProfile => {
-                        return Err(error);
-                    }
-                    opened => Some(opened.map_err(anyhow::Error::new)),
-                }
+                    )
+                    .map(|(held, target)| (held, Self::Cuda(target), "cuda")),
+                )
             }
             #[cfg(all(target_os = "macos", feature = "metal"))]
             EncoderFamily::VideoToolbox => {
-                let hardware_decode = media.video_options.prefer_hardware_decode;
-                let devices = reserve_devices(family, hardware_decode, cancel)?;
+                let devices = reserve_devices(family, renderer.hardware_decode, cancel)?;
                 Some(
                     metal::MetalTarget::open(
                         composition,
-                        media,
+                        renderer,
+                        devices,
                         output,
-                        encoder,
-                        &candidate.quality,
+                        candidate,
+                        bit_depth,
                     )
-                    .map(|(opened, target)| {
-                        let held = HeldRenderer::new(opened, Default::default(), devices);
-                        (held, Self::Metal(target), "zero_copy")
-                    }),
+                    .map(|(held, target)| (held, Self::Metal(target), "zero_copy")),
                 )
             }
             _ => None,
@@ -224,11 +212,18 @@ impl EncodeTarget {
             None => None,
         };
 
-        let held = match renderer.take() {
+        let held = match lent.take() {
             Some(held) => held,
-            None => HeldRenderer::open(family, media, cancel)?,
+            None => renderer.reserve(family, cancel)?,
         };
-        match Self::open_upload(&held, candidate, bit_depth, alpha, composition, output) {
+        match Self::open_upload(
+            &held.renderer,
+            candidate,
+            bit_depth,
+            alpha,
+            composition,
+            output,
+        ) {
             Ok(target) => {
                 if let Some(error) = unavailable {
                     tracing::warn!(
@@ -240,7 +235,7 @@ impl EncodeTarget {
             Err(error) => {
                 // The upload room a hardware encoder reserved is more than the next one needs.
                 if !family.is_hardware() {
-                    *renderer = Some(held);
+                    *lent = Some(held);
                 }
                 Err(error)
             }
@@ -394,6 +389,46 @@ impl EncodeTarget {
             }
         }
     }
+}
+
+/// An encoder of `candidate` at `depth` taking frames of `size` as `backend` textures, with AAC
+/// for the composition's audio, on the device `configure` names.
+#[cfg(any(
+    all(target_os = "linux", feature = "vulkan"),
+    all(target_os = "macos", feature = "metal"),
+))]
+fn gpu_texture_encoder(
+    composition: &Composition,
+    output: &Path,
+    size: lumen_gpu::Size,
+    candidate: &EncoderCandidate,
+    depth: BitDepth,
+    backend: lumen_ffmpeg::GpuBackend,
+    configure: impl FnOnce(&mut lumen_ffmpeg::VideoEncoderConfig),
+) -> anyhow::Result<lumen_ffmpeg::MuxedEncoder> {
+    use crate::audio::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE};
+    use anyhow::Context;
+    use lumen_ffmpeg::{
+        AudioEncoderConfig, EncodeMode, MuxedEncoder, Rational, VideoEncoderConfig,
+    };
+
+    let mut config = VideoEncoderConfig::cpu_rgba(
+        size.width,
+        size.height,
+        Rational::from_fps(composition.timeline().fps())?,
+        &candidate.encoder,
+    );
+    config.mode = EncodeMode::GpuTexture(backend);
+    config.quality = candidate.quality.clone();
+    config.bit_depth = depth;
+    configure(&mut config);
+    let audio = has_audio(composition)
+        .then(|| AudioEncoderConfig::aac(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS as u16));
+    let encoder =
+        MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
+            .with_context(|| format!("`{}` failed to start", candidate.encoder.name()))?;
+    super::encoder::warn_if_container_cropped(&encoder);
+    Ok(encoder)
 }
 
 /// Writes the audio to an encoder on this thread and finishes it.
@@ -551,10 +586,6 @@ pub(super) fn checked_size(
     Ok(size)
 }
 
-#[cfg(any(
-    all(target_os = "linux", feature = "cuda", feature = "vulkan"),
-    all(target_os = "macos", feature = "metal"),
-))]
 #[cfg(all(target_os = "macos", feature = "metal"))]
 fn poll_failed(frame: u32, err: impl std::fmt::Display) -> Error {
     render_failed(format!("GPU poll failed at frame {frame}: {err}"))
@@ -756,7 +787,7 @@ mod tests {
             encoder: Encoder::parse("libx264"),
             quality: EncoderQuality::default(),
         };
-        let media_store = LocalMediaStore::new(
+        let media_store = crate::render::LocalMediaStore::new(
             directory.path().to_path_buf(),
             &crate::render::RenderConfig::default(),
         );
@@ -771,17 +802,18 @@ mod tests {
         ) = Job::open(
             &composition,
             media_store,
+            &crate::render::RendererConfig::default(),
             CancelToken::new(),
             None,
             false,
-            |media, mut lent, cancel| {
+            |renderer, mut lent, cancel| {
                 EncodeTarget::open_encoder(
                     &candidate,
                     EncoderFamily::Nvenc,
                     BitDepth::Eight,
                     false,
                     &composition,
-                    media,
+                    renderer,
                     &output,
                     cancel,
                     &mut lent,
