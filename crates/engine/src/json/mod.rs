@@ -256,7 +256,7 @@ impl<T: Copy + Default> TimingJson<T> {
         };
         match loads {
             Some(loads) => match target.parse(source) {
-                Ok(load) => loads.push(load),
+                Ok(expression) => loads.push((target, expression)),
                 Err(error) => errors.push(error),
             },
             None => {
@@ -758,8 +758,8 @@ fn read_json(json: &str) -> Result<Value, LumenError> {
 }
 
 /// The root's load expressions, as [`CompositionBuilder::load_expressions`] holds them: each
-/// with the pointer of the value it sets.
-type Loads = Vec<(String, Expression)>;
+/// with the value it sets.
+type Loads = Vec<(Target, Expression)>;
 
 /// Where a load gets the metadata of the assets the composition's `media_*` calls read.
 enum Metadata<'a> {
@@ -949,8 +949,7 @@ impl CompositionBuilder {
         self.metadata = metadata.read(reads)?;
         let ctx = self.scene.load_context(self.metadata.as_ref());
         let mut errors = Vec::new();
-        for (pointer, expression) in &self.load_expressions {
-            let target = Target::at(pointer);
+        for &(target, ref expression) in &self.load_expressions {
             let value = if ctx.metadata.is_none() && timing::reads_metadata(expression) {
                 1.0
             } else {

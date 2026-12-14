@@ -54,23 +54,6 @@ pub(super) fn expression_problems(
 ) -> Vec<LumenError> {
     let graph = &part.scene.graph;
     let ctx = part.scene.load_context(metadata);
-    let mut check_now = |node: NodeId, expression: &Expression, read: &dyn Fn() -> CheckedRead| {
-        if expression.is_frame_dependent()
-            || expression.reads_state()
-            || first_scoped_read(expression).is_some()
-        {
-            return false;
-        }
-        if metadata.is_some() || !crate::json::timing::reads_metadata(expression) {
-            return true;
-        }
-        unchecked.push(MetadataCheck {
-            template: part.name().map(str::to_owned),
-            node,
-            read: read(),
-        });
-        false
-    };
     let mut reads = Reads {
         graph,
         done: HashMap::new(),
@@ -83,43 +66,46 @@ pub(super) fn expression_problems(
         let locate = |details: String, param: &str| {
             part.locate(LumenError::evaluate(details).located(id, param))
         };
+        // The first problem of the expression `read` evaluates, located at `path`. One that reads
+        // only what is known once the composition loads is evaluated now, or left in `unchecked`
+        // when it reads metadata this check lacks.
+        let mut check = |path: &str, expression: &Expression, read: CheckedRead| {
+            if let Some(details) = reads.problem(node, Some(path), expression) {
+                return Some(locate(details, path));
+            }
+            if expression.is_frame_dependent()
+                || expression.reads_state()
+                || first_scoped_read(expression).is_some()
+            {
+                return None;
+            }
+            if metadata.is_none() && crate::json::timing::reads_metadata(expression) {
+                unchecked.push(MetadataCheck {
+                    template: part.name().map(str::to_owned),
+                    node: id,
+                    read,
+                });
+                return None;
+            }
+            read.failure(node, templates, &ctx)
+                .map(|error| part.locate(error))
+        };
         let mut params = Vec::new();
         for param in node.param_ids() {
             let Some(PropertyRead::Expr(expression)) = node.get_property(param) else {
                 continue;
             };
             params.push(expression as *const Expression);
-            let problem = match reads.problem(node, Some(param), expression) {
-                Some(details) => Some(locate(details, param)),
-                None if check_now(id, expression, &|| CheckedRead::Param(param)) => node
-                    .evaluate_property(param, &ctx)
-                    .and_then(Result::err)
-                    .map(|error| part.locate(error)),
-                None => None,
-            };
-            errors.extend(problem);
+            errors.extend(check(param, expression, CheckedRead::Param(param)));
         }
         if let NodeKind::Clip(clip) = node {
-            let declared = clip
-                .template_name()
-                .and_then(|name| templates.get(name))
-                .map(|template| &template.props);
             for (name, value) in &clip.props().0 {
                 let ClipPropValue::Expr(expression) = value else {
                     continue;
                 };
                 params.push(expression as *const Expression);
-                let path = format!("props.{name}");
-                let def = declared.and_then(|props| props.get(name));
-                let problem = match reads.problem(node, Some(&path), expression) {
-                    Some(details) => Some(details),
-                    None => def
-                        .filter(|_| {
-                            check_now(id, expression, &|| CheckedRead::ClipProp(name.clone()))
-                        })
-                        .and_then(|def| constant_prop_failure(def, expression, &ctx)),
-                };
-                errors.extend(problem.map(|details| locate(details, &path)));
+                let read = CheckedRead::ClipProp(name.clone());
+                errors.extend(check(&format!("props.{name}"), expression, read));
             }
         }
         let mut nested = None;
@@ -425,34 +411,45 @@ fn first_scoped_read(expression: &Expression) -> Option<String> {
 }
 
 impl MetadataCheck {
+    /// What the check fails on, with the metadata `composition` now has.
     pub(super) fn problem(&self, composition: &CompositionBuilder) -> Option<LumenError> {
         let scene = match &self.template {
-            Some(name) => &composition.compositions[name].scene,
+            Some(name) => &composition.compositions.get(name)?.scene,
             None => &composition.scene,
         };
+        let node = scene.graph.nodes.get(&self.node)?;
         let ctx = scene.load_context(composition.metadata.as_ref());
-        let node = &scene.graph.nodes[&self.node];
-        let error = match &self.read {
-            CheckedRead::Param(param) => node.evaluate_property(param, &ctx).and_then(Result::err),
-            CheckedRead::ClipProp(name) => {
-                let NodeKind::Clip(clip) = node else {
-                    unreachable!("a clip prop is of a clip");
-                };
-                let ClipPropValue::Expr(expression) = &clip.props().0[name] else {
-                    unreachable!("an unchecked clip prop holds an expression");
-                };
-                let def = (clip.template_name())
-                    .and_then(|template| composition.compositions[template].props.get(name))
-                    .expect("an unchecked clip prop is declared");
-                constant_prop_failure(def, expression, &ctx).map(|details| {
-                    LumenError::evaluate(details).located(self.node, &format!("props.{name}"))
-                })
-            }
-        }?;
+        let error = self.read.failure(node, &composition.compositions, &ctx)?;
         Some(match &self.template {
             Some(name) => error.in_template(name),
             None => error,
         })
+    }
+}
+
+impl CheckedRead {
+    /// What evaluating this read of `node` once fails on, located at it. A clip prop is checked
+    /// against the kind its template in `templates` declares, and one it doesn't declare isn't.
+    fn failure(
+        &self,
+        node: &NodeKind,
+        templates: &BTreeMap<String, CompositionTemplate>,
+        ctx: &ExpressionContext<'_>,
+    ) -> Option<LumenError> {
+        match self {
+            Self::Param(param) => node.evaluate_property(param, ctx).and_then(Result::err),
+            Self::ClipProp(name) => {
+                let NodeKind::Clip(clip) = node else {
+                    return None;
+                };
+                let Some(ClipPropValue::Expr(expression)) = clip.props().0.get(name) else {
+                    return None;
+                };
+                let def = templates.get(clip.template_name()?)?.props.get(name)?;
+                let details = constant_prop_failure(def, expression, ctx)?;
+                Some(LumenError::evaluate(details).located(node.id(), &format!("props.{name}")))
+            }
+        }
     }
 }
 

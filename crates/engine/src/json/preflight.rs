@@ -9,7 +9,7 @@ use super::{
     SourceChecker, load, no_metadata, read_document,
 };
 use crate::{
-    composition::{Composition, MetadataCheck, MetadataRead, can_read_as},
+    composition::{Composition, MetadataRead, Unresolved, can_read_as},
     diagnostic::{Diagnostic, MAX_DIAGNOSTICS},
     error::{At, LumenError, MediaError, MediaFailure, Warning, WarningKind},
     media::{InventoryBuilder, walk_media},
@@ -62,35 +62,32 @@ impl Dependencies {
                 unchecked,
             },
         ) = Self::prepare(&root)?;
-        let metadata = (!reads.is_empty()).then_some(PendingMetadata {
-            root,
-            reads,
-            unchecked,
-        });
-        Ok((
-            dependencies,
-            PreparedComposition {
-                composition,
-                metadata,
-            },
-        ))
+        let state = if reads.is_empty() {
+            Prepared::Ready(composition)
+        } else {
+            Prepared::Pending {
+                composition: Unresolved::new(composition, unchecked),
+                root,
+                reads,
+            }
+        };
+        Ok((dependencies, PreparedComposition(state)))
     }
 }
 
 /// A composition read and checked before its media loads, by [`Dependencies::with_composition`].
-pub struct PreparedComposition {
-    /// Built without metadata when [`Self::metadata`] is pending: each load expression that
-    /// reads it gave 1, and it never renders as it is.
-    composition: Composition,
-    metadata: Option<PendingMetadata>,
-}
+pub struct PreparedComposition(Prepared);
 
-/// What loading a prepared composition that reads metadata needs.
-struct PendingMetadata {
-    /// The document, which errors are located in.
-    root: Value,
-    reads: BTreeMap<String, MetadataRead>,
-    unchecked: Vec<MetadataCheck>,
+enum Prepared {
+    /// Reads no metadata, so it was built as it renders.
+    Ready(Composition),
+    /// Reads metadata, which [`PreparedComposition::load`] gives it.
+    Pending {
+        composition: Unresolved,
+        /// The document, which errors are located in.
+        root: Value,
+        reads: BTreeMap<String, MetadataRead>,
+    },
 }
 
 impl PreparedComposition {
@@ -101,14 +98,16 @@ impl PreparedComposition {
         self,
         metadata: &mut dyn FnMut(&str, AssetKind) -> Result<MediaMetadata, MediaError>,
     ) -> Result<Composition, ParseError> {
-        let Some(pending) = self.metadata else {
-            return Ok(self.composition);
-        };
-        self.composition
-            .resolve(&pending.unchecked, |parts| {
-                parts.apply_metadata(&pending.reads, Metadata::Read(metadata))
-            })
-            .map_err(|errors| ParseError::new(&pending.root, errors))
+        match self.0 {
+            Prepared::Ready(composition) => Ok(composition),
+            Prepared::Pending {
+                composition,
+                root,
+                reads,
+            } => composition
+                .resolve(|parts| parts.apply_metadata(&reads, Metadata::Read(metadata)))
+                .map_err(|errors| ParseError::new(&root, errors)),
+        }
     }
 }
 
