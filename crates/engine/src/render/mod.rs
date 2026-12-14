@@ -227,13 +227,9 @@ pub fn checked_composition(
     bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> Result<(Composition, Vec<Diagnostic>), crate::json::ParseError> {
-    let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
-    let known_font = |family: &str| {
-        staged(family)
-            || bindings.asset(family).is_some()
-            || fonts.resolve(family, || None).is_some()
-    };
     let store = media::UploadedMedia::new(staged, Arc::clone(&assets), bindings.clone(), config);
+    // `BoundSources` checks the families bound to uploads.
+    let known_font = |family: &str| store.knows_font(family);
     let composition = crate::json::parse_value_with_store(payload, &store)?;
     let diagnostics = crate::json::check_composition(
         &composition,
