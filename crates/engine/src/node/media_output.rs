@@ -1,12 +1,7 @@
 use crate::gpu::frame_graph::RenderProgram;
 use crate::node::{NodeId, OutputRef};
 
-const SHADER: &str = concat!(
-    include_str!("../gpu/shaders/alpha.wgsl"),
-    include_str!("../gpu/shaders/color.wgsl"),
-    include_str!("../gpu/shaders/dither.wgsl"),
-    include_str!("media_output.wgsl")
-);
+const SHADER: &str = wgsl!(alpha, color, dither, "media_output.wgsl");
 
 /// Converts its source into the final composition output: sRGB-encoded and quantised once to the
 /// output's format. In a template it may read a scene instead, which the clips playing the

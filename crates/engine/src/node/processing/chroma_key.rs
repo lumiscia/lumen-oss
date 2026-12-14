@@ -3,11 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("chroma_key.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "chroma_key.wgsl");
 const CHROMA_KEY: ComputeProgram = ComputeProgram::spatial("chroma-key", SHADER);
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]

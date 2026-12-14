@@ -5,7 +5,7 @@ use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, Ou
 use crate::gpu::frame_graph::ComputeProgram;
 use crate::gpu::render_scale::device_rect;
 
-pub(crate) const SHADER: &str = include_str!("crop.wgsl");
+pub(crate) const SHADER: &str = wgsl!("crop.wgsl");
 const CROP: ComputeProgram = ComputeProgram::spatial("crop", SHADER);
 
 /// Keeps a raster region in place and clears everything outside it.

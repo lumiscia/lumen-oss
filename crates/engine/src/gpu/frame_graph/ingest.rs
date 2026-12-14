@@ -99,10 +99,7 @@ enum ImageUpload<'a> {
     Linear(&'a crate::media::LinearMediaFrame),
 }
 
-pub(crate) const YUV_TO_RGBA_SHADER: &str = concat!(
-    include_str!("../shaders/color.wgsl"),
-    include_str!("../shaders/yuv_to_rgba.wgsl")
-);
+pub(crate) const YUV_TO_RGBA_SHADER: &str = wgsl!(color, yuv_to_rgba);
 const YUV_TO_RGBA_LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::compute(0, LayoutKind::UintTexture),
     LayoutEntry::compute(1, LayoutKind::UintTexture),

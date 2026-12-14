@@ -4,12 +4,7 @@ use super::palette::{MAX_PALETTE_COLORS, Palette};
 use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/dither.wgsl"),
-    include_str!("posterize.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, dither, "posterize.wgsl");
 const POSTERIZE: ComputeProgram = ComputeProgram::spatial("posterize", SHADER);
 
 /// How a posterize reduces colour.

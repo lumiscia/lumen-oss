@@ -14,10 +14,7 @@ use super::crop::{pixel_extent, pixel_origin};
 use crate::gpu::frame_graph::{ComputeProgram, CropParams, dispatch_for};
 use crate::gpu::render_scale::device_rect;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("resize.wgsl"),
-    include_str!("../../gpu/shaders/minify.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!("resize.wgsl", minify);
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, lumen_macros::NodeEnum, lumen_macros::Delegate,

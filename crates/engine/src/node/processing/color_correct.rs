@@ -5,11 +5,7 @@ use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable};
 use crate::node::{NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("color_correct.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "color_correct.wgsl");
 const COLOR_CORRECT: ComputeProgram = ComputeProgram::spatial("color_correct", SHADER);
 
 /// Smallest gamma the node divides by.

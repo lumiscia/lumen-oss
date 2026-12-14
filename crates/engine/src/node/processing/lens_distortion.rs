@@ -5,10 +5,7 @@ use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, Ou
 
 use super::displacement_map::EdgeMode;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("lens_distortion.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(sampling, "lens_distortion.wgsl");
 
 /// Which way the lens model maps the frame.
 #[derive(

@@ -15,11 +15,7 @@ use crate::node::{
 use crate::gpu::evictions;
 use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("color_grade.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "color_grade.wgsl");
 
 pub const IDENTITY_LUT: &str = "identity";
 

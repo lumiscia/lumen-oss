@@ -31,15 +31,15 @@ use crate::error::RenderError;
 use crate::gpu::frame_graph::Timed;
 use crate::node::NodeId;
 
-pub(super) const DRAWING_SHADER: &str = concat!(
-    include_str!("../../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../../gpu/shaders/color.wgsl"),
-    include_str!("../paint/paint.wgsl"),
-    include_str!("../drawable.wgsl"),
-    include_str!("vector_common.wgsl"),
-    include_str!("path_geometry.wgsl"),
-    include_str!("shape_geometry.wgsl"),
-    include_str!("drawing.wgsl")
+pub(super) const DRAWING_SHADER: &str = wgsl!(
+    alpha,
+    color,
+    "../paint/paint.wgsl",
+    "../drawable.wgsl",
+    "vector_common.wgsl",
+    "path_geometry.wgsl",
+    "shape_geometry.wgsl",
+    "drawing.wgsl"
 );
 
 // Values of `GpuVectorDrawable::kind`; keep in sync with `drawing.wgsl`.

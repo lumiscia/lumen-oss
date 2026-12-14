@@ -6,7 +6,7 @@ use crate::node::motion::{
 };
 use crate::node::{NodeId, PixelScale};
 
-pub(crate) const DRAWABLE_SHADER: &str = include_str!("drawable.wgsl");
+pub(crate) const DRAWABLE_SHADER: &str = wgsl!("drawable.wgsl");
 
 // Bit of `GpuDrawableTransform::flags`; keep in sync with `drawable.wgsl`.
 const TRANSFORM_LINEAR: u32 = 1;
