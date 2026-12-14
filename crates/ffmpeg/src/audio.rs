@@ -385,6 +385,11 @@ impl AudioRangeReader {
     pub fn open(path: impl Into<String>) -> Result<Self> {
         let input = InputContext::open(path)?;
         let stream_index = input.best_audio_stream()?.stream_index;
+        Self::from_input(input, stream_index)
+    }
+
+    /// Reads the audio stream at `stream_index` of an input that has read no packets yet.
+    pub fn from_input(input: InputContext, stream_index: usize) -> Result<Self> {
         let decoder = AudioDecoder::open(&input, stream_index)?;
         let (start, start_time_base) = input.playback_start();
         let timeline = AudioTimeline::new(

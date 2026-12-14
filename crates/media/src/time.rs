@@ -48,10 +48,16 @@ pub enum Rounding {
     Down,
 }
 
-/// `value` ticks of `from` as ticks of `to`, computed exactly and saturating at the `i64` range.
-/// Rounding matches FFmpeg's `av_rescale_rnd` for representable results and ordinary timestamps.
-/// Here `i64::MIN` is a number, so readers must filter any missing-timestamp sentinel first.
-pub fn rescale(value: i64, from: TimeBase, to: TimeBase, rounding: Rounding) -> i64 {
+/// `value` ticks of `from` as ticks of `to`, returning `None` when the rounded result does not
+/// fit in `i64`. Rounding matches FFmpeg's `av_rescale_rnd` for representable results and
+/// ordinary timestamps. Here `i64::MIN` is a number, so readers must filter any missing-timestamp
+/// sentinel first.
+pub fn checked_rescale(
+    value: i64,
+    from: TimeBase,
+    to: TimeBase,
+    rounding: Rounding,
+) -> Option<i64> {
     // |value| <= 2^63 and each product of two u32s is < 2^64, so this stays below 2^127.
     let numerator = i128::from(value) * (i128::from(from.num) * i128::from(to.den));
     let denominator = i128::from(from.den) * i128::from(to.num);
@@ -70,7 +76,16 @@ pub fn rescale(value: i64, from: TimeBase, to: TimeBase, rounding: Rounding) -> 
             floor + i128::from(up)
         }
     };
-    i64::try_from(rounded).unwrap_or(if rounded < 0 { i64::MIN } else { i64::MAX })
+    i64::try_from(rounded).ok()
+}
+
+/// `value` ticks of `from` as ticks of `to`, computed exactly and saturating at the `i64` range.
+pub fn rescale(value: i64, from: TimeBase, to: TimeBase, rounding: Rounding) -> i64 {
+    checked_rescale(value, from, to, rounding).unwrap_or(if value < 0 {
+        i64::MIN
+    } else {
+        i64::MAX
+    })
 }
 
 #[cfg(test)]

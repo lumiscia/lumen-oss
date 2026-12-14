@@ -1,4 +1,6 @@
-use crate::demux::{ColorTags, Error, Indexer, Indexing, Movie, Packet, Seek, mp4};
+use crate::demux::{
+    ColorTags, Error, Indexer, Indexing, Movie, Packet, Seek, mp4, mp4::MoovSearch,
+};
 
 fn be(value: u64, bytes: usize) -> Vec<u8> {
     value.to_be_bytes()[8 - bytes..].to_vec()
@@ -293,7 +295,7 @@ fn mp4_audio_and_picture_share_the_video_stream_origin() {
         assert_eq!(movie.frames(), 90);
         assert_eq!(movie.seek_frame(1).unwrap().target, 1);
         assert_eq!(movie.video.packets[0].pts, 0);
-        let sound = movie.audio.unwrap();
+        let sound = movie.audio.track().unwrap();
         assert_eq!(sound.packets[0].pts, -24000);
         assert_eq!(sound.duration, 48 * 1024 - 24000);
         assert_eq!(sound.seek(0).unwrap().target, 23);
@@ -368,10 +370,8 @@ fn mp4_silences_preroll_inside_an_empty_edit() {
         co64: false,
         audio: true,
     };
-    let track = mp4::open(&iso::file(&[video, audio]))
-        .unwrap()
-        .audio
-        .unwrap();
+    let movie = mp4::open(&iso::file(&[video, audio])).unwrap();
+    let track = movie.audio.track().unwrap();
     assert_eq!(track.start, 4800);
     assert!(track.packets[0].pts > 0);
     assert_eq!(track.seek(4799), None);
@@ -397,7 +397,7 @@ fn mp4_aac_priming_and_preroll() {
         audio: true,
     };
     let movie = mp4::open(&iso::file(&[video, audio])).unwrap();
-    let a = movie.audio.unwrap();
+    let a = movie.audio.track().unwrap();
     assert_eq!(
         (
             a.codec_string.as_str(),
@@ -480,8 +480,7 @@ fn mp4_rejects_unsupported_input_explicitly() {
         audio.entry = iso::aac_entry(&config);
         let file = iso::file(&[video, audio]);
         let movie = mp4::open(&file).unwrap();
-        assert!(movie.audio.is_none());
-        assert_eq!(movie.unsupported_audio, Some(error));
+        assert_eq!(movie.audio.unsupported(), Some(error));
         assert!(movie.seek_frame(0).is_some());
     }
 
@@ -550,16 +549,27 @@ fn mp4_reads_pixel_aspect_and_colour_tags() {
 }
 
 #[test]
-fn mp4_top_level_headers_for_range_reads() {
+fn mp4_finds_the_moov_box_from_range_reads() {
     let large = [&[0, 0, 0, 1][..], b"mdat", &be(1 << 33, 8)].concat();
-    let header = mp4::top_level(&large, 100, 1 << 34).unwrap();
     assert_eq!(
-        (header.kind, header.start, header.end),
-        (*b"mdat", 116, 100 + (1 << 33))
+        mp4::find_moov(&large, 100, 1 << 34),
+        Ok(MoovSearch::Read {
+            pos: 100 + (1 << 33),
+            len: 16
+        })
     );
-    assert_eq!(mp4::top_level(&large, 100, 1 << 32), Err(Error::Truncated));
-    let rest = mp4::top_level(&[0, 0, 0, 0, b'm', b'o', b'o', b'v'], 8, 40).unwrap();
-    assert_eq!(rest.end, 40);
+    assert_eq!(mp4::find_moov(&large, 100, 1 << 32), Err(Error::Truncated));
+    let rest = [&[0, 0, 0, 0][..], b"moov", &[0; 8]].concat();
+    assert_eq!(mp4::find_moov(&rest, 8, 40), Ok(MoovSearch::Found(8..40)));
+    assert_eq!(
+        mp4::find_moov(&rest[..4], 8, 40),
+        Ok(MoovSearch::Read { pos: 8, len: 16 })
+    );
+    let moof = [&be(8, 4)[..], b"moof"].concat();
+    assert_eq!(
+        mp4::find_moov(&moof, 0, 8),
+        Err(Error::Unsupported("fragmented MP4"))
+    );
 }
 
 /// Every prefix and single-byte corruption must fail or succeed without panicking, and a bounded

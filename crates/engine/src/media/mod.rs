@@ -21,6 +21,7 @@ mod resolver;
 mod sniff;
 mod store;
 #[cfg(all(test, feature = "ffmpeg"))]
+#[path = "../../../ffmpeg/tests/support/mod.rs"]
 pub(crate) mod test_ffmpeg;
 mod yuv;
 

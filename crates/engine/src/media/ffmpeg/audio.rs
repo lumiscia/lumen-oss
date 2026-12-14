@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use lumen_ffmpeg::AudioRangeReader;
+use lumen_ffmpeg::{AudioRangeReader, InputContext};
 
-use super::open_failure;
+use super::{open_failure, open_input, stream_failure};
 use crate::{
     audio::{AUDIO_CHANNELS, AudioBuffer, AudioResolver},
     error::MediaError,
@@ -22,8 +22,16 @@ pub struct FfmpegAudioResolver {
 
 impl FfmpegAudioResolver {
     pub fn open(source: impl Into<String>) -> Result<Self, MediaError> {
-        let source = source.into();
-        let reader = AudioRangeReader::open(source.as_str())
+        Self::from_input(open_input(&source.into(), AssetKind::Audio)?)
+    }
+
+    /// Reads the best audio stream of an input that is already open. Later readers reopen its path.
+    pub fn from_input(input: InputContext) -> Result<Self, MediaError> {
+        let source = input.path().to_string();
+        let stream = input
+            .best_audio_stream()
+            .map_err(|err| stream_failure(&input, AssetKind::Audio, &err))?;
+        let reader = AudioRangeReader::from_input(input, stream.stream_index)
             .map_err(|err| open_failure(&source, AssetKind::Audio, &err))?;
         Ok(Self {
             duration_seconds: reader.duration_seconds(),

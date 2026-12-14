@@ -7,8 +7,8 @@
 //! any TimestampScale; DisplayWidth, DisplayHeight and the Colour element's matrix, range,
 //! transfer and primaries, but not PixelCrop. A video track with ContentEncodings, laced video,
 //! video timestamps that go backwards and DiscardPadding before the last audio block are
-//! rejected. A well-formed audio track outside the subset is left out and named in
-//! [`Movie::unsupported_audio`].
+//! rejected. A well-formed audio track outside the subset is left out as
+//! [`AudioTrack::Unsupported`].
 //!
 //! [`Reader`] indexes a file element by element, so a host can stream it through a small buffer.
 //! Skipped elements such as SeekHead and Cues are passed over by offset without being read.
@@ -18,7 +18,7 @@
 //! coarser than a sample; a block more than one timestamp unit off the running sum starts a gap
 //! or overlap.
 
-use super::{Error, Movie, Result, Track, codec, rescale};
+use super::{AudioTrack, Error, Movie, Result, Track, codec, rescale};
 use blocks::finish_video;
 use ebml::{Element, head, uint};
 use std::ops::Range;
@@ -99,8 +99,7 @@ pub struct Reader {
     info: Option<Info>,
     entries: Option<Entries>,
     video: Option<Video>,
-    unsupported_audio: Option<&'static str>,
-    audio: Option<Audio>,
+    audio: AudioTrack<Audio>,
     laces: Vec<Range<usize>>,
 }
 
@@ -163,8 +162,7 @@ impl Reader {
             info: None,
             entries: None,
             video: None,
-            unsupported_audio: None,
-            audio: None,
+            audio: AudioTrack::None,
             laces: Vec::new(),
         })
     }
@@ -275,11 +273,7 @@ impl Reader {
             .info
             .as_ref()
             .ok_or(Error::Missing("Info before the first Cluster"))?;
-        let Entries {
-            video,
-            audio,
-            unsupported_audio,
-        } = self
+        let Entries { video, audio } = self
             .entries
             .take()
             .ok_or(Error::Missing("Tracks before the first Cluster"))?;
@@ -288,7 +282,7 @@ impl Reader {
         track.timescale = (NANOS / common) as u32;
         if video.default_ns > 0 {
             track.default_ns = Some(video.default_ns);
-            let ticks = rescale(video.default_ns as i64, track.timescale.into(), NANOS)?;
+            let ticks = rescale(video.default_ns as i64, NANOS, track.timescale.into())?;
             track.frame_duration = u32::try_from(ticks).ok().filter(|&d| d > 0);
         }
         let fps = match video.default_ns {
@@ -301,22 +295,21 @@ impl Reader {
             track,
             step: info.scale / common,
         });
-        self.unsupported_audio = unsupported_audio;
-        if let Some(audio) = audio {
+        self.audio = audio.try_map(|audio| {
             let delay = match audio.delay_ns {
-                Some(ns) => rescale(ns as i64, OPUS_RATE.into(), NANOS)?,
+                Some(ns) => rescale(ns as i64, NANOS, OPUS_RATE.into())?,
                 None => audio.pre_skip.into(),
             };
             let mut track = audio.track;
-            track.preroll = rescale(audio.preroll_ns.min(NANOS) as i64, OPUS_RATE.into(), NANOS)?;
-            self.audio = Some(Audio {
+            track.preroll = rescale(audio.preroll_ns.min(NANOS) as i64, NANOS, OPUS_RATE.into())?;
+            Ok(Audio {
                 number: audio.number,
                 track,
                 delay,
-                tolerance: rescale(info.scale as i64, OPUS_RATE.into(), NANOS)? + 1,
+                tolerance: rescale(info.scale as i64, NANOS, OPUS_RATE.into())? + 1,
                 discard: None,
-            });
-        }
+            })
+        })?;
         Ok(())
     }
 
@@ -335,27 +328,22 @@ impl Reader {
             .ok_or(Error::Missing("video blocks"))?
             .pts;
         finish_video(&mut track, origin, info_end)?;
-        let audio = match self.audio.take() {
-            None => None,
-            Some(audio) => {
-                let mut audio_track = audio.track;
-                let shift = rescale(origin, OPUS_RATE.into(), track.timescale.into())?;
-                for p in &mut audio_track.packets {
-                    p.pts = p.pts.saturating_sub(shift);
-                }
-                let last = audio_track
-                    .packets
-                    .last()
-                    .ok_or(Error::Missing("audio blocks"))?;
-                audio_track.duration = last
-                    .pts
-                    .saturating_add(last.duration.into())
-                    .saturating_sub(audio.discard.unwrap_or(0));
-                Some(audio_track)
+        let audio = self.audio.try_map(|audio| {
+            let mut audio_track = audio.track;
+            let shift = rescale(origin, track.timescale.into(), OPUS_RATE.into())?;
+            for p in &mut audio_track.packets {
+                p.pts = p.pts.saturating_sub(shift);
             }
-        };
-        let mut movie = Movie::new(track, audio)?;
-        movie.unsupported_audio = self.unsupported_audio;
-        Ok(movie)
+            let last = audio_track
+                .packets
+                .last()
+                .ok_or(Error::Missing("audio blocks"))?;
+            audio_track.duration = last
+                .pts
+                .saturating_add(last.duration.into())
+                .saturating_sub(audio.discard.unwrap_or(0));
+            Ok(audio_track)
+        })?;
+        Movie::new(track, audio)
     }
 }
