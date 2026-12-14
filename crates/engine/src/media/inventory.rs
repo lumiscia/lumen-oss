@@ -326,10 +326,10 @@ pub(crate) fn walk(parts: &CompositionBuilder, f: &mut dyn FnMut(Found<&str>)) {
     for (template, scene, props) in std::iter::once((None, &parts.scene, None)).chain(templates) {
         walk_nodes(template, scene, props, &mut reads, f);
     }
-    for (pointer, expression) in &parts.load_expressions {
+    for (target, expression) in &parts.load_expressions {
         let at = MediaLocation::Field {
             template: None,
-            pointer: pointer.clone(),
+            pointer: target.pointer(),
         };
         visit_reads(expression, None, &at, f);
     }

@@ -146,10 +146,10 @@ pub struct CompositionBuilder {
     /// The metadata of the assets the `media_*` builtins read, by name. `None` for a composition
     /// checked without it, which never renders.
     pub metadata: Option<AssetMetadata>,
-    /// The root's values that an expression set when the composition loaded, by JSON pointer:
+    /// The root's values that an expression set when the composition loaded:
     /// `timeline.duration_frames` and audio clips' `duration_seconds`. Kept for the assets they read.
     #[structural_hash(skip)] // The values they gave are in the scene and the audio.
-    pub load_expressions: Vec<(String, Expression)>,
+    pub(crate) load_expressions: Vec<(crate::json::timing::Target, Expression)>,
 }
 
 /// A reusable composition with its own canvas, timeline and props. Its node ids are its own, so
@@ -558,32 +558,6 @@ impl Composition {
         self.parts
     }
 
-    /// This composition, built without metadata, after `set` gives it the metadata and the
-    /// values its load expressions give. Only what reads those is checked again: the constant
-    /// expressions in `unchecked`, which [`CompositionBuilder::build_with_assets`] left for the
-    /// metadata, and the root's audio, whose clip durations a load may set. The other checks read
-    /// none of them and passed when it was built.
-    pub(crate) fn resolve(
-        mut self,
-        unchecked: &[MetadataCheck],
-        set: impl FnOnce(&mut CompositionBuilder) -> Result<(), Vec<LumenError>>,
-    ) -> Result<Self, Vec<LumenError>> {
-        set(&mut self.parts)?;
-        let parts = &self.parts;
-        let mut errors: Vec<_> = unchecked
-            .iter()
-            .filter_map(|check| check.problem(parts))
-            .collect();
-        if let Some(audio) = &parts.audio {
-            errors.extend(audio.problems(None, None, &parts.compositions));
-        }
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-        self.fingerprint = fingerprint(&self.parts);
-        Ok(self)
-    }
-
     /// The `shaders` entry named `name`.
     pub(crate) fn shader(&self, name: &str) -> Option<&Arc<SharedShader>> {
         self.shaders.get(name)
@@ -646,6 +620,53 @@ impl Composition {
             }
         }
         Ok(())
+    }
+}
+
+/// A composition built without the metadata its `media_*` calls read: each load expression that
+/// reads it gave 1 and the constant expressions that read it are unchecked, so it never renders.
+/// Only [`Self::resolve`] gives the composition.
+pub(crate) struct Unresolved {
+    placeholder: Composition,
+    unchecked: Vec<MetadataCheck>,
+}
+
+impl Unresolved {
+    /// `placeholder`, as [`CompositionBuilder::build_with_assets`] built it without metadata, with
+    /// the constant expressions it left `unchecked`.
+    pub(crate) fn new(placeholder: Composition, unchecked: Vec<MetadataCheck>) -> Self {
+        Self {
+            placeholder,
+            unchecked,
+        }
+    }
+
+    /// The composition, after `set` gives it the metadata and the values its load expressions
+    /// give. Only what reads those is checked again: the unchecked constant expressions and the
+    /// root's audio, whose clip durations a load may set. The other checks read none of them and
+    /// passed when it was built.
+    pub(crate) fn resolve(
+        self,
+        set: impl FnOnce(&mut CompositionBuilder) -> Result<(), Vec<LumenError>>,
+    ) -> Result<Composition, Vec<LumenError>> {
+        let Self {
+            mut placeholder,
+            unchecked,
+        } = self;
+        set(&mut placeholder.parts)?;
+        let parts = &placeholder.parts;
+        let mut errors: Vec<_> = unchecked
+            .iter()
+            .filter_map(|check| check.problem(parts))
+            .collect();
+        if let Some(audio) = &parts.audio {
+            errors.extend(audio.problems(None, None, &parts.compositions));
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        placeholder.fingerprint = fingerprint(parts);
+        Ok(placeholder)
     }
 }
 
