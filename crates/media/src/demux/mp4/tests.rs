@@ -666,6 +666,13 @@ fn track_samples_read_any_codec_by_track_id() {
         mp4::TrackSamples::read(&moov(&file), file.len() as u64, 1).unwrap_err(),
         Error::Missing("track")
     );
+    let mut duplicate = moov(&file);
+    let sync = duplicate.windows(4).position(|w| w == b"stss").unwrap();
+    duplicate[sync..sync + 4].copy_from_slice(b"ctts");
+    assert_eq!(
+        mp4::TrackSamples::read(&duplicate, file.len() as u64, 0).unwrap_err(),
+        Error::Invalid("several ctts boxes")
+    );
     let fragmented = iso::bx(b"moov", &[&moov(&file)[8..], &iso::bx(b"mvex", &[])]);
     assert_eq!(
         mp4::TrackSamples::read(&fragmented, file.len() as u64 + 8, 0).unwrap_err(),

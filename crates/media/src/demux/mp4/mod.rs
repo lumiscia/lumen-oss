@@ -216,6 +216,16 @@ impl TrackSamples {
         // Repeated edits can replay the same sample bytes with different composition offsets.
         edit(trak, timescale(get(moov, b"mvhd")?)?, scale)?;
         let table = get(get(mdia, b"minf")?, b"stbl")?;
+        // FFmpeg can use a later offset table while the sample walk reads the first.
+        let mut offset_tables = 0;
+        for child in children(table) {
+            if &child?.0 == b"ctts" {
+                offset_tables += 1;
+            }
+        }
+        if offset_tables > 1 {
+            return Err(Error::Invalid("several ctts boxes"));
+        }
         let mut list = Vec::with_capacity(Sample::count(table, file_len)?);
         Sample::each(table, file_len, |sample| {
             list.push(sample);
