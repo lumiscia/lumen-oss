@@ -1,5 +1,42 @@
 # @lumiscia/lumen-svelte
 
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [8db44d8]
+- Updated dependencies [2a9cbba]
+- Updated dependencies [c175303]
+- Updated dependencies [0c02040]
+- Updated dependencies [88f2370]
+- Updated dependencies [82e7cd6]
+- Updated dependencies [c65f8ed]
+- Updated dependencies [41ff3d7]
+- Updated dependencies [cee6b80]
+- Updated dependencies [95cbce1]
+- Updated dependencies [a6b0335]
+- Updated dependencies [bed85e3]
+- Updated dependencies [11e4f00]
+- Updated dependencies [9248973]
+- Updated dependencies [912ba7a]
+- Updated dependencies [3d69730]
+- Updated dependencies [87b80c8]
+- Updated dependencies [81a0fcc]
+- Updated dependencies [889fba7]
+- Updated dependencies [e6f0447]
+- Updated dependencies [d25ec7a]
+- Updated dependencies [e1bc463]
+- Updated dependencies [3c3aad4]
+- Updated dependencies [709e7d1]
+- Updated dependencies [bb6ff66]
+- Updated dependencies [65599d6]
+- Updated dependencies [b2955d9]
+- Updated dependencies [74d342b]
+- Updated dependencies [8842faa]
+- Updated dependencies [42617b1]
+- Updated dependencies [ac85d46]
+  - @lumiscia/lumen-preview@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes
