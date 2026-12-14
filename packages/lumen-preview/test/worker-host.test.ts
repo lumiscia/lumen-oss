@@ -56,6 +56,8 @@ vi.mock("../src/media/indexed-media.js", async (original) => {
 });
 
 const calls: string[] = [];
+/** The compositions whose preparations were discarded. */
+const discarded: string[] = [];
 const drawn: string[] = [];
 const shown: number[] = [];
 let gpuReady = deferred();
@@ -109,6 +111,7 @@ class FakeController {
     this.audioSources.set(id, samples);
   }
   clear() {
+    this.#prepared = null;
     for (const ids of Object.values(stored)) {
       ids.clear();
     }
@@ -184,7 +187,23 @@ class FakeController {
   width() {
     return this.#composition === "B" ? 2 : 1;
   }
-  loadComposition(json: string) {
+  /** The one composition prepared, as the wasm controller holds it. */
+  #prepared: string | null = null;
+  prepareComposition(json: string) {
+    calls.push(`inventory ${json}`);
+    this.#prepared = json;
+    return inventories.get(json) ?? { fonts: [], media: [] };
+  }
+  discardPrepared() {
+    if (this.#prepared !== null) discarded.push(this.#prepared);
+    this.#prepared = null;
+  }
+  loadPrepared() {
+    const json = this.#prepared;
+    this.#prepared = null;
+    if (json === null) {
+      throw new Error("no composition is prepared");
+    }
     if (loadTraps) {
       throw new WebAssembly.RuntimeError("unreachable");
     }
@@ -267,6 +286,7 @@ beforeEach(() => {
   video.audioIndex.mockReset();
   vi.mocked(probeAudio).mockClear();
   calls.length = 0;
+  discarded.length = 0;
   drawn.length = 0;
   shown.length = 0;
   sent.length = 0;
@@ -316,10 +336,7 @@ beforeEach(() => {
         });
       },
       LumenPreviewController: FakeController,
-      mediaDependencies: (json: string) => {
-        calls.push(`inventory ${json}`);
-        return inventories.get(json) ?? { fonts: [], media: [] };
-      },
+      mediaDependencies: (json: string) => inventories.get(json) ?? { fonts: [], media: [] },
     } as unknown as LumenPreviewBindings,
   });
 });
@@ -350,6 +367,28 @@ describe("createLumenPreviewWorkerHost", () => {
     await settle();
     expect(calls.slice(3)).toEqual(["model fox", "load B"]);
     expect(drawn.at(-1)).toBe("B");
+  });
+
+  it("discards only the preparation of the load whose media failed", async () => {
+    const fox = deferred<Response>();
+    vi.stubGlobal("fetch", () => fox.promise);
+    gpuReady.resolve();
+    await startWorker();
+    needs("B", [["fox", "model"]]);
+    needs("C", [["fox", "model"]]);
+    corruptFiles.add("fox");
+
+    load(2, "B", ["fox"]);
+    await settle();
+    load(2, "C", ["fox"]);
+    await settle();
+    expect(discarded).toEqual([]);
+    fox.resolve(new Response(new Uint8Array([1])));
+    await settle();
+
+    expect(calls.filter((call) => call.startsWith("load"))).toEqual([]);
+    expect(sent.filter((event) => event.type === "load-failed")).toMatchObject([{ loadId: 2 }]);
+    expect(discarded).toEqual(["C"]);
   });
 
   describe("a movie's audio index", () => {

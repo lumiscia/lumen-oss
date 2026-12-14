@@ -163,6 +163,45 @@ for (const seconds of [2, 1]) {
 }
 controller.removeAudioSource("song");
 assert.throws(() => controller.loadComposition(synced), /metadata/);
+
+// One composition is prepared, loads once, and is dropped by a later preparation, load or clear.
+const wide = (width) =>
+  JSON.stringify({
+    timeline: { fps: 30, duration_frames: 90 },
+    render_settings: { width, height: 4 },
+    nodes: [
+      { id: 1, type: "background" },
+      { id: 2, type: "media_output" },
+    ],
+    connections: [{ from_node: 1, to_node: 2, to_port: "source" }],
+  });
+const notPrepared = /no composition is prepared/;
+assert.deepEqual(controller.prepareComposition(wide(16)), mediaDependencies(wide(16)));
+assert.deepEqual(controller.prepareComposition(wide(24)), mediaDependencies(wide(24)));
+controller.loadPrepared();
+assert.equal(controller.width(), 24);
+assert.throws(() => controller.loadPrepared(), notPrepared);
+controller.prepareComposition(wide(16));
+assert.throws(() => controller.prepareComposition("{"), /./);
+assert.throws(() => controller.loadPrepared(), notPrepared);
+controller.prepareComposition(wide(16));
+controller.loadComposition(wide(32));
+assert.throws(() => controller.loadPrepared(), notPrepared);
+controller.prepareComposition(wide(16));
+controller.discardPrepared();
+assert.throws(() => controller.loadPrepared(), notPrepared);
+assert.deepEqual(controller.prepareComposition(synced), mediaDependencies(synced));
+assert.throws(() => controller.loadPrepared(), /metadata/);
+assert.throws(() => controller.loadPrepared(), notPrepared);
+assert.equal(controller.width(), 32);
+controller.setAudioSource("song", new Float32Array(48_000 * 2));
+controller.prepareComposition(synced);
+controller.loadPrepared();
+assert.equal(controller.durationFrames(), 30);
+controller.removeAudioSource("song");
+controller.prepareComposition(wide(16));
+controller.clear();
+assert.throws(() => controller.loadPrepared(), notPrepared);
 const picture = JSON.stringify({
   ...JSON.parse(synced),
   audio: undefined,
