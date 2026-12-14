@@ -656,3 +656,31 @@ fn half_a_mask_halves_the_blur() {
         );
     }
 }
+
+#[test]
+fn a_small_blurred_foreground_fades_in_where_a_large_one_stops_reaching() {
+    // Over a sharp green background, red stripes in front: one at 128 blurred by 64, and one at
+    // 246 blurred by about 2. The first selects 16-pixel blocks for the foreground out to 239,
+    // which smear the second stripe towards it, while its own level 0 doesn't reach that far.
+    let color = |x: u32| if x == 128 || x == 246 { RED } else { GREEN };
+    let depth = |x: u32| match x {
+        128 => BLACK,
+        246 => [240; 4],
+        _ => [255; 4],
+    };
+    let params = json!({ "radius": 64, "focus": 1, "focus_range": 0.05, "aperture": 3.54 });
+    let frame = columns((256, 16), &color, 256, &depth, params);
+    for y in 0..16 {
+        let red = |x: u32| linear(frame.pixel(x, y)[0]);
+        assert!(red(239) > 0.02, "({}) the smear shows at 239", red(239));
+        // Towards the second stripe its coverage only grows, rather than cutting off at 240.
+        for x in 200..245 {
+            assert!(
+                red(x + 1) >= red(x) - 0.002,
+                "({x}, {y}) is {} red and the next {}",
+                red(x),
+                red(x + 1)
+            );
+        }
+    }
+}

@@ -22,8 +22,10 @@
 // whose CoC reaches it, each weighted by its share of its circle's area, so a sharp pixel shows
 // how much of it a blurred foreground covers, and goes over the background. It runs on the
 // level suited to the largest near CoC that reaches the pixel, found from the coarsest level's
-// blocks. Without depth every CoC is the radius, so only the background runs and gives the plain
-// average over the circle.
+// blocks. Past where a CoC reaches, its level fades out over one of its texels, so the foreground
+// steps down the levels to the one the next CoC selects rather than switching there. Without depth
+// every CoC is the radius, so only the background runs and gives the plain average over the
+// circle.
 //
 // A level texel is a block of `2^level` canvas pixels, and blocks are aligned to the canvas.
 // Pixels past the canvas read the nearest edge pixel. Levels above 0 hold one block more on each
@@ -406,46 +408,65 @@ fn background(at: vec2<f32>, coc: f32, depth: f32, own: vec4<f32>) -> vec4<f32> 
     return color;
 }
 
-// The largest CoC of the near layers in front of `depth` that may reach `at`, from the coarsest
-// level's blocks, each holding the largest of the blocks it halves. 0 where none may.
-fn foreground_radius(at: vec2<f32>, depth: f32) -> f32 {
+// Where the foreground is gathered at `at`, from the near layers in front of `depth` in the
+// coarsest level's blocks, each holding the largest CoC of the blocks it halves. In `x`, the level
+// suited to the largest CoC that may reach `at`, plus 1 and with its crossfade into the next as the
+// fraction, so 0 where none may. Past where a CoC reaches, its level fades to 0 over one texel of
+// that level, and `x` is the largest of the faded levels. In `y`, the largest CoC not yet faded
+// out.
+fn foreground_level(at: vec2<f32>, depth: f32) -> vec2<f32> {
     let level = params.levels.x - 1;
     let block = exp2(f32(level));
-    let reach = edge_reach(params.values.x);
+    let reach = edge_reach(params.values.x) + exp2(gather_level(params.values.x).x);
     let low = vec2<i32>(floor((at - vec2<f32>(reach)) / block));
     let high = vec2<i32>(floor((at + vec2<f32>(reach)) / block));
-    var radius = 0.0;
+    var selected = vec2<f32>(0.0);
     for (var y = low.y; y <= high.y; y = y + 1) {
         for (var x = low.x; x <= high.x; x = x + 1) {
             let near = level_near_reach(level, vec2<i32>(x, y));
-            if (near.x <= radius || near.y >= depth) {
+            if (near.x <= 0.0 || near.y >= depth) {
                 continue;
             }
             let corner = vec2<f32>(f32(x), f32(y)) * block;
             let nearest = clamp(at, corner, corner + vec2<f32>(block));
-            if (distance(at, nearest) <= edge_reach(near.x)) {
-                radius = near.x;
+            let suited = gather_level(near.x);
+            let texel = exp2(suited.x);
+            let past = distance(at, nearest) - near.x - texel;
+            let weight = clamp(1.0 - past / texel, 0.0, 1.0);
+            if (weight > 0.0) {
+                selected = max(selected, vec2<f32>(weight * (suited.x + suited.y + 1.0), near.x));
             }
         }
     }
-    return radius;
+    return selected;
+}
+
+// Gathers the near layers in front of `depth` on `level` within `radius` of `at`, or as far as
+// the level allows: a larger CoC is suited to a coarser level, which has faded where this one is
+// read, so it doesn't reach `at`.
+fn gather_foreground(level: i32, at: vec2<f32>, radius: f32, depth: f32) -> Gathered {
+    let within = min(radius, GATHER_TEXELS * exp2(f32(level)));
+    return gather(level, at, within, within, depth, true);
 }
 
 // What the near layers in front of `depth` whose CoC reaches `at` cover it with, premultiplied,
 // and no more than all of it. They are gathered on the level suited to the largest CoC that
-// reaches `at`, where smaller ones cover at least their own texel.
+// reaches `at`, where smaller ones cover at least their own texel, crossfading into the next
+// level, and fading to nothing below level 0.
 fn foreground(at: vec2<f32>, depth: f32) -> vec4<f32> {
-    let radius = foreground_radius(at, depth);
-    if (radius <= 0.0) {
+    let selected = foreground_level(at, depth);
+    if (selected.x <= 0.0) {
         return vec4<f32>(0.0);
     }
-    let level = gather_level(radius);
-    var gathered = gather(i32(level.x), at, radius, radius, depth, true);
-    if (level.y > 0.0) {
-        let far = gather(i32(level.x) + 1, at, radius, radius, depth, true);
-        gathered = Gathered(mix(gathered.sum, far.sum, level.y), mix(gathered.weight, far.weight, level.y));
+    let level = max(selected.x - 1.0, 0.0);
+    let first = floor(level);
+    let fade = level - first;
+    var gathered = gather_foreground(i32(first), at, selected.y, depth);
+    if (fade > 0.0) {
+        let far = gather_foreground(i32(first) + 1, at, selected.y, depth);
+        gathered = Gathered(mix(gathered.sum, far.sum, fade), mix(gathered.weight, far.weight, fade));
     }
-    return gathered.sum / max(gathered.weight, 1.0);
+    return min(selected.x, 1.0) * gathered.sum / max(gathered.weight, 1.0);
 }
 
 @compute @workgroup_size(8, 8, 1)

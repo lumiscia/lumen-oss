@@ -14,7 +14,7 @@ const SHADER: &str = wgsl!(angle, color, sampling, matte, "lens_blur.wgsl");
 /// The largest circle, in texels of the level it is gathered on, before the blur moves to a level
 /// of half the resolution. A gather reads at most about 155 texels of its level, and about 210
 /// across both levels while it crossfades into the next, each texel two texture loads. With depth,
-/// a pixel also scans up to 64 texels for the foreground and gathers it within the same bound.
+/// a pixel also scans up to 81 texels for the foreground and gathers it within the same bound.
 /// Mirrored in `lens_blur.wgsl`.
 const GATHER_TEXELS: f64 = 6.0;
 
