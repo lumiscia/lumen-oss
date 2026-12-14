@@ -1605,6 +1605,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

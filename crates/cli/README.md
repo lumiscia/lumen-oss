@@ -60,7 +60,7 @@ lumen render title.json -o title.webm --alpha --quality high
 |                         | `LUMEN_HARDWARE_DECODE` | `1`, `true`, `yes` or `on` decodes video on the GPU when the hardware supports it. Off when unset.                                                                                                                                                                                                                                                                 |
 |                         | `RUST_LOG`              | Log filter. Defaults to `lumen_engine=warn`.                                                                                                                                                                                                                                                                                                                       |
 
-`Ctrl-C` (SIGINT) or SIGTERM stops a render before its next frame, removes the temporary file it was writing, and ends `lumen` by that signal. A second one ends it at once, which can leave the temporary file behind. On Windows, `Ctrl-C` ends the process at once.
+`Ctrl-C` (SIGINT) or SIGTERM (on Windows, `Ctrl-C` or `Ctrl-Break`) stops a render before its next frame, removes the temporary file it was writing, and ends `lumen` by that signal. A second one ends it at once, which can leave the temporary file behind.
 
 These variables pick the GPU `render` and `preview` draw on:
 
