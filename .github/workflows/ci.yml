@@ -77,8 +77,6 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          native: "true"
-          test-tools: "true"
           wasm-bindgen: "true"
 
       - name: Install dependencies
@@ -99,29 +97,51 @@ jobs:
       - name: Test TypeScript workspace
         run: pnpm test
 
+  server:
+    name: Server integration
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LUMEN_GPU_FORCE_FALLBACK_ADAPTER: "1"
+      LUMEN_REQUIRE_GPU: "1"
+      LUMEN_SERVER_FEATURES: vulkan
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+      WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER: "1"
+      WGPU_BACKEND: vulkan
+      WGPU_POWER_PREF: none
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: ./.github/actions/setup
+        with:
+          native: "true"
+          test-tools: "true"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@lumiscia/lumen-sdk^...' build
+
+      # Keep a cold build outside the SDK's server startup timeout.
+      - run: cargo build -p lumen-server --features vulkan
+
       - name: Test SDK against lumen-server
-        env:
-          LUMEN_GPU_FORCE_FALLBACK_ADAPTER: "1"
-          LUMEN_SDK_INTEGRATION: "1"
-          LUMEN_SERVER_FEATURES: "vulkan"
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
-          WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER: "1"
-          WGPU_BACKEND: vulkan
-          WGPU_POWER_PREF: none
         run: |
-          ls -l /usr/share/vulkan/icd.d
           vulkaninfo --summary
           pnpm test:integration
 
       # The shards leave it out: it needs the lavapipe settings above.
       - name: Test lumen-server HTTP API
-        env:
-          LUMEN_GPU_FORCE_FALLBACK_ADAPTER: "1"
-          LUMEN_REQUIRE_GPU: "1"
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
-          WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER: "1"
-          WGPU_BACKEND: vulkan
-          WGPU_POWER_PREF: none
         run: cargo test -p lumen-server --features vulkan --test http_api
 
   lint:
@@ -141,7 +161,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           native: "true"
-          test-tools: "true"
 
       - name: Check Rust formatting
         run: cargo fmt -- --check
@@ -200,20 +219,21 @@ jobs:
   check:
     name: Check
     if: always()
-    needs: [policy, typescript, lint, test]
+    needs: [policy, typescript, server, lint, test]
     runs-on: ubuntu-latest
 
     steps:
       - name: Check the jobs this one waits for
         run: |
-          results='${{ join(needs.*.result, ' ') }}'
-          echo "$results"
           [ "${{ needs.policy.result }}" = success ]
           case "${{ needs.policy.outputs.full }}" in
-            true) [ "$results" = "success success success success" ] ;;
-            false) [ "${{ needs.typescript.result }} ${{ needs.lint.result }} ${{ needs.test.result }}" = "skipped skipped skipped" ] ;;
+            true) expected=success ;;
+            false) expected=skipped ;;
             *) exit 1 ;;
           esac
+          for result in ${{ needs.typescript.result }} ${{ needs.server.result }} ${{ needs.lint.result }} ${{ needs.test.result }}; do
+            [ "$result" = "$expected" ] || exit 1
+          done
 
   windows:
     name: Windows
@@ -231,11 +251,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - uses: extractions/setup-just@v3
-
-      - name: Install Rust targets
-        run: rustup target add wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
