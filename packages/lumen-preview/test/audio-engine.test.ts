@@ -1,17 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { OpenedAudio } from "../src/audio-decode.js";
 import { AUDIO_STALL_TIMEOUT_MS, LumenAudioEngine, playbackPieces } from "../src/audio-engine.js";
 
 import { LUMEN_AUDIO_SAMPLE_RATE } from "../src/audio-protocol.js";
 import { errorMediaFailure } from "../src/media/errors.js";
 
+// What `openAudio` gives the next source loaded, in place of decoding it.
+const opening = vi.hoisted(() => ({ next: null as OpenedAudio | null }));
+vi.mock("../src/audio-decode.js", async (original) => {
+  const actual = await original<typeof import("../src/audio-decode.js")>();
+  return {
+    ...actual,
+    openAudio: (...args: Parameters<typeof actual.openAudio>) => {
+      const next = opening.next;
+      opening.next = null;
+      return next ? Promise.resolve(next) : actual.openAudio(...args);
+    },
+  };
+});
+
 type Posted = {
+  end?: number;
+  failure?: unknown;
+  frames?: number;
   generation?: number;
   holdFrames?: number;
   id?: string;
   pieces?: Float64Array;
   rate?: number;
   range?: unknown;
+  request?: number;
+  start?: number;
   startSample?: number;
   type: string;
 };
@@ -711,6 +731,106 @@ describe("LumenAudioEngine", () => {
     expect(plays()[1]?.holdFrames).toBe(0);
     expect(engine.isClockRunning()).toBe(true);
     now.mockRestore();
+  });
+
+  describe("a movie's sound, decoded by window", () => {
+    type Decoding = {
+      end: number;
+      fail(error: Error): void;
+      finish(): void;
+      signal: AbortSignal;
+      start: number;
+    };
+    const MINUTES = 50 * 60 * LUMEN_AUDIO_SAMPLE_RATE;
+    let decodes: Decoding[];
+
+    beforeEach(() => {
+      decodes = [];
+      opening.next = {
+        frames: MINUTES,
+        decode: (start, end, signal) =>
+          new Promise((resolve, reject) => {
+            const finish = () => resolve(new Float32Array((end - start) * 2));
+            decodes.push({ end, fail: reject, finish, signal, start });
+          }),
+      };
+    });
+
+    const ask = (request: number, ...pairs: number[]) => ({
+      id: "movie",
+      request,
+      type: "audio-windows" as const,
+      windows: Float64Array.from(pairs),
+    });
+    const added = () =>
+      postedOfType(fakes.mixer.posted, "add-audio-window").map(({ start, end }) => [start, end]);
+    const open = async (engine: LumenAudioEngine) => {
+      await engine.loadSource("movie", new Uint8Array([1]), undefined, true);
+      expect(postedOfType(fakes.mixer.posted, "open-audio-source")).toEqual([
+        { frames: MINUTES, id: "movie", type: "open-audio-source" },
+      ]);
+      expect(decodes).toEqual([]);
+    };
+
+    it("opens with its length, decodes what the worker asks for one window at a time, and stops what it no longer asks for", async () => {
+      const engine = createEngine();
+      await open(engine);
+
+      engine.receiveWindows(ask(1, 0, 480_000, 960_000, 1_440_000));
+      await vi.waitFor(() => expect(decodes).toHaveLength(1));
+      decodes[0]?.finish();
+      await vi.waitFor(() => expect(decodes).toHaveLength(2));
+      expect(added()).toEqual([[0, 480_000]]);
+
+      engine.receiveWindows(ask(2, 2_000_000, 2_480_000));
+      expect(decodes[1]?.signal.aborted).toBe(true);
+      decodes[1]?.finish();
+      await vi.waitFor(() => expect(decodes).toHaveLength(3));
+      decodes[2]?.finish();
+      await vi.waitFor(() => expect(added()).toHaveLength(2));
+      expect(decodes.map(({ start }) => start)).toEqual([0, 960_000, 2_000_000]);
+      expect(added()).toEqual([
+        [0, 480_000],
+        [2_000_000, 2_480_000],
+      ]);
+    });
+
+    it("tells the worker a window failed under its newest ask, and decodes it again when asked", async () => {
+      const engine = createEngine();
+      await open(engine);
+      engine.receiveWindows(ask(1, 0, 480_000));
+      await vi.waitFor(() => expect(decodes).toHaveLength(1));
+      engine.receiveWindows(ask(2, 0, 480_000));
+
+      decodes[0]?.fail(new Error("bad packet"));
+      const failed = () => postedOfType(fakes.mixer.posted, "audio-window-failed");
+      await vi.waitFor(() => expect(failed()).toHaveLength(1));
+      expect(failed()[0]).toMatchObject({
+        failure: { source: "movie", wanted: ["audio"] },
+        id: "movie",
+        request: 2,
+      });
+      expect(decodes).toHaveLength(1);
+
+      engine.receiveWindows(ask(3, 0, 480_000));
+      await vi.waitFor(() => expect(decodes).toHaveLength(2));
+      decodes[1]?.finish();
+      await vi.waitFor(() => expect(added()).toEqual([[0, 480_000]]));
+    });
+
+    it("stops decoding and publishes nothing once the source is removed", async () => {
+      const engine = createEngine();
+      await open(engine);
+      engine.receiveWindows(ask(1, 0, 480_000));
+      await vi.waitFor(() => expect(decodes).toHaveLength(1));
+
+      engine.removeSource("movie");
+      decodes[0]?.finish();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(decodes[0]?.signal.aborted).toBe(true);
+      expect(added()).toEqual([]);
+      expect(postedOfType(fakes.mixer.posted, "remove-audio-source")).toHaveLength(1);
+    });
   });
 
   it("passes the mixer's chunks to the worklet, and drops them and worklet reports from before a pause", async () => {

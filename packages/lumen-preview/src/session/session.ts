@@ -601,6 +601,9 @@ export class LumenPreviewSession {
       case "chunk":
         transport.audio?.receiveChunk(event);
         break;
+      case "audio-windows":
+        transport.audio?.receiveWindows(event);
+        break;
       case "engine-call-settled":
         this.#settleEngineCall(event);
         break;
@@ -692,7 +695,7 @@ export class LumenPreviewSession {
 
   #loadAudioSource(
     live: Attachment,
-    { input, requestId, source }: WorkerEvent<"audio-source">,
+    { input, requestId, source, windowed }: WorkerEvent<"audio-source">,
   ): void {
     const audio = live.transport.audio;
     if (!audio) {
@@ -701,7 +704,7 @@ export class LumenPreviewSession {
     // Request ids restart with each worker, so only the worker that asked may hear the answer.
     const probe: AudioIndexProbe = (blob, signal) =>
       this.#callEngine(() => ({ audioRequest: requestId, blob, kind: "audio-index" }), signal);
-    audio.loadSource(source, input, probe).then(
+    audio.loadSource(source, input, probe, windowed).then(
       () => {
         if (live === this.#live) {
           live.post({

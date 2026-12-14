@@ -27,6 +27,12 @@ pub(super) struct PreviewAudio {
 }
 
 impl LumenPreviewController {
+    /// `value` if it is a whole number from 0 up to `Number.MAX_SAFE_INTEGER`, so the sum of two fits.
+    fn whole(value: f64) -> Option<u64> {
+        (value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0)
+            .then_some(value as u64)
+    }
+
     pub(super) fn audio_mut(&self) -> Result<RefMut<'_, PreviewAudio>, JsValue> {
         self.audio
             .try_borrow_mut()
@@ -76,6 +82,49 @@ impl LumenPreviewController {
         Ok(())
     }
 
+    /// Holds nothing yet of the audio source `id`, which is `frames` frames long at 48 kHz,
+    /// replacing what it held. `audioWindows` names the parts to decode for `addAudioWindow`.
+    #[wasm_bindgen(js_name = "openAudioSource")]
+    pub fn open_audio_source(&self, id: String, frames: f64) -> Result<(), JsValue> {
+        let frames =
+            Self::whole(frames).ok_or_else(|| JsValue::from_str("frames must be whole"))?;
+        self.audio_mut()?.mixer.open_source(id, frames);
+        Ok(())
+    }
+
+    /// Holds `samples`, decoded interleaved stereo at 48 kHz, as frames `[start, end)` of the
+    /// audio source `id`, silent past their end, and returns whether it was held: only a window
+    /// `audioWindows` names is.
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen(js_name = "addAudioWindow")]
+    pub fn add_audio_window(
+        &self,
+        id: &str,
+        start: f64,
+        end: f64,
+        samples: js_sys::Float32Array,
+    ) -> Result<bool, JsValue> {
+        let (Some(start), Some(end)) = (Self::whole(start), Self::whole(end)) else {
+            return Err(JsValue::from_str("a window's start and end must be whole"));
+        };
+        Ok(self
+            .audio_mut()?
+            .mixer
+            .add_window(id, start, end, PreviewSource::new(samples)))
+    }
+
+    /// The frames of the audio source `id` the plan plays that it doesn't hold yet, as `[start,
+    /// end)` pairs in order. None for a source held whole.
+    #[wasm_bindgen(js_name = "audioWindows")]
+    pub fn audio_windows(&self, id: &str) -> Result<Vec<f64>, JsValue> {
+        let audio = self
+            .audio
+            .try_borrow()
+            .map_err(|_| JsValue::from_str("preview audio is busy"))?;
+        let windows = audio.mixer.missing_windows(id);
+        Ok(windows.into_iter().flatten().map(|at| at as f64).collect())
+    }
+
     /// Drops the audio source `id`, whose clips then play silent.
     #[wasm_bindgen(js_name = "removeAudioSource")]
     pub fn remove_audio_source(&self, id: &str) -> Result<(), JsValue> {
@@ -89,18 +138,13 @@ impl LumenPreviewController {
     #[wasm_bindgen(js_name = "mixAudio")]
     pub fn mix_audio(&self, pieces: &[f64], frames: u32) -> Result<Vec<f32>, JsValue> {
         let frames = frames as usize;
-        let whole = |value: f64| {
-            // Up to `Number.MAX_SAFE_INTEGER`, so the sum of two fits.
-            (value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0)
-                .then_some(value as u64)
-        };
         let (runs, []) = pieces.as_chunks::<3>() else {
             return Err(JsValue::from_str("mixAudio pieces come in threes"));
         };
         let runs = runs
             .iter()
             .map(|run| {
-                let [at, start, count] = run.map(whole);
+                let [at, start, count] = run.map(Self::whole);
                 match (at, start, count) {
                     (Some(at), Some(start), Some(count)) if at + count <= frames as u64 => {
                         Some([at, start, count])

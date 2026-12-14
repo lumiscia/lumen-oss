@@ -20,10 +20,6 @@ pub(in crate::preview) struct PreviewSource {
 }
 
 impl PreviewSource {
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
     pub fn new(samples: Float32Array) -> Self {
         Self {
             len: samples.length() as usize,
@@ -34,6 +30,10 @@ impl PreviewSource {
 }
 
 impl PlanSource for PreviewSource {
+    fn frames(&self) -> usize {
+        self.len / 2
+    }
+
     fn frame(&self, at: usize) -> [f32; 2] {
         if at >= self.len / 2 {
             return [0.0; 2];

@@ -1,5 +1,5 @@
-import type { AudioIndexProbe } from "./audio-decode.js";
-import { toMediaError, type LumenMediaError } from "./media/errors.js";
+import type { AudioIndexProbe, OpenedAudio } from "./audio-decode.js";
+import { errorMediaFailure, toMediaError, type LumenMediaError } from "./media/errors.js";
 import type { MediaSourceInput } from "./media/types.js";
 import {
   LUMEN_AUDIO_CHANNELS,
@@ -9,6 +9,7 @@ import {
   type AudioMixerMessage,
   type AudioTimelineLength,
   type AudioPlaybackRange,
+  type AudioWindowsMessage,
   type WorkletEventMessage,
   type WorkletMessage,
 } from "./audio-protocol.js";
@@ -72,12 +73,22 @@ function msPastHold(playback: PlaybackClock): number {
 // Async work holds on to its entry and publishes only while the map still holds that same object.
 type AudioSourceEntry = {
   abort: AbortController;
+  /** Decodes a window of a source the mixer holds by window, once it is open. */
+  decode: Extract<OpenedAudio, { frames: number }>["decode"] | null;
+  /** Settles once the window decoding now is done, so a source decodes one window at a time. */
+  decoded: Promise<unknown>;
+  /** The windows decoding or waiting to, by `start:end`. */
+  decoding: Map<string, AbortController>;
   /** Resolves to why it failed, or null once loaded or superseded. */
   failure: Promise<LumenMediaError | null>;
   /** The mixer holds samples under this id, possibly from the source this entry replaced. */
   mixed: boolean;
   probe: AudioIndexProbe | undefined;
+  /** The newest windows the worker asked for. */
+  request: number;
   source: MediaSourceInput;
+  /** Whether the mixer can hold it by window. */
+  windowed: boolean;
 };
 
 const LUMEN_AUDIO_CHUNK_FRAMES = 12_000;
@@ -140,17 +151,51 @@ export class LumenAudioEngine {
   }
 
   /**
+   * Decodes the windows of `id` the worker asks for, one at a time and each on its own, in place of
+   * those it asked for before: one it no longer asks for stops.
+   */
+  receiveWindows({ id, request, windows }: AudioWindowsMessage): void {
+    const entry = this.#sources.get(id);
+    if (!entry?.decode) {
+      return;
+    }
+    entry.request = request;
+    const asked = new Set<string>();
+    for (let at = 0; at + 1 < windows.length; at += 2) {
+      const [start = 0, end = 0] = windows.subarray(at, at + 2);
+      const key = `${start}:${end}`;
+      asked.add(key);
+      if (!entry.decoding.has(key)) {
+        void this.#decodeWindow(id, entry, entry.decode, start, end, key);
+      }
+    }
+    for (const [key, abort] of entry.decoding) {
+      if (!asked.has(key)) {
+        abort.abort();
+        entry.decoding.delete(key);
+      }
+    }
+  }
+
+  /**
    * Decodes `source` for the clips that play `id`, replacing what `id` held, and restarts the mix
    * at its position to add it. A movie's sound is timed from its picture by what `probe` indexes.
+   * When the mixer is `windowed`, a long movie's sound may open with just its length, and decode
+   * the windows the worker then asks for with {@link receiveWindows}.
    * Rejects with a media error when it can't be decoded, and the clips
    * then play silent. Resolves without effect once `removeSource` or another `loadSource` of `id`
    * replaces it, which aborts its fetch.
    */
-  async loadSource(id: string, source: MediaSourceInput, probe?: AudioIndexProbe): Promise<void> {
+  async loadSource(
+    id: string,
+    source: MediaSourceInput,
+    probe?: AudioIndexProbe,
+    windowed = false,
+  ): Promise<void> {
     if (this.#disposed) {
       return;
     }
-    const entry = this.#startSourceLoad(id, source, probe, this.#sources.get(id));
+    const entry = this.#startSourceLoad(id, source, probe, windowed, this.#sources.get(id));
     const failure = await entry.failure;
     if (failure) throw failure;
   }
@@ -166,15 +211,21 @@ export class LumenAudioEngine {
     id: string,
     source: MediaSourceInput,
     probe: AudioIndexProbe | undefined,
+    windowed: boolean,
     replaced: AudioSourceEntry | undefined,
   ): AudioSourceEntry {
     replaced?.abort.abort();
     const entry: AudioSourceEntry = {
       abort: new AbortController(),
+      decode: null,
+      decoded: Promise.resolve(),
+      decoding: new Map(),
       failure: Promise.resolve(null),
       mixed: replaced?.mixed ?? false,
       probe,
+      request: 0,
       source,
+      windowed,
     };
     this.#sources.set(id, entry);
     entry.failure = this.#loadSource(id, entry);
@@ -182,16 +233,23 @@ export class LumenAudioEngine {
   }
 
   async #loadSource(id: string, entry: AudioSourceEntry): Promise<LumenMediaError | null> {
+    const { signal } = entry.abort;
     try {
-      const { decodeStereo } = await import("./audio-decode.js");
-      if (entry.abort.signal.aborted) return null;
-      const samples = await decodeStereo(entry.source, entry.abort.signal, entry.probe);
+      const { openAudio } = await import("./audio-decode.js");
+      if (signal.aborted) return null;
+      const opened = await openAudio(entry.source, signal, entry.probe, entry.windowed);
       if (this.#sources.get(id) !== entry) {
         return null;
       }
-      this.#options.mixer.postMessage({ type: "set-audio-source", id, samples }, [
-        samples.buffer as ArrayBuffer,
-      ]);
+      if ("samples" in opened) {
+        const { samples } = opened;
+        this.#options.mixer.postMessage({ type: "set-audio-source", id, samples }, [
+          samples.buffer as ArrayBuffer,
+        ]);
+      } else {
+        entry.decode = opened.decode;
+        this.#options.mixer.postMessage({ type: "open-audio-source", id, frames: opened.frames });
+      }
       entry.mixed = true;
     } catch (error) {
       if (this.#sources.get(id) !== entry) {
@@ -206,6 +264,52 @@ export class LumenAudioEngine {
     }
     this.#restartMix();
     return null;
+  }
+
+  /**
+   * Decodes frames `[start, end)` of `id` and hands them to the mixer, or tells the worker why it
+   * couldn't. Nothing is sent once it stops or the source is replaced.
+   */
+  async #decodeWindow(
+    id: string,
+    entry: AudioSourceEntry,
+    decode: NonNullable<AudioSourceEntry["decode"]>,
+    start: number,
+    end: number,
+    key: string,
+  ): Promise<void> {
+    const abort = new AbortController();
+    entry.decoding.set(key, abort);
+    const signal = AbortSignal.any([entry.abort.signal, abort.signal]);
+    const decoding = entry.decoded.then(() => {
+      signal.throwIfAborted();
+      return decode(start, end, signal);
+    });
+    entry.decoded = decoding.catch(() => null);
+    try {
+      const samples = await decoding;
+      if (!signal.aborted && this.#sources.get(id) === entry) {
+        this.#options.mixer.postMessage({ type: "add-audio-window", id, start, end, samples }, [
+          samples.buffer as ArrayBuffer,
+        ]);
+        this.#restartMix();
+      }
+    } catch (error) {
+      if (!signal.aborted && this.#sources.get(id) === entry) {
+        const message = `audio source "${id}" could not be decoded`;
+        const failure = errorMediaFailure(
+          toMediaError("decode_failed", id, message, error, { wanted: ["audio"] }),
+        );
+        if (failure) {
+          const { request } = entry;
+          this.#options.mixer.postMessage({ type: "audio-window-failed", failure, id, request });
+        }
+      }
+    } finally {
+      if (entry.decoding.get(key) === abort) {
+        entry.decoding.delete(key);
+      }
+    }
   }
 
   #restartMix(positionMs = this.currentTimeMs()): void {

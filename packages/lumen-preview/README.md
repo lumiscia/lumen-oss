@@ -101,7 +101,7 @@ Sound is optional in both. A sound track in another codec or layout, or a WebM a
 
 Rust plans the playhead and upcoming frames in one call. The browser decodes missing pictures and uploads YUV planes or RGBA pixels. Preview stats separate binding, frame preparation and drawing. Draw time includes time spent waiting on the renderer.
 
-The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. A minute of decoded 48 kHz stereo still takes about 23 MB, even for a short excerpt. A duration that reads an audio file waits for its samples before playback. Other audio can join after the first picture.
+The preview worker keeps decoded audio in JavaScript memory. The Rust mixer reads it in blocks of 4,096 stereo frames. Audio files decode whole, and a minute of 48 kHz stereo takes about 23 MB. AAC movie sound with gapless timestamps decodes only the parts its clips play, and 0.2 s around each that it then drops, so a 10-second excerpt of a long recording holds about 4 MB. Other movie sound decodes whole. Parts an edit plays anew decode before playback and `whenReady` go on, and the parts they replace are freed. A duration that reads an audio file waits for its samples before playback. Other audio can join after the first picture.
 
 Standalone audio uses the browser's `decodeAudioData`. Movie audio uses `AudioDecoder` and the movie's indexed timestamps. Missing codec support fails the load. Native renders retain their own format support.
 

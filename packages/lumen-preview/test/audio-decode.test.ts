@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { decodeStereo, pieceTimes, placeRuns, type AudioIndex } from "../src/audio-decode.js";
+import { openAudio, pieceTimes, placeRuns, type AudioIndex } from "../src/audio-decode.js";
 
 const RATE = 48_000;
 
@@ -35,14 +35,21 @@ function edges(samples: Float32Array): number[] {
   return found;
 }
 
+/** The sound a fake decoder gives frame `frame` of its output timeline: never silent. */
+function tone(frame: number): number {
+  return 0.25 + (frame % 1_000) / 4_000;
+}
+
 /**
- * Decodes each chunk to its stated length of sound at 0.5, one chunk at a time. The first `trim`
- * frames are dropped, as a decoder that trims encoder padding does.
+ * Decodes each chunk to its stated length of sound, a {@link tone} of the time it plays, one
+ * chunk at a time. The first `trim` frames of each decode are dropped, as a decoder that trims
+ * encoder padding does.
  */
 class FakeDecoder extends EventTarget {
   static trim = 0;
   static instances: FakeDecoder[] = [];
   state: CodecState = "unconfigured";
+  decoded = 0;
   decodeQueueSize = 0;
   maxQueueSize = 0;
   #config: AudioDecoderConfig | null = null;
@@ -70,6 +77,7 @@ class FakeDecoder extends EventTarget {
       throw new DOMException("not configured", "InvalidStateError");
     }
     const { numberOfChannels, sampleRate } = this.#config;
+    this.decoded += 1;
     this.decodeQueueSize += 1;
     this.maxQueueSize = Math.max(this.maxQueueSize, this.decodeQueueSize);
     this.#idle = this.#idle.then(async () => {
@@ -82,8 +90,9 @@ class FakeDecoder extends EventTarget {
       const frames = Math.round(((chunk.duration ?? 0) * sampleRate) / 1e6);
       const trimmed = Math.min(frames, this.#trim);
       this.#trim -= trimmed;
+      const start = Math.round((chunk.timestamp * sampleRate) / 1e6) + trimmed;
       if (frames > trimmed) {
-        this.#init.output(fakeAudioData(frames - trimmed, numberOfChannels, sampleRate));
+        this.#init.output(fakeAudioData(start, frames - trimmed, numberOfChannels, sampleRate));
       }
     });
   }
@@ -100,13 +109,20 @@ class FakeDecoder extends EventTarget {
   }
 }
 
-function fakeAudioData(numberOfFrames: number, numberOfChannels: number, sampleRate: number) {
+function fakeAudioData(
+  start: number,
+  numberOfFrames: number,
+  numberOfChannels: number,
+  sampleRate: number,
+) {
   return {
     numberOfChannels,
     numberOfFrames,
     sampleRate,
-    copyTo(destination: Float32Array, { frameCount = 0 }: AudioDataCopyToOptions) {
-      destination.fill(0.5, 0, frameCount);
+    copyTo(destination: Float32Array, { frameCount = 0, frameOffset = 0 }: AudioDataCopyToOptions) {
+      for (let frame = 0; frame < frameCount; frame += 1) {
+        destination[frame] = tone(start + frameOffset + frame);
+      }
     },
     close() {},
   } as unknown as AudioData;
@@ -123,7 +139,7 @@ class ResamplingContext {
   }
 }
 
-describe("decodeStereo", () => {
+describe("openAudio", () => {
   beforeEach(() => {
     FakeDecoder.trim = 0;
     FakeDecoder.instances = [];
@@ -132,8 +148,10 @@ describe("decodeStereo", () => {
       "EncodedAudioChunk",
       class {
         readonly duration: number;
+        readonly timestamp: number;
         constructor(init: EncodedAudioChunkInit) {
           this.duration = init.duration ?? 0;
+          this.timestamp = init.timestamp;
         }
       },
     );
@@ -166,8 +184,19 @@ describe("decodeStereo", () => {
   });
 
   const file = new Blob([new Uint8Array(4096)]);
-  const decode = (index: AudioIndex | null, signal = new AbortController().signal) =>
-    decodeStereo(file, signal, async () => index);
+  const open = (index: AudioIndex | null, signal: AbortSignal, windowed = false) =>
+    openAudio(file, signal, async () => index, windowed);
+  /** The sound decoded whole, or frames `[start, end)` of it as a mixer that holds windows gets them. */
+  const decode = async (
+    index: AudioIndex | null,
+    signal = new AbortController().signal,
+    window?: readonly [number, number],
+  ) => {
+    const opened = await open(index, signal, window !== undefined);
+    if ("samples" in opened) return opened.samples;
+    const [start, end] = window ?? [0, opened.frames];
+    return opened.decode(start, end, signal);
+  };
 
   it("reports unsupported movie audio instead of losing the picture offset", async () => {
     vi.stubGlobal("AudioDecoder", undefined);
@@ -226,6 +255,85 @@ describe("decodeStereo", () => {
     expect(edges(await decode(audioIndex(packets, 4e6)))).toEqual([0, 4 * RATE]);
     expect(FakeDecoder.instances[0]?.maxQueueSize).toBeLessThanOrEqual(16);
     expect(FakeDecoder.instances[0]?.state).toBe("closed");
+  });
+
+  describe("a window of a long track", () => {
+    // Twenty seconds of AAC at 48 kHz, 1,024 frames a packet after 2,112 of priming, in whole
+    // microseconds.
+    const time = (frame: number) => Math.round((frame / RATE) * 1e6);
+    const packets = Array.from(
+      { length: 938 },
+      (_, at) => [time(at * 1_024 - 2_112), time(1_024)] as const,
+    );
+    const long = audioIndex(packets, 20e6, { codec: "mp4a.40.2" });
+
+    it("decodes only the packets near it, to the samples of the whole decode", async () => {
+      const whole = await decode(long);
+      for (const [start, end] of [
+        [0, 2 * RATE],
+        [3 * RATE + 123, 5 * RATE + 7],
+        [12 * RATE, 14 * RATE],
+        [18 * RATE, 20 * RATE],
+      ] as const) {
+        const decoded = FakeDecoder.instances.length;
+        const window = await decode(long, undefined, [start, end]);
+        const expected = whole.subarray(start * 2, end * 2);
+        expect(window.length, `${start}`).toBe(expected.length);
+        expect(window.every((sample, at) => sample === expected[at])).toBe(true);
+        const packetsRead = FakeDecoder.instances[decoded]?.decoded ?? 0;
+        expect(packetsRead).toBeLessThanOrEqual(Math.ceil((end - start) / 1_024) + 22);
+      }
+    });
+
+    it("lines up a window after a decoder that drops sound as it starts", async () => {
+      const whole = await decode(long);
+      FakeDecoder.trim = 312;
+      const start = 12 * RATE;
+      const window = await decode(long, undefined, [start, start + RATE]);
+      const expected = whole.subarray(start * 2, (start + RATE) * 2);
+      expect(window.every((sample, at) => sample === expected[at])).toBe(true);
+    });
+
+    it.each([
+      [1080, 0],
+      [91, 1024],
+    ])(
+      "aligns a 44.1 kHz excerpt with %i priming samples and %i skipped samples",
+      async (priming, skipped) => {
+        FakeDecoder.trim = skipped;
+        vi.stubGlobal("OfflineAudioContext", ResamplingContext);
+        const sampleRate = 44_100;
+        const at = (i: number) => Math.round(((i * 1024 - priming) * 1e6) / sampleRate);
+        const track = audioIndex(
+          Array.from({ length: 25 }, (_, i) => [at(i), at(i + 1) - at(i)] as const),
+          1e6,
+          { codec: "mp4a.40.2", sampleRate },
+        );
+        const whole = await decode(track);
+        const excerpt = await decode(track, undefined, [20_000, RATE]);
+        expect(excerpt.length).toBe(whole.length - 20_000 * 2);
+      },
+    );
+
+    it("decodes nothing for a window past its last packet", async () => {
+      const window = await decode(long, undefined, [25 * RATE, 26 * RATE]);
+      expect(window.length).toBe(0);
+      expect(FakeDecoder.instances).toEqual([]);
+    });
+
+    it("decodes whole what a window can't match: Opus, and packets whose times jitter", async () => {
+      const signal = new AbortController().signal;
+      const opus = { ...long, codec: "opus" };
+      const jittery = audioIndex(
+        packets.map(([at, length], index) => [index === 400 ? at + 10_000 : at, length] as const),
+        20e6,
+        { codec: "mp4a.40.2" },
+      );
+      expect("frames" in (await open(long, signal, true))).toBe(true);
+      expect("samples" in (await open(long, signal))).toBe(true);
+      expect("samples" in (await open(opus, signal, true))).toBe(true);
+      expect("samples" in (await open(jittery, signal, true))).toBe(true);
+    });
   });
 
   it("stops decoding when aborted", async () => {

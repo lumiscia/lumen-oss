@@ -603,6 +603,7 @@ describe("LumenPreviewSession: loading", () => {
         requestId: 1,
         source: "song",
         type: "audio-source",
+        windowed: true,
       });
       worker.emit({
         input: "https://a.test/bad.wav",
@@ -617,6 +618,7 @@ describe("LumenPreviewSession: loading", () => {
         "song",
         "https://a.test/song.wav",
         expect.any(Function),
+        true,
       );
       expect(engine?.removeSource).toHaveBeenCalledWith("song");
       expect(worker.ofType("audio-source-settled")).toEqual([

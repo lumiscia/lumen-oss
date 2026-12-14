@@ -1,4 +1,4 @@
-import type { AssetKind } from "@lumiscia/lumen-types";
+import type { AssetKind, MediaFailure } from "@lumiscia/lumen-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { probeAudio } from "../src/media/indexed-media.js";
@@ -67,6 +67,10 @@ const corruptFiles = new Set<string>();
 let renderFailure: Error | null = null;
 /** Makes loading a composition trap, as a Rust panic does in the wasm engine. */
 let loadTraps = false;
+/** The windows of an open audio source each composition's sound plays. */
+const windowsOf = new Map<string, [number, number][]>();
+/** Starts the worker on wasm from before audio sources were held by window. */
+let legacyAudio = false;
 /** Sources each composition's frames need video frames of. */
 const framesOf = new Map<string, string[]>();
 let testCanvas = { height: 0, width: 0 };
@@ -109,6 +113,27 @@ class FakeController {
   }
   setAudioSource(id: string, samples: Float32Array) {
     this.audioSources.set(id, samples);
+  }
+  /** The windows of each open audio source held, by `start:end`. */
+  heldWindows = new Map<string, Set<string>>();
+  constructor() {
+    if (legacyAudio) {
+      Object.assign(this, { addAudioWindow: null, audioWindows: null, openAudioSource: null });
+    }
+  }
+  openAudioSource(id: string) {
+    this.heldWindows.set(id, new Set());
+  }
+  addAudioWindow(id: string, start: number, end: number) {
+    const wanted = this.audioWindows(id).join().includes(`${start},${end}`);
+    if (wanted) this.heldWindows.get(id)?.add(`${start}:${end}`);
+    return wanted;
+  }
+  /** Those of the loaded composition's windows that an open source doesn't hold. */
+  audioWindows(id: string) {
+    const held = this.heldWindows.get(id);
+    const wanted = (held && windowsOf.get(this.#composition ?? "")) || [];
+    return Float64Array.from(wanted.filter(([start, end]) => !held?.has(`${start}:${end}`)).flat());
   }
   clear() {
     this.#prepared = null;
@@ -295,6 +320,8 @@ beforeEach(() => {
   renderFailure = null;
   loadTraps = false;
   framesOf.clear();
+  windowsOf.clear();
+  legacyAudio = false;
   testCanvas = { height: 0, width: 0 };
   video.frames = null;
   for (const ids of Object.values(stored)) {
@@ -495,6 +522,74 @@ describe("createLumenPreviewWorkerHost", () => {
     ]);
     expect(chunks[0]).toMatchObject({ channelCount: 2, frames: 4, startSample: 12_000 });
     expect(transfers.at(-1)).toEqual([chunks[1]?.samples.buffer]);
+  });
+
+  it("loads sound held by window once open, and keeps it pending until the plan's windows are in", async () => {
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [["song", "audio"]]);
+    needs("B", [["song", "audio"]]);
+    for (const json of ["A", "B"]) {
+      Object.assign(inventories.get(json)!, { timing: { song: ["audio"] } });
+    }
+    windowsOf.set("A", [[0, 48_000]]);
+    windowsOf.set("B", [[96_000, 144_000]]);
+    const asks = () =>
+      sent.flatMap((event) =>
+        event.type === "audio-windows" ? [[event.request, ...event.windows]] : [],
+      );
+    const status = () => lastMedia()?.media[0];
+
+    load(1, "A", ["song"]);
+    await settle();
+    const request = sent.find((event) => event.type === "audio-source");
+    if (request?.type !== "audio-source") throw new Error("missing song");
+    expect(request.windowed).toBe(true);
+    // Its length sets the duration, and the plan that reads it decides the windows to decode.
+    receive({ frames: 480_000, id: "song", type: "open-audio-source" });
+    receive({ failure: null, requestId: request.requestId, type: "audio-source-settled" });
+    await settle();
+    expect(drawn).toEqual(["A"]);
+    expect(asks()).toEqual([[1, 0, 48_000]]);
+    expect(status()?.status).toBe("pending");
+
+    const failure: MediaFailure = {
+      code: "media.decode",
+      details: "bad packet",
+      source: "song",
+      wanted: ["audio"],
+    };
+    receive({ failure, id: "song", request: 0, type: "audio-window-failed" });
+    expect(status()?.status).toBe("pending");
+    receive({ failure, id: "song", request: 1, type: "audio-window-failed" });
+    expect(status()).toMatchObject({ failure, status: "failed" });
+
+    // A load tries it again, and an edit asks for what its plan plays.
+    load(2, "A", ["song"]);
+    await settle();
+    expect(
+      sent.some((event) => event.type === "media" && event.loadId === 2 && event.media[0]?.failure),
+    ).toBe(false);
+    expect(asks().at(-1)).toEqual([2, 0, 48_000]);
+    expect(status()).toMatchObject({ failure: null, status: "pending" });
+    const window = { end: 48_000, id: "song", samples: new Float32Array(2), start: 0 };
+    receive({ ...window, type: "add-audio-window" });
+    expect(status()?.status).toBe("ready");
+    load(3, "B", ["song"]);
+    await settle();
+    expect(asks().at(-1)).toEqual([3, 96_000, 144_000]);
+    expect(status()?.status).toBe("pending");
+    expect(sent.filter((event) => event.type === "audio-source")).toHaveLength(1);
+  });
+
+  it("asks for sound decoded whole from wasm that can't hold it by window", async () => {
+    legacyAudio = true;
+    gpuReady.resolve();
+    await startWorker();
+    needs("A", [["song", "audio"]]);
+    load(1, "A", ["song"]);
+    await settle();
+    expect(sent.find((event) => event.type === "audio-source")).toMatchObject({ windowed: false });
   });
 
   it("answers engine calls without loading or drawing anything", async () => {

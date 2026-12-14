@@ -2494,3 +2494,131 @@ fn the_preview_mixer_keeps_an_unchanged_plan_and_silences_a_removed_source() {
     );
     assert!(preview.set_plan(AudioPlan::default()));
 }
+
+/// A preview mixer playing `plan` that holds of each source, by its name and length, only the
+/// windows it names, read through `frame`.
+fn windowed_mixer(
+    plan: AudioPlan,
+    sources: &[(&str, usize)],
+    frame: impl Fn(&str, usize) -> [f32; 2],
+) -> PlanMixer {
+    let mut preview = PlanMixer::default();
+    preview.set_plan(plan);
+    for &(id, frames) in sources {
+        preview.open_source(id.to_string(), frames as u64);
+        for [start, end] in preview.missing_windows(id) {
+            assert!(
+                end as usize <= frames,
+                "{id} wants [{start}, {end}) past its end"
+            );
+            let samples = (start as usize..end as usize).flat_map(|at| frame(id, at));
+            assert!(preview.add_window(id, start, end, samples.collect()));
+        }
+        assert!(preview.missing_windows(id).is_empty(), "{id} is held");
+    }
+    preview
+}
+
+#[test]
+fn the_preview_mixer_matches_the_render_from_only_the_windows_it_names() {
+    for case in mix_fixtures() {
+        let (rendered, whole) = both_mixers(&case);
+        let sources: Vec<_> = (case.sources.iter())
+            .map(|(id, _, frames)| (*id, *frames))
+            .collect();
+        let preview = windowed_mixer(whole.plan().clone(), &sources, |id, at| {
+            let (_, pattern, _) = case.sources.iter().find(|(name, ..)| *name == id).unwrap();
+            pattern[at % pattern.len()]
+        });
+        let mixed = preview.mix(case.start_sample, case.frames);
+        assert_same_mix(&mixed, &rendered, case.name);
+    }
+}
+
+/// A one-second clip from 40 s into a minute-long source holds about a second of it, however
+/// the clip reads it, of a long loop too, and mixes as the render does.
+#[test]
+fn the_preview_holds_only_the_excerpt_a_clip_plays_of_a_long_source() {
+    const LONG: usize = 60 * RATE;
+    let frame = |at: usize| [(at % 997) as f32 / 2_048.0, -((at % 389) as f32) / 1_024.0];
+    let channel = |index: usize| (0..LONG).map(|at| frame(at)[index]).collect();
+    let provider = TestProvider::with(&[(
+        "long",
+        AudioBuffer::from_channels(vec![channel(0), channel(1)]),
+    )]);
+    let looped = json!({ "range_end_seconds": 59.0, "on_end": "loop" });
+    for extra in [
+        json!({}),
+        json!({ "speed": 1.5 }),
+        json!({ "reverse": true }),
+        json!({ "reverse": true, "speed": 0.75, "range_end_seconds": 42.0 }),
+        with(looped.clone(), json!({ "speed": 1.5 })),
+        // Backwards from the end of the loop, whose first tap wraps round to its start.
+        with(looped, json!({ "reverse": true, "speed": 0.75 })),
+        json!({ "range_end_seconds": 40.3, "on_end": "loop", "speed": 0.5 }),
+        json!({ "range_start_seconds": 59.5 }),
+    ] {
+        let extra = with(json!({ "range_start_seconds": 40.0 }), extra);
+        let clip = audio_clip("c", "long", 0.5, 1.0, extra.clone());
+        let document = document(30.0, 60, Some(audio(vec![clip])), json!({}), vec![]);
+        let composition = composition(&document);
+        let [left, right] = mix_stereo(&composition, &provider, 0, 2 * RATE, 2 * RATE);
+        let rendered: Vec<f32> = left
+            .into_iter()
+            .zip(right)
+            .flat_map(<[f32; 2]>::from)
+            .collect();
+        let plan = preview_plan(&composition, None).unwrap();
+        let preview = windowed_mixer(plan, &[("long", LONG)], |_, at| frame(at));
+        assert!(
+            preview.held_frames("long") < 2 * RATE,
+            "{extra} holds {} frames",
+            preview.held_frames("long")
+        );
+        assert_same_mix(&preview.mix(0, 2 * RATE), &rendered, &extra.to_string());
+    }
+}
+
+/// What an earlier plan's windows held plays on until the new plan's windows replace it, so a
+/// trim moved again and again, or shortened, holds one window, and a plan that reads none of a
+/// source holds nothing of it.
+#[test]
+fn new_windows_replace_those_they_overlap() {
+    let plan = |range_start: f64, seconds: f64| {
+        let extra = json!({ "range_start_seconds": range_start });
+        let clip = audio_clip("c", "long", 0.0, seconds, extra);
+        let document = document(30.0, 30, Some(audio(vec![clip])), json!({}), vec![]);
+        preview_plan(&composition(&document), None).unwrap()
+    };
+    let fill = |preview: &mut PlanMixer| {
+        let [[start, end]] = preview.missing_windows("long")[..] else {
+            panic!("one window");
+        };
+        let samples = vec![0.5; 2 * (end - start) as usize];
+        assert!(preview.add_window("long", start, end, samples));
+        assert!(preview.missing_windows("long").is_empty());
+    };
+    let mut preview = windowed_mixer(plan(40.0, 1.0), &[("long", 60 * RATE)], |_, _| [0.5, 0.5]);
+    let one = preview.held_frames("long");
+    for step in 1..=5 {
+        assert!(preview.set_plan(plan(40.0 + f64::from(step) * 0.1, 1.0)));
+        assert_eq!(preview.held_frames("long"), one, "the last window plays on");
+        assert!(
+            !preview.add_window("long", 0, 100, vec![0.0; 200]),
+            "not read"
+        );
+        fill(&mut preview);
+        assert_eq!(preview.held_frames("long"), one);
+    }
+
+    assert!(preview.set_plan(plan(40.2, 0.25)));
+    fill(&mut preview);
+    assert!(preview.held_frames("long") < one / 2);
+
+    assert!(preview.set_plan(plan(10.0, 1.0)));
+    assert_eq!(preview.held_frames("long"), 0);
+    assert_eq!(preview.source_frames("long"), Some(60 * RATE as u64));
+
+    assert!(preview.set_plan(plan(70.0, 1.0)));
+    assert!(preview.missing_windows("long").is_empty(), "past its end");
+}

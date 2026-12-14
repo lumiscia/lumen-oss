@@ -63,6 +63,13 @@ export interface LumenPreviewControllerBinding extends NativeVideoFrameTarget {
   width(): number;
 }
 
+/** What newer wasm adds to {@link LumenPreviewControllerBinding} to hold sound by window. */
+interface WindowedAudioBinding {
+  addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean;
+  audioWindows(id: string): Float64Array;
+  openAudioSource(id: string, frames: number): void;
+}
+
 export interface LumenPreviewBindings {
   MediaIndexer?: import("./media/indexed-media.js").IndexerConstructor;
   /**
@@ -114,10 +121,24 @@ export interface LumenPreviewController {
    */
   loadPrepared(compositionJson: string): void;
   /**
+   * Holds decoded interleaved stereo at 48 kHz as frames `[start, end)` of the open audio source
+   * `id`, if `audioWindows` names them. Returns whether it held them.
+   */
+  addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean;
+  /**
+   * The frames of open audio source `id` the plan plays and the mixer doesn't hold, in pairs.
+   * Empty for a source held whole.
+   */
+  audioWindows(id: string): Float64Array;
+  /** Whether the wasm holds audio sources by window. Bindings from before hold them whole. */
+  holdsAudioWindows(): boolean;
+  /**
    * `frames` frames of the planned audio, interleaved stereo: `pieces` holds the output frame,
    * timeline sample and frames of each run of the timeline to play.
    */
   mixAudio(pieces: Float64Array, frames: number): Float32Array;
+  /** Holds nothing yet of audio source `id`, which is `frames` long, until its windows arrive. */
+  openAudioSource(id: string, frames: number): void;
   /** The height of rendered frames: the composition's at the render scale, rounded up. */
   outputHeight(): number;
   /** The width of rendered frames: the composition's at the render scale, rounded up. */
@@ -175,6 +196,7 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       this.controller.discardPrepared
         ? this.controller
         : undefined;
+    private readonly windows = windowedAudio(this.controller);
     /** Bumped to stop the decode-ahead started by an earlier `prepareFrame`. */
     private aheadGeneration = 0;
 
@@ -214,8 +236,27 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
       this.stopDecodeAhead();
     }
 
+    addAudioWindow(id: string, start: number, end: number, samples: Float32Array): boolean {
+      return this.windows?.addAudioWindow(id, start, end, samples) ?? false;
+    }
+
+    audioWindows(id: string): Float64Array {
+      return this.windows?.audioWindows(id) ?? new Float64Array();
+    }
+
+    holdsAudioWindows(): boolean {
+      return this.windows !== null;
+    }
+
     mixAudio(pieces: Float64Array, frames: number): Float32Array {
       return this.controller.mixAudio(pieces, frames);
+    }
+
+    openAudioSource(id: string, frames: number): void {
+      if (!this.windows) {
+        throw new Error("this wasm holds audio sources whole");
+      }
+      this.windows.openAudioSource(id, frames);
     }
 
     outputHeight(): number {
@@ -381,4 +422,13 @@ export function createLumenPreviewRuntime(bindings: LumenPreviewBindings): Lumen
   return {
     LumenPreviewController: RuntimeLumenPreviewController,
   };
+}
+
+function windowedAudio(controller: LumenPreviewControllerBinding): WindowedAudioBinding | null {
+  const windowed = controller as LumenPreviewControllerBinding & Partial<WindowedAudioBinding>;
+  return typeof windowed.addAudioWindow === "function" &&
+    typeof windowed.audioWindows === "function" &&
+    typeof windowed.openAudioSource === "function"
+    ? (windowed as LumenPreviewControllerBinding & WindowedAudioBinding)
+    : null;
 }
