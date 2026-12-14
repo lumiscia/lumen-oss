@@ -834,10 +834,21 @@ impl FrameGraph {
     /// Frees everything recording holds, as `reset` alone keeps its pool and programs for the next
     /// composition.
     pub(crate) fn release(&mut self) {
+        self.release_recording();
+        self.recorder.release_all();
+    }
+
+    /// `release`, keeping the programs of the renderer's own shaders.
+    #[cfg(feature = "render")]
+    pub(crate) fn release_keeping_programs(&mut self) {
+        self.release_recording();
+        self.recorder.release_keeping_programs();
+    }
+
+    fn release_recording(&mut self) {
         self.reset();
         self.drop_pending();
         self.state.release(&mut self.recorder);
-        self.recorder.release_all();
     }
 
     /// The warnings recording has raised since the last call.

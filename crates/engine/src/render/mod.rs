@@ -10,6 +10,7 @@ mod media;
 mod output;
 mod plan;
 mod readback;
+mod session;
 
 use std::{
     path::{Path, PathBuf},
@@ -43,6 +44,7 @@ pub use output::{
     SequenceLimits, check_video, frame_number_width, video_codecs,
 };
 pub use plan::{CheckReport, RenderPlan, RenderRequest, plan};
+pub use session::RenderSession;
 
 /// What renders take from their host. The library reads no environment variables: a binary reads
 /// [`FONT_DIR_ENV`], [`HARDWARE_DECODE_ENV`] and [`GpuSettings::from_env`], or its flags, and builds

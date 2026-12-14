@@ -65,7 +65,7 @@ pub(super) struct StaticShader {
 pub(super) struct ProgramEntry {
     pub(super) program: RuntimeProgram,
     last_used: u64,
-    dynamic: bool,
+    pub(super) dynamic: bool,
 }
 
 /// Values of pipeline-overridable constants by name. A program is built with those its shader

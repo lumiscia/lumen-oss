@@ -6,10 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    composition::Composition,
-    gpu::{GpuCompositionRenderer, OutputAlpha},
-};
+use crate::{composition::Composition, gpu::OutputAlpha};
 use image::{
     ExtendedColorType, ImageEncoder,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
@@ -20,13 +17,14 @@ use lumen_gpu::{Size, wgpu::TextureFormat};
 use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOutput, RenderProgress, RenderReport,
     RenderTiming,
-    device_budget::{DeviceReservation, reserve_devices},
+    device_budget::reserve_devices,
     encode_target::{
         checked_size, gpu_renderer_failed, poll, read_back, readback_failed, render_raster,
     },
     gpu::{create_gpu_renderer, prefetch_media_frames},
     media::LocalMediaStore,
     readback::{ReadbackRing, ReadbackSource, texture_bytes, unpad_rows},
+    session::{HeldRenderer, RenderSession},
 };
 
 /// One finished frame of an image render.
@@ -45,15 +43,16 @@ pub struct EncodedImage {
 pub struct ImageRender<'a> {
     composition: &'a Composition,
     media_store: LocalMediaStore,
-    renderer: GpuCompositionRenderer,
     format: OutputFormat,
     jpeg_quality: u8,
     frames: Range<u32>,
     /// The frames of the range to render, when not all of them.
     only: Option<Vec<u32>>,
     cancel: CancelToken,
+    /// The session that lent the renderer, or keeps the one this render opens, once it ends well.
+    session: Option<&'a mut RenderSession>,
     // Last, so everything holding a device closes before its room is given back.
-    _devices: DeviceReservation<'static>,
+    renderer: HeldRenderer,
 }
 
 impl<'a> ImageRender<'a> {
@@ -62,9 +61,20 @@ impl<'a> ImageRender<'a> {
     /// [`run`](Self::run) with [`ErrorCode::Cancelled`].
     pub fn open(
         composition: &'a Composition,
+        media_store: LocalMediaStore,
+        output: &RenderOutput,
+        cancel: CancelToken,
+    ) -> Result<Self, Error> {
+        Self::open_with(composition, media_store, output, cancel, None)
+    }
+
+    /// [`Self::open`], with `session`'s renderer when it lends one.
+    pub(super) fn open_with(
+        composition: &'a Composition,
         mut media_store: LocalMediaStore,
         output: &RenderOutput,
         cancel: CancelToken,
+        mut session: Option<&'a mut RenderSession>,
     ) -> Result<Self, Error> {
         if output.format.image_extension().is_none() {
             return Err(Error::new(
@@ -74,45 +84,58 @@ impl<'a> ImageRender<'a> {
             ));
         }
         let frames = output.resolve(composition.timeline().duration_frames)?;
-        let devices = reserve_devices(
-            EncoderFamily::Other,
-            media_store.video_options.prefer_hardware_decode,
-            &cancel,
-        )?;
-        let mut renderer = create_gpu_renderer(&mut media_store).map_err(gpu_renderer_failed)?;
-        renderer
-            .check_output_size(composition)
-            .map_err(|err| Error::engine("failed to render", err))?;
-        // A JPEG is the frame over black, composited in the blend space; a PNG keeps straight alpha.
-        renderer.set_output_alpha(if output.format.is_jpeg() {
-            OutputAlpha::Opaque
-        } else {
-            OutputAlpha::Straight
-        });
-        renderer
-            .compile_with_output_format(composition, TextureFormat::Rgba8Unorm)
-            .map_err(|err| Error::engine("failed to compile composition", err))?;
-        Ok(Self {
+        let renderer = match RenderSession::lend(&mut session, &mut media_store, false)? {
+            Some(lent) => lent,
+            None => {
+                let devices = reserve_devices(
+                    EncoderFamily::Other,
+                    media_store.video_options.prefer_hardware_decode,
+                    &cancel,
+                )?;
+                let renderer =
+                    create_gpu_renderer(&mut media_store).map_err(gpu_renderer_failed)?;
+                HeldRenderer::new(renderer, devices)
+            }
+        };
+        let mut render = Self {
             composition,
             media_store,
-            renderer,
             format: output.format,
             jpeg_quality: output.jpeg_quality(),
             frames,
             only: None,
             cancel,
-            _devices: devices,
-        })
+            session,
+            renderer,
+        };
+        render
+            .renderer
+            .check_output_size(composition)
+            .map_err(|err| Error::engine("failed to render", err))?;
+        // A JPEG is the frame over black, composited in the blend space; a PNG keeps straight alpha.
+        render
+            .renderer
+            .set_output_alpha(if output.format.is_jpeg() {
+                OutputAlpha::Opaque
+            } else {
+                OutputAlpha::Straight
+            });
+        render
+            .renderer
+            .compile_with_output_format(composition, TextureFormat::Rgba8Unorm)
+            .map_err(|err| Error::engine("failed to compile composition", err))?;
+        Ok(render)
     }
 
     /// Sets the most glyph, stroke and decoration instances one text node may draw, as
-    /// [`GpuCompositionRenderer::set_max_text_glyphs`] does.
+    /// [`crate::gpu::GpuCompositionRenderer::set_max_text_glyphs`] does.
     pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
         self.renderer.set_max_text_glyphs(glyphs);
     }
 
-    /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
-    /// reports it in [`RenderReport::node_timing`].
+    /// Times each node's own bind, as
+    /// [`crate::gpu::GpuCompositionRenderer::set_profile_nodes`] does, and reports it in
+    /// [`RenderReport::node_timing`].
     pub fn set_profile_nodes(&mut self, profile: bool) {
         self.renderer.set_profile_nodes(profile);
     }
@@ -229,12 +252,13 @@ impl<'a> ImageRender<'a> {
             }
             Ok(())
         })?;
+        drop(ring);
         timing.total = started.elapsed();
-        Ok(RenderReport::finish(
-            &mut self.renderer,
-            total_frames,
-            timing,
-        ))
+        let report = RenderReport::finish(&mut self.renderer, total_frames, timing);
+        if let Some(session) = self.session {
+            session.keep(self.renderer);
+        }
+        Ok(report)
     }
 }
 

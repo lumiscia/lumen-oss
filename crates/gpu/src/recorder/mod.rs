@@ -586,6 +586,15 @@ impl Recorder {
     /// samplers and bump buffers. Refs taken before this are no longer valid, so nothing may
     /// still be retained or recorded, and the next frame starts from nothing.
     pub fn release_all(&mut self) {
+        self.release_keeping_programs();
+        self.programs = Vec::new();
+        self.program_keys = foldhash::HashMap::default();
+        self.static_shaders = foldhash::HashMap::default();
+    }
+
+    /// [`Self::release_all`], keeping the programs of `'static` shaders, whose refs stay valid.
+    /// Runtime shaders' programs go with the rest.
+    pub fn release_keeping_programs(&mut self) {
         for entry in self.entries.drain(..).flatten() {
             if Arc::strong_count(&entry.texture) == 1 {
                 entry.texture.destroy();
@@ -599,9 +608,14 @@ impl Recorder {
         self.pool_bytes = 0;
         self.adopted_bytes = 0;
         self.frame_textures = Vec::new();
-        self.programs = Vec::new();
-        self.program_keys = foldhash::HashMap::default();
-        self.static_shaders = foldhash::HashMap::default();
+        for program in &mut self.programs {
+            if program.as_ref().is_some_and(|program| program.dynamic) {
+                *program = None;
+            }
+        }
+        let programs = &self.programs;
+        self.program_keys
+            .retain(|_, program| programs[program.0 as usize].is_some());
         self.samplers = Vec::new();
         self.buffers = Vec::new();
         self.uniforms.release();
