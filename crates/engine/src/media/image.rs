@@ -1,8 +1,4 @@
-use std::{
-    fs::File,
-    io::{BufRead, BufReader, Cursor},
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{io::Cursor, sync::Arc};
 
 use image::{ColorType, DynamicImage, ImageDecoder, RgbaImage, metadata::Orientation};
 
@@ -38,116 +34,8 @@ pub struct ImageFileResolver {
 
 impl ImageFileResolver {
     pub fn open(source: impl Into<String>) -> Result<Self, MediaError> {
-        Self::open_within(&source.into(), &ImageMemory::new(u64::MAX))
-    }
-
-    /// Opens `source` within `memory`, which keeps the bytes of its decoded image.
-    pub(crate) fn open_within(source: &str, memory: &ImageMemory) -> Result<Self, MediaError> {
-        let cached = CachedImage::load(source, memory)?;
+        let cached = CachedImage::load(&source.into())?;
         Ok(Self { cached })
-    }
-}
-
-/// What the decoded images of one store, and opening the next ones, may take together.
-#[derive(Debug)]
-pub(crate) struct ImageMemory {
-    pub(crate) limit: u64,
-    held: Mutex<u64>,
-}
-
-impl ImageMemory {
-    pub(crate) fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            held: Mutex::new(0),
-        }
-    }
-
-    fn reservation(&self) -> Reservation<'_> {
-        Reservation {
-            memory: self,
-            bytes: 0,
-        }
-    }
-}
-
-/// Bytes held in an [`ImageMemory`] until it is dropped.
-struct Reservation<'a> {
-    memory: &'a ImageMemory,
-    bytes: u64,
-}
-
-impl Reservation<'_> {
-    fn read(&mut self, source: &str) -> Result<Vec<u8>, MediaError> {
-        let failure = |err: std::io::Error| {
-            MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image])
-        };
-        if self.memory.limit == u64::MAX {
-            return std::fs::read(source).map_err(|err| failure(err).into());
-        }
-        let file = File::open(source).map_err(failure)?;
-        let length = file.metadata().map_err(failure)?.len();
-        // Charge the reader even when a stream blocks before its first byte.
-        let staging = if length == 0 { 8192 } else { length.min(8192) };
-        self.resize(source, staging.saturating_add(length))?;
-        let mut reader = BufReader::with_capacity(staging as usize, file);
-        let mut encoded = Vec::new();
-        // The length is a hint. A stream may report zero and a regular file may grow.
-        loop {
-            let chunk = reader.fill_buf().map_err(failure)?;
-            let count = chunk.len();
-            if count == 0 {
-                return Ok(encoded);
-            }
-            if encoded.capacity() - encoded.len() < count {
-                let needed = length.max((encoded.len() + count) as u64);
-                if needed > length {
-                    self.resize(source, staging.saturating_add(needed))?;
-                }
-                let size = usize::try_from(needed).unwrap_or(usize::MAX);
-                encoded
-                    .try_reserve_exact(size - encoded.len())
-                    .map_err(|_| failure(std::io::ErrorKind::OutOfMemory.into()))?;
-            }
-            encoded.extend_from_slice(chunk);
-            reader.consume(count);
-        }
-    }
-
-    /// Holds `bytes` instead, or fails as `media.too_large`, naming `source`, past the limit.
-    fn resize(&mut self, source: &str, bytes: u64) -> Result<(), MediaError> {
-        let mut held = (self.memory.held.lock()).unwrap_or_else(PoisonError::into_inner);
-        let others = held.saturating_sub(self.bytes);
-        let total = others.saturating_add(bytes);
-        if total > self.memory.limit {
-            return Err(MediaFailure::too_large(
-                source,
-                format!(
-                    "opening this image needs an estimated {bytes} bytes in addition to the \
-                     {others} bytes already reserved, above the store limit of {} bytes",
-                    self.memory.limit
-                ),
-                self.memory.limit,
-                Some(total),
-            )
-            .wanting(&[AssetKind::Image])
-            .into());
-        }
-        *held = total;
-        self.bytes = bytes;
-        Ok(())
-    }
-
-    /// Keeps `bytes` of the reservation held for as long as its memory, and frees the rest.
-    fn keep(mut self, bytes: u64) {
-        self.bytes = self.bytes.saturating_sub(bytes);
-    }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        let mut held = (self.memory.held.lock()).unwrap_or_else(PoisonError::into_inner);
-        *held = held.saturating_sub(self.bytes);
     }
 }
 
@@ -166,11 +54,10 @@ impl ImageResolver for ImageFileResolver {
 }
 
 impl CachedImage {
-    /// `source` decoded within `memory`, which keeps the bytes of its decoded image.
-    fn load(source: &str, memory: &ImageMemory) -> Result<Self, MediaError> {
-        let mut reservation = memory.reservation();
-        let encoded = reservation.read(source)?;
-        let file_bytes = encoded.capacity() as u64;
+    fn load(source: &str) -> Result<Self, MediaError> {
+        let encoded = std::fs::read(source).map_err(|err| {
+            MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image])
+        })?;
         let associated_alpha = declares_associated_alpha(&encoded);
         let head = encoded[..encoded.len().min(HEAD_BYTES)].to_vec();
         let length = encoded.len() as u64;
@@ -182,10 +69,6 @@ impl CachedImage {
             .with_guessed_format()
             .map_err(|err| failure(err.into()))?;
         let format = reader.format();
-        if format == Some(image::ImageFormat::Jpeg) {
-            // The JPEG decoder copies its input, then drops the reader.
-            reservation.resize(source, file_bytes.saturating_add(length))?;
-        }
         let mut decoder = reader.into_decoder().map_err(failure)?;
         let color_type = decoder.color_type();
         let (width, height) = decoder.dimensions();
@@ -229,47 +112,31 @@ impl CachedImage {
         // An image tagged with an orientation, as phone photos are, is shown upright.
         let orientation = orientation(&mut decoder);
         let decoded = decoder.total_bytes();
+        let quarter_turn = matches!(
+            orientation,
+            Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH
+        );
         // A quarter turn is made beside the image it turns, once the decoder's own buffers are
         // freed.
-        let turning = match orientation {
-            Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH => decoded.saturating_mul(2),
-            Orientation::NoTransforms
-            | Orientation::Rotate180
-            | Orientation::FlipHorizontal
-            | Orientation::FlipVertical => 0,
-        };
-        image::Limits::default().reserve(turning).map_err(failure)?;
+        if quarter_turn {
+            image::Limits::default()
+                .reserve(decoded.saturating_mul(2))
+                .map_err(failure)?;
+        }
         let ingest = Ingest::of(color_type, &color, straight_alpha);
-        let peak = ingest.peak_bytes(color_type, decoded, pixels);
-        let mut limits = image::Limits::default();
-        limits.reserve(peak).map_err(failure)?;
-        decoder.set_limits(limits).map_err(failure)?;
         // 8-bit samples that aren't given a quarter turn are decoded into their RGBA buffer.
-        let direct = turning == 0 && matches!(ingest, Ingest::Rgba8 { .. });
-        let rgba8 = pixels.saturating_mul(4);
-        let (output, converting) = match ingest {
-            _ if direct => (rgba8, 0),
-            Ingest::Rgba8 { .. } if color_type == ColorType::Rgba8 => (decoded, 0),
-            Ingest::Rgba8 { .. } => (decoded, decoded.saturating_add(rgba8)),
-            Ingest::Linear16 => {
-                let linear = pixels.saturating_mul(8).saturating_add(color.table_bytes());
-                (decoded, peak.max(linear))
-            }
-            Ingest::LinearFloat => (decoded, peak),
+        let direct = !quarter_turn && matches!(ingest, Ingest::Rgba8 { .. });
+        let output = if direct {
+            pixels.saturating_mul(4)
+        } else {
+            ingest.peak_bytes(color_type, decoded, pixels)
         };
-        // A TIFF decoder decodes into a buffer of its own and copies it out.
-        let copied = match format {
-            Some(image::ImageFormat::Tiff) => decoded,
-            _ => 0,
-        };
-        // The file is freed with the decoder, before the samples are turned or converted.
-        let opening = (file_bytes.saturating_add(output).saturating_add(copied))
-            .max(turning)
-            .max(converting);
-        reservation.resize(source, opening)?;
+        let mut limits = image::Limits::default();
+        limits.reserve(output).map_err(failure)?;
+        decoder.set_limits(limits).map_err(failure)?;
         let mut image = if direct {
             Self::decode_rgba8(decoder).map(DynamicImage::ImageRgba8)
         } else {
@@ -306,11 +173,6 @@ impl CachedImage {
                 linear(color.float_to_linear(&image.into_rgba32f().into_raw(), premultiplied))
             }
         };
-        let texel_bytes = match ingest {
-            Ingest::Rgba8 { .. } => 4,
-            Ingest::Linear16 | Ingest::LinearFloat => 8,
-        };
-        reservation.keep(pixels.saturating_mul(texel_bytes));
         Ok(Self {
             metadata: ImageMetadata { width, height },
             frame,
@@ -704,47 +566,6 @@ mod tests {
         );
         assert!(close(light[1], srgb_to_linear(0.5)), "{light:?}");
         assert_eq!(light[2..], [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    }
-
-    #[test]
-    fn the_size_limit_counts_what_converting_to_half_floats_takes() {
-        use ::image::{
-            ExtendedColorType, ImageEncoder,
-            codecs::png::{CompressionType, FilterType, PngEncoder},
-        };
-
-        // Its samples take 243 MB, within the limit, and as 16-bit RGBA another 648 MB.
-        let (width, height) = (9000, 9000);
-        let mut file = Vec::new();
-        let mut encoder =
-            PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::NoFilter);
-        encoder
-            .set_icc_profile(super::super::icc::tests::adobe_rgb())
-            .expect("PNG takes a profile");
-        encoder
-            .write_image(
-                &vec![0; width as usize * height as usize * 3],
-                width,
-                height,
-                ExtendedColorType::Rgb8,
-            )
-            .expect("encode PNG");
-        let error = open(&file, "png").expect_err("too large to convert");
-        assert!(
-            matches!(&error, MediaError::Failed(failure)
-                if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
-            "{error}"
-        );
-        // Float samples are expanded to RGBA, and that is converted to half floats beside it.
-        let pixels = 1000;
-        assert_eq!(
-            Ingest::LinearFloat.peak_bytes(ColorType::Rgb32F, pixels * 12, pixels),
-            pixels * 28
-        );
-        assert_eq!(
-            Ingest::LinearFloat.peak_bytes(ColorType::Rgba32F, pixels * 16, pixels),
-            pixels * 24
-        );
     }
 
     fn temp_png_path() -> PathBuf {

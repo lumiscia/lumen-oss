@@ -12,13 +12,13 @@ use crate::{
         Asset, AssetKind, AssetResolver, FfmpegAudioResolver, FfmpegResolverOptions,
         FfmpegVideoResolver, FileKind, FileResolver, FontResolver, ImageFileResolver,
         ImageResolver, MediaBindings, MediaIdentity, MediaStore, NoAssets, ResolvedMedia,
-        SourceChecker, TextSession, VideoFrameResolver, image::ImageMemory,
+        SourceChecker, TextSession, VideoFrameResolver,
     },
 };
 use anyhow::{Context, anyhow};
 
 use super::{
-    Error, ErrorCode, GpuSettings, RenderConfig,
+    Error, ErrorCode, RenderConfig,
     fonts::{FontCatalog, ResolvedFont},
     job::DecodeDevice,
 };
@@ -35,15 +35,12 @@ pub struct LocalMediaStore {
     bindings: MediaBindings,
     explain_missing_sources: bool,
     pub(super) video_options: FfmpegResolverOptions,
-    pub(super) gpu: GpuSettings,
-    pub(super) render_scale: f32,
     audios: Resolvers<FfmpegAudioResolver>,
     images: Resolvers<ImageFileResolver>,
     videos: Resolvers<FfmpegVideoResolver>,
     /// The file each image source under the root resolved to, found once per store, so a store
     /// reads each image file as it was when it first opened it.
     image_paths: RwLock<HashMap<String, String>>,
-    image_memory: ImageMemory,
     fonts: FontCatalog,
     text: TextSession,
 }
@@ -77,13 +74,10 @@ impl LocalMediaStore {
             bindings: MediaBindings::default(),
             explain_missing_sources: false,
             video_options,
-            gpu: config.gpu.clone(),
-            render_scale: config.render_scale,
             audios: Resolvers::default(),
             images: Resolvers::default(),
             videos: Resolvers::default(),
             image_paths: RwLock::new(HashMap::new()),
-            image_memory: ImageMemory::new(u64::MAX),
             fonts,
             text: TextSession::default(),
         }
@@ -104,15 +98,6 @@ impl LocalMediaStore {
 
     pub fn assets(&self) -> &dyn AssetResolver {
         &*self.assets
-    }
-
-    /// Sets an optional byte budget for cached image samples and the estimated buffers
-    /// needed by concurrent image opens. Decoder scratch space and GPU textures are excluded.
-    /// New opens that exceed the budget fail with `media.too_large`. Lowering it below the
-    /// current usage leaves existing images available and prevents further opens.
-    pub fn with_image_memory_limit(mut self, bytes: u64) -> Self {
-        self.image_memory.limit = bytes;
-        self
     }
 
     /// Looks up each name `bindings` binds, as a source or a font family, at its file under the
@@ -367,7 +352,7 @@ impl SourceChecker for LocalMediaStore {
 impl MediaStore for LocalMediaStore {
     fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
         let (identity, image) = self.opened(source, AssetKind::Image, &self.images, |file| {
-            ImageFileResolver::open_within(file, &self.image_memory)
+            ImageFileResolver::open(file)
         })?;
         Ok((identity, image))
     }
@@ -821,10 +806,6 @@ mod tests {
         let config = RenderConfig {
             font_dir: Some(fonts.path().to_path_buf()),
             hardware_decode: true,
-            gpu: GpuSettings {
-                force_fallback_adapter: true,
-                ..GpuSettings::default()
-            },
             ..RenderConfig::default()
         };
 
@@ -834,10 +815,8 @@ mod tests {
         let id = id.as_str();
         assert!(id.contains(&fonts.path().display().to_string()), "{id}");
         assert!(store.video_options.prefer_hardware_decode);
-        assert!(store.gpu.force_fallback_adapter);
         let default = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
         assert!(!default.video_options.prefer_hardware_decode);
-        assert!(!default.gpu.force_fallback_adapter);
     }
 
     #[test]
@@ -1067,62 +1046,6 @@ mod tests {
 
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(opens.into_inner(), 1);
-    }
-
-    #[test]
-    fn an_image_memory_limit_counts_each_file_once_and_frees_a_failed_open() {
-        let root = tempfile::tempdir().unwrap();
-        let path = |name: &str| root.path().join(name);
-        for (name, side) in [("small.png", 64), ("large.png", 1024), ("other.png", 1024)] {
-            image::RgbaImage::new(side, side).save(path(name)).unwrap();
-        }
-        let other = std::fs::read(path("other.png")).unwrap();
-        std::fs::write(path("truncated.png"), &other[..other.len() / 2]).unwrap();
-        let bindings = MediaBindings::try_from(HashMap::from([(
-            "hero".to_string(),
-            MediaBinding::File("other.png".to_string()),
-        )]))
-        .unwrap();
-        // Room for one large image and the small one, but not for two large ones.
-        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default())
-            .with_bindings(bindings)
-            .with_image_memory_limit(6 << 20);
-
-        assert_eq!(
-            store.image("truncated.png").err().unwrap().code(),
-            "media.decode"
-        );
-        for source in ["large.png", "./large.png", "small.png", "large.png"] {
-            store.image(source).unwrap();
-        }
-        // Changing the budget must preserve the bytes already held.
-        let store = store.with_image_memory_limit(7 << 20);
-        let error = store.image("hero").err().unwrap();
-        assert_eq!(error.code(), "media.too_large");
-        assert!(error.to_string().starts_with("image `hero`"), "{error}");
-        store
-            .with_image_memory_limit(10 << 20)
-            .image("hero")
-            .unwrap();
-    }
-
-    #[test]
-    fn a_16_bit_image_needs_room_for_the_linear_conversion_table() {
-        let root = tempfile::tempdir().unwrap();
-        image::DynamicImage::new_rgba16(256, 256)
-            .save(root.path().join("deep.png"))
-            .unwrap();
-        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default());
-        // 512 KiB of samples plus one 256 KiB table shared by all three channels.
-        let store = store.with_image_memory_limit(768 * 1024 - 1);
-        assert_eq!(
-            store.image("deep.png").err().unwrap().code(),
-            "media.too_large"
-        );
-        store
-            .with_image_memory_limit(768 * 1024)
-            .image("deep.png")
-            .unwrap();
     }
 
     /// Stored media by id, where `talk` is the one video with sound.

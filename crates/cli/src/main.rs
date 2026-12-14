@@ -3,8 +3,8 @@ use std::{fs, path::Path, time::Duration};
 use anyhow::{Context, Result};
 use clap::Parser;
 use lumen_engine::render::{
-    CancelToken, CheckReport, ImageRender, LocalMediaStore, NodeTiming, RenderOutput,
-    RenderProgress, RenderReport, VideoRender,
+    CancelToken, CheckReport, GpuSettings, ImageRender, LocalMediaStore, NodeTiming, RenderOutput,
+    RenderProgress, RenderReport, RendererConfig, VideoRender,
 };
 use lumen_engine::{
     composition::Composition,
@@ -132,10 +132,13 @@ fn run(args: &RenderArgs) -> Result<()> {
     let plan = args.plan()?;
     let composition = load_composition(&args.source, true)?;
     let render_plan = args.render_plan(&plan.output, &composition)?;
-    let media_store = args
-        .source
-        .scaled_media_store(args.scale)?
-        .explaining_missing_sources();
+    let media_store = args.source.media_store()?.explaining_missing_sources();
+    let renderer = RendererConfig {
+        gpu: GpuSettings::from_env(),
+        render_scale: args.scale,
+        max_text_glyphs: args.max_text_glyphs as usize,
+        profile_nodes: args.profile_nodes,
+    };
     let cancel = interrupt::Interrupt::install();
 
     if let Some(choice) = render_plan.encoder {
@@ -143,23 +146,21 @@ fn run(args: &RenderArgs) -> Result<()> {
             render_video(
                 &composition,
                 media_store,
+                &renderer,
                 partial,
                 choice,
                 &plan.output,
                 cancel,
-                args.max_text_glyphs,
-                args.profile_nodes,
             )
         });
     }
     render_images(
         &composition,
         media_store,
+        &renderer,
         &args.output,
         &plan,
         cancel,
-        args.max_text_glyphs,
-        args.profile_nodes,
     )
 }
 
@@ -186,15 +187,12 @@ fn load_composition(source: &SourceArgs, warn: bool) -> Result<Composition> {
 fn render_images(
     composition: &Composition,
     media_store: LocalMediaStore,
+    renderer: &RendererConfig,
     output: &Path,
     plan: &OutputPlan,
     cancel: CancelToken,
-    max_text_glyphs: u32,
-    profile_nodes: bool,
 ) -> Result<()> {
-    let mut render = ImageRender::open(composition, media_store, &plan.output, cancel)?;
-    render.set_max_text_glyphs(max_text_glyphs as usize);
-    render.set_profile_nodes(profile_nodes);
+    let mut render = ImageRender::open(composition, media_store, renderer, &plan.output, cancel)?;
     let last_frame = render.frames().end - 1;
     if let Some(frames) = &plan.only {
         render.render_only(frames.clone())?;
@@ -246,27 +244,24 @@ fn print_progress(progress: RenderProgress) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_video(
     composition: &Composition,
     media_store: LocalMediaStore,
+    renderer: &RendererConfig,
     output: &Path,
     choice: VideoEncoderChoice,
     render_output: &RenderOutput,
     cancel: CancelToken,
-    max_text_glyphs: u32,
-    profile_nodes: bool,
 ) -> Result<()> {
-    let mut render = VideoRender::open(
+    let render = VideoRender::open(
         composition,
         media_store,
+        renderer,
         choice,
         output,
         render_output,
         cancel,
     )?;
-    render.set_max_text_glyphs(max_text_glyphs as usize);
-    render.set_profile_nodes(profile_nodes);
     println!(
         "video_encoder name={} path={}",
         render.encoder(),
