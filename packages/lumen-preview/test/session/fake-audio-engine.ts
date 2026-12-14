@@ -1,12 +1,14 @@
 import { vi } from "vitest";
 
+import type { AudioIndexProbe } from "../../src/audio-decode.js";
+
 type FakeRange = { endMs: number; loop: boolean; startMs: number };
 
 export const audio = {
   clockRunning: false,
   instances: [] as {
     loadAudioTimeline: ReturnType<typeof vi.fn>;
-    loadSource: ReturnType<typeof vi.fn>;
+    loadSource: FakeAudioEngine["loadSource"];
     options: {
       mixer: { postMessage(message: unknown, transfer?: Transferable[]): void };
       onClockChange: () => void;
@@ -71,7 +73,7 @@ export class FakeAudioEngine {
   });
   setRate: ReturnType<typeof vi.fn> = vi.fn();
   setVolume: ReturnType<typeof vi.fn> = vi.fn();
-  loadSource = vi.fn(async (_id: string, _input: unknown) => {});
+  loadSource = vi.fn(async (_id: string, _input: unknown, _probe?: AudioIndexProbe) => {});
   receiveChunk: ReturnType<typeof vi.fn> = vi.fn();
   removeSource: ReturnType<typeof vi.fn> = vi.fn();
   wrap(ms: number) {

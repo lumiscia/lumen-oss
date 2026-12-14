@@ -34,10 +34,14 @@ export interface MediaLoader<TInput> {
   same(left: TInput, right: TInput): boolean;
 }
 
+/** What a loaded dependency is reported as instead of `ready`, while it waits on more of itself. */
+export type MediaHold = "pending" | MediaFailure;
+
 type Entry<TInput> = {
   abort: AbortController;
   dependency: MediaDependency<TInput>;
   failure: MediaFailure | null;
+  hold: MediaHold | null;
   status: MediaStatus;
 };
 
@@ -48,8 +52,9 @@ type Waiter<TInput> = {
 
 /**
  * Every dependency of the current composition is `pending` until its kind's loader has it, then
- * `ready` or `failed`. One the composition stops naming is released, and one whose input changed
- * is released and loaded again. A failed one is tried again by the next `sync`.
+ * `ready` or `failed`, unless a hold keeps a loaded one at `pending` or `failed`. One the
+ * composition stops naming is released, and one whose input changed is released and loaded again.
+ * A failed one is tried again by the next `sync`.
  */
 export class MediaLifecycle<TInput> {
   readonly #entries = new Map<string, Entry<TInput>>();
@@ -62,7 +67,7 @@ export class MediaLifecycle<TInput> {
     this.#onChange = onChange;
   }
 
-  sync(dependencies: Iterable<MediaDependency<TInput>>): void {
+  sync(dependencies: Iterable<MediaDependency<TInput>>, pendingHolds?: ReadonlySet<string>): void {
     const desired = new Map<string, MediaDependency<TInput>>();
     for (const dependency of dependencies) {
       desired.set(dependency.key, dependency);
@@ -76,6 +81,9 @@ export class MediaLifecycle<TInput> {
       const current = this.#entries.get(key);
       if (current && current.status !== "failed" && this.#keeps(current.dependency, dependency)) {
         current.dependency = dependency;
+        if (pendingHolds?.has(key)) {
+          current.hold = "pending";
+        }
         continue;
       }
       if (current) {
@@ -91,19 +99,38 @@ export class MediaLifecycle<TInput> {
     this.sync([]);
   }
 
+  /**
+   * Reports dependency `key`, once loaded, as `pending`, or as failed with a failure, until held
+   * again with null: for media whose load opens it and that is ready once more of it arrives, such
+   * as sound held by window. A load that starts again drops the hold.
+   */
+  hold(key: string, hold: MediaHold | null): void {
+    const entry = this.#entries.get(key);
+    if (!entry || entry.hold === hold) {
+      return;
+    }
+    entry.hold = hold;
+    if (entry.status === "ready") {
+      this.#changed();
+    }
+  }
+
   entries(): MediaEntryState[] {
-    return [...this.#entries.values()].map(({ dependency, failure, status }) => ({
-      failure,
-      kind: dependency.kind,
-      source: dependency.source,
-      status,
-    }));
+    return [...this.#entries.values()].map(({ dependency, failure, hold, status }) => {
+      const { kind, source } = dependency;
+      if (status !== "ready" || hold === null) {
+        return { failure, kind, source, status };
+      }
+      return hold === "pending"
+        ? { failure: null, kind, source, status: "pending" }
+        : { failure: hold, kind, source, status: "failed" };
+    });
   }
 
   /**
    * Resolves with the first failure among the dependencies `includes` picks as soon as there is
-   * one, or with null once none of them is pending. Later syncs count: it waits for what is current
-   * when it resolves.
+   * one, or with null once none of them is loading. Later syncs count: it waits for what is current
+   * when it resolves. Holds don't count.
    */
   settled(
     includes: (dependency: MediaDependency<TInput>) => boolean = () => true,
@@ -137,6 +164,7 @@ export class MediaLifecycle<TInput> {
       abort: new AbortController(),
       dependency,
       failure: null,
+      hold: null,
       status: "pending",
     };
     this.#entries.set(key, entry);

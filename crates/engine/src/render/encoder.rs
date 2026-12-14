@@ -15,7 +15,7 @@ use lumen_ffmpeg::{
     MuxedEncoder, PixelFormat, Rational, VideoEncoderConfig,
 };
 
-use super::{CancelToken, media::LocalMediaStore};
+use super::job::Job;
 
 const ENCODER_FRAME_QUEUE_CAPACITY: usize = 2;
 
@@ -206,29 +206,28 @@ fn frame_sample(frame: u32, fps: Rational) -> u64 {
     ((samples * 2 + numerator) / (numerator * 2)) as u64
 }
 
-/// Mixes the audio of `frames`, a range of the timeline's frames, a chunk at a time. The output
-/// starts at the sample the first frame starts at and ends where the last one does, so it lasts as
-/// long as the frames do. Stops with [`AudioCancelled`] before the chunk that follows a
-/// cancellation.
+/// Mixes the audio of `job` over `frames`, a range of the timeline's frames, a chunk at a time.
+/// The output starts at the sample the first frame starts at and ends where the last one does, so
+/// it lasts as long as the frames do. Stops with [`AudioCancelled`] before the chunk that follows a
+/// cancellation of the job.
 pub(super) fn write_composited_audio(
-    composition: &Composition,
-    media_store: &LocalMediaStore,
+    job: &Job,
     frames: &Range<u32>,
-    cancel: &CancelToken,
     mut write_frame: impl FnMut(AudioFrame) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    let composition = job.composition;
     if !has_audio(composition) {
         return Ok(());
     }
 
     let fps = Rational::from_fps(composition.timeline().fps())?;
     let end_sample = frame_sample(frames.end, fps);
-    let mut mixer = AudioMixer::new(composition, media_store);
+    let mut mixer = AudioMixer::new(composition, &job.media);
     let mut start_sample = frame_sample(frames.start, fps);
     let chunk_frames = (AUDIO_SAMPLE_RATE as usize).saturating_mul(30);
 
     while start_sample < end_sample {
-        if cancel.is_cancelled() {
+        if job.cancel.is_cancelled() {
             return Err(AudioCancelled.into());
         }
         let frames = usize::try_from((end_sample - start_sample).min(chunk_frames as u64))

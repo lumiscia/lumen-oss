@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use lumen_engine::gpu::{DEFAULT_MAX_TEXT_GLYPHS, MAX_TEXT_GLYPHS_CEILING};
 use lumen_engine::media::MediaBindings;
 use lumen_engine::render::{
-    FONT_DIR_ENV, FrameRange, GpuSettings, HARDWARE_DECODE_ENV, LocalMediaStore, RenderConfig,
+    FONT_DIR_ENV, FrameRange, HARDWARE_DECODE_ENV, LocalMediaStore, RenderConfig,
     existing_font_dir, is_enabled_flag,
 };
 use lumen_ffmpeg::{
@@ -294,34 +294,19 @@ impl SourceArgs {
             .filter(|dir| !dir.as_os_str().is_empty())
     }
 
-    /// The font directory, and `LUMEN_HARDWARE_DECODE` and the GPU settings from the environment.
-    fn render_config(&self) -> RenderConfig {
-        RenderConfig {
+    /// The media store, with the font directory and `LUMEN_HARDWARE_DECODE` from the environment.
+    pub(super) fn media_store(&self) -> Result<LocalMediaStore> {
+        let bindings = self.bindings()?;
+        let config = RenderConfig {
             font_dir: self.font_dir(),
-            system_fonts: true,
             hardware_decode: env::var(HARDWARE_DECODE_ENV)
                 .is_ok_and(|value| is_enabled_flag(&value)),
-            gpu: GpuSettings::from_env(),
-            temp_dir: Some(std::env::temp_dir()),
-            render_scale: 1.0,
-        }
-    }
-
-    pub(super) fn media_store(&self) -> Result<LocalMediaStore> {
-        self.scaled_media_store(1.0)
-    }
-
-    /// The media store of a render at `render_scale`.
-    pub(super) fn scaled_media_store(&self, render_scale: f32) -> Result<LocalMediaStore> {
-        let bindings = self.bindings()?;
-        Ok(LocalMediaStore::new(
-            media_root(self.media_root.as_deref())?,
-            &RenderConfig {
-                render_scale,
-                ..self.render_config()
-            },
+            ..RenderConfig::default()
+        };
+        Ok(
+            LocalMediaStore::new(media_root(self.media_root.as_deref())?, &config)
+                .with_bindings(bindings),
         )
-        .with_bindings(bindings))
     }
 
     /// The bindings `--assets` names, or none.

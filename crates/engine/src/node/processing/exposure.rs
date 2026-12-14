@@ -5,11 +5,7 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 
 use crate::gpu::frame_graph::ComputeProgram;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("exposure.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "exposure.wgsl");
 const EXPOSURE: ComputeProgram = ComputeProgram::spatial("exposure", SHADER);
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]

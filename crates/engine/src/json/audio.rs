@@ -4,9 +4,7 @@ use serde_json::Value;
 #[cfg(feature = "metadata")]
 use serde_json::json;
 
-use super::{
-    LoadExpression, Object, StringParam, Target, TimingJson, classify_string, dotted, present,
-};
+use super::{Loads, Object, StringParam, Target, TimingJson, classify_string, dotted, present};
 use crate::{
     audio::{
         AudioClip, AudioContent, AudioGain, AudioTimeline, AudioTrack, CompositionAudio, FadeCurve,
@@ -399,7 +397,7 @@ fn audio_expression(
 /// in a template, which has no `loads`.
 pub(super) fn audio_timeline(
     audio: &AudioJson,
-    mut loads: Option<&mut Vec<LoadExpression>>,
+    mut loads: Option<&mut Loads>,
     errors: &mut Vec<LumenError>,
 ) -> AudioTimeline {
     let gain = |gain: &GainJson, list: &str, index: usize, errors: &mut Vec<LumenError>| match gain
@@ -442,7 +440,7 @@ pub(super) fn audio_timeline(
 fn audio_content(
     clip: &AudioClipJson,
     index: usize,
-    loads: Option<&mut Vec<LoadExpression>>,
+    loads: Option<&mut Loads>,
     errors: &mut Vec<LumenError>,
 ) -> Option<AudioContent> {
     let mut invalid = |key: &str, details: String| {

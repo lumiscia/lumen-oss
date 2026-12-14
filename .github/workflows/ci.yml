@@ -39,12 +39,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: pnpm --filter @lumiscia/release-tools install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter lumen --filter @lumiscia/release-tools install --frozen-lockfile --ignore-scripts
       - name: Check release versions and changesets
         id: release
         env:
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: node tooling/release/src/check-release.ts
+      - name: Lint integration PRs that skip the TypeScript job
+        if: steps.release.outputs.full == 'false'
+        run: pnpm lint
 
   typescript:
     name: TypeScript

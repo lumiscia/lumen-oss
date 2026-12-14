@@ -11,7 +11,7 @@ use crate::{
 use super::dotted;
 
 /// The value a load expression sets.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Target {
     /// The root's `timeline.duration_frames`.
     Duration,
@@ -26,72 +26,60 @@ impl Target {
             Self::ClipDuration(index) => format!("/audio/clips/{index}/duration_seconds"),
         }
     }
-}
 
-/// A load expression, and the value it sets.
-pub(crate) struct LoadExpression {
-    pub target: Target,
-    pub expression: Expression,
-}
-
-impl LoadExpression {
-    /// `source`, which sets `target`, parsed with the document's functions in scope, or what is
-    /// wrong with it.
-    pub fn parse(target: Target, source: &str) -> Result<Self, LumenError> {
-        let pointer = target.pointer();
+    /// Parse a load expression in the document's function scope.
+    pub fn parse(self, source: &str) -> Result<Expression, LumenError> {
         let expression = Expression::parse(source).map_err(|error| {
             let error = error.to_string();
-            invalid(&pointer, source, &error, format!(": {error}"))
+            invalid(&self.pointer(), source, &error, format!(": {error}"))
         })?;
         if let Some(problem) = problem(&expression) {
-            return Err(invalid(&pointer, source, "", format!(" {problem}")));
+            return Err(invalid(&self.pointer(), source, "", format!(" {problem}")));
         }
-        Ok(Self { target, expression })
+        Ok(expression)
     }
 
-    /// The number it gives at `ctx`, whole for a duration in frames, or why it gives none.
-    pub fn value(&self, ctx: &ExpressionContext<'_>) -> Result<f64, LumenError> {
-        let value = (self.expression.evaluate(ctx))
-            .map_err(|error| self.error(format!("fails: {error}")))?;
+    /// Evaluate the duration in whole frames or positive seconds.
+    pub fn value(
+        self,
+        expression: &Expression,
+        ctx: &ExpressionContext<'_>,
+    ) -> Result<f64, LumenError> {
+        let error = |details: String| {
+            let source = &expression.source;
+            invalid(&self.pointer(), source, "", format!(" {details}"))
+        };
+        let value =
+            (expression.evaluate(ctx)).map_err(|failure| error(format!("fails: {failure}")))?;
         let number = value.as_f64().ok_or_else(|| {
-            self.error(format!(
+            error(format!(
                 "gives a {}, where a number is needed",
                 value.type_name()
             ))
         })?;
-        if let Target::ClipDuration(_) = self.target {
+        if let Self::ClipDuration(_) = self {
             return if number.is_finite() && number > 0.0 {
                 Ok(number)
             } else {
-                Err(self.error(format!("gives {number}; it must be more than 0 seconds")))
+                Err(error(format!(
+                    "gives {number}; it must be more than 0 seconds"
+                )))
             };
         }
         let whole = number.round();
         if !number.is_finite() || (number - whole).abs() > 1e-9 {
-            return Err(self.error(format!(
+            return Err(error(format!(
                 "gives {number}, which isn't a whole number of frames; round it with `ceil`, \
-                 `floor` or `round`"
+             `floor` or `round`"
             )));
         }
         let max = f64::from(u32::MAX);
         if !(1.0..=max).contains(&whole) {
-            return Err(self.error(format!("gives {whole}; it must be from 1 to {max} frames")));
+            return Err(error(format!(
+                "gives {whole}; it must be from 1 to {max} frames"
+            )));
         }
         Ok(whole)
-    }
-
-    /// Whether it reads the metadata of any asset.
-    pub fn reads_metadata(&self) -> bool {
-        reads_metadata(&self.expression)
-    }
-
-    fn error(&self, details: impl std::fmt::Display) -> LumenError {
-        invalid(
-            &self.target.pointer(),
-            &self.expression.source,
-            "",
-            format!(" {details}"),
-        )
     }
 }
 

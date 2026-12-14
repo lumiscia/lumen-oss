@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LumenMediaError } from "../../src/media/errors.js";
+import { LumenMediaError, toMediaError } from "../../src/media/errors.js";
 import { openIndexedMedia } from "../../src/media/indexed-media.js";
 import { DEFAULT_BLOB_CACHE_BYTES, DEFAULT_URL_CACHE_BYTES } from "../../src/media/source.js";
 import type { MediaSourceDefaults } from "../../src/media/source.js";
 import type { VideoSourceRegistration } from "../../src/media/types.js";
-import { VideoSession, createVideoRegistration } from "../../src/media/video-session.js";
+import { VideoSession } from "../../src/media/video-session.js";
 import { errorMediaFailure } from "../../src/session/errors.js";
 
-vi.mock("../../src/media/indexed-media.js", () => ({ openIndexedMedia: vi.fn() }));
+vi.mock("../../src/media/indexed-media.js", async (original) => ({
+  ...(await original<typeof import("../../src/media/indexed-media.js")>()),
+  openIndexedMedia: vi.fn(),
+}));
 
 const MICROS = 100_000;
 const PACKET_BYTES = 10;
@@ -43,6 +46,11 @@ function fakeIndex(packets: FakePacket[], { alpha = false } = {}) {
     fps: () => 10,
     frames: () => packets.length,
     free: vi.fn(),
+    hasAudio: () => true,
+    audioStart: () => 5,
+    channels: () => 2,
+    sampleRate: () => 48_000,
+    unsupportedAudio: (): string | undefined => undefined,
     fullRange: (): boolean | undefined => undefined,
     height: () => 90,
     packetCount: () => packets.length,
@@ -179,11 +187,7 @@ const defaults: MediaSourceDefaults = {
 };
 
 function createSession(options: Omit<VideoSourceRegistration, "source"> = {}) {
-  return new VideoSession(
-    "clip",
-    createVideoRegistration("https://a.test/v.mp4", options),
-    defaults,
-  );
+  return new VideoSession("clip", { ...options, source: "https://a.test/v.mp4" }, defaults);
 }
 
 async function shownFrames(session: VideoSession, requested: number[]) {
@@ -276,6 +280,11 @@ describe("VideoSession decoding", () => {
       [3, 1],
     ]);
     expect(FakeVideoDecoder.resets).toBe(0);
+    const decoded = await session.decodeFrames([4, 5, 6]);
+    const [first, again, next] = [...decoded.values()].map(({ picture }) => picture.identity);
+    expect(first).toBe(again);
+    expect(next).not.toBe(first);
+    for (const payload of decoded.values()) payload.picture.close();
     session.dispose();
   });
 
@@ -338,6 +347,93 @@ describe("VideoSession decoding", () => {
     session.dispose();
     await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
     expect(frames.every((frame) => frame.closed)).toBe(true);
+  });
+});
+
+describe("VideoSession audio index", () => {
+  const signal = new AbortController().signal;
+
+  it("answers from the index its pictures were set up with, without opening the file again", async () => {
+    const index = openWith(reorderedPackets(4));
+    const session = createSession({ track: 1 });
+    const write = vi.spyOn(index, "writeBatch");
+    const setup = session.loadMetadata();
+    const abort = new AbortController();
+    const cancelled = session.audioIndex(abort.signal);
+    abort.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await setup;
+    expect(write).not.toHaveBeenCalledWith(true, 0, 4);
+
+    const audio = await session.audioIndex(signal);
+    expect(audio).toMatchObject({
+      channels: 2,
+      codec: "avc1.64001f",
+      sampleRate: 48_000,
+      start: 5,
+    });
+    expect(audio?.packets).toHaveLength(4 * 7);
+    expect(openIndexedMedia).toHaveBeenCalledTimes(1);
+    expect(index.free).not.toHaveBeenCalled();
+    session.dispose();
+    await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
+  });
+
+  it("says the file has no audio track as a probe of its own would", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.hasAudio = () => false;
+    const session = createSession();
+    await session.loadMetadata();
+
+    await expect(session.audioIndex(signal)).rejects.toMatchObject({ code: "no_audio_track" });
+    session.dispose();
+  });
+
+  it("names a sound track the index left out while the picture still plays", async () => {
+    const index = openWith(reorderedPackets(4));
+    index.hasAudio = () => false;
+    index.unsupportedAudio = () => "WebM audio other than Opus";
+    const session = createSession();
+    await session.loadMetadata();
+    const error = await session.audioIndex(signal).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({
+      code: "track_not_decodable",
+      found: "video",
+      message: "unsupported audio track: WebM audio other than Opus",
+    });
+    expect(
+      errorMediaFailure(
+        toMediaError("decode_failed", "clip", "not loaded", error, { wanted: ["audio"] }),
+      ),
+    ).toMatchObject({
+      code: "media.unsupported",
+      found: "video",
+      source: "clip",
+      wanted: ["audio"],
+    });
+    session.dispose();
+  });
+
+  it("answers nothing when setup never started, failed, or the session was disposed", async () => {
+    openWith(reorderedPackets(4));
+    const unstarted = createSession();
+    expect(await unstarted.audioIndex(signal)).toBeUndefined();
+    expect(openIndexedMedia).not.toHaveBeenCalled();
+
+    vi.mocked(openIndexedMedia).mockRejectedValueOnce(new Error("offline"));
+    const failed = createSession();
+    await expect(failed.loadMetadata()).rejects.toThrow("could not be opened");
+    expect(await failed.audioIndex(signal)).toBeUndefined();
+    expect(openIndexedMedia).toHaveBeenCalledTimes(1);
+
+    const index = openWith(reorderedPackets(4));
+    const disposed = createSession();
+    await disposed.loadMetadata();
+    disposed.dispose();
+    expect(await disposed.audioIndex(signal)).toBeUndefined();
+
+    await vi.waitFor(() => expect(index.free).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -425,7 +521,11 @@ describe("VideoSession failures", () => {
   it("says a codec this browser doesn't decode is unsupported", async () => {
     const index = openWith(reorderedPackets(4));
     index.codec = () => "hvc1";
-    expect(await failure()).toMatchObject({ code: "media.unsupported", source: "clip" });
+    expect(await failure()).toMatchObject({
+      code: "media.unsupported",
+      source: "clip",
+      details: expect.stringContaining("hvc1"),
+    });
   });
 
   it("says a missing track is not found", async () => {

@@ -12,11 +12,7 @@ use crate::node::{
     },
 };
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("corner_pin.wgsl"),
-    include_str!("../../gpu/shaders/source_pixels.wgsl"),
-    include_str!("../../gpu/shaders/minify.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!("corner_pin.wgsl", source_pixels, minify);
 const CORNER_PIN: ComputeProgram = ComputeProgram::spatial("corner-pin", SHADER);
 
 /// The names of the corner params, clockwise from the top left.

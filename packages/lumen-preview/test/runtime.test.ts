@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createLumenPreviewRuntime, type LumenPreviewBindings } from "../src/runtime.js";
+import { PreviewController, type LumenPreviewBindings } from "../src/runtime.js";
 
 const bridge = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
@@ -30,10 +30,9 @@ describe("preview runtime", () => {
         return JSON.stringify(plans.shift());
       }
     }
-    const { LumenPreviewController } = createLumenPreviewRuntime({
+    const controller = new PreviewController({
       LumenPreviewController: Controller,
     } as unknown as LumenPreviewBindings);
-    const controller = new LumenPreviewController();
     let release = () => {};
     bridge.gate = new Promise((resolve) => {
       release = resolve;

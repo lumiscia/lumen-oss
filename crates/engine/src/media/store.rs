@@ -30,7 +30,7 @@ impl TextSession {
     }
 
     /// Returns to only the bundled fonts, freeing the rest. Do not call this while holding a lock
-    /// that [`MediaStore::resolve`] takes.
+    /// that a [`MediaStore`] method takes.
     pub fn reset(&self) -> crate::Result<()> {
         *self.lock()? = lumen_text::TextSystem::new();
         Ok(())
@@ -43,57 +43,51 @@ impl Default for TextSession {
     }
 }
 
-/// A resolver of one kind of media.
-pub enum MediaResolver {
-    Image(Box<dyn ImageResolver>),
-    Video(Box<dyn VideoFrameResolver>),
-    Audio(Box<dyn AudioResolver>),
-    /// One family: the files of its faces, among which weight and style choose.
-    Font(Box<dyn FontResolver>),
-    Model(Box<dyn FileResolver>),
-    Environment(Box<dyn FileResolver>),
-    Lut(Box<dyn FileResolver>),
-}
-
-impl MediaResolver {
-    pub fn kind(&self) -> AssetKind {
-        match self {
-            Self::Image(_) => AssetKind::Image,
-            Self::Video(_) => AssetKind::Video,
-            Self::Audio(_) => AssetKind::Audio,
-            Self::Font(_) => AssetKind::Font,
-            Self::Model(_) => AssetKind::Model,
-            Self::Environment(_) => AssetKind::Environment,
-            Self::Lut(_) => AssetKind::Lut,
-        }
-    }
-}
-
-/// What a store serves for a source: which bytes, and a resolver that reads them.
-pub struct ResolvedMedia {
-    pub identity: MediaIdentity,
-    pub resolver: MediaResolver,
-}
-
-impl ResolvedMedia {
-    pub fn new(identity: MediaIdentity, resolver: MediaResolver) -> Self {
-        Self { identity, resolver }
-    }
-}
+/// A resolver of one kind of media, after the identity of the bytes it reads.
+pub type ResolvedMedia<R> = (MediaIdentity, Box<R>);
 
 /// Where a render's media and fonts come from, by the names the composition uses for them, which
 /// a store may bind to files or to media in an asset store.
+///
+/// Each resolving method serves a source as the kind its use reads it as, and by default serves
+/// none of that kind. Video decode settings are the store's own. The engine asks again each frame
+/// a source is used, to learn whether its identity changed, so resolving should be cheap once a
+/// source has been opened, and font, model and environment resolvers should read their bytes only
+/// when asked.
+///
+/// A source this store doesn't have fails with `media.not_found`, which for a font family
+/// [`requires_font`](Self::requires_font) doesn't name makes its text fall back to other fonts.
+/// One it has but can't use as the kind asked for fails with why: `media.wrong_kind`,
+/// `media.unsupported`, `media.too_large` or `media.decode`.
 pub trait MediaStore: Send + Sync + Debug {
-    /// `source` as media of `kind`, which is what the use reads it as. Video decode settings are
-    /// the store's own. The engine asks again each frame a source is used, to learn whether its
-    /// identity changed, so resolving should be cheap once a source has been opened, and font,
-    /// model and environment resolvers should read their bytes only when asked.
-    ///
-    /// A source this store doesn't have fails with `media.not_found`, which for a font family
-    /// [`requires_font`](Self::requires_font) doesn't name makes its text fall back to other fonts. One it has but
-    /// can't use as `kind` fails with why: `media.wrong_kind`, `media.unsupported`,
-    /// `media.too_large` or `media.decode`.
-    fn resolve(&self, source: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError>;
+    /// `source` as an image.
+    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
+        Err(MediaError::not_served(source, AssetKind::Image))
+    }
+
+    /// `source` as a video.
+    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
+        Err(MediaError::not_served(source, AssetKind::Video))
+    }
+
+    /// `source` as audio, which may be a video's sound.
+    fn audio(&self, source: &str) -> Result<ResolvedMedia<dyn AudioResolver>, MediaError> {
+        Err(MediaError::not_served(source, AssetKind::Audio))
+    }
+
+    /// One family: the files of its faces, among which weight and style choose.
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+        Err(MediaError::not_served(family, AssetKind::Font))
+    }
+
+    /// `source` as a file of `kind`, which the engine reads as bytes.
+    fn file(
+        &self,
+        source: &str,
+        kind: FileKind,
+    ) -> Result<ResolvedMedia<dyn FileResolver>, MediaError> {
+        Err(MediaError::not_served(source, kind.into()))
+    }
 
     /// Where this store's fonts load. A store whose fonts can differ from another's under one
     /// family name returns its own; the default is a session shared across the process.
@@ -108,62 +102,47 @@ pub trait MediaStore: Send + Sync + Debug {
     }
 }
 
-/// A 3D model file, which [`resolve_as`] reads through a [`FileResolver`].
-pub enum ModelFile {}
-
-/// An environment map file, which [`resolve_as`] reads through a [`FileResolver`].
-pub enum EnvironmentFile {}
-
-/// A `.cube` colour lookup table file, which [`resolve_as`] reads through a [`FileResolver`].
-pub enum LutFile {}
-
-/// A kind of media [`resolve_as`] asks a store for: a resolver trait such as
-/// `dyn ImageResolver`, or a file kind such as [`ModelFile`].
-pub trait ResolverKind {
-    const KIND: AssetKind;
-
-    /// The resolver media of this kind is read through.
-    type Resolver: ?Sized;
-
-    /// The resolver, if it is of this kind.
-    fn take(resolver: MediaResolver) -> Option<Box<Self::Resolver>>;
+impl dyn MediaStore + '_ {
+    /// The identity of what this store serves for `source` as `kind`.
+    pub fn identity(&self, source: &str, kind: AssetKind) -> Result<MediaIdentity, MediaError> {
+        Ok(match kind {
+            AssetKind::Image => self.image(source)?.0,
+            AssetKind::Video => self.video(source)?.0,
+            AssetKind::Audio => self.audio(source)?.0,
+            AssetKind::Font => self.font(source)?.0,
+            AssetKind::Model => self.file(source, FileKind::Model)?.0,
+            AssetKind::Environment => self.file(source, FileKind::Environment)?.0,
+            AssetKind::Lut => self.file(source, FileKind::Lut)?.0,
+        })
+    }
 }
 
-macro_rules! resolver_kinds {
-    ($($kind:ty => $resolver:ty, $variant:ident);* $(;)?) => {$(
-        impl ResolverKind for $kind {
-            const KIND: AssetKind = AssetKind::$variant;
-            type Resolver = $resolver;
+/// A kind of media the engine reads as a file's bytes, through [`MediaStore::file`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileKind {
+    /// A binary glTF (`.glb`) 3D model.
+    Model,
+    /// An equirectangular Radiance `.hdr` or OpenEXR `.exr` environment map.
+    Environment,
+    /// An Adobe/Resolve `.cube` colour lookup table.
+    Lut,
+}
 
-            fn take(resolver: MediaResolver) -> Option<Box<$resolver>> {
-                match resolver {
-                    MediaResolver::$variant(resolver) => Some(resolver),
-                    _ => None,
-                }
-            }
+impl From<FileKind> for AssetKind {
+    fn from(kind: FileKind) -> Self {
+        match kind {
+            FileKind::Model => Self::Model,
+            FileKind::Environment => Self::Environment,
+            FileKind::Lut => Self::Lut,
         }
-    )*};
+    }
 }
 
-resolver_kinds!(
-    dyn ImageResolver => dyn ImageResolver, Image;
-    dyn VideoFrameResolver => dyn VideoFrameResolver, Video;
-    dyn AudioResolver => dyn AudioResolver, Audio;
-    dyn FontResolver => dyn FontResolver, Font;
-    ModelFile => dyn FileResolver, Model;
-    EnvironmentFile => dyn FileResolver, Environment;
-    LutFile => dyn FileResolver, Lut;
-);
-
-/// `source` resolved by `store` as a `K`, with its identity. A store that serves another kind
-/// fails as `media.wrong_kind`.
-pub fn resolve_as<K: ResolverKind + ?Sized>(
-    store: &dyn MediaStore,
-    source: &str,
-) -> Result<(MediaIdentity, Box<K::Resolver>), MediaError> {
-    let ResolvedMedia { identity, resolver } = store.resolve(source, K::KIND)?;
-    let found = resolver.kind();
-    K::take(resolver)
-        .map(|resolver| (identity, resolver))
-        .ok_or_else(|| MediaFailure::wrong_kind(source, &[K::KIND], Some(found), "").into())
+impl MediaError {
+    fn not_served(source: &str, kind: AssetKind) -> MediaError {
+        let details = format!("this store serves no {}", kind.name());
+        MediaFailure::not_found(source, details)
+            .wanting(&[kind])
+            .into()
+    }
 }

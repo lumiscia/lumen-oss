@@ -7,10 +7,14 @@ use std::cell::{Ref, RefCell, RefMut};
 use lumen_engine::{
     audio::PlanMixer,
     composition::Composition,
+    error::MediaError,
+    json::{Dependencies, PreparedComposition},
     media::{
         AssetKind, MediaMetadata, VideoMetadata, check_font_files, collect_frame_requirements,
     },
+    node::NodeKind,
 };
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
 use self::{
@@ -45,6 +49,7 @@ enum GpuSlot {
 
 struct PreviewState {
     composition: Option<Composition>,
+    reads_frames: bool,
     gpu: GpuSlot,
     gpu_generation: u64,
     render_canvas: Option<JsValue>,
@@ -59,12 +64,15 @@ struct PreviewState {
     lookahead: u32,
     /// Kept across loads and `clear`. Without one, lookahead wraps round the timeline.
     playback_range: Option<PlaybackRange>,
+    /// The composition `prepareComposition` read, for the next `loadPrepared`.
+    prepared: Option<PreparedComposition>,
 }
 
 impl Default for PreviewState {
     fn default() -> Self {
         Self {
             composition: None,
+            reads_frames: false,
             gpu: GpuSlot::Empty,
             gpu_generation: 0,
             render_canvas: None,
@@ -76,6 +84,7 @@ impl Default for PreviewState {
             render_scale: 1.0,
             lookahead: DEFAULT_LOOKAHEAD_FRAMES,
             playback_range: None,
+            prepared: None,
         }
     }
 }
@@ -84,6 +93,7 @@ impl PreviewState {
     /// Unloads everything and destroys the GPU device; an in-flight device request is discarded.
     fn clear(&mut self) {
         self.composition = None;
+        self.reads_frames = false;
         self.gpu = GpuSlot::Empty;
         self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.render_canvas = None;
@@ -91,6 +101,7 @@ impl PreviewState {
         self.height = 0;
         self.duration_frames = 0;
         self.current_frame = 0;
+        self.prepared = None;
     }
 
     /// Replaces the loaded composition and parks the playhead on frame 0.
@@ -99,6 +110,11 @@ impl PreviewState {
         self.height = composition.render_settings().height as usize;
         self.duration_frames = composition.timeline().duration_frames;
         self.fps = composition.timeline().fps();
+        // Only media_in reads image or video frames, including inside templates.
+        self.reads_frames = std::iter::once(composition.graph())
+            .chain(composition.compositions().values().map(|t| &t.scene.graph))
+            .flat_map(|graph| graph.nodes.values())
+            .any(|node| matches!(node, NodeKind::MediaIn(_)));
         self.composition = Some(composition);
         self.invalidate_renderer();
         self.current_frame = 0;
@@ -131,24 +147,49 @@ pub struct LumenPreviewController {
 }
 
 impl LumenPreviewController {
-    /// The composition `composition_json` describes, with the metadata of the media the page has
-    /// given, each read as the kind the composition declares it as: audio from `mixer`'s
-    /// sources, and videos and images from the media store.
-    fn parse_composition(
+    /// The metadata of asset `name` the page has given, read as `kind`, the kind the composition
+    /// declares it as: audio from `mixer`'s sources, and videos and images from the media store.
+    fn metadata(
         &self,
-        composition_json: &str,
         mixer: &PlanMixer<PreviewSource>,
-    ) -> Result<Composition, lumen_engine::json::ParseError> {
-        let root = lumen_engine::json::read_document(composition_json)?;
-        lumen_engine::json::parse_value_with_metadata(&root, &mut |name, kind| match kind {
-            AssetKind::Audio => (mixer.source(name))
-                .map(|samples| MediaMetadata {
-                    duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
+        name: &str,
+        kind: AssetKind,
+    ) -> Result<MediaMetadata, MediaError> {
+        match kind {
+            AssetKind::Audio => (mixer.source_frames(name))
+                .map(|frames| MediaMetadata {
+                    duration_seconds: Some(frames as f64 / 48_000.0),
                     ..MediaMetadata::default()
                 })
                 .ok_or_else(|| metadata_unavailable(name, kind)),
             kind => self.media.metadata(name, kind),
-        })
+        }
+    }
+
+    /// Loads `root` with the media given so far. A composition that fails to load leaves the
+    /// loaded one in place.
+    fn load_root(&self, root: &Value) -> Result<(), JsValue> {
+        let composition = {
+            let audio = self.audio_mut()?;
+            lumen_engine::json::parse_value_with_metadata(root, &mut |name, kind| {
+                self.metadata(&audio.mixer, name, kind)
+            })
+        };
+        self.install(composition.map_err(|error| js_parse_error(&error))?)
+    }
+
+    fn install(&self, composition: Composition) -> Result<(), JsValue> {
+        self.update_state(|state| state.install_composition(composition))?;
+        let state = self.state()?;
+        tracing::debug!(
+            target: "lumen_wasm",
+            width = state.width,
+            height = state.height,
+            duration_frames = state.duration_frames,
+            fps = state.fps,
+            "preview loaded composition"
+        );
+        Ok(())
     }
 }
 
@@ -164,24 +205,48 @@ impl LumenPreviewController {
         }
     }
 
+    /// Replaces the composition, and drops any prepared one.
     #[wasm_bindgen(js_name = "loadComposition")]
     pub fn load_composition(&self, composition_json: &str) -> Result<(), JsValue> {
-        let audio = self.audio_mut()?;
-        let composition = self
-            .parse_composition(composition_json, &audio.mixer)
-            .map_err(|e| js_parse_error(&e))?;
-        drop(audio);
+        self.state_mut()?.prepared = None;
+        let root = lumen_engine::json::read_document(composition_json)
+            .map_err(|error| js_parse_error(&error))?;
+        self.load_root(&root)
+    }
 
-        self.update_state(|state| state.install_composition(composition))?;
-        let state = self.state()?;
-        tracing::debug!(
-            target: "lumen_wasm",
-            width = state.width,
-            height = state.height,
-            duration_frames = state.duration_frames,
-            fps = state.fps,
-            "preview loaded composition"
-        );
+    /// Reads and checks a composition before its media loads, for `loadPrepared`, and gives what
+    /// `mediaDependencies` does. Throws as `loadComposition` would on one the engine rejects.
+    /// It replaces the composition prepared before it, even when it throws.
+    #[wasm_bindgen(js_name = "prepareComposition")]
+    pub fn prepare_composition(&self, composition_json: &str) -> Result<JsValue, JsValue> {
+        self.state_mut()?.prepared = None;
+        let root = lumen_engine::json::read_document(composition_json)
+            .map_err(|error| js_parse_error(&error))?;
+        let (dependencies, prepared) =
+            Dependencies::with_composition(root).map_err(|error| js_parse_error(&error))?;
+        let inventory = crate::Inventory::from(dependencies).to_js()?;
+        self.state_mut()?.prepared = Some(prepared);
+        Ok(inventory)
+    }
+
+    /// Loads the composition `prepareComposition` read, once, as `loadComposition` would with the
+    /// media given since. Throws if none is prepared, and keeps the loaded composition when the
+    /// load fails.
+    #[wasm_bindgen(js_name = "loadPrepared")]
+    pub fn load_prepared(&self) -> Result<(), JsValue> {
+        let prepared = (self.state_mut()?.prepared.take())
+            .ok_or_else(|| JsValue::from_str("no composition is prepared"))?;
+        let composition = {
+            let audio = self.audio_mut()?;
+            prepared.load(&mut |name, kind| self.metadata(&audio.mixer, name, kind))
+        };
+        self.install(composition.map_err(|error| js_parse_error(&error))?)
+    }
+
+    /// Drops the prepared composition.
+    #[wasm_bindgen(js_name = "discardPrepared")]
+    pub fn discard_prepared(&self) -> Result<(), JsValue> {
+        self.state_mut()?.prepared = None;
         Ok(())
     }
 
@@ -444,7 +509,9 @@ impl LumenPreviewController {
             return Err(JsValue::from_str("invalid video rgba buffer length"));
         }
         let image = raw_frame_from_rgba(width, height, rgba).map_err(|e| JsValue::from_str(&e))?;
-        self.change_media(|media| media.set_video_frame(stream_id.to_string(), frame, image))
+        self.upload(stream_id, |media| {
+            media.set_video_frame(stream_id.to_string(), frame, image)
+        })
     }
 
     /// Stores a frame copied from a `VideoFrame` in its native YUV `format` (a WebCodecs pixel
@@ -494,7 +561,7 @@ impl LumenPreviewController {
         };
         let color_warning = unsupported_color(&input);
         let yuv = yuv_frame(input, data).map_err(|e| JsValue::from_str(&e))?;
-        self.change_media(|media| {
+        self.upload(stream_id, |media| {
             media.set_video_frame_yuv(
                 stream_id.to_string(),
                 frame,
@@ -502,6 +569,20 @@ impl LumenPreviewController {
                 (display_width, display_height),
                 color_warning,
             )
+        })
+    }
+
+    /// Shows frame `from`'s held picture as `frame` of the same stream too, without a copy.
+    /// False when `from` isn't held, so `frame` needs an upload of its own.
+    #[wasm_bindgen(js_name = "shareVideoFrame")]
+    pub fn share_video_frame(
+        &self,
+        stream_id: &str,
+        from: u32,
+        frame: u32,
+    ) -> Result<bool, JsValue> {
+        self.upload(stream_id, |media| {
+            media.share_video_frame(stream_id, from, frame)
         })
     }
 
@@ -565,15 +646,32 @@ impl LumenPreviewController {
     }
 
     /// Applies a media change, then re-derives the protected frames so registration, removal and
-    /// timing changes take effect. Every playback and media change ends this way, so a change
-    /// starts from protected frames that match the current playhead.
-    fn change_media(
+    /// timing changes take effect. Every playback change and every media change but an upload
+    /// ends this way, so a change starts from protected frames that match the current playhead.
+    fn change_media<T>(
         &self,
-        change: impl FnOnce(&WasmMediaStore) -> Result<(), &'static str>,
-    ) -> Result<(), JsValue> {
+        change: impl FnOnce(&WasmMediaStore) -> Result<T, &'static str>,
+    ) -> Result<T, JsValue> {
         let state = self.state()?;
-        change(&self.media).map_err(JsValue::from_str)?;
-        state.refresh_pins(&self.media)
+        let value = change(&self.media).map_err(JsValue::from_str)?;
+        state.refresh_pins(&self.media)?;
+        Ok(value)
+    }
+
+    /// Stores an upload to stream `stream_id`. Pixels don't change which frames the playhead
+    /// needs, so the protected frames are re-derived only when the upload changed the stream's
+    /// size or frame count, which frame requirements and expressions read.
+    fn upload<T>(
+        &self,
+        stream_id: &str,
+        upload: impl FnOnce(&WasmMediaStore) -> Result<T, &'static str>,
+    ) -> Result<T, JsValue> {
+        let extent = self.media.video_extent(stream_id);
+        let value = upload(&self.media).map_err(JsValue::from_str)?;
+        if self.media.video_extent(stream_id) != extent {
+            self.state()?.refresh_pins(&self.media)?;
+        }
+        Ok(value)
     }
 
     fn reset_renderer(&self) -> Result<(), JsValue> {
@@ -674,7 +772,7 @@ fn validate_frame(state: &PreviewState, frame: u32) -> Result<(), JsValue> {
 
 #[cfg(test)]
 mod tests {
-    use lumen_engine::media::{MediaFrame, VideoFrameResolver, resolve_as};
+    use lumen_engine::media::{MediaFrame, MediaStore};
 
     use super::*;
 
@@ -792,6 +890,16 @@ mod tests {
                 .iter()
                 .all(|sample| *sample == 0.0)
         );
+
+        // Of a long source the clip plays only its 1.5 s from 0.25 s, with interpolation taps.
+        controller
+            .open_audio_source("song".to_string(), 3_600.0 * 48_000.0)
+            .expect("open");
+        let windows = controller.audio_windows("song").expect("windows");
+        assert!(
+            matches!(windows[..], [12_000.0, end] if (84_000.0..84_003.0).contains(&end)),
+            "{windows:?}"
+        );
         controller.clear().expect("clear");
         assert_eq!(controller.plan_audio().expect("cleared"), None);
     }
@@ -853,8 +961,11 @@ mod tests {
             )
         };
         let parse = |controller: &LumenPreviewController, kind: &str| {
-            controller
-                .parse_composition(&document(kind), &controller.audio.borrow().mixer)
+            let root = lumen_engine::json::read_document(&document(kind)).unwrap();
+            let (_, prepared) = Dependencies::with_composition(root).unwrap();
+            let mixer = &controller.audio.borrow().mixer;
+            prepared
+                .load(&mut |name, kind| controller.metadata(mixer, name, kind))
                 .map(|composition| composition.timeline().duration_frames)
                 .map_err(|error| {
                     let diagnostic = &error.diagnostics()[0];
@@ -899,8 +1010,7 @@ mod tests {
             .set_video_frame("a", 0, 1, 1, source.clone())
             .expect("set frame");
 
-        let (_, resolver) =
-            resolve_as::<dyn VideoFrameResolver>(&controller.media, "a").expect("resolver");
+        let (_, resolver) = controller.media.video("a").expect("resolver");
         let Ok(MediaFrame::RawRgba(frame)) = resolver.frame(0) else {
             panic!("an RGBA video frame should stay unpremultiplied");
         };
@@ -1090,13 +1200,59 @@ mod tests {
             .media
             .set_video_frame_cache_bytes(32)
             .expect("budget");
+        // Room for the playhead and seven steps, one frame at a time.
         assert_eq!(
             ahead(&controller),
-            (188..196)
+            (189..196)
                 .rev()
                 .map(|frame| serde_json::json!([frame]))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_stale_upload_does_not_evict_near_frames_when_the_window_is_not_requested() {
+        // Room for three frames: the playhead's two and one more.
+        let controller = controller(12);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.set_lookahead(2.0).expect("lookahead");
+        upload(&controller.media, 0);
+        upload_one(&controller, "a", 1);
+        // Nothing else fits.
+        assert_eq!(plan(&controller)["ahead"], serde_json::json!([]));
+
+        // Even a next-step upload can be left over from a plan with a larger budget.
+        controller
+            .set_video_frame("b", 1, 2, 1, vec![0; 8])
+            .unwrap();
+        assert!(!controller.media.has_video_frame("b", 1));
+        assert!(controller.media.has_video_frame("a", 1));
+        upload_one(&controller, "b", 150);
+        assert!(!controller.media.has_video_frame("b", 150));
+        assert!(controller.media.has_video_frame("a", 1));
+    }
+
+    #[test]
+    fn uploads_leave_the_protected_frames_alone() {
+        // Room for one frame.
+        let controller = controller(4);
+        register(&controller, "a", 30.0);
+        register(&controller, "b", 30.0);
+        controller
+            .load_composition(COMPOSITION_JSON)
+            .expect("load composition");
+        controller.media.protect_video_frames(&[]).expect("unpin");
+
+        // Re-pinning the playhead after an upload would keep both of its frames.
+        upload_one(&controller, "a", 0);
+        upload_one(&controller, "b", 0);
+        assert!(controller.share_video_frame("b", 0, 1).expect("share"));
+        assert!(!controller.media.has_video_frame("a", 0));
+        assert!(controller.media.has_video_frame("b", 1));
     }
 
     #[test]

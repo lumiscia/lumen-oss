@@ -2,7 +2,7 @@ import type { AssetKind, MediaFailure, MediaInventory, MediaLocation } from "@lu
 import { sameFormats } from "./formats.js";
 import type { MediaDependency } from "./lifecycle.js";
 import { sameMediaInput } from "./source.js";
-import type { MediaInputFormat, MediaSourceInput } from "./types.js";
+import type { VideoSourceRegistration } from "./types.js";
 
 /** What the wasm lists a composition needing, with the kind each asset is declared as. */
 export type PreviewInventory = MediaInventory & {
@@ -11,12 +11,7 @@ export type PreviewInventory = MediaInventory & {
 };
 
 /** What a dependency loads: the host's source, with how to read it for a video. */
-export interface PreviewMediaInput {
-  fps?: number | null;
-  formats?: readonly MediaInputFormat[];
-  source: MediaSourceInput;
-  track?: number | "primary";
-}
+export type PreviewMediaInput = VideoSourceRegistration;
 
 /** One entry of the host's `assets`, with its source made absolute. */
 export interface PreviewInput extends PreviewMediaInput {
@@ -97,13 +92,18 @@ export function samePreviewMediaInput(left: PreviewMediaInput, right: PreviewMed
   );
 }
 
+/** What tells apart the kinds `source` is read as. */
+export function dependencyKey(kind: AssetKind, source: string): string {
+  return `${kind}:${source}`;
+}
+
 function dependency(
   source: string,
   kind: AssetKind,
   at: MediaLocation | undefined,
   input: PreviewMediaInput | undefined,
 ): PreviewMediaDependency {
-  const base = { key: `${kind}:${source}`, kind, source, ...(at && { at }) };
+  const base = { key: dependencyKey(kind, source), kind, source, ...(at && { at }) };
   if (!input) {
     const details = refusedSource(source) ?? "`assets` has no entry by this name";
     const failure: MediaFailure = {
@@ -115,16 +115,5 @@ function dependency(
     };
     return { ...base, load: { failure } };
   }
-  const { fps, formats, source: bytes, track } = input;
-  return {
-    ...base,
-    load: {
-      input: {
-        source: bytes,
-        ...(fps !== undefined && { fps }),
-        ...(formats !== undefined && { formats }),
-        ...(track !== undefined && { track }),
-      },
-    },
-  };
+  return { ...base, load: { input } };
 }

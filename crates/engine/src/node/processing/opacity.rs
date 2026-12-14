@@ -5,7 +5,7 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 
 use crate::gpu::frame_graph::ComputeProgram;
 
-pub(crate) const SHADER: &str = include_str!("opacity.wgsl");
+pub(crate) const SHADER: &str = wgsl!("opacity.wgsl");
 const OPACITY: ComputeProgram = ComputeProgram::spatial("opacity", SHADER);
 
 /// Parameters for uniformly adjusting raster opacity.

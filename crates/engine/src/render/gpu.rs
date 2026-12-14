@@ -8,25 +8,22 @@ use std::{
 
 use crate::{
     composition::Composition,
-    gpu::{GpuCompositionRenderer, NodeTiming},
-    media::VideoFrameResolver,
+    gpu::{DEFAULT_MAX_TEXT_GLYPHS, GpuCompositionRenderer, NodeTiming, OutputAlpha},
 };
-use anyhow::Context;
 use lumen_ffmpeg::{EncodeCodec, QualityConfig, QualityRequest, VideoEncoderChoice};
 
 use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOptions, RenderOutput, RenderProgress,
     SequenceLimits,
     archive::{ArchiveError, StoredZip},
-    device_budget::DeviceReservation,
-    encode_target::{EncodeTarget, OpenedTarget},
+    encode_target::EncodeTarget,
     image_render::ImageRender,
+    job::{HeldRenderer, Job, RendererConfig, RendererOpen},
     media::{LocalMediaStore, media_root},
     output::{self, archive_frame_name},
     resolve_encoder,
+    session::RenderSession,
 };
-
-pub(super) const MEDIA_PREFETCH_LOOKAHEAD_FRAMES: u32 = 30;
 
 /// What [`render_project`] produced: the bytes of a file in `format`, which for a sequence is the
 /// ZIP of its frames. [`OutputFormat::content_type`] and [`OutputFormat::extension`] describe it.
@@ -49,18 +46,30 @@ pub fn render_project(
     options: &RenderOptions,
     on_progress: &mut dyn FnMut(RenderProgress),
 ) -> Result<RenderedOutput, Error> {
-    let tmp = match &options.config.temp_dir {
-        Some(dir) => tempfile::tempdir_in(dir),
-        None => tempfile::tempdir(),
+    RenderedOutput::from_temp_file(options, |path| {
+        render_project_to_path(composition, options, path, on_progress)
+    })
+}
+
+impl RenderedOutput {
+    /// The output `write` writes to a path in a temporary directory of its own, read back.
+    pub(super) fn from_temp_file(
+        options: &RenderOptions,
+        write: impl FnOnce(&Path) -> Result<OutputFormat, Error>,
+    ) -> Result<Self, Error> {
+        let tmp = match &options.config.temp_dir {
+            Some(dir) => tempfile::tempdir_in(dir),
+            None => tempfile::tempdir(),
+        }
+        .map_err(|err| output_io("failed to create temp dir", err))?;
+        let output_path = tmp
+            .path()
+            .join(format!("output.{}", options.output.format.extension()));
+        let format = write(&output_path)?;
+        let bytes = fs::read(&output_path)
+            .map_err(|err| output_io("failed to read encoded output", err))?;
+        Ok(Self { format, bytes })
     }
-    .map_err(|err| output_io("failed to create temp dir", err))?;
-    let output_path = tmp
-        .path()
-        .join(format!("output.{}", options.output.format.extension()));
-    let format = render_project_to_path(composition, options, &output_path, on_progress)?;
-    let bytes =
-        fs::read(&output_path).map_err(|err| output_io("failed to read encoded output", err))?;
-    Ok(RenderedOutput { format, bytes })
 }
 
 /// Renders `composition` as [`render_project`] does and writes the output to `path`, replacing any
@@ -69,6 +78,18 @@ pub fn render_project(
 /// and keeps any earlier one. A process killed mid-render leaves the new file, named
 /// `.lumen-*.partial.<extension>`, behind.
 pub fn render_project_to_path(
+    composition: &Composition,
+    options: &RenderOptions,
+    path: &Path,
+    on_progress: &mut dyn FnMut(RenderProgress),
+) -> Result<OutputFormat, Error> {
+    render_to_path(None, composition, options, path, on_progress)
+}
+
+/// [`render_project_to_path`], drawing with `session`'s renderer when it lends one, and giving the
+/// renderer to it to keep once the output is in place.
+pub(super) fn render_to_path(
+    mut session: Option<&mut RenderSession>,
     composition: &Composition,
     options: &RenderOptions,
     path: &Path,
@@ -102,6 +123,15 @@ pub fn render_project_to_path(
             false,
         ));
     }
+    let renderer = RendererConfig {
+        gpu: session
+            .as_deref()
+            .map_or(&options.config.gpu, |session| &session.gpu)
+            .clone(),
+        render_scale: options.config.render_scale,
+        max_text_glyphs: options.max_text_glyphs.unwrap_or(DEFAULT_MAX_TEXT_GLYPHS),
+        profile_nodes: false,
+    };
     let mut media_store =
         LocalMediaStore::new(media_root, &options.config).with_bindings(options.bindings.clone());
     if let Some(assets) = &options.assets {
@@ -109,7 +139,7 @@ pub fn render_project_to_path(
     }
     let partial = partial_file(path, format)?;
 
-    if format.is_video() {
+    let held = if format.is_video() {
         let choice = match &options.encoder {
             Some(choice) => choice.clone(),
             None => resolve_encoder(
@@ -119,31 +149,29 @@ pub fn render_project_to_path(
                 QualityRequest::default(),
             )?,
         };
-        let mut render = VideoRender::open(
+        let render = VideoRender::open_with(
             composition,
             media_store,
+            &renderer,
             choice,
             &partial,
             &options.output,
             options.cancel.clone(),
+            session.as_deref_mut(),
         )?;
-        if let Some(glyphs) = options.max_text_glyphs {
-            render.set_max_text_glyphs(glyphs);
-        }
-        render.run(on_progress)?;
+        render.run_for_session(on_progress)?.1
     } else {
-        let mut render = ImageRender::open(
+        let render = ImageRender::open_with(
             composition,
             media_store,
+            &renderer,
             &options.output,
             options.cancel.clone(),
+            session.as_deref_mut(),
         )?;
-        if let Some(glyphs) = options.max_text_glyphs {
-            render.set_max_text_glyphs(glyphs);
-        }
         if format.is_still() {
             let mut still = Vec::new();
-            render.run(
+            let (_, held) = render.run_for_session(
                 &mut |image| {
                     still = image.bytes;
                     Ok(())
@@ -153,6 +181,7 @@ pub fn render_project_to_path(
             options.cancel.check()?;
             fs::write(&partial, still)
                 .map_err(|err| output_io("failed to write the output", err))?;
+            held
         } else {
             write_archive(
                 render,
@@ -161,14 +190,17 @@ pub fn render_project_to_path(
                 format,
                 &options.sequence_limits,
                 on_progress,
-            )?;
+            )?
         }
-    }
+    };
 
     options.cancel.check()?;
     partial
         .persist(path)
         .map_err(|err| output_io("failed to move the output into place", err.error))?;
+    if let (Some(session), Some(held)) = (session, held) {
+        session.keep(held);
+    }
     Ok(format)
 }
 
@@ -199,7 +231,7 @@ fn output_io(context: &str, error: std::io::Error) -> Error {
 }
 
 /// Runs `render` and stores each of its frames in the ZIP at `path`, named for a timeline whose last
-/// frame is `last_frame`.
+/// frame is `last_frame`. Returns the renderer when a session may keep it.
 fn write_archive(
     render: ImageRender<'_>,
     last_frame: u32,
@@ -207,7 +239,7 @@ fn write_archive(
     format: OutputFormat,
     limits: &SequenceLimits,
     on_progress: &mut dyn FnMut(RenderProgress),
-) -> Result<(), Error> {
+) -> Result<Option<HeldRenderer>, Error> {
     let extension = format.image_extension().expect("a sequence is images");
     let file =
         fs::File::create(path).map_err(|err| output_io("failed to create the archive", err))?;
@@ -221,7 +253,7 @@ fn write_archive(
         ),
         ArchiveError::Io(err) => output_io("failed to write the archive", err),
     };
-    render.run(
+    let (_, held) = render.run_for_session(
         &mut |image| {
             total_bytes += image.bytes.len() as u64;
             if total_bytes > limits.max_bytes {
@@ -244,7 +276,7 @@ fn write_archive(
         .map_err(archive_failed)?
         .into_inner()
         .map_err(|err| output_io("failed to write the archive", err.into_error()))?;
-    Ok(())
+    Ok(held)
 }
 
 /// What a finished render did and where its time went.
@@ -303,16 +335,12 @@ pub struct RenderTiming {
 
 /// A render with its encoder open and its composition compiled, ready to write frames to `output`.
 pub struct VideoRender<'a> {
-    composition: &'a Composition,
     frames: Range<u32>,
     target: EncodeTarget,
     encoder: String,
     path: &'static str,
-    media_store: LocalMediaStore,
-    renderer: GpuCompositionRenderer,
-    cancel: CancelToken,
-    // Last, so everything holding a device closes before its room is given back.
-    _devices: DeviceReservation<'static>,
+    // Last, so the encoder closes before the devices it may share do.
+    job: Job<'a>,
 }
 
 impl<'a> VideoRender<'a> {
@@ -323,11 +351,39 @@ impl<'a> VideoRender<'a> {
     /// for GPU device room, and stops [`run`](Self::run) with [`ErrorCode::Cancelled`].
     pub fn open(
         composition: &'a Composition,
-        mut media_store: LocalMediaStore,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         choice: VideoEncoderChoice,
         output: &Path,
         render: &RenderOutput,
         cancel: CancelToken,
+    ) -> Result<Self, Error> {
+        Self::open_with(
+            composition,
+            media_store,
+            renderer,
+            choice,
+            output,
+            render,
+            cancel,
+            None,
+        )
+    }
+
+    /// [`Self::open`], with `session`'s renderer when it lends one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what `open` takes, and the session that may lend its renderer"
+    )]
+    pub(super) fn open_with(
+        composition: &'a Composition,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
+        choice: VideoEncoderChoice,
+        output: &Path,
+        render: &RenderOutput,
+        cancel: CancelToken,
+        session: Option<&mut RenderSession>,
     ) -> Result<Self, Error> {
         if !render.format.is_video() {
             return Err(Error::new(
@@ -358,16 +414,31 @@ impl<'a> VideoRender<'a> {
         .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
         tracing::info!(encoder = %choice.first().encoder, codec = ?info.codec, "selected video encoder");
 
-        let keeps_alpha = choice.alpha();
-        let OpenedTarget {
+        let gpu_encoder = EncodeTarget::may_encode_on_gpu(&choice);
+        let (job, opened) = Job::open(
+            composition,
+            media_store,
             renderer,
-            target,
-            encoder,
-            path,
-            devices,
-        } = EncodeTarget::open(&choice, composition, &mut media_store, output, &cancel)?;
-        tracing::info!(encoder, path, "opened video encoder");
-        if let Some(adapter) = renderer.gpu_renderer().adapter_info() {
+            cancel,
+            session,
+            gpu_encoder,
+            |renderer, lent, cancel| {
+                EncodeTarget::open(&choice, composition, renderer, output, cancel, lent)
+            },
+        )?;
+        let mut video = Self {
+            frames,
+            target: opened.target,
+            encoder: opened.encoder,
+            path: opened.path,
+            job,
+        };
+        tracing::info!(
+            encoder = video.encoder,
+            path = video.path,
+            "opened video encoder"
+        );
+        if let Some(adapter) = video.job.renderer.gpu_renderer().adapter_info() {
             tracing::info!(
                 adapter = %adapter.name,
                 backend = ?adapter.backend,
@@ -379,41 +450,15 @@ impl<'a> VideoRender<'a> {
                 "rendering with GPU adapter"
             );
         }
-        let mut render = Self {
-            composition,
-            frames,
-            target,
-            encoder,
-            path,
-            media_store,
-            renderer,
-            cancel,
-            _devices: devices,
-        };
         // An encoder without alpha shows the frame over black; one with alpha takes it
         // premultiplied.
-        render.renderer.set_output_alpha(if keeps_alpha {
-            crate::gpu::OutputAlpha::Premultiplied
+        let alpha = if choice.alpha() {
+            OutputAlpha::Premultiplied
         } else {
-            crate::gpu::OutputAlpha::Opaque
-        });
-        render
-            .renderer
-            .compile_with_output_format(composition, render.target.output_format())
-            .map_err(|err| Error::engine("failed to compile composition", err))?;
-        Ok(render)
-    }
-
-    /// Sets the most glyph, stroke and decoration instances one text node may draw, as
-    /// [`GpuCompositionRenderer::set_max_text_glyphs`] does.
-    pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
-        self.renderer.set_max_text_glyphs(glyphs);
-    }
-
-    /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
-    /// reports it in [`RenderReport::node_timing`].
-    pub fn set_profile_nodes(&mut self, profile: bool) {
-        self.renderer.set_profile_nodes(profile);
+            OutputAlpha::Opaque
+        };
+        video.job.compile(alpha, video.target.output_format())?;
+        Ok(video)
     }
 
     /// The encoder that opened, which is a later candidate when an earlier one wouldn't.
@@ -430,25 +475,24 @@ impl<'a> VideoRender<'a> {
     /// the output, which starts at time 0. Cancelling stops it at the next frame boundary, audio
     /// chunk or drained frame, and before the encoder finishes; once the output is complete it is
     /// too late.
-    pub fn run(
+    pub fn run(self, on_progress: &mut dyn FnMut(RenderProgress)) -> Result<RenderReport, Error> {
+        self.run_for_session(on_progress).map(|(report, _)| report)
+    }
+
+    /// [`Self::run`], also returning the renderer when a session may keep it.
+    pub(super) fn run_for_session(
         mut self,
         on_progress: &mut dyn FnMut(RenderProgress),
-    ) -> Result<RenderReport, Error> {
+    ) -> Result<(RenderReport, Option<HeldRenderer>), Error> {
         let started = Instant::now();
         let total_frames = self.frames.end - self.frames.start;
         let mut timing = RenderTiming::default();
         for frame in self.frames.clone() {
-            self.cancel.check()?;
-            prefetch_media_frames(self.composition, &self.media_store, frame);
+            self.job.cancel.check()?;
+            self.job.prefetch(frame);
             let pts = frame - self.frames.start;
-            self.target.write_frame(
-                &mut self.renderer,
-                self.composition,
-                &self.media_store,
-                frame,
-                pts,
-                &mut timing,
-            )?;
+            self.target
+                .write_frame(&mut self.job, frame, pts, &mut timing)?;
             let completed = pts + 1;
             let ratio = (completed as f32 / total_frames as f32).clamp(0.0, 1.0);
             on_progress(RenderProgress {
@@ -458,20 +502,9 @@ impl<'a> VideoRender<'a> {
                 ratio,
             });
         }
-        self.target.finish(
-            &self.renderer,
-            self.composition,
-            &self.media_store,
-            &self.frames,
-            &self.cancel,
-            &mut timing,
-        )?;
+        self.target.finish(&self.job, &self.frames, &mut timing)?;
         timing.total = started.elapsed();
-        Ok(RenderReport::finish(
-            &mut self.renderer,
-            total_frames,
-            timing,
-        ))
+        Ok(self.job.finish(total_frames, timing))
     }
 }
 
@@ -479,62 +512,19 @@ fn invalid_render_profile(err: lumen_ffmpeg::FfmpegError) -> Error {
     Error::new(ErrorCode::InvalidRenderProfile, err.to_string(), false)
 }
 
-pub(super) fn prefetch_media_frames(
-    composition: &Composition,
-    media_store: &LocalMediaStore,
-    frame: u32,
-) {
-    let Ok(requirements) =
-        crate::media::collect_frame_requirements(composition, media_store, frame)
-    else {
-        return;
-    };
-    for video in requirements.videos {
-        let Ok((_, resolver)) =
-            crate::media::resolve_as::<dyn VideoFrameResolver>(media_store, &video.stream_id)
-        else {
-            continue;
-        };
-        let mut frames = video.frames;
-        for required_frame in frames.clone() {
-            for offset in 1..=MEDIA_PREFETCH_LOOKAHEAD_FRAMES {
-                frames.push(required_frame.saturating_add(offset));
-            }
-        }
-        frames.sort_unstable();
-        frames.dedup();
-        for frame in &frames {
-            let _ = resolver.enqueue_frame(*frame);
-        }
-        resolver.retain_frames(&frames);
-    }
-}
-
-/// Creates a renderer at the media store's render scale that hardware decode can share a device
-/// with, when decode is asked for and the hardware has it.
+/// Creates a renderer with `config` that the media store's hardware decoders share a device with,
+/// when it decodes on hardware and the hardware has it.
 pub fn create_gpu_renderer(
     media_store: &mut LocalMediaStore,
+    config: &RendererConfig,
 ) -> anyhow::Result<GpuCompositionRenderer> {
-    let mut renderer = open_gpu_renderer(media_store)?;
-    renderer.set_render_scale(media_store.render_scale)?;
-    Ok(renderer)
-}
-
-fn open_gpu_renderer(media_store: &mut LocalMediaStore) -> anyhow::Result<GpuCompositionRenderer> {
-    #[cfg(all(target_os = "linux", feature = "vulkan"))]
-    if media_store.video_options.prefer_hardware_decode {
-        match pollster::block_on(GpuCompositionRenderer::new_vulkan_decode_with_settings(
-            &media_store.gpu,
-        )) {
-            Ok((renderer, device)) => {
-                media_store.video_options.vulkan_device = Some(device);
-                return Ok(renderer);
-            }
-            Err(error) => tracing::info!(%error, "renderer has no Vulkan decode device"),
-        }
+    let (renderer, decode_device) = RendererOpen {
+        config,
+        hardware_decode: media_store.video_options.prefer_hardware_decode,
     }
-    pollster::block_on(GpuCompositionRenderer::new_with_settings(&media_store.gpu))
-        .context("failed to initialize wgpu renderer")
+    .renderer()?;
+    media_store.decode_on(&decode_device);
+    Ok(renderer)
 }
 
 #[cfg(test)]

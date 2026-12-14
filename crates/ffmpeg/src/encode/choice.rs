@@ -72,21 +72,23 @@ impl VideoEncoderChoice {
         &self.candidates[0]
     }
 
-    /// Looks the first encoder up in this FFmpeg build, so a bad name fails before a render does
-    /// any work. Encoders the build lacks are skipped with a warning while another remains.
+    /// Resolve the first available encoder and keep only fallbacks this FFmpeg build can open.
+    /// Device support is checked when each encoder is tried.
     pub fn look_up(mut self, mut warn: impl FnMut(&str)) -> crate::Result<(Self, EncoderInfo)> {
+        let mut candidates = self.candidates.into_iter().peekable();
         loop {
-            match encoder_info(&self.first().encoder) {
-                Ok(info) => return Ok((self, info)),
-                Err(error) if self.candidates.len() > 1 => {
-                    warn(&fallback_warning(
-                        &self.candidates[0],
-                        &self.candidates[1],
-                        &error.message,
-                    ));
-                    self.candidates.remove(0);
+            let candidate = candidates.next().expect("a choice has a candidate");
+            match encoder_info(&candidate.encoder) {
+                Ok(info) => {
+                    self.candidates = std::iter::once(candidate)
+                        .chain(candidates.filter(|next| encoder_info(&next.encoder).is_ok()))
+                        .collect();
+                    return Ok((self, info));
                 }
-                Err(error) => return Err(error),
+                Err(error) => match candidates.peek() {
+                    Some(next) => warn(&fallback_warning(&candidate, next, &error.message)),
+                    None => return Err(error),
+                },
             }
         }
     }
@@ -215,7 +217,7 @@ mod tests {
     #[test]
     fn look_up_skips_encoders_this_build_lacks() {
         let mut warnings = Vec::new();
-        let (looked_up, info) = choice(&["missing_encoder", "libx264"])
+        let (looked_up, info) = choice(&["missing_encoder", "libx264", "missing_fallback"])
             .look_up(|warning| warnings.push(warning.to_string()))
             .unwrap();
         assert_eq!(looked_up.candidates().len(), 1);
@@ -223,6 +225,10 @@ mod tests {
         assert_eq!(info.codec, crate::VideoCodec::H264);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].starts_with("missing_encoder is unavailable"));
+
+        let (failure, tried, _) = run(&looked_up, |name| Err(format!("{name} failed")));
+        assert_eq!(tried, ["libx264"]);
+        assert_eq!(failure.unwrap_err(), "libx264 failed");
 
         let error = VideoEncoderChoice::single("missing_encoder", EncoderQuality::default())
             .look_up(|warning| panic!("unexpected warning: {warning}"))

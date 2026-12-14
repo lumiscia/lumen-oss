@@ -6,12 +6,7 @@ use crate::node::{
     processing::RasterSampling,
 };
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("displacement_map.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, sampling, "displacement_map.wgsl");
 
 /// The map channel that drives one axis of a displacement.
 #[derive(

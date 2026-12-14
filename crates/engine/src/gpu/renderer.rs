@@ -8,8 +8,8 @@ use crate::{
     composition::Composition,
     error::RenderError,
     gpu::{
-        BoundFrame, MediaTextureKey, RasterHandle, RenderTarget, RenderedFrame,
-        frame_graph::FrameGraph,
+        BoundFrame, MediaTextureKey, RasterHandle, RenderTarget, RenderedFrame, TextUploads,
+        UploadedFrame, frame_graph::FrameGraph, types::OpenFrame,
     },
     media::{CpuMediaFrame, MediaStore},
 };
@@ -166,7 +166,6 @@ pub const MAX_TEXT_GLYPHS_CEILING: usize = 1 << 20;
 pub struct GpuCompositionRenderer {
     renderer: lumen_gpu::Renderer,
     graph: FrameGraph,
-    bind_sequence: u64,
     text_atlas: Arc<Mutex<lumen_text::GlyphAtlas>>,
     text_atlas_texture: Option<Arc<lumen_gpu::wgpu::Texture>>,
     output_format: lumen_gpu::wgpu::TextureFormat,
@@ -182,6 +181,9 @@ pub struct GpuCompositionRenderer {
     render_scale: (f32, f64),
     cache_budgets: super::CacheBudgets,
     media_texture_cache: MediaTextureCache,
+    /// Whether a frame is bound and not yet submitted or abandoned. Its guard abandons it when
+    /// dropped, and the next bind or reset abandons one a panic or a leak left behind.
+    frame_open: bool,
     #[cfg(feature = "ffmpeg")]
     gpu_media_importer: GpuMediaFrameImporter,
 }
@@ -209,9 +211,8 @@ impl GpuCompositionRenderer {
 
     pub fn from_renderer(renderer: lumen_gpu::Renderer) -> Self {
         Self {
-            graph: FrameGraph::new(renderer.device.clone(), renderer.queue.clone()),
+            graph: FrameGraph::new(&renderer),
             renderer,
-            bind_sequence: 0,
             text_atlas: Arc::new(Mutex::new(lumen_text::GlyphAtlas::new(
                 super::types::TEXT_ATLAS_SIZE,
             ))),
@@ -231,6 +232,7 @@ impl GpuCompositionRenderer {
             render_scale: (1.0, 1.0),
             cache_budgets: super::CacheBudgets::default(),
             media_texture_cache: MediaTextureCache::new(),
+            frame_open: false,
             #[cfg(feature = "ffmpeg")]
             gpu_media_importer: GpuMediaFrameImporter::default(),
         }
@@ -296,9 +298,8 @@ impl GpuCompositionRenderer {
     /// Sets how many device pixels each canvas pixel renders at, 1 by default. Output is
     /// `ceil(width * scale)` by `ceil(height * scale)` and looks like the full render, scaled:
     /// every raster a frame records is that much smaller or larger, while expressions still see
-    /// the composition's own size. A change drops what frames recorded so far and makes frames
-    /// bound before it stale, but keeps programs and the text atlas. Fails unless `scale` is
-    /// finite and above 0.
+    /// the composition's own size. A change drops what frames recorded so far, but keeps programs
+    /// and the text atlas. Fails unless `scale` is finite and above 0.
     pub fn set_render_scale(&mut self, scale: f32) -> crate::Result<()> {
         let device = super::render_scale::validate(scale)?;
         if self.render_scale.1 != device {
@@ -537,8 +538,20 @@ impl GpuCompositionRenderer {
     /// textures this renderer exclusively owns instead of waiting for them to be garbage collected.
     /// Retains the shared text atlas (64 MiB once allocated) and cached glyphs.
     pub fn release_resources(&mut self) {
+        self.abandon_open_frame();
         self.graph.release();
-        self.bind_sequence += 1;
+        self.media_texture_cache.destroy_all();
+    }
+
+    /// `release_resources`, keeping the programs of the renderer's own shaders, and dropping the
+    /// warnings and node timing not yet taken, for a render of another composition whose media
+    /// may differ under the same names.
+    #[cfg(feature = "render")]
+    pub(crate) fn release_keeping_programs(&mut self) {
+        self.abandon_open_frame();
+        self.graph.release_keeping_programs();
+        self.graph.take_diagnostics();
+        self.graph.take_node_timing();
         self.media_texture_cache.destroy_all();
     }
 
@@ -560,8 +573,8 @@ impl GpuCompositionRenderer {
             media_textures = self.media_texture_cache.textures.len(),
             "reset recorded composition"
         );
+        self.abandon_open_frame();
         self.graph.reset();
-        self.bind_sequence += 1;
         self.output_format = output_format;
         self.media_texture_cache.evict();
     }
@@ -579,42 +592,24 @@ impl GpuCompositionRenderer {
         let frame = frame.into();
         let span = tracing::trace_span!(target: "lumen_render", "render frame", frame);
         let _entered = span.enter();
-        let bound = self.bind_frame(composition, frame, media, target)?;
-        self.upload_frame(&bound)?;
-        self.submit_frame(&bound)
+        self.bind_frame(composition, frame, media, target)?
+            .upload()?
+            .submit()
     }
 
     /// Records `frame` for `target`: the first of [`Self::render`]'s stages, which
-    /// [`Self::upload_frame`] and [`Self::submit_frame`] finish, for hosts that time them apart.
-    /// Only the frame recorded last can be uploaded and submitted.
+    /// [`BoundFrame::upload`] and [`UploadedFrame::submit`] finish, for hosts that time them
+    /// apart. The frame holds the renderer until it is submitted, and dropping it before then
+    /// abandons it. A frame a panic or a leak left unsubmitted is abandoned here.
     pub fn bind_frame<M: MediaStore>(
         &mut self,
         composition: &Composition,
         frame: impl Into<f64>,
         media: &M,
         target: RenderTarget,
-    ) -> crate::Result<BoundFrame> {
-        let external = match target {
-            RenderTarget::Owned => None,
-            RenderTarget::External(external) => {
-                let texture = external.texture_arc();
-                self.graph.set_external(external);
-                Some(texture)
-            }
-        };
-        let bound = self.record(composition, frame.into(), media);
-        self.graph.take_external();
-        let mut bound = bound?;
-        bound.external = external;
-        Ok(bound)
-    }
-
-    fn record<M: MediaStore>(
-        &mut self,
-        composition: &Composition,
-        frame: f64,
-        media: &M,
-    ) -> crate::Result<BoundFrame> {
+    ) -> crate::Result<BoundFrame<'_>> {
+        self.abandon_open_frame();
+        let frame = frame.into();
         if !(frame.is_finite() && frame >= 0.0) {
             return Err(RenderError::FrameOutOfRange {
                 frame: frame.max(0.0) as u32,
@@ -622,8 +617,31 @@ impl GpuCompositionRenderer {
             }
             .into());
         }
-        self.bind_sequence += 1;
-        let bound = self.graph.record(super::frame_graph::RecordInput {
+        self.graph.set_external(match target {
+            RenderTarget::Owned => None,
+            RenderTarget::External(external) => Some(external),
+        });
+        self.frame_open = true;
+        let open = OpenFrame(self);
+        let text = open.0.record(composition, frame, media)?;
+        Ok(BoundFrame { open, text })
+    }
+
+    /// Abandons the frame bound and not submitted, if there is one.
+    fn abandon_open_frame(&mut self) {
+        if std::mem::take(&mut self.frame_open) {
+            self.graph.abandon_frame();
+            self.media_texture_cache.evict();
+        }
+    }
+
+    fn record<M: MediaStore>(
+        &mut self,
+        composition: &Composition,
+        frame: f64,
+        media: &M,
+    ) -> crate::Result<TextUploads> {
+        self.graph.record(super::frame_graph::RecordInput {
             composition,
             frame,
             media: Some(media),
@@ -649,31 +667,16 @@ impl GpuCompositionRenderer {
             renderer: &self.renderer,
             #[cfg(feature = "ffmpeg")]
             importer: &mut self.gpu_media_importer,
-        });
-        let mut bound = bound.inspect_err(|_| {
-            self.graph.abandon_frame();
-            self.media_texture_cache.evict();
-        })?;
-        bound.sequence = self.bind_sequence;
-        Ok(bound)
+        })
     }
 
-    /// Writes what `bound` recorded to the GPU.
-    pub fn upload_frame(&mut self, bound: &BoundFrame) -> crate::Result<()> {
-        self.check_latest(bound)?;
-        let result = self.graph.upload(bound, self.text_atlas_texture.as_deref());
-        self.media_texture_cache.evict();
-        result
-    }
-
-    /// Submits the frame `bound` recorded, once [`Self::upload_frame`] has written it.
-    pub fn submit_frame(&mut self, bound: &BoundFrame) -> crate::Result<RenderedFrame> {
-        self.check_latest(bound)?;
+    /// Submits the frame recorded last, once it is uploaded.
+    fn submit_recorded(&mut self) -> crate::Result<RenderedFrame> {
         let output = self.graph.output().ok_or_else(|| RenderError::Internal {
             details: "no recorded frame".to_string(),
         })?;
-        let texture = match &bound.external {
-            Some(external) => Arc::clone(external),
+        let texture = match self.graph.external_texture() {
+            Some(external) => external,
             None => Arc::clone(self.graph.recorder.texture(output.tex)),
         };
         let submission = self
@@ -682,6 +685,7 @@ impl GpuCompositionRenderer {
             .submit()
             .map_err(super::frame_graph::gpu_error)?;
         self.graph.finish_frame();
+        self.frame_open = false;
         Ok(RenderedFrame {
             raster: RasterHandle {
                 texture,
@@ -689,16 +693,6 @@ impl GpuCompositionRenderer {
             },
             submission,
         })
-    }
-
-    fn check_latest(&self, bound: &BoundFrame) -> crate::Result<()> {
-        if bound.sequence != self.bind_sequence {
-            return Err(RenderError::Internal {
-                details: "stale recorded frame; record it again".to_string(),
-            }
-            .into());
-        }
-        Ok(())
     }
 
     pub fn gpu_renderer(&self) -> &lumen_gpu::Renderer {
@@ -730,6 +724,36 @@ impl GpuCompositionRenderer {
             ),
         }
         .into())
+    }
+}
+
+impl<'r> BoundFrame<'r> {
+    /// Writes what the frame recorded to the GPU. A failure abandons the frame.
+    pub fn upload(self) -> crate::Result<UploadedFrame<'r>> {
+        let Self { open, text } = self;
+        let renderer = &mut *open.0;
+        let uploaded = renderer
+            .graph
+            .upload(&text, renderer.text_atlas_texture.as_deref());
+        renderer.media_texture_cache.evict();
+        uploaded?;
+        Ok(UploadedFrame(open))
+    }
+}
+
+impl UploadedFrame<'_> {
+    /// Submits the frame. A failure abandons it.
+    pub fn submit(self) -> crate::Result<RenderedFrame> {
+        self.0.0.submit_recorded()
+    }
+}
+
+impl Drop for OpenFrame<'_> {
+    fn drop(&mut self) {
+        // A panic leaves the frame open for the next bind to abandon, so cleanup can't panic again.
+        if !std::thread::panicking() {
+            self.0.abandon_open_frame();
+        }
     }
 }
 

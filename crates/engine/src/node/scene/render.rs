@@ -24,16 +24,9 @@ use crate::node::OutputPort;
 use crate::node::{Deferred, DelegateEvalContext, DelegateEvaluable, required_input};
 use std::borrow::Cow;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/angle.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("scene.wgsl")
-);
-const RESOLVE_SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("resolve.wgsl")
-);
-const DEPTH_SHADER: &str = include_str!("depth.wgsl");
+pub(crate) const SHADER: &str = wgsl!(angle, color, "scene.wgsl");
+const RESOLVE_SHADER: &str = wgsl!(color, "resolve.wgsl");
+const DEPTH_SHADER: &str = wgsl!("depth.wgsl");
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// What the views through the lens are summed in, so that adding many loses no precision.
 const SUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;

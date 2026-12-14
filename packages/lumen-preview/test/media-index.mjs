@@ -104,6 +104,8 @@ const expected = {
     alpha: true,
   },
   "long.webm": { frames: 1800, fps: 30, size: [64, 36, 64, 36], color: bt709 },
+  // The first second of vp9.webm with Vorbis sound.
+  "vorbis.webm": { frames: 30, fps: 30, size: [64, 36, 64, 36], color: bt709 },
 };
 
 /** Rounds half away from zero, as the index does. */
@@ -287,6 +289,15 @@ for (const variant of ["lumen_wasm", "lumen_wasm_2d"]) {
       error instanceof LumenMediaError &&
       error.code === "no_audio_track" &&
       error.found === "video",
+  );
+  // The picture of vorbis.webm plays; asking for its sound names the track the index left out.
+  await assert.rejects(
+    probe("vorbis.webm"),
+    (error) =>
+      error instanceof LumenMediaError &&
+      error.code === "track_not_decodable" &&
+      error.found === "video" &&
+      error.message === "unsupported audio track: WebM audio other than Opus",
   );
 
   for (const name of Object.keys(expected)) {

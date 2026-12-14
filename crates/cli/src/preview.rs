@@ -16,7 +16,8 @@ use image::{
 };
 use lumen_engine::gpu::{DEFAULT_MAX_TEXT_GLYPHS, MAX_TEXT_GLYPHS_CEILING};
 use lumen_engine::render::{
-    CancelToken, DEFAULT_JPEG_QUALITY, FrameRange, ImageRender, OutputFormat, RenderOutput,
+    CancelToken, DEFAULT_JPEG_QUALITY, FrameRange, GpuSettings, ImageRender, OutputFormat,
+    RenderOutput, RendererConfig,
 };
 
 use crate::{
@@ -211,8 +212,18 @@ pub(crate) fn preview(args: &PreviewArgs) -> Result<()> {
     let frames = sample_frames(range, args.count);
 
     let media_store = args.source.media_store()?.explaining_missing_sources();
-    let mut render = ImageRender::open(&composition, media_store, &output, CancelToken::new())?;
-    render.set_max_text_glyphs(args.max_text_glyphs as usize);
+    let renderer = RendererConfig {
+        gpu: GpuSettings::from_env(),
+        max_text_glyphs: args.max_text_glyphs as usize,
+        ..RendererConfig::default()
+    };
+    let mut render = ImageRender::open(
+        &composition,
+        media_store,
+        &renderer,
+        &output,
+        CancelToken::new(),
+    )?;
     render.render_only(frames)?;
 
     let mut sheet = RgbImage::from_pixel(layout.width, layout.height, BACKGROUND);

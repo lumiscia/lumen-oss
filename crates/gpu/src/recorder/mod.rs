@@ -26,7 +26,7 @@ pub use program::{
     DEPTH_FORMAT, DepthTest, LayoutEntry, LayoutKind, MAX_EXTRA_TARGETS, PipelineOverrides,
     RenderTargetSpec,
 };
-use program::{ProgramEntry, ProgramKey};
+use program::{ProgramEntry, ProgramKey, StaticShader};
 
 type Result<T, E = FrameError> = std::result::Result<T, E>;
 
@@ -268,6 +268,8 @@ pub struct RecorderStats {
     pub bind_group_hits: u64,
     pub bind_group_misses: u64,
     pub programs_created: u64,
+    /// Shader modules created for successfully built programs.
+    pub shader_modules_created: u64,
     pub textures_created: u64,
     pub clears: u64,
     pub uniform_bytes: u64,
@@ -282,6 +284,8 @@ pub struct RecorderStats {
 }
 
 pub struct Recorder {
+    #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+    pipeline_cache: Option<wgpu::PipelineCache>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     frame: u64,
@@ -297,9 +301,9 @@ pub struct Recorder {
     largest_texture: Size,
     programs: Vec<Option<ProgramEntry>>,
     program_keys: foldhash::HashMap<ProgramKey, ProgramRef>,
-    /// Programs by what they're built from. A `'static` shader isn't guaranteed one address, so
-    /// a second key for the same program finds it here.
-    program_contents: foldhash::HashMap<String, ProgramRef>,
+    /// Programs of `'static` shaders by their source. A `'static` shader isn't guaranteed one
+    /// address, so a second key for the same program finds it here.
+    static_shaders: foldhash::HashMap<&'static str, StaticShader>,
     /// The values programs are built with for the pipeline-overridable constants they declare.
     overrides: PipelineOverrides,
     samplers: Vec<(u64, wgpu::Sampler)>,
@@ -315,11 +319,35 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Records on the renderer's device with its cache of built-in pipelines.
+    pub fn for_renderer(renderer: &crate::Renderer) -> Self {
+        let recorder = Self::new(renderer.device.clone(), renderer.queue.clone());
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        let recorder = Self {
+            pipeline_cache: renderer.pipeline_cache.clone(),
+            ..recorder
+        };
+        recorder
+    }
+
+    fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        {
+            self.pipeline_cache.as_ref()
+        }
+        #[cfg(not(all(target_os = "linux", feature = "pipeline-cache")))]
+        {
+            None
+        }
+    }
+
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let limits = device.limits();
         Self {
             device,
             queue,
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_cache: None,
             frame: 0,
             entries: Vec::new(),
             free_slots: Vec::new(),
@@ -331,7 +359,7 @@ impl Recorder {
             largest_texture: Size::new(0, 0),
             programs: Vec::new(),
             program_keys: foldhash::HashMap::default(),
-            program_contents: foldhash::HashMap::default(),
+            static_shaders: foldhash::HashMap::default(),
             overrides: &[],
             samplers: Vec::new(),
             buffers: Vec::new(),
@@ -584,6 +612,15 @@ impl Recorder {
     /// samplers and bump buffers. Refs taken before this are no longer valid, so nothing may
     /// still be retained or recorded, and the next frame starts from nothing.
     pub fn release_all(&mut self) {
+        self.release_keeping_programs();
+        self.programs = Vec::new();
+        self.program_keys = foldhash::HashMap::default();
+        self.static_shaders = foldhash::HashMap::default();
+    }
+
+    /// [`Self::release_all`], keeping the programs of `'static` shaders, whose refs stay valid.
+    /// Runtime shaders' programs go with the rest.
+    pub fn release_keeping_programs(&mut self) {
         for entry in self.entries.drain(..).flatten() {
             if Arc::strong_count(&entry.texture) == 1 {
                 entry.texture.destroy();
@@ -597,9 +634,14 @@ impl Recorder {
         self.pool_bytes = 0;
         self.adopted_bytes = 0;
         self.frame_textures = Vec::new();
-        self.programs = Vec::new();
-        self.program_keys = foldhash::HashMap::default();
-        self.program_contents = foldhash::HashMap::default();
+        for program in &mut self.programs {
+            if program.as_ref().is_some_and(|program| program.dynamic) {
+                *program = None;
+            }
+        }
+        let programs = &self.programs;
+        self.program_keys
+            .retain(|_, program| programs[program.0 as usize].is_some());
         self.samplers = Vec::new();
         self.buffers = Vec::new();
         self.uniforms.release();

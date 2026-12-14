@@ -5,7 +5,7 @@ pub(in crate::demux) struct OpusHead {
     pub pre_skip: u32,
 }
 
-/// RFC 7845 §5.1, channel mapping family 0.
+/// RFC 7845 §5.1. Only channel mapping family 0 with one or two channels is supported.
 pub(in crate::demux) fn opus_head(head: &[u8]) -> Result<OpusHead> {
     if !head.starts_with(b"OpusHead") || head.len() < 19 {
         return Err(Error::Invalid("OpusHead"));
@@ -14,7 +14,13 @@ pub(in crate::demux) fn opus_head(head: &[u8]) -> Result<OpusHead> {
         return Err(Error::Unsupported("OpusHead major version"));
     }
     let channels = u32::from(head[9]);
-    if head[18] != 0 || !(1..=2).contains(&channels) {
+    if channels == 0 || (head[18] == 0 && channels > 2) {
+        return Err(Error::Invalid("OpusHead channel count"));
+    }
+    if head[18] != 0 {
+        if head.len() < 21 + channels as usize {
+            return Err(Error::Invalid("OpusHead channel mapping"));
+        }
         return Err(Error::Unsupported("Opus other than mono or stereo"));
     }
     Ok(OpusHead {

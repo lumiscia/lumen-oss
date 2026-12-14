@@ -1,6 +1,18 @@
-use super::boxes::{find, get, wide, word};
-use crate::demux::{Error, MAX_PACKETS, Packet, Result, Track, rescale};
+use super::boxes::{children, find, get, wide, word};
+use crate::demux::{Error, MAX_PACKETS, Result, rescale};
+use std::ops::Range;
 
+/// `mvhd` and `mdhd` share their layout up to the timescale.
+pub(super) fn timescale(full_box: &[u8]) -> Result<u32> {
+    let at = if full_box.first() == Some(&1) { 20 } else { 12 };
+    match word(full_box, at)? {
+        0 => Err(Error::Invalid("zero timescale")),
+        scale => Ok(scale),
+    }
+}
+
+// Sample tables alone only check the edit list.
+#[cfg_attr(not(feature = "demux"), expect(dead_code))]
 pub(super) struct Edit {
     pub(super) start: i64,
     /// Added to media time to get presentation time.
@@ -40,7 +52,7 @@ pub(super) fn edit(trak: &[u8], movie_scale: u32, scale: u32) -> Result<Edit> {
             )
         };
         let length = i64::try_from(length).map_err(|_| Error::Invalid("edit duration"))?;
-        let length = rescale(length, scale.into(), movie_scale.into())?;
+        let length = rescale(length, movie_scale.into(), scale.into())?;
         if media_time == -1 && i == 0 && count > 1 {
             gap = length;
             continue;
@@ -92,13 +104,24 @@ fn runs(table: &[u8], n: usize) -> Result<impl Iterator<Item = u32>> {
     }))
 }
 
-pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) -> Result<()> {
+/// One sample from a track's sample tables, in decode order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub bytes: Range<u64>,
+    /// Ticks from this sample's decode time to the next one's.
+    pub duration: u32,
+    /// Ticks from decode to presentation time, from `ctts`, read as signed for either version.
+    pub composition_offset: i32,
+    /// Decoding can start here without earlier samples.
+    pub key: bool,
+}
+
+/// The number of samples in `stsz`.
+pub(super) fn sample_count(table: &[u8], file_len: u64) -> Result<usize> {
     if find(table, b"stz2")?.is_some() {
         return Err(Error::Unsupported("compact sample sizes (stz2)"));
     }
-    let sizes = get(table, b"stsz")?;
-    let fixed = word(sizes, 4)?;
-    let n = word(sizes, 8)? as usize;
+    let n = word(get(table, b"stsz")?, 8)? as usize;
     if n == 0 {
         return Err(Error::Invalid("track has no samples"));
     }
@@ -108,6 +131,20 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
     if n as u64 > file_len {
         return Err(Error::Invalid("more samples than file bytes"));
     }
+    Ok(n)
+}
+
+/// Passes each sample of an `stbl` box to `each`, in decode order, after checking that `stsz`,
+/// `stts`, `ctts`, `stss`, `stsc` and the chunk offsets agree. Only the first sample description
+/// may be referenced.
+pub(super) fn for_each_sample(
+    table: &[u8],
+    file_len: u64,
+    mut each: impl FnMut(Sample) -> Result<()>,
+) -> Result<()> {
+    let n = sample_count(table, file_len)?;
+    let sizes = get(table, b"stsz")?;
+    let fixed = word(sizes, 4)?;
     if fixed == 0 && sizes.len().saturating_sub(12) / 4 < n {
         return Err(Error::Truncated);
     }
@@ -119,6 +156,14 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
         }
     };
     let mut durations = runs(get(table, b"stts")?, n)?;
+    // FFmpeg can use a later offset table while this walk reads the first.
+    let mut offset_tables = 0;
+    for child in children(table) {
+        offset_tables += usize::from(&child?.0 == b"ctts");
+    }
+    if offset_tables > 1 {
+        return Err(Error::Invalid("several ctts boxes"));
+    }
     let mut offsets = find(table, b"ctts")?.map(|t| runs(t, n)).transpose()?;
     let mut sync = find(table, b"stss")?
         .map(rows::<4>)
@@ -146,9 +191,8 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
             "sample-to-chunk table must start at chunk 1",
         ));
     }
-    track.packets.reserve_exact(n);
     let mut per_chunk = 0;
-    let mut dts = shift;
+    let mut i = 0;
     for (chunk, mut offset) in (1u64..).zip(chunk_offsets) {
         if let Some(row) = layout.next_if(|row| word(*row, 0).ok() == Some(chunk as u32)) {
             per_chunk = word(row, 4)?;
@@ -163,7 +207,6 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
             }
         }
         for _ in 0..per_chunk {
-            let i = track.packets.len();
             if i == n {
                 return Err(Error::Invalid("chunks hold more samples than stsz"));
             }
@@ -172,35 +215,22 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
                 .checked_add(size.into())
                 .filter(|&end| end <= file_len && size > 0)
                 .ok_or(Error::Invalid("sample outside the file"))?;
-            let duration = durations.next().ok_or(Error::Truncated)?;
-            let delta = offsets.as_mut().map_or(0, |o| o.next().unwrap_or(0) as i32);
-            let key = match sync.as_mut() {
-                None => true,
-                Some(rows) => rows
-                    .next_if(|row| u32::from_be_bytes(**row) as usize == i + 1)
-                    .is_some(),
-            };
-            let pts = dts
-                .checked_add(delta.into())
-                .ok_or(Error::Invalid("timestamp out of range"))?;
-            let packet_end = pts
-                .checked_add(duration.into())
-                .ok_or(Error::Invalid("timestamp out of range"))?;
-            track.duration = track.duration.max(packet_end);
-            track.packets.push(Packet {
+            i += 1;
+            each(Sample {
                 bytes: offset..end,
-                alpha: None,
-                pts,
-                duration,
-                key,
-            });
+                duration: durations.next().ok_or(Error::Truncated)?,
+                composition_offset: offsets.as_mut().map_or(0, |o| o.next().unwrap_or(0) as i32),
+                key: match sync.as_mut() {
+                    None => true,
+                    Some(rows) => rows
+                        .next_if(|row| u32::from_be_bytes(**row) as usize == i)
+                        .is_some(),
+                },
+            })?;
             offset = end;
-            dts = dts
-                .checked_add(duration.into())
-                .ok_or(Error::Invalid("timestamp out of range"))?;
         }
     }
-    if track.packets.len() != n {
+    if i != n {
         return Err(Error::Invalid("chunks hold fewer samples than stsz"));
     }
     if layout.next().is_some() {
@@ -208,16 +238,6 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
     }
     if sync.is_some_and(|mut rows| rows.next().is_some()) {
         return Err(Error::Invalid("sync sample table order"));
-    }
-    // The shortest step is the base cadence of a clip with dropped frames.
-    if track.codec.is_video() {
-        let step = track
-            .packets
-            .iter()
-            .map(|p| p.duration)
-            .filter(|&d| d > 0)
-            .min();
-        track.frame_duration = step;
     }
     Ok(())
 }

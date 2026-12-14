@@ -1,6 +1,6 @@
 //! Plays an [`AudioPlan`] from its sources: [`AudioMixer`] reads them through a [`MediaStore`] as
-//! a render goes, and [`PlanMixer`] holds them decoded whole, as the browser preview does. Both
-//! play each segment with [`play_segment`], so they mix alike.
+//! a render goes, and [`PlanMixer`] holds them decoded, whole or as the excerpts its plan plays,
+//! as the browser preview does. Both play each segment with [`play_segment`], so they mix alike.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     composition::Composition,
     error::MediaError,
-    media::{AssetKind, MediaIdentity, MediaStore, resolve_as},
+    media::{AssetKind, MediaIdentity, MediaStore},
 };
 
 /// Samples each clip ramps over at its start and end, and where a window cuts it, so it never
@@ -32,6 +32,8 @@ const MAX_BLOCKS: usize = 64;
 /// Spooled blocks kept in memory across all spools, about 20 seconds of audio. The rest go to a
 /// temporary file.
 const SPOOL_MEMORY_BLOCKS: usize = 256;
+/// Excerpts of one source closer than this, a second, are decoded as one.
+const WINDOW_JOIN_FRAMES: u64 = super::AUDIO_SAMPLE_RATE as u64;
 
 /// A cached block: its source, the id of the spool it was read from if any, and its index.
 type BlockKey = (String, Option<u64>, u64);
@@ -150,7 +152,7 @@ impl<'a, P: MediaStore> AudioMixer<'a, P> {
 
     /// Resolves `source` again, and forgets what was read of it if its identity changed.
     fn resolve(&mut self, source: &str) -> crate::Result<()> {
-        let (identity, resolver) = resolve_as::<dyn AudioResolver>(self.provider, source)?;
+        let (identity, resolver) = self.provider.audio(source)?;
         if self
             .resolvers
             .get(source)
@@ -450,6 +452,8 @@ fn clamp_mix(samples: &mut [f32]) {
 pub trait PlanSource {
     /// The stereo frame, or silence beyond the source.
     fn frame(&self, at: usize) -> [f32; 2];
+    /// How many frames it holds.
+    fn frames(&self) -> usize;
 }
 
 impl PlanSource for Vec<f32> {
@@ -459,16 +463,59 @@ impl PlanSource for Vec<f32> {
         }
         [self[at * AUDIO_CHANNELS], self[at * AUDIO_CHANNELS + 1]]
     }
+
+    fn frames(&self) -> usize {
+        self.len() / AUDIO_CHANNELS
+    }
+}
+
+/// Source samples `[start, end)`, held from `samples`, which may end sooner.
+struct Window<S> {
+    start: u64,
+    end: u64,
+    samples: S,
+}
+
+/// What a [`PlanMixer`] holds of a source.
+enum Held<S> {
+    Whole(S),
+    /// Of a source `frames` long, the windows decoded so far, apart and in order. Elsewhere it
+    /// is silent.
+    Windows {
+        frames: u64,
+        windows: Vec<Window<S>>,
+    },
+}
+
+impl<S: PlanSource> Held<S> {
+    fn frame(&self, at: u64) -> [f32; 2] {
+        match self {
+            Self::Whole(samples) => usize::try_from(at).map_or([0.0; 2], |at| samples.frame(at)),
+            Self::Windows { windows, .. } => {
+                let after = windows.partition_point(|window| window.start <= at);
+                match after.checked_sub(1).map(|index| &windows[index]) {
+                    Some(window) if at < window.end => {
+                        window.samples.frame((at - window.start) as usize)
+                    }
+                    _ => [0.0; AUDIO_CHANNELS],
+                }
+            }
+        }
+    }
 }
 
 /// Plays a whole [`AudioPlan`] from sources held decoded in memory, as interleaved stereo at
 /// [`super::AUDIO_SAMPLE_RATE`]. The browser preview mixes with it, so it mixes as
-/// [`AudioMixer`] does, and a range mixes alike in one call or split across several.
+/// [`AudioMixer`] does, and a range mixes alike in one call or split across several. A source is
+/// held whole, or as just the windows of it the plan reads, which [`Self::missing_windows`] names.
 pub struct PlanMixer<S = Vec<f32>> {
     plan: AudioPlan,
     /// The samples each segment of the plan plays, first to last.
     spans: SpanIndex,
-    sources: HashMap<String, S>,
+    /// The source samples the plan reads, as `[start, end)` windows by source, apart and in
+    /// order. They may run past the end of a source.
+    wanted: HashMap<String, Vec<[u64; 2]>>,
+    sources: HashMap<String, Held<S>>,
 }
 
 impl<S> Default for PlanMixer<S> {
@@ -476,13 +523,15 @@ impl<S> Default for PlanMixer<S> {
         Self {
             plan: AudioPlan::default(),
             spans: SpanIndex::new([]),
+            wanted: HashMap::new(),
             sources: HashMap::new(),
         }
     }
 }
 
 impl<S: PlanSource> PlanMixer<S> {
-    /// Plays `plan` from now on, and returns whether it differs from the one before.
+    /// Plays `plan` from now on, and returns whether it differs from the one before. Held windows
+    /// it reads none of are dropped, and the rest play until the windows it wants replace them.
     pub fn set_plan(&mut self, plan: AudioPlan) -> bool {
         // Locations belong to diagnostics. An edit to a label must not restart playback.
         for (old, new) in self.plan.voices.iter_mut().zip(&plan.voices) {
@@ -495,7 +544,17 @@ impl<S: PlanSource> PlanMixer<S> {
             let start = segment.start as f64;
             (start, start + segment.frames as f64 - 1.0)
         }));
+        self.wanted = plan.source_windows();
         self.plan = plan;
+        for (id, held) in &mut self.sources {
+            if let Held::Windows { frames, windows } = held {
+                let wanted: Vec<_> = Self::wanted_windows(&self.wanted, id, *frames).collect();
+                windows.retain(|window| {
+                    let after = wanted.partition_point(|pair| pair[1] <= window.start);
+                    wanted.get(after).is_some_and(|pair| pair[0] < window.end)
+                });
+            }
+        }
         true
     }
 
@@ -503,14 +562,71 @@ impl<S: PlanSource> PlanMixer<S> {
         &self.plan
     }
 
-    /// Holds `samples`, interleaved stereo, as source `id`, replacing what it held. A last odd
-    /// sample is ignored.
+    /// Holds `samples`, interleaved stereo, as the whole of source `id`, replacing what it held.
+    /// A last odd sample is ignored.
     pub fn set_source(&mut self, id: String, samples: S) {
-        self.sources.insert(id, samples);
+        self.sources.insert(id, Held::Whole(samples));
     }
 
-    pub fn source(&self, id: &str) -> Option<&S> {
-        self.sources.get(id)
+    /// Holds nothing yet of source `id`, which is `frames` long, replacing what it held. The
+    /// windows [`Self::missing_windows`] names arrive with [`Self::add_window`].
+    pub fn open_source(&mut self, id: String, frames: u64) {
+        let windows = Vec::new();
+        self.sources.insert(id, Held::Windows { frames, windows });
+    }
+
+    /// Holds `samples` as source samples `[start, end)` of `id`, in place of the windows it
+    /// overlaps, if the plan reads that very window. Returns whether it was held.
+    pub fn add_window(&mut self, id: &str, start: u64, end: u64, samples: S) -> bool {
+        let Some(Held::Windows { frames, windows }) = self.sources.get_mut(id) else {
+            return false;
+        };
+        if !Self::wanted_windows(&self.wanted, id, *frames).any(|window| window == [start, end]) {
+            return false;
+        }
+        windows.retain(|window| window.end <= start || end <= window.start);
+        let at = windows.partition_point(|window| window.start < start);
+        let window = Window {
+            start,
+            end,
+            samples,
+        };
+        windows.insert(at, window);
+        true
+    }
+
+    /// The windows of open source `id` that the plan reads and that aren't held, as `[start,
+    /// end)` source samples in order.
+    pub fn missing_windows(&self, id: &str) -> Vec<[u64; 2]> {
+        let Some(Held::Windows { frames, windows }) = self.sources.get(id) else {
+            return Vec::new();
+        };
+        let held = |[start, end]: [u64; 2]| {
+            (windows.iter()).any(|window| window.start == start && window.end == end)
+        };
+        (Self::wanted_windows(&self.wanted, id, *frames))
+            .filter(|&window| !held(window))
+            .collect()
+    }
+
+    /// The length of source `id` in frames, whatever of it is held.
+    pub fn source_frames(&self, id: &str) -> Option<u64> {
+        self.sources.get(id).map(|held| match held {
+            Held::Whole(samples) => samples.frames() as u64,
+            Held::Windows { frames, .. } => *frames,
+        })
+    }
+
+    /// The frames held of source `id`.
+    #[cfg(test)]
+    pub(super) fn held_frames(&self, id: &str) -> usize {
+        match self.sources.get(id) {
+            Some(Held::Whole(samples)) => samples.frames(),
+            Some(Held::Windows { windows, .. }) => {
+                windows.iter().map(|window| window.samples.frames()).sum()
+            }
+            None => 0,
+        }
     }
 
     /// Drops source `id`, whose voices then play silent.
@@ -541,7 +657,7 @@ impl<S: PlanSource> PlanMixer<S> {
             let last = end.min(segment.start + segment.frames) - segment.start;
             let read = |at: i64| {
                 Ok::<_, Infallible>(
-                    usize::try_from(at)
+                    u64::try_from(at)
                         .map(|at| source.frame(at).map(f64::from))
                         .unwrap_or_default(),
                 )
@@ -569,6 +685,88 @@ impl<S: PlanSource> PlanMixer<S> {
         }
         clamp_mix(&mut output);
         output
+    }
+    /// The windows of `wanted` for source `id`, cut to its `frames`.
+    fn wanted_windows<'a>(
+        wanted: &'a HashMap<String, Vec<[u64; 2]>>,
+        id: &str,
+        frames: u64,
+    ) -> impl Iterator<Item = [u64; 2]> + 'a {
+        (wanted.get(id).into_iter().flatten())
+            .map(move |&[start, end]| [start, end.min(frames)])
+            .filter(|[start, end]| start < end)
+    }
+}
+
+impl AudioPlan {
+    /// The source samples each source's voices read over the whole plan, interpolation taps
+    /// included, as `[start, end)` windows in order, joined where they are closer than
+    /// [`WINDOW_JOIN_FRAMES`].
+    fn source_windows(&self) -> HashMap<String, Vec<[u64; 2]>> {
+        let mut reads: HashMap<&str, Vec<[u64; 2]>> = HashMap::new();
+        for segment in &self.segments {
+            let voice = &self.voices[segment.voice];
+            let first = segment.from.max(segment.position);
+            let last = segment.to.min(segment.position + segment.frames as f64);
+            if first.partial_cmp(&last) != Some(std::cmp::Ordering::Less) {
+                continue;
+            }
+            for [start, end] in voice.source_windows(first, last) {
+                let (start, end) = (start.floor().max(0.0) as u64, end.ceil().max(0.0) as u64);
+                if start < end {
+                    reads.entry(&voice.source).or_default().push([start, end]);
+                }
+            }
+        }
+        reads
+            .into_iter()
+            .map(|(source, mut windows)| {
+                windows.sort_unstable();
+                let mut joined: Vec<[u64; 2]> = Vec::with_capacity(windows.len());
+                for [start, end] in windows {
+                    match joined.last_mut() {
+                        Some(last) if start <= last[1].saturating_add(WINDOW_JOIN_FRAMES) => {
+                            last[1] = last[1].max(end);
+                        }
+                        _ => joined.push([start, end]),
+                    }
+                }
+                (source.to_string(), joined)
+            })
+            .collect()
+    }
+}
+
+impl AudioVoice {
+    /// The source samples this voice reads, taps included, for clip positions `[first, last)`: one
+    /// `[start, end)` range, or two where a loop wraps round, all of a loop read once over.
+    fn source_windows(&self, first: f64, last: f64) -> Vec<[f64; 2]> {
+        let Some(length) = self.range_length.filter(|_| self.loops) else {
+            // Unlooped, the source position moves one way, so the ends read the furthest.
+            let (from, from_next, _) = source_taps(self, first);
+            let (to, to_next, _) = source_taps(self, last);
+            return vec![[from.min(to) as f64, (from_next.max(to_next) + 1) as f64]];
+        };
+        // As `source_taps` reads a loop, unwrapped: forwards `along`, backwards `length - 1 - along`,
+        // with a frame or two to spare for rounding unwrapped.
+        let (a, b) = (first * self.speed, last * self.speed);
+        let (low, high) = if self.reverse {
+            (length - 1.0 - b, length - 1.0 - a)
+        } else {
+            (a, b)
+        };
+        let (low, high) = (low.floor() - 2.0, high.floor() + 4.0);
+        let start = self.source_start;
+        if high - low >= length {
+            return vec![[start, start + length]];
+        }
+        let from = low.rem_euclid(length);
+        let to = from + (high - low);
+        if to <= length {
+            vec![[start + from, start + to]]
+        } else {
+            vec![[start + from, start + length], [start, start + to - length]]
+        }
     }
 }
 

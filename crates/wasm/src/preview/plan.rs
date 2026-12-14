@@ -1,7 +1,7 @@
 //! What the playhead and the decode-ahead window need: the frames the media store keeps, the
 //! frames played after the playhead, and the media to load for them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use lumen_engine::media::{FrameRequirements, VideoFrameRequirement, collect_frame_requirements};
 use serde::Serialize;
@@ -34,6 +34,7 @@ impl PreviewState {
         let protected = self
             .composition
             .as_ref()
+            .filter(|_| self.reads_frames)
             .and_then(|composition| {
                 collect_frame_requirements(composition, media, self.current_frame).ok()
             })
@@ -58,7 +59,8 @@ impl PreviewState {
         } else {
             end - first
         };
-        (0..remaining.min(i64::from(self.lookahead))).map(move |offset| {
+        let lookahead = if self.reads_frames { self.lookahead } else { 0 };
+        (0..remaining.min(i64::from(lookahead))).map(move |offset| {
             let position = first + offset;
             if position >= end {
                 (start + (position - start).rem_euclid(end - start)) as u32
@@ -69,8 +71,9 @@ impl PreviewState {
     }
 
     /// What to load for the playhead and decode ahead of it. Records the window's video frames in
-    /// the media store, so eviction keeps them. A frame whose requirements can't be collected yet
-    /// ends the window.
+    /// the media store, which keeps them and makes room for them before they're loaded. A frame
+    /// whose requirements can't be collected yet ends the window. Video frames that wouldn't fit
+    /// the cache beside the playhead's aren't asked for.
     pub(super) fn plan(&self, media: &WasmMediaStore) -> Result<FramePlan, JsValue> {
         let composition = self
             .composition
@@ -78,20 +81,11 @@ impl PreviewState {
             .ok_or_else(|| JsValue::from_str("composition not loaded"))?;
         let now = collect_frame_requirements(composition, media, self.current_frame)
             .map_err(|error| js_error(&error))?;
-        let mut window: HashMap<String, HashMap<u32, u32>> = HashMap::new();
-        let mut steps = Vec::new();
-        for (step, frame) in (1..).zip(self.decode_ahead_frames()) {
-            let Ok(requirements) = collect_frame_requirements(composition, media, frame) else {
-                break;
-            };
-            for video in &requirements.videos {
-                let frames = window.entry(video.stream_id.clone()).or_default();
-                for frame in &video.frames {
-                    frames.entry(*frame).or_insert(step);
-                }
-            }
-            steps.push(requirements);
-        }
+        let mut steps: Vec<_> = self
+            .decode_ahead_frames()
+            .map_while(|frame| collect_frame_requirements(composition, media, frame).ok())
+            .collect();
+        let window = media.fit_video_frames(&now.videos, &mut steps);
         // Regroup only an uninterrupted reverse run. The eviction order still follows playback.
         if !steps.is_empty()
             && plays_backwards(&now, &steps)
@@ -100,7 +94,6 @@ impl PreviewState {
             let cut_off = steps.len() == self.lookahead as usize;
             group_reverse_runs(&mut steps, cut_off);
         }
-        media.set_decode_ahead(window).map_err(JsValue::from_str)?;
 
         let mut planned = Planned::default();
         let now = planned.missing(media, now);
@@ -109,6 +102,9 @@ impl PreviewState {
             .map(|requirements| planned.missing(media, requirements))
             .filter(|missing| !missing.images.is_empty() || !missing.videos.is_empty())
             .collect();
+        media
+            .set_decode_ahead(window, planned.videos)
+            .map_err(JsValue::from_str)?;
         Ok(FramePlan { now, ahead })
     }
 }

@@ -16,7 +16,7 @@ pub(crate) const MAX_MOTION_BLUR_SAMPLES: i64 = 64;
 
 /// Adds a sample to the running sum, which the last sample divides by the number of samples. The
 /// sum is kept in 32-bit float, read with `textureLoad`, so a still source comes out unchanged.
-pub(crate) const SHADER: &str = include_str!("motion_blur.wgsl");
+pub(crate) const SHADER: &str = wgsl!("motion_blur.wgsl");
 
 /// The running sum's format.
 pub(crate) const SUM_FORMAT: lumen_gpu::wgpu::TextureFormat =

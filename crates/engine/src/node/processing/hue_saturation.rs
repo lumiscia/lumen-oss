@@ -5,11 +5,7 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 
 use crate::gpu::frame_graph::ComputeProgram;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("hue_saturation.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "hue_saturation.wgsl");
 const HUE_SATURATION: ComputeProgram = ComputeProgram::spatial("hue-saturation", SHADER);
 
 /// Adjusts raster hue, saturation, and lightness of the sRGB-encoded colour.

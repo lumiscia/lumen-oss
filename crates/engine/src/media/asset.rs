@@ -94,6 +94,20 @@ impl Asset {
             Self::Lut(_) => AssetKind::Lut,
         }
     }
+
+    /// Where the content is: a font's faces, or the one file of any other kind.
+    #[cfg(feature = "render")]
+    pub(crate) fn files(&self) -> &[PathBuf] {
+        match self {
+            Self::Font(files) => files,
+            Self::Image(file)
+            | Self::Video(file)
+            | Self::Audio(file)
+            | Self::Model(file)
+            | Self::Environment(file)
+            | Self::Lut(file) => std::slice::from_ref(file),
+        }
+    }
 }
 
 /// A host's asset store, as rendering and checking see it. An asset's content never changes

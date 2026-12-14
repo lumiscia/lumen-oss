@@ -35,7 +35,7 @@ use crate::error::{LumenError, MediaError, MediaFailure, RenderError};
 use crate::gpu::evictions;
 use crate::gpu::frame_graph::{FrameCx, Raster};
 use crate::gpu::render_scale::device_rect;
-use crate::media::{AssetKind, FileResolver, MediaIdentity, ModelFile, resolve_as};
+use crate::media::{AssetKind, FileKind, FileResolver, MediaIdentity};
 use crate::node::processing::RasterSampling;
 use crate::node::{
     DelegateEvalContext, DelegateEvaluable, Node, NodeId, NodeKind, OutputRef, required_input,
@@ -814,7 +814,7 @@ fn open_model(cx: &mut FrameCx<'_>, node_id: NodeId, source: &str) -> crate::Res
             "this render has no media store",
         ))
     })?;
-    let (identity, resolver) = resolve_as::<ModelFile>(media, source).map_err(in_node)?;
+    let (identity, resolver) = media.file(source, FileKind::Model).map_err(in_node)?;
     let tick = cx.tick();
     let (rec, cache) = cx.scene_cache();
     let model = cache

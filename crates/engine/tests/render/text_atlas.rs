@@ -10,10 +10,7 @@ use lumen_engine::{
     error::MediaError,
     expr::{Expression, ExpressionContext},
     gpu::{DEFAULT_MAX_TEXT_GLYPHS, GpuCompositionRenderer, MAX_TEXT_GLYPHS_CEILING, RenderTarget},
-    media::{
-        AssetKind, FontResolver, MediaIdentity, MediaResolver, MediaStore, ResolvedMedia,
-        TextSession,
-    },
+    media::{FontResolver, MediaIdentity, MediaStore, ResolvedMedia, TextSession},
     node::NodeId,
 };
 use lumen_gpu::wgpu;
@@ -65,14 +62,11 @@ fn the_shared_atlas_outlives_a_release_of_resources_until_its_own() {
     let atlas = atlas_texture(&renderer);
 
     renderer.release_resources();
-    let rebound = renderer
+    let regions = renderer
         .bind_frame(&small, 0, &media, RenderTarget::Owned)
-        .unwrap();
-    assert_eq!(
-        rebound.atlas_region_count(),
-        0,
-        "releasing resources keeps the glyphs resident"
-    );
+        .unwrap()
+        .atlas_region_count();
+    assert_eq!(regions, 0, "releasing resources keeps the glyphs resident");
     assert!(Arc::ptr_eq(&atlas_texture(&renderer), &atlas));
     assert!(
         render(&mut renderer, &small, 0.0, &media).rgba == initial.rgba,
@@ -85,12 +79,12 @@ fn the_shared_atlas_outlives_a_release_of_resources_until_its_own() {
     let bound = renderer
         .bind_frame(&huge, 0, &media, RenderTarget::Owned)
         .unwrap();
-    renderer.upload_frame(&bound).unwrap();
-    assert!(Arc::ptr_eq(&atlas_texture(&renderer), &atlas));
     let has_huge_glyph = bound
         .glyph_instances()
         .iter()
         .any(|glyph| glyph.rect[2] > 2500.0 && glyph.rect[3] > 2500.0);
+    bound.upload().unwrap();
+    assert!(Arc::ptr_eq(&atlas_texture(&renderer), &atlas));
     assert!(has_huge_glyph, "the large glyph is bound at its own size");
     let enlarged = render(&mut renderer, &huge, 0.0, &media);
     assert!(drawn(&enlarged.rgba));
@@ -111,7 +105,7 @@ fn the_shared_atlas_outlives_a_release_of_resources_until_its_own() {
         rebound.atlas_region_count() > 0,
         "the glyphs are uploaded again"
     );
-    renderer.upload_frame(&rebound).unwrap();
+    rebound.upload().unwrap();
     assert!(
         render(&mut renderer, &huge, 0.0, &media).rgba == enlarged.rgba,
         "released and rebuilt glyphs draw the frame they did"
@@ -137,6 +131,10 @@ fn glyphs_beyond_the_atlas_fail_the_render_and_oversized_ones_upload_once() {
         error.contains("text node 1") && error.contains("glyph atlas"),
         "{error}"
     );
+    assert!(
+        drawn(&render(&mut renderer, &text("M", 30), 0.0, &media).rgba),
+        "the next frame renders after the failed bind"
+    );
 
     // A glyph too big for the atlas is drawn from one distance field, uploaded once.
     let oversized = text("W", 20000);
@@ -150,7 +148,7 @@ fn glyphs_beyond_the_atlas_fail_the_render_and_oversized_ones_upload_once() {
             usize::from(frame == 4),
             "frame {frame}"
         );
-        renderer.upload_frame(&bound).unwrap();
+        bound.upload().unwrap();
     }
 
     let recovered = text("W", 72);
@@ -159,7 +157,7 @@ fn glyphs_beyond_the_atlas_fail_the_render_and_oversized_ones_upload_once() {
         .bind_frame(&recovered, 7, &media, RenderTarget::Owned)
         .unwrap();
     assert!(bound.atlas_region_count() > 0);
-    renderer.upload_frame(&bound).unwrap();
+    bound.upload().unwrap();
     let pixels = render(&mut renderer, &recovered, 7.0, &media).rgba;
     assert!(drawn(&pixels), "the atlas draws again once glyphs fit");
     assert!(
@@ -177,14 +175,14 @@ fn overlap(
     })
 }
 
-/// Binds frame 0, then frame 1, uploads frame 1 and then tries frame 0's upload.
-struct StaleUpload {
+/// Binds frame 0 and abandons it, then binds and uploads frame 1.
+struct AbandonedBind {
     scene: Scene,
     /// Whether the glyphs of the two frames are written over each other in the atlas.
     shared_slot: bool,
 }
 
-impl StaleUpload {
+impl AbandonedBind {
     fn run(self) {
         let gpu = gpu();
         let media = TestMedia::default();
@@ -197,32 +195,29 @@ impl StaleUpload {
         let mut renderer = gpu.renderer();
         let older = renderer
             .bind_frame(&composition, 0, &media, RenderTarget::Owned)
-            .unwrap();
+            .unwrap()
+            .atlas_region_rects();
         let current = renderer
             .bind_frame(&composition, 1, &media, RenderTarget::Owned)
             .unwrap();
-        assert!(older.atlas_region_count() > 0 && current.atlas_region_count() > 0);
+        let rects = current.atlas_region_rects();
+        assert!(!older.is_empty() && !rects.is_empty());
         if self.shared_slot {
-            let (older, current) = (older.atlas_region_rects(), current.atlas_region_rects());
             assert!(
-                older.iter().any(|a| current.iter().any(|b| overlap(a, b))),
-                "frame 1 writes {current:?}, clear of frame 0's {older:?}"
+                older.iter().any(|a| rects.iter().any(|b| overlap(a, b))),
+                "frame 1 writes {rects:?}, clear of frame 0's {older:?}"
             );
         }
-
-        renderer.upload_frame(&current).unwrap();
-        let error = renderer.upload_frame(&older).unwrap_err();
-        assert!(error.to_string().contains("stale"), "{error}");
+        current.upload().unwrap();
 
         let rebound = renderer
             .bind_frame(&composition, 1, &media, RenderTarget::Owned)
             .unwrap();
         assert_eq!(rebound.atlas_region_count(), 0);
-        renderer.upload_frame(&rebound).unwrap();
-        renderer.submit_frame(&rebound).unwrap();
+        rebound.upload().unwrap().submit().unwrap();
         assert!(
             render(&mut renderer, &composition, 1.0, &media).rgba == fresh,
-            "the rejected upload left the atlas as frame 1 needs it"
+            "the abandoned bind left the atlas as frame 1 needs it"
         );
     }
 }
@@ -256,13 +251,13 @@ fn text_a_full_atlas_failed_is_placed_again_once_it_fits() {
 }
 
 #[test]
-fn a_bound_frame_is_not_uploaded_once_a_later_one_is_bound() {
+fn an_abandoned_bind_leaves_the_atlas_to_the_frame_bound_after_it() {
     let flip = "=if(frame == 0, \"W\", \"M\")";
     let blank = json!({ "paint": [0, 0, 0, 0], "width": 8, "height": 4 });
     let rows = vec![
         (
             "under atlas pressure",
-            StaleUpload {
+            AbandonedBind {
                 scene: scene(
                     (512, 512),
                     json!([text_node(
@@ -278,7 +273,7 @@ fn a_bound_frame_is_not_uploaded_once_a_later_one_is_bound() {
         ),
         (
             "frame 1 switches layers",
-            StaleUpload {
+            AbandonedBind {
                 scene: scene(
                     (64, 64),
                     json!([
@@ -295,7 +290,7 @@ fn a_bound_frame_is_not_uploaded_once_a_later_one_is_bound() {
             },
         ),
     ];
-    check_each(rows, StaleUpload::run);
+    check_each(rows, AbandonedBind::run);
 }
 
 fn text_domain_is_bounded(renderer: &GpuCompositionRenderer, composition: &Composition) -> bool {
@@ -1001,14 +996,14 @@ impl FontResolver for ChurningResolver {
 }
 
 impl MediaStore for ChurningFont {
-    fn resolve(&self, family: &str, _: AssetKind) -> Result<ResolvedMedia, MediaError> {
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
         if family != "Churn" {
             return Err(MediaError::source_not_found(family, "not served"));
         }
         let asked = self.asked.fetch_add(1, Ordering::Relaxed);
-        Ok(ResolvedMedia::new(
+        Ok((
             MediaIdentity::of_key(&format!("churn-{asked}")),
-            MediaResolver::Font(Box::new(ChurningResolver)),
+            Box::new(ChurningResolver),
         ))
     }
 

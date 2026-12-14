@@ -5,11 +5,15 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "lumen"
 path = "src/main.rs"
 
 [features]
+pipeline-cache = ["lumen-engine/pipeline-cache"]
 default = []
 cuda = ["lumen-engine/cuda"]
 metal = ["lumen-engine/metal"]
@@ -34,6 +38,9 @@ tracing-subscriber = { version = "0.3.22", features = ["fmt", "env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 lumen-engine = { workspace = true, features = ["vulkan"] }

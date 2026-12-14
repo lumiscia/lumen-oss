@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Procedural macros for Lumen engine node metadata."
 
+[lints]
+workspace = true
+
 [lib]
 proc-macro = true
 

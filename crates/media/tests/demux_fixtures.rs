@@ -1,7 +1,9 @@
 //! Compares the demuxers with the packets ffprobe read from the committed fixtures. Rerun
 //! `tests/fixtures/generate.sh` to regenerate both.
 #![cfg(feature = "demux")]
-use lumen_media::demux::{ColorTags, Error, Indexer, Indexing, Movie, Track, mp4, webm};
+use lumen_media::demux::{
+    ColorTags, Error, Indexer, Indexing, Movie, Track, mp4, mp4::MoovSearch, webm,
+};
 use std::{fs, path::PathBuf};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -82,7 +84,7 @@ fn check_packets(name: &str, track: &Track, stream: char, origin: f64, lead: i64
 }
 
 /// Every committed CSV is compared with the index, and a fixture has an audio CSV exactly when
-/// it has sound.
+/// it has sound the index reads.
 #[test]
 fn every_packet_matches_ffprobe() {
     let mut compared = Vec::new();
@@ -98,6 +100,7 @@ fn every_packet_matches_ffprobe() {
         "ntsc.mp4",
         "vp9.webm",
         "alpha.webm",
+        "vorbis.webm",
     ] {
         let movie = open(name, &fixture(name));
         // The index starts both tracks at the first picture shown; FFmpeg keeps the container's
@@ -112,7 +115,7 @@ fn every_packet_matches_ffprobe() {
         let lead = if name == "short.mp4" { 138 } else { 0 };
         check_packets(name, &movie.video, 'v', origin, lead);
         compared.push(format!("{name}.v.csv"));
-        if let Some(audio) = &movie.audio {
+        if let Some(audio) = movie.audio.track() {
             check_packets(name, audio, 'a', origin, 0);
             compared.push(format!("{name}.a.csv"));
         }
@@ -216,10 +219,10 @@ fn tracks_and_seeks_match_the_fixtures() {
         );
 
         if matches!(name, "rotated.mp4" | "long.webm" | "ntsc.mp4") {
-            assert!(movie.audio.is_none());
+            assert!(movie.audio.track().is_none());
             continue;
         }
-        let audio = movie.audio.as_ref().unwrap();
+        let audio = movie.audio.track().unwrap();
         assert_eq!((audio.channels, audio.sample_rate), (1, 48_000), "{name}");
         assert_eq!(audio.micros(audio.duration), 4_000_000, "{name}");
         // AAC priming and Opus pre-skip come before the first sample.
@@ -289,8 +292,8 @@ fn streamed_webm_matches_the_full_index() {
         let streamed = reader.finish().unwrap();
         assert_eq!(streamed.video.packets, full.video.packets);
         assert_eq!(
-            streamed.audio.map(|a| a.packets),
-            full.audio.map(|a| a.packets)
+            streamed.audio.track().map(|a| &a.packets),
+            full.audio.track().map(|a| &a.packets)
         );
     }
 }
@@ -305,17 +308,16 @@ fn mp4_range_reads_match_the_full_index() {
         let mut pos = 0;
         let moov = loop {
             let header = &data[pos as usize..(pos + 16).min(len) as usize];
-            let found = mp4::top_level(header, pos, len).unwrap();
-            if &found.kind == b"moov" {
-                break pos as usize..found.end as usize;
+            match mp4::find_moov(header, pos, len).unwrap() {
+                MoovSearch::Found(moov) => break moov.start as usize..moov.end as usize,
+                MoovSearch::Read { pos: next, .. } => pos = next,
             }
-            pos = found.end;
         };
         let ranged = mp4::open_movie(&data[moov], len).unwrap();
         assert_eq!(ranged.video.packets, full.video.packets, "{name}");
         assert_eq!(
-            ranged.audio.map(|a| a.packets),
-            full.audio.map(|a| a.packets),
+            ranged.audio.track().map(|a| &a.packets),
+            full.audio.track().map(|a| &a.packets),
             "{name}"
         );
     }
@@ -339,6 +341,19 @@ fn sound_without_a_video_track_is_audio_only() {
         Indexer::new(wav.len() as u64).feed(&wav).err(),
         Some(Error::AudioOnly)
     );
+}
+
+/// A WebM picture plays without sound the index doesn't read. `every_packet_matches_ffprobe`
+/// compares its packets.
+#[test]
+fn webm_picture_with_unsupported_sound_is_indexed() {
+    let movie = open("vorbis.webm", &fixture("vorbis.webm"));
+    assert_eq!(
+        movie.audio.unsupported(),
+        Some("WebM audio other than Opus")
+    );
+    assert_eq!(movie.frames(), 30);
+    assert!(movie.seek_frame(29).is_some());
 }
 
 /// A movie whose first box size happens to read as an audio signature is still a movie.
@@ -393,7 +408,7 @@ fn rounded_vfr_and_an_audio_edit_inside_a_packet() {
             retained[target]
         );
     }
-    let audio = movie.audio.unwrap();
+    let audio = movie.audio.track().unwrap();
     let packet = &audio.packets[audio.seek(0).unwrap().target];
     assert!(packet.pts < 0 && packet.pts + i64::from(packet.duration) > 0);
     assert!(audio.duration > 0);
@@ -415,7 +430,7 @@ fn picture_start_is_the_origin_for_both_tracks() {
             );
         }
         if name != "open.mp4" {
-            let audio = movie.audio.unwrap();
+            let audio = movie.audio.track().unwrap();
             let pts = audio.micros(audio.packets[0].pts);
             let first = probed(name, 'a')[0].seconds;
             assert!(

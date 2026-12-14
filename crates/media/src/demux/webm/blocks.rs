@@ -1,6 +1,8 @@
 use super::ebml::{Element, int, vint};
 use super::{BLOCK_GROUP, NANOS, OPUS_RATE, Reader};
+use crate::demux::AudioTrack;
 use crate::demux::{Error, Packet, Result, Track, array, codec, rescale};
+use crate::{AUDIO_TIME_BASE, Rounding, TimeBase, checked_rescale};
 use std::ops::Range;
 
 impl Reader {
@@ -63,21 +65,35 @@ impl Reader {
                 key: marked && frame.key,
             });
         }
-        let Some(audio) = self.audio.as_mut().filter(|a| a.number == number) else {
+        let AudioTrack::Present(audio) = &mut self.audio else {
             return Ok(());
         };
+        if audio.number != number {
+            return Ok(());
+        }
         if audio.discard.is_some() {
             return Err(Error::Unsupported(
                 "DiscardPadding before the last audio block",
             ));
         }
         laces(block.data, payload, flags, &mut self.laces)?;
-        let scale = self.info.as_ref().map_or(1_000_000, |i| i.scale);
-        let samples = i128::from(raw) * i128::from(scale) * i128::from(OPUS_RATE);
-        let half = samples.signum() * i128::from(NANOS / 2);
-        let stamp = i64::try_from((samples + half) / i128::from(NANOS))
+        let video = self.video.as_ref().ok_or(Error::Missing("Cluster"))?;
+        let samples = match u32::try_from(video.step)
             .ok()
-            .and_then(|s| s.checked_sub(audio.delay))
+            .and_then(|step| TimeBase::new(step, video.track.timescale))
+        {
+            Some(from) => checked_rescale(raw, from, AUDIO_TIME_BASE, Rounding::Nearest)
+                .ok_or(Error::Invalid("block timestamp"))?,
+            None => {
+                let ticks = i64::try_from(video.step)
+                    .ok()
+                    .and_then(|step| raw.checked_mul(step))
+                    .ok_or(Error::Invalid("block timestamp"))?;
+                rescale(ticks, video.track.timescale.into(), OPUS_RATE.into())?
+            }
+        };
+        let stamp = samples
+            .checked_sub(audio.delay)
             .ok_or(Error::Invalid("block timestamp"))?;
         let track = &mut audio.track;
         let expected = track.packets.last().map(|p| p.pts + i64::from(p.duration));
@@ -101,7 +117,7 @@ impl Reader {
             if ns < 0 {
                 return Err(Error::Unsupported("negative DiscardPadding"));
             }
-            audio.discard = Some(rescale(ns, OPUS_RATE.into(), NANOS)?);
+            audio.discard = Some(rescale(ns, NANOS, OPUS_RATE.into())?);
         }
         Ok(())
     }

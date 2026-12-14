@@ -574,8 +574,7 @@ fn a_frame_with_nothing_to_record_still_returns_its_own_submission() {
         let bound = renderer
             .bind_frame(&composition, frame, &media, RenderTarget::Owned)
             .unwrap();
-        renderer.upload_frame(&bound).unwrap();
-        let RenderedFrame { raster, submission } = renderer.submit_frame(&bound).unwrap();
+        let RenderedFrame { raster, submission } = bound.upload().unwrap().submit().unwrap();
         assert_eq!(renderer.recorded_pass_count() == 0, frame > 0);
         assert_ne!(
             previous.as_ref().map(|index| format!("{index:?}")),

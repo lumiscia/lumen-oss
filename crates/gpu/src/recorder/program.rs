@@ -1,7 +1,9 @@
+use std::borrow::Cow;
+
 use super::{FrameError, MAX_DYNAMIC_PROGRAMS, ProgramRef, Recorder, Result};
 use crate::renderer::ValidationScope;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayoutKind {
     Texture,
     /// A filterable float texture of three dimensions.
@@ -23,7 +25,7 @@ pub enum LayoutKind {
     ComparisonSampler,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LayoutEntry {
     pub binding: u32,
     pub visibility: wgpu::ShaderStages,
@@ -53,10 +55,42 @@ pub(super) enum RuntimeProgram {
     Render(wgpu::RenderPipeline, wgpu::BindGroupLayout),
 }
 
+/// The programs built from one `'static` shader, which share its validated module, by what else
+/// they're built from.
+pub(super) struct StaticShader {
+    module: wgpu::ShaderModule,
+    programs: foldhash::HashMap<StaticProgramKey, ProgramRef>,
+}
+
+/// What a `'static` shader's program is built from beside the shader, by value, since equal
+/// layouts and overrides needn't share an address.
+#[derive(PartialEq, Eq, Hash)]
+struct StaticProgramKey {
+    entry: &'static str,
+    render: Option<(&'static str, u64, RenderTargetSpec)>,
+    layout: Box<[LayoutEntry]>,
+    /// The declared overrides, with each value's bits.
+    constants: Box<[(&'static str, u64)]>,
+}
+
+impl StaticProgramKey {
+    fn new(key: &ProgramKey, layout: &[LayoutEntry], constants: &[(&'static str, f64)]) -> Self {
+        Self {
+            entry: key.entry,
+            render: key.render,
+            layout: layout.into(),
+            constants: constants
+                .iter()
+                .map(|&(name, value)| (name, value.to_bits()))
+                .collect(),
+        }
+    }
+}
+
 pub(super) struct ProgramEntry {
     pub(super) program: RuntimeProgram,
     last_used: u64,
-    dynamic: bool,
+    pub(super) dynamic: bool,
 }
 
 /// Values of pipeline-overridable constants by name. A program is built with those its shader
@@ -68,12 +102,9 @@ pub type PipelineOverrides = &'static [(&'static str, f64)];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ProgramKey {
     shader: (usize, u64),
-    entry: usize,
-    variant: u64,
-    format: Option<wgpu::TextureFormat>,
-    depth: Option<DepthTest>,
-    cull: Option<wgpu::Face>,
-    extra_targets: u32,
+    entry: &'static str,
+    layout: (usize, usize),
+    render: Option<(&'static str, u64, RenderTargetSpec)>,
     overrides: (usize, usize),
 }
 
@@ -90,7 +121,7 @@ pub enum DepthTest {
 }
 
 /// How a program's pipeline draws, for render programs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RenderTargetSpec {
     /// The colour target's format, or `None` for a program that only draws depth.
     pub format: Option<wgpu::TextureFormat>,
@@ -160,15 +191,12 @@ impl Recorder {
     ) -> Result<ProgramRef> {
         let key = ProgramKey {
             shader: (shader.as_ptr() as usize, shader.len() as u64),
-            entry: entry.as_ptr() as usize,
-            variant: layout.as_ptr() as u64,
-            format: None,
-            depth: None,
-            cull: None,
-            extra_targets: 0,
+            entry,
+            layout: (layout.as_ptr() as usize, layout.len()),
+            render: None,
             overrides: self.overrides_key(),
         };
-        self.compute_with_key(key, label, || shader.to_string(), entry, layout, false)
+        self.compute_with_key(key, label, || Cow::Borrowed(shader), layout)
     }
 
     /// A program built from a shader source only known at runtime, cached by a hash of what
@@ -183,43 +211,47 @@ impl Recorder {
     ) -> Result<ProgramRef> {
         let key = ProgramKey {
             shader: (0, source_hash),
-            entry: entry.as_ptr() as usize,
-            variant: layout.len() as u64,
-            format: None,
-            depth: None,
-            cull: None,
-            extra_targets: 0,
+            entry,
+            layout: (0, layout.len()),
+            render: None,
             overrides: self.overrides_key(),
         };
-        self.compute_with_key(key, label, shader, entry, layout, true)
+        self.compute_with_key(key, label, || Cow::Owned(shader()), layout)
     }
 
     fn compute_with_key(
         &mut self,
         key: ProgramKey,
         label: &str,
-        shader: impl FnOnce() -> String,
-        entry: &str,
+        shader: impl FnOnce() -> Cow<'static, str>,
         layout: &[LayoutEntry],
-        dynamic: bool,
     ) -> Result<ProgramRef> {
         if let Some(&program) = self.program_keys.get(&key) {
-            self.programs[program.0 as usize]
-                .as_mut()
-                .expect("program")
-                .last_used = self.frame;
+            self.pin_program(program);
             return Ok(program);
         }
         let source = shader();
         let constants = self.declared_overrides(&source);
-        let contents = (!dynamic).then(|| format!("{entry}{layout:?}{constants:?}{source}"));
-        if let Some(contents) = &contents
-            && let Some(&program) = self.program_contents.get(contents)
+        let shared = match &source {
+            Cow::Borrowed(shader) => {
+                Some((*shader, StaticProgramKey::new(&key, layout, &constants)))
+            }
+            Cow::Owned(_) => None,
+        };
+        let dynamic = shared.is_none();
+        let mut module = None;
+        if let Some((shader, parts)) = &shared
+            && let Some(cached) = self.static_shaders.get(shader)
         {
-            self.program_keys.insert(key, program);
-            return Ok(program);
+            if let Some(&program) = cached.programs.get(parts) {
+                self.program_keys.insert(key, program);
+                return Ok(program);
+            }
+            module = Some(cached.module.clone());
         }
+        let created = module.is_none();
         let device = &self.device;
+        let cache = if dynamic { None } else { self.pipeline_cache() };
         let build = || {
             let scope = if dynamic {
                 ValidationScope::push_for_user_shader(device)
@@ -227,9 +259,11 @@ impl Recorder {
                 ValidationScope::push(device)
             };
             let group = Self::bind_group_layout(device, layout);
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
+            let module = module.unwrap_or_else(|| {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source),
+                })
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -240,17 +274,17 @@ impl Recorder {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 module: &module,
-                entry_point: Some(entry),
+                entry_point: Some(key.entry),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
                 },
-                cache: None,
+                cache,
             });
-            scope.finish().map(|()| (pipeline, group))
+            scope.finish().map(|()| (pipeline, group, module))
         };
         // A runtime source is a user's shader.
-        let (pipeline, group) = if dynamic {
+        let (pipeline, group, module) = if dynamic {
             crate::on_shader_compile_stack(build).map_err(|error| {
                 FrameError::Device(format!("could not start compiling the shader: {error}"))
             })??
@@ -258,8 +292,9 @@ impl Recorder {
             build()?
         };
         let program = self.insert_program(key, RuntimeProgram::Compute(pipeline, group), dynamic);
-        if let Some(contents) = contents {
-            self.program_contents.insert(contents, program);
+        self.stats.shader_modules_created += u64::from(created);
+        if let Some((shader, parts)) = shared {
+            self.share_program(shader, module, parts, program);
         }
         Ok(program)
     }
@@ -284,12 +319,9 @@ impl Recorder {
     ) -> Result<ProgramRef> {
         let key = ProgramKey {
             shader: (shader.as_ptr() as usize, shader.len() as u64),
-            entry: fragment.as_ptr() as usize,
-            variant: variant ^ (vertex.as_ptr() as u64),
-            format: target.format,
-            depth: target.depth,
-            cull: target.cull,
-            extra_targets: target.extra_targets,
+            entry: fragment,
+            layout: (layout.as_ptr() as usize, layout.len()),
+            render: Some((vertex, variant, target)),
             overrides: self.overrides_key(),
         };
         if let Some(&program) = self.program_keys.get(&key) {
@@ -312,21 +344,22 @@ impl Recorder {
             )));
         }
         let constants = self.declared_overrides(shader);
-        let contents = format!(
-            "{vertex}{fragment}{variant}{:?}{:?}{:?}{:?}{}{layout:?}{constants:?}{shader}",
-            target.format, target.blend, target.depth, target.cull, target.extra_targets
-        );
-        if let Some(&program) = self.program_contents.get(&contents) {
+        let parts = StaticProgramKey::new(&key, layout, &constants);
+        let shared = self.static_shaders.get(shader);
+        if let Some(&program) = shared.and_then(|shared| shared.programs.get(&parts)) {
             self.program_keys.insert(key, program);
             return Ok(program);
         }
+        let module = shared.map(|shared| shared.module.clone());
+        let created = module.is_none();
         let scope = ValidationScope::push(&self.device);
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(shader.into()),
-            });
+        let module = module.unwrap_or_else(|| {
+            self.device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(shader.into()),
+                })
+        });
         let color_target = target.format.map(|format| wgpu::ColorTargetState {
             format,
             // Replacing is the same as not blending, which unblendable formats need.
@@ -381,12 +414,32 @@ impl Recorder {
                     targets: &color_targets,
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: self.pipeline_cache(),
             });
         scope.finish()?;
         let program = self.insert_program(key, RuntimeProgram::Render(pipeline, group), false);
-        self.program_contents.insert(contents, program);
+        self.stats.shader_modules_created += u64::from(created);
+        self.share_program(shader, module, parts, program);
         Ok(program)
+    }
+
+    /// Records `program`, built from `parts` with `shader`'s `module`, for later programs of the
+    /// same shader to find or build from.
+    fn share_program(
+        &mut self,
+        shader: &'static str,
+        module: wgpu::ShaderModule,
+        parts: StaticProgramKey,
+        program: ProgramRef,
+    ) {
+        self.static_shaders
+            .entry(shader)
+            .or_insert_with(|| StaticShader {
+                module,
+                programs: foldhash::HashMap::default(),
+            })
+            .programs
+            .insert(parts, program);
     }
 
     fn bind_group_layout(device: &wgpu::Device, layout: &[LayoutEntry]) -> wgpu::BindGroupLayout {

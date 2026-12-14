@@ -32,10 +32,7 @@ const SIXTEENTH_FACTOR: u32 = 16;
 /// of the square of the reduction factor. Mirrored in `gaussian.wgsl`.
 const RESAMPLE_VARIANCE: f64 = 0.25;
 
-const SHADER_BODY: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("gaussian.wgsl")
-);
+const SHADER_BODY: &str = wgsl!(alpha, "gaussian.wgsl");
 
 /// How far past the canvas, in texels of its own level, each level is padded.
 #[derive(Debug, Clone, Copy)]

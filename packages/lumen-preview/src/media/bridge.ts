@@ -1,11 +1,13 @@
+import type { AudioIndex } from "../audio-decode.js";
 import { syncVideoFrameToTarget } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
-import { sameFormats } from "./formats.js";
 import { ImageSession } from "./image-session.js";
+import { samePreviewMediaInput } from "./dependencies.js";
 import { readSceneFile } from "./model.js";
 import {
   DEFAULT_BLOB_CACHE_BYTES,
   DEFAULT_URL_CACHE_BYTES,
+  inputBlob,
   sameMediaInput,
   type MediaSourceDefaults,
 } from "./source.js";
@@ -22,7 +24,6 @@ import type {
 import {
   DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
   VideoSession,
-  createVideoRegistration,
   dedupeFrameNumbers,
 } from "./video-session.js";
 
@@ -48,6 +49,8 @@ type VideoEntry = {
   registration: VideoSourceRegistration;
   session: VideoSession;
   syncedMetadata: VideoFrameMetadata | null;
+  /** The frame handed over last and its picture's identity, which a frame showing it shares. */
+  lastUpload: { frame: number; identity: object } | null;
 };
 
 /** Hands each kind of media to the wasm target: images and video frames decoded, files as bytes. */
@@ -103,6 +106,22 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
     this.target.removeFile(kind, source);
   }
 
+  /**
+   * The sound of video `streamId` from the index its pictures read, when it reads this very blob.
+   * Undefined when it reads anything else, or can't answer.
+   */
+  async audioIndex(
+    streamId: string,
+    source: MediaSourceInput,
+    signal: AbortSignal,
+  ): Promise<AudioIndex | undefined> {
+    const entry = this.videos.get(streamId);
+    const blob = inputBlob(source);
+    return blob && entry && blob === inputBlob(entry.registration.source)
+      ? entry.session.audioIndex(signal)
+      : undefined;
+  }
+
   removeVideoSource(streamId: string): void {
     this.videos.get(streamId)?.session.dispose();
     this.videos.delete(streamId);
@@ -131,12 +150,10 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
 
   async registerVideoSource(
     streamId: string,
-    source: MediaSourceInput,
-    options: Omit<VideoSourceRegistration, "source"> = {},
+    registration: VideoSourceRegistration,
   ): Promise<VideoFrameMetadata> {
-    const registration = createVideoRegistration(source, options);
     const existing = this.videos.get(streamId);
-    if (existing && sameVideoRegistration(existing.registration, registration)) {
+    if (existing && samePreviewMediaInput(existing.registration, registration)) {
       return this.loadVideoMetadata(streamId);
     }
 
@@ -146,6 +163,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
       registration,
       session: new VideoSession(streamId, registration, this.options),
       syncedMetadata: null,
+      lastUpload: null,
     });
     return this.loadVideoMetadata(streamId);
   }
@@ -258,7 +276,7 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
           loading.batch
             ? loading.promise.catch((error) => {
                 if (this.videos.get(streamId) !== entry) throw error;
-                return this.decodeAndUpload(streamId, entry, [frame]);
+                return this.syncDecodedFrames(streamId, [frame]);
               })
             : loading.promise,
         );
@@ -307,15 +325,31 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
         if (!isCurrent()) {
           break;
         }
+        const { identity } = payload.picture;
+        const last = entry.lastUpload;
+        const shared =
+          last?.identity === identity && this.target.shareVideoFrame(streamId, last.frame, frame);
         decodedFrames.delete(frame);
-        await syncVideoFrameToTarget(
-          this.target,
-          streamId,
-          frame,
-          payload,
-          this.transferBuffers,
-          isCurrent,
-        );
+        // Publish the identity in the same turn as the write, even when uploads overlap.
+        const uploaded = () => {
+          entry.lastUpload = { frame, identity };
+        };
+        if (shared) {
+          uploaded();
+          payload.picture.close();
+        } else {
+          // A frame being replaced mustn't be shared as the picture it showed before.
+          entry.lastUpload = null;
+          await syncVideoFrameToTarget(
+            this.target,
+            streamId,
+            frame,
+            payload,
+            this.transferBuffers,
+            isCurrent,
+            uploaded,
+          );
+        }
       }
     } finally {
       for (const payload of decodedFrames.values()) {
@@ -323,16 +357,4 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
       }
     }
   }
-}
-
-function sameVideoRegistration(
-  left: VideoSourceRegistration,
-  right: VideoSourceRegistration,
-): boolean {
-  return (
-    sameMediaInput(left.source, right.source) &&
-    left.fps === right.fps &&
-    left.track === right.track &&
-    sameFormats(left.formats, right.formats)
-  );
 }

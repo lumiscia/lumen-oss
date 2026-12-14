@@ -16,7 +16,7 @@ use crate::node::{
 
 use super::displacement_map::EdgeMode;
 
-const SHADER: &str = include_str!("directional_blur.wgsl");
+const SHADER: &str = wgsl!("directional_blur.wgsl");
 
 /// Most taps of the short box, and of the comb. A streak up to `MAX_SWEEP_TAPS²` pixels long is
 /// sampled with a tap per pixel, and longer streaks with taps that far apart.

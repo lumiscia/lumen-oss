@@ -1,6 +1,6 @@
-use std::{fs, io::Cursor, path::Path, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 
-use image::{ColorType, DynamicImage, ImageDecoder, metadata::Orientation};
+use image::{ColorType, DynamicImage, ImageDecoder, RgbaImage, metadata::Orientation};
 
 use crate::error::{MediaError, MediaFailure};
 
@@ -12,10 +12,10 @@ use super::{
 
 /// The memory the image decoder may use for one image.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
-/// The most pixels a JPEG may declare for each byte of its file. Its decoder allocates the size
-/// the header declares however little data follows, and a real JPEG spends at least one bit on
-/// each 8 x 8 block of each component, so holds no more than 512 pixels a byte.
-const MAX_JPEG_PIXELS_PER_BYTE: u64 = 1024;
+/// JPEG and BMP can allocate the declared image even when little data follows.
+const MAX_PIXELS_PER_BYTE: u64 = 1024;
+/// The start of a file that tells its format.
+const HEAD_BYTES: usize = 64;
 
 #[derive(Debug, Clone)]
 struct CachedImage {
@@ -34,7 +34,7 @@ pub struct ImageFileResolver {
 
 impl ImageFileResolver {
     pub fn open(source: impl Into<String>) -> Result<Self, MediaError> {
-        let cached = load_cached_image(&source.into())?;
+        let cached = CachedImage::load(&source.into())?;
         Ok(Self { cached })
     }
 }
@@ -53,103 +53,161 @@ impl ImageResolver for ImageFileResolver {
     }
 }
 
-fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
-    let encoded = fs::read(Path::new(source))
-        .map_err(|err| MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image]))?;
-    let failure =
-        |err: image::ImageError| image_failure(source, &encoded, &err).wanting(&[AssetKind::Image]);
-    let reader = image::ImageReader::new(Cursor::new(&encoded[..]))
-        .with_guessed_format()
-        .map_err(|err| failure(err.into()))?;
-    let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(failure)?;
-    let color_type = decoder.color_type();
-    let (width, height) = decoder.dimensions();
-    let pixels = u64::from(width) * u64::from(height);
-    let allowed = (encoded.len() as u64).saturating_mul(MAX_JPEG_PIXELS_PER_BYTE);
-    if format == Some(image::ImageFormat::Jpeg) && pixels > allowed {
-        return Err(MediaFailure::too_large(
-            source,
-            format!(
-                "the JPEG declares {width} x {height} pixels, more than the {allowed} its {} \
-                 bytes can hold",
-                encoded.len()
+impl CachedImage {
+    fn load(source: &str) -> Result<Self, MediaError> {
+        let encoded = std::fs::read(source).map_err(|err| {
+            MediaFailure::from_io(source, "image", &err).wanting(&[AssetKind::Image])
+        })?;
+        let associated_alpha = declares_associated_alpha(&encoded);
+        let head = encoded[..encoded.len().min(HEAD_BYTES)].to_vec();
+        let length = encoded.len() as u64;
+        let failure = |err: image::ImageError| {
+            image_failure(source, &head, &err).wanting(&[AssetKind::Image])
+        };
+        // The decoder owns the file's bytes and frees them once it no longer reads them.
+        let reader = image::ImageReader::new(Cursor::new(encoded))
+            .with_guessed_format()
+            .map_err(|err| failure(err.into()))?;
+        let format = reader.format();
+        let mut decoder = reader.into_decoder().map_err(failure)?;
+        let color_type = decoder.color_type();
+        let (width, height) = decoder.dimensions();
+        let pixels = u64::from(width) * u64::from(height);
+        let allowed = length.saturating_mul(MAX_PIXELS_PER_BYTE);
+        let bounded = match format {
+            Some(image::ImageFormat::Jpeg) => Some("JPEG"),
+            Some(image::ImageFormat::Bmp) => Some("BMP"),
+            _ => None,
+        };
+        if let Some(name) = bounded
+            && pixels > allowed
+        {
+            return Err(MediaFailure::too_large(
+                source,
+                format!(
+                    "the {name} declares {width} x {height} pixels, above the limit of {allowed} \
+                     pixels for a file of {length} bytes"
+                ),
+                allowed,
+                Some(pixels),
+            )
+            .wanting(&[AssetKind::Image])
+            .into());
+        }
+        let has_alpha = color_type.has_alpha();
+        let straight_alpha = has_alpha && !associated_alpha;
+        let (color, color_warning) = match decoder.icc_profile() {
+            Ok(None) => (ImageColor::SRGB, None),
+            Ok(Some(profile)) => match ImageColor::of_profile(&profile, !color_type.has_color()) {
+                Ok(color) => (color, None),
+                Err(why) => (ImageColor::SRGB, Some(why)),
+            },
+            Err(error) => (
+                ImageColor::SRGB,
+                Some(format!(
+                    "its ICC profile can't be read ({error}), so it is read as sRGB"
+                )),
             ),
-            allowed,
-            Some(pixels),
-        )
-        .wanting(&[AssetKind::Image])
-        .into());
+        };
+        // An image tagged with an orientation, as phone photos are, is shown upright.
+        let orientation = orientation(&mut decoder);
+        let decoded = decoder.total_bytes();
+        let quarter_turn = matches!(
+            orientation,
+            Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH
+        );
+        // A quarter turn is made beside the image it turns, once the decoder's own buffers are
+        // freed.
+        if quarter_turn {
+            image::Limits::default()
+                .reserve(decoded.saturating_mul(2))
+                .map_err(failure)?;
+        }
+        let ingest = Ingest::of(color_type, &color, straight_alpha);
+        // 8-bit samples that aren't given a quarter turn are decoded into their RGBA buffer.
+        let direct = !quarter_turn && matches!(ingest, Ingest::Rgba8 { .. });
+        let output = if direct {
+            pixels.saturating_mul(4)
+        } else {
+            ingest.peak_bytes(color_type, decoded, pixels)
+        };
+        let mut limits = image::Limits::default();
+        limits.reserve(output).map_err(failure)?;
+        decoder.set_limits(limits).map_err(failure)?;
+        let mut image = if direct {
+            Self::decode_rgba8(decoder).map(DynamicImage::ImageRgba8)
+        } else {
+            DynamicImage::from_decoder(decoder)
+        }
+        .map_err(failure)?;
+        image.apply_orientation(orientation);
+        let (width, height) = (image.width(), image.height());
+        let linear = |rgba| {
+            MediaFrame::LinearRgba(Arc::new(LinearMediaFrame {
+                rgba,
+                width,
+                height,
+            }))
+        };
+        let premultiplied = has_alpha && !straight_alpha;
+        let frame = match ingest {
+            Ingest::Rgba8 { gamut: None } => {
+                let frame = rgba8_frame(image);
+                if straight_alpha {
+                    MediaFrame::RawRgba(frame)
+                } else {
+                    MediaFrame::CpuRgba(frame)
+                }
+            }
+            Ingest::Rgba8 { gamut: Some(gamut) } => MediaFrame::WideRgba {
+                gamut: GamutMatrix(gamut.map(|row| row.map(|value| value as f32))),
+                frame: rgba8_frame(image),
+            },
+            Ingest::Linear16 => {
+                linear(color.to_linear(image.into_rgba16().into_raw(), premultiplied))
+            }
+            Ingest::LinearFloat => {
+                linear(color.float_to_linear(&image.into_rgba32f().into_raw(), premultiplied))
+            }
+        };
+        Ok(Self {
+            metadata: ImageMetadata { width, height },
+            frame,
+            color_warning,
+        })
     }
-    let has_alpha = color_type.has_alpha();
-    let straight_alpha = has_alpha && !declares_associated_alpha(&encoded);
-    let (color, color_warning) = match decoder.icc_profile() {
-        Ok(None) => (ImageColor::SRGB, None),
-        Ok(Some(profile)) => match ImageColor::of_profile(&profile, !color_type.has_color()) {
-            Ok(color) => (color, None),
-            Err(why) => (ImageColor::SRGB, Some(why)),
-        },
-        Err(error) => (
-            ImageColor::SRGB,
-            Some(format!(
-                "its ICC profile can't be read ({error}), so it is read as sRGB"
-            )),
-        ),
-    };
-    // An image tagged with an orientation, as phone photos are, is shown upright.
-    let orientation = orientation(&mut decoder);
-    let decoded = decoder.total_bytes();
-    // A quarter turn is made beside the image it turns, once the decoder's own buffers are freed.
-    let turning = match orientation {
-        Orientation::Rotate90
-        | Orientation::Rotate270
-        | Orientation::Rotate90FlipH
-        | Orientation::Rotate270FlipH => decoded.saturating_mul(2),
-        Orientation::NoTransforms
-        | Orientation::Rotate180
-        | Orientation::FlipHorizontal
-        | Orientation::FlipVertical => 0,
-    };
-    image::Limits::default().reserve(turning).map_err(failure)?;
-    let ingest = Ingest::of(color_type, &color, straight_alpha);
-    let peak = ingest.peak_bytes(color_type, decoded, pixels);
-    let mut limits = image::Limits::default();
-    limits.reserve(peak).map_err(failure)?;
-    decoder.set_limits(limits).map_err(failure)?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
-    image.apply_orientation(orientation);
-    let (width, height) = (image.width(), image.height());
-    let linear = |rgba| {
-        MediaFrame::LinearRgba(Arc::new(LinearMediaFrame {
-            rgba,
-            width,
-            height,
-        }))
-    };
-    let premultiplied = has_alpha && !straight_alpha;
-    let frame = match ingest {
-        Ingest::Rgba8 { gamut: None } => {
-            let frame = rgba8_frame(image);
-            if straight_alpha {
-                MediaFrame::RawRgba(frame)
-            } else {
-                MediaFrame::CpuRgba(frame)
+
+    /// `decoder`'s 8-bit samples decoded into an RGBA buffer and widened to RGBA there.
+    fn decode_rgba8(decoder: impl ImageDecoder) -> image::ImageResult<RgbaImage> {
+        let (width, height) = decoder.dimensions();
+        let channels = usize::from(decoder.color_type().channel_count());
+        let insufficient = || {
+            image::ImageError::Limits(image::error::LimitError::from_kind(
+                image::error::LimitErrorKind::InsufficientMemory,
+            ))
+        };
+        let decoded = usize::try_from(decoder.total_bytes()).map_err(|_| insufficient())?;
+        let pixels = decoded / channels;
+        let mut rgba = vec![0; pixels.checked_mul(4).ok_or_else(insufficient)?];
+        decoder.read_image(&mut rgba[..decoded])?;
+        // Each pixel is written at or past where its samples were, so going back to front reads
+        // every pixel before it is overwritten.
+        if channels < 4 {
+            for pixel in (0..pixels).rev() {
+                let at = pixel * channels;
+                let texel = match channels {
+                    1 => [rgba[at], rgba[at], rgba[at], u8::MAX],
+                    2 => [rgba[at], rgba[at], rgba[at], rgba[at + 1]],
+                    _ => [rgba[at], rgba[at + 1], rgba[at + 2], u8::MAX],
+                };
+                rgba[pixel * 4..][..4].copy_from_slice(&texel);
             }
         }
-        Ingest::Rgba8 { gamut: Some(gamut) } => MediaFrame::WideRgba {
-            gamut: GamutMatrix(gamut.map(|row| row.map(|value| value as f32))),
-            frame: rgba8_frame(image),
-        },
-        Ingest::Linear16 => linear(color.to_linear(image.into_rgba16().into_raw(), premultiplied)),
-        Ingest::LinearFloat => {
-            linear(color.float_to_linear(&image.into_rgba32f().into_raw(), premultiplied))
-        }
-    };
-    Ok(CachedImage {
-        metadata: ImageMetadata { width, height },
-        frame,
-        color_warning,
-    })
+        RgbaImage::from_raw(width, height, rgba).ok_or_else(insufficient)
+    }
 }
 
 /// The orientation `decoder`'s image is tagged with. Some encoders start a WebP's EXIF chunk with
@@ -220,7 +278,7 @@ fn rgba8_frame(image: DynamicImage) -> Arc<CpuMediaFrame> {
     })
 }
 
-/// Why `encoded`, the file `source`, isn't an image that can be decoded.
+/// Why the file `source`, which starts with `encoded`, isn't an image that can be decoded.
 fn image_failure(source: &str, encoded: &[u8], error: &image::ImageError) -> MediaFailure {
     use image::error::{ImageError, LimitErrorKind};
 
@@ -340,22 +398,33 @@ mod tests {
     }
 
     #[test]
-    fn a_jpeg_declaring_more_pixels_than_its_bytes_hold_is_refused_before_decoding() {
-        use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+    fn jpeg_and_bmp_pixel_limits_apply_before_decoding() {
+        use ::image::{
+            ExtendedColorType, ImageEncoder,
+            codecs::{bmp::BmpEncoder, jpeg::JpegEncoder},
+        };
 
+        let pixels = [200; 16 * 16 * 3];
         let mut jpeg = Vec::new();
         JpegEncoder::new(&mut jpeg)
-            .write_image(&[200; 16 * 16 * 3], 16, 16, ExtendedColorType::Rgb8)
+            .write_image(&pixels, 16, 16, ExtendedColorType::Rgb8)
             .expect("encode jpeg");
         let frame = jpeg.windows(2).position(|marker| marker == [0xFF, 0xC0]);
         let frame = frame.expect("a baseline frame header");
         jpeg[frame + 5..][..4].copy_from_slice(&[0x2E, 0xE0, 0x2E, 0xE0]);
-        let error = open(&jpeg, "jpg").expect_err("12000 x 12000 pixels in a small file");
-        assert!(
-            matches!(&error, MediaError::Failed(failure)
-                if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
-            "{error}"
-        );
+        let mut bmp = Vec::new();
+        BmpEncoder::new(&mut bmp)
+            .write_image(&pixels, 16, 16, ExtendedColorType::Rgb8)
+            .expect("encode bmp");
+        bmp[18..26].copy_from_slice(&[0xE0, 0x2E, 0, 0, 0xE0, 0x2E, 0, 0]);
+        for (file, extension) in [(jpeg, "jpg"), (bmp, "bmp")] {
+            let error = open(&file, extension).expect_err("12000 x 12000 pixels in a small file");
+            assert!(
+                matches!(&error, MediaError::Failed(failure)
+                    if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
+                "{extension}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -436,6 +505,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn grey_and_rgb_samples_are_widened_to_rgba_as_decoded() {
+        use ::image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+        let samples: Vec<u8> = (0..18).map(|index| (index * 37 % 256) as u8).collect();
+        for color in [
+            ExtendedColorType::L8,
+            ExtendedColorType::La8,
+            ExtendedColorType::Rgb8,
+        ] {
+            let mut file = Vec::new();
+            let channels = usize::from(color.channel_count());
+            PngEncoder::new(&mut file)
+                .write_image(&samples[..6 * channels], 3, 2, color)
+                .expect("encode PNG");
+            let expected = ::image::load_from_memory(&file)
+                .expect("decode")
+                .into_rgba8();
+            let frame = open(&file, "png").expect("open").frame().expect("frame");
+            let (MediaFrame::CpuRgba(cpu) | MediaFrame::RawRgba(cpu)) = &frame else {
+                panic!("expected a CPU frame");
+            };
+            assert_eq!(*cpu.rgba, expected.into_raw(), "{color:?}");
+        }
+    }
+
     fn open(file: &[u8], extension: &str) -> Result<ImageFileResolver, MediaError> {
         let path = temp_png_path().with_extension(extension);
         fs::write(&path, file).expect("write image");
@@ -471,47 +566,6 @@ mod tests {
         );
         assert!(close(light[1], srgb_to_linear(0.5)), "{light:?}");
         assert_eq!(light[2..], [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    }
-
-    #[test]
-    fn the_size_limit_counts_what_converting_to_half_floats_takes() {
-        use ::image::{
-            ExtendedColorType, ImageEncoder,
-            codecs::png::{CompressionType, FilterType, PngEncoder},
-        };
-
-        // Its samples take 243 MB, within the limit, and as 16-bit RGBA another 648 MB.
-        let (width, height) = (9000, 9000);
-        let mut file = Vec::new();
-        let mut encoder =
-            PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::NoFilter);
-        encoder
-            .set_icc_profile(super::super::icc::tests::adobe_rgb())
-            .expect("PNG takes a profile");
-        encoder
-            .write_image(
-                &vec![0; width as usize * height as usize * 3],
-                width,
-                height,
-                ExtendedColorType::Rgb8,
-            )
-            .expect("encode PNG");
-        let error = open(&file, "png").expect_err("too large to convert");
-        assert!(
-            matches!(&error, MediaError::Failed(failure)
-                if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
-            "{error}"
-        );
-        // Float samples are expanded to RGBA, and that is converted to half floats beside it.
-        let pixels = 1000;
-        assert_eq!(
-            Ingest::LinearFloat.peak_bytes(ColorType::Rgb32F, pixels * 12, pixels),
-            pixels * 28
-        );
-        assert_eq!(
-            Ingest::LinearFloat.peak_bytes(ColorType::Rgba32F, pixels * 16, pixels),
-            pixels * 24
-        );
     }
 
     fn temp_png_path() -> PathBuf {

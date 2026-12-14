@@ -60,7 +60,11 @@ lumen render title.json -o title.webm --alpha --quality high
 |                         | `LUMEN_HARDWARE_DECODE` | `1`, `true`, `yes` or `on` decodes video on the GPU when the hardware supports it. Off when unset.                                                                                                                                                                                                                                                                 |
 |                         | `RUST_LOG`              | Log filter. Defaults to `lumen_engine=warn`.                                                                                                                                                                                                                                                                                                                       |
 
-`Ctrl-C` (SIGINT) or SIGTERM stops a render before its next frame, removes the temporary file it was writing, and ends `lumen` by that signal. A second one ends it at once, which can leave the temporary file behind. On Windows, `Ctrl-C` ends the process at once.
+To identify a slow video, run `RUST_LOG=lumen_engine::render::media=info lumen render scene.json -o out.mp4`.
+Each uncached video open logs its composition source name and `open_ms`, including probing and timing lookup.
+This time excludes subsequent frame requests.
+
+`Ctrl-C` (SIGINT) or SIGTERM (on Windows, `Ctrl-C` or `Ctrl-Break`) stops a render before its next frame, removes the temporary file it was writing, and ends `lumen` by that signal. A second one ends it at once, which can leave the temporary file behind.
 
 These variables pick the GPU `render` and `preview` draw on:
 
@@ -201,6 +205,27 @@ Vulkan is always built on Linux, so it has no feature.
 
 - `metal`: enables macOS Metal and VideoToolbox GPU texture encode.
 - `cuda`: renders `h264_nvenc` frames through CUDA instead of uploading them.
+- `pipeline-cache` enables [Vulkan pipeline seeds](#vulkan-pipeline-seeds) on Linux.
+
+### Vulkan pipeline seeds
+
+A fresh GPU sandbox can start with the built-in pipelines a typical job uses. Generate a seed on a trusted machine with the same GPU, driver and Lumen build as the workers. Pick representative compositions that can load without reading asset metadata. The generator prepares 8-bit and floating-point output without rendering frames.
+
+```sh
+cargo build --release -p lumen-cli --features pipeline-cache
+cargo run --release -p lumen-engine --features pipeline-cache,3d --example pipeline_cache -- \
+  lumen.cache path/to/composition.json
+sha256sum lumen.cache
+```
+
+Copy the file into the worker image as a read-only file. Pin the printed lowercase digest separately in trusted deployment configuration. **Only use data exported by your own trusted generator.** Keep the file and digest outside user control, including uploaded assets. The checksum verifies the bytes against your pin and cannot establish who produced them.
+
+```sh
+export LUMEN_PIPELINE_CACHE=/opt/lumen/lumen.cache
+export LUMEN_PIPELINE_CACHE_SHA256='<digest-from-the-build>'
+```
+
+Missing, mismatched or incompatible seeds fall back to normal compilation. The size limit is 32 MiB. A driver can ignore the seed or compile additional pipelines. Custom WGSL compiles separately. Workers never write the file. Regenerate it after changing drivers or updating Lumen, and compare cold starts on the deployment GPU before enabling it. An already warm driver cache can give similar results.
 
 ## Development
 

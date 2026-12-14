@@ -1,15 +1,6 @@
 use super::boxes::{children, get, word};
 use crate::demux::{Codec, ColorTags, Error, Result, Track, array, codec, rescale};
 
-/// `mvhd` and `mdhd` share their layout up to the timescale.
-pub(super) fn timescale(full_box: &[u8]) -> Result<u32> {
-    let at = if full_box.first() == Some(&1) { 20 } else { 12 };
-    match word(full_box, at)? {
-        0 => Err(Error::Invalid("zero timescale")),
-        scale => Ok(scale),
-    }
-}
-
 pub(super) fn rotation(tkhd: &[u8]) -> Result<u32> {
     let at = if tkhd.first() == Some(&1) { 52 } else { 40 };
     let entry = |i: usize| word(tkhd, at + 4 * i).map(|v| v as i32);
@@ -78,7 +69,7 @@ pub(super) fn describe(stsd: &[u8], video: bool, scale: u32) -> Result<Track> {
             track.sample_rate = rate;
             track.channels = channels;
             // One AAC frame of overlap.
-            track.preroll = rescale(1024, scale.into(), rate.into())?;
+            track.preroll = rescale(1024, rate.into(), scale.into())?;
             Ok(track)
         }
         (_, false) => Err(Error::Unsupported("MP4 audio other than AAC")),

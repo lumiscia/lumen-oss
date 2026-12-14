@@ -344,12 +344,13 @@ each node's shader without reading its source again.
 
 ## Supplying media
 
-A host gives a render its media through one method, `MediaStore::resolve(source, kind)`. `source`
-is what the composition wrote (a path, a bound name or a font family) and `kind` is the
-`AssetKind` the use reads it as. The store answers with a `ResolvedMedia`: an `identity` and a
-`MediaResolver`, which holds the kind's resolver trait object (`ImageResolver`,
-`VideoFrameResolver`, `AudioResolver` or `FontResolver`; a model, environment map or LUT is a
-`FileResolver`, which returns the file's bytes).
+A host gives a render its media through `MediaStore`, one method for each kind a use reads a
+source as: `image`, `video`, `audio`, `font`, and `file` with a `FileKind` for a model,
+environment map or LUT. `source` is what the composition wrote (a path, a bound name or a font
+family). The store answers with a `ResolvedMedia`: an identity and the kind's resolver
+(`ImageResolver`, `VideoFrameResolver`, `AudioResolver` or `FontResolver`; a file's is a
+`FileResolver`, which returns its bytes). A store implements the kinds it serves; the others fail
+as `media.not_found`.
 Video decode settings, such as hardware decode, are the store's own, set when it is made.
 
 The `MediaIdentity` names the bytes. The engine treats equal identities, from any store in the
@@ -389,33 +390,19 @@ the readers of every `media_in` that picks one, and is never reduced to the size
 A reduced copy is averaged over each pixel's footprint in linear light on the
 CPU, before upload. `ImageFileResolver` decodes a file at its full size first, so a file whose
 decode needs more than the 512 MiB the decoder allows one image still fails as
-`media.too_large` before any reduction, as does a JPEG declaring more than 1024 pixels for each
-byte of its file, which no real JPEG does.
+`media.too_large` before any reduction, as does a JPEG or BMP declaring more than 1024 pixels per
+byte of its file. This limit can reject a valid run-length encoded BMP with large skipped regions.
+
+Concurrent requests for the same resolved path and media kind share one open in a
+`LocalMediaStore`. A failed open can be retried. The store keeps decoded images for its lifetime.
 
 The engine asks again on each frame that uses a source, to see whether its identity changed, so a
 store should resolve an opened source cheaply and let font, model and environment resolvers read
 their bytes only when asked. A source the store doesn't have fails as `media.not_found`, which for
-a font family that isn't an asset reference makes its text fall back to other fonts. Typed access
-goes through `media::resolve_as::<dyn ImageResolver>(store, source)`, or
-`resolve_as::<ModelFile>` (`EnvironmentFile`, `LutFile`) for a file; a store that serves another
-kind than asked fails there as `media.wrong_kind`, so a store that keeps one kind per name can
-return whatever it has. A minimal store, from
-[`examples/media_store.rs`](examples/media_store.rs):
-
-```rust
-impl MediaStore for MemoryStore {
-    fn resolve(&self, source: &str, _kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        let images = self.images.read().unwrap();
-        let (identity, frame) = images
-            .get(source)
-            .ok_or_else(|| MediaError::source_not_found(source, "no image was set"))?;
-        Ok(ResolvedMedia::new(
-            identity.clone(),
-            MediaResolver::Image(Box::new(MemoryImage(Arc::clone(frame)))),
-        ))
-    }
-}
-```
+a font family that isn't an asset reference makes its text fall back to other fonts. A store that
+has a source but can't serve it as the kind asked for fails as `media.wrong_kind`. If images and fonts
+share a namespace, override `font()` to distinguish an image name from a missing family.
+The [in-memory store example](examples/media_store.rs) shows both cases.
 
 ## Caches and memory
 
@@ -866,7 +853,7 @@ let options = RenderOptions {
 };
 ```
 
-Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `VideoRender` take a `RenderOutput` too, for renders opened by hand: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
+Quality presets and encoders (`RenderOptions::encoder`) apply to videos only. A sequence is bounded by `RenderOptions::sequence_limits`, a `SequenceLimits { max_frames, max_bytes }` whose default is what a ZIP holds (65535 frames, 3 GiB of images). A range that is empty or reaches past the timeline, a still of several frames, a JPEG quality outside 1 to 100 or on another format, and a sequence longer than `max_frames` all fail before any GPU work, with `invalid_output` or `output_too_large`. Frames are rendered, encoded and written to the archive one at a time, so memory holds one frame and then the archive. A sequence over `max_bytes`, or a cancelled one, ends with the temporary archive removed. `ImageRender` and `VideoRender` take a `RenderOutput` too, for renders opened by hand, with a `RendererConfig` of the GPU settings, render scale, text glyph limit and node profiling their renderer opens with: `ImageRender::run` hands each encoded frame to a callback, which is how `lumen` writes numbered files.
 
 On the CPU upload path, frames are read back through a ring of three buffers while the next ones render, so memory stays at three frames and frames reach the encoder in order.
 

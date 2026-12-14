@@ -1,10 +1,8 @@
 import { clockPositionMs, fitClock, type PreviewClock } from "./clock.js";
-import { rangeFrame, type PlaybackRange } from "./playback-range.js";
+import { frameAt, rangeFrame, type PlaybackRange } from "./playback-range.js";
 
 // A correction this close to the running clock is jitter, and following it could step a frame back.
 const CLOCK_TOLERANCE_MS = 30;
-// Frame times round-trip through floats, and a frame must not land just below its own start.
-const FRAME_EPSILON = 1e-6;
 // How long a playing frame's media may take to load before playback waits for it.
 const WAIT_AFTER_MS = 100;
 
@@ -253,7 +251,7 @@ export class PreviewRunner<TTimer> {
   }
 
   #framePosition(positionMs: number): number {
-    return Math.floor((Math.max(positionMs, 0) * this.#fps) / 1_000 + FRAME_EPSILON);
+    return frameAt(Math.max(positionMs, 0), this.#fps);
   }
 
   #isJitter(clock: PreviewClock): boolean {

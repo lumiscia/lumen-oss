@@ -4,9 +4,7 @@ use std::{
 };
 
 use crate::error::{LumenError, MediaError, MediaFailure, MediaReason, RenderError};
-use crate::media::{
-    AssetKind, FontResolver, MediaIdentity, MediaStore, TextSession, resolve_as, sniff,
-};
+use crate::media::{AssetKind, FontResolver, MediaIdentity, MediaStore, TextSession, sniff};
 
 use super::text::TextLayoutParams;
 
@@ -67,7 +65,7 @@ pub(crate) fn load_font_family(
         }
         return Ok(());
     };
-    let (identity, resolver) = match resolve_as::<dyn FontResolver>(store, font_family) {
+    let (identity, resolver) = match store.font(font_family) {
         Ok(resolved) => resolved,
         Err(error)
             if !required
@@ -154,7 +152,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
-    use crate::media::{MediaResolver, ResolvedMedia};
+    use crate::media::ResolvedMedia;
 
     #[test]
     fn a_font_file_that_cant_be_read_fails_by_what_the_file_is() {
@@ -207,16 +205,16 @@ mod tests {
     }
 
     impl MediaStore for CountingStore {
-        fn resolve(&self, family: &str, kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-            if kind != AssetKind::Font || !(self.every_family || family == "Known") {
+        fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+            if !(self.every_family || family == "Known") {
                 return Err(MediaError::source_not_found(family, "not served"));
             }
-            Ok(ResolvedMedia::new(
+            Ok((
                 self.identity(),
-                MediaResolver::Font(Box::new(CountingResolver {
+                Box::new(CountingResolver {
                     family: family.to_string(),
                     reads: Arc::clone(&self.reads),
-                })),
+                }),
             ))
         }
 

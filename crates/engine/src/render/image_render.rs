@@ -6,10 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    composition::Composition,
-    gpu::{GpuCompositionRenderer, OutputAlpha},
-};
+use crate::{composition::Composition, gpu::OutputAlpha};
 use image::{
     ExtendedColorType, ImageEncoder,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
@@ -20,13 +17,11 @@ use lumen_gpu::{Size, wgpu::TextureFormat};
 use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOutput, RenderProgress, RenderReport,
     RenderTiming,
-    device_budget::{DeviceReservation, reserve_devices},
-    encode_target::{
-        checked_size, gpu_renderer_failed, poll, read_back, readback_failed, render_raster,
-    },
-    gpu::{create_gpu_renderer, prefetch_media_frames},
+    encode_target::{checked_size, poll, read_back, readback_failed},
+    job::{HeldRenderer, Job, RendererConfig},
     media::LocalMediaStore,
     readback::{ReadbackRing, ReadbackSource, texture_bytes, unpad_rows},
+    session::RenderSession,
 };
 
 /// One finished frame of an image render.
@@ -43,17 +38,12 @@ pub struct EncodedImage {
 /// holds a few frames, as many as worker threads plus the readback ring, whatever the length of the
 /// range.
 pub struct ImageRender<'a> {
-    composition: &'a Composition,
-    media_store: LocalMediaStore,
-    renderer: GpuCompositionRenderer,
     format: OutputFormat,
     jpeg_quality: u8,
     frames: Range<u32>,
     /// The frames of the range to render, when not all of them.
     only: Option<Vec<u32>>,
-    cancel: CancelToken,
-    // Last, so everything holding a device closes before its room is given back.
-    _devices: DeviceReservation<'static>,
+    job: Job<'a>,
 }
 
 impl<'a> ImageRender<'a> {
@@ -62,9 +52,22 @@ impl<'a> ImageRender<'a> {
     /// [`run`](Self::run) with [`ErrorCode::Cancelled`].
     pub fn open(
         composition: &'a Composition,
-        mut media_store: LocalMediaStore,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
         output: &RenderOutput,
         cancel: CancelToken,
+    ) -> Result<Self, Error> {
+        Self::open_with(composition, media_store, renderer, output, cancel, None)
+    }
+
+    /// [`Self::open`], with `session`'s renderer when it lends one.
+    pub(super) fn open_with(
+        composition: &'a Composition,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
+        output: &RenderOutput,
+        cancel: CancelToken,
+        session: Option<&mut RenderSession>,
     ) -> Result<Self, Error> {
         if output.format.image_extension().is_none() {
             return Err(Error::new(
@@ -74,47 +77,38 @@ impl<'a> ImageRender<'a> {
             ));
         }
         let frames = output.resolve(composition.timeline().duration_frames)?;
-        let devices = reserve_devices(
-            EncoderFamily::Other,
-            media_store.video_options.prefer_hardware_decode,
-            &cancel,
-        )?;
-        let mut renderer = create_gpu_renderer(&mut media_store).map_err(gpu_renderer_failed)?;
-        renderer
-            .check_output_size(composition)
-            .map_err(|err| Error::engine("failed to render", err))?;
-        // A JPEG is the frame over black, composited in the blend space; a PNG keeps straight alpha.
-        renderer.set_output_alpha(if output.format.is_jpeg() {
-            OutputAlpha::Opaque
-        } else {
-            OutputAlpha::Straight
-        });
-        renderer
-            .compile_with_output_format(composition, TextureFormat::Rgba8Unorm)
-            .map_err(|err| Error::engine("failed to compile composition", err))?;
-        Ok(Self {
+        let (mut job, ()) = Job::open(
             composition,
             media_store,
             renderer,
+            cancel,
+            session,
+            false,
+            |renderer, lent, cancel| {
+                let held = match lent {
+                    Some(lent) => lent,
+                    None => renderer.reserve(EncoderFamily::Other, cancel)?,
+                };
+                Ok((held, ()))
+            },
+        )?;
+        job.renderer
+            .check_output_size(composition)
+            .map_err(|err| Error::engine("failed to render", err))?;
+        // A JPEG is the frame over black, composited in the blend space; a PNG keeps straight alpha.
+        let alpha = if output.format.is_jpeg() {
+            OutputAlpha::Opaque
+        } else {
+            OutputAlpha::Straight
+        };
+        job.compile(alpha, TextureFormat::Rgba8Unorm)?;
+        Ok(Self {
             format: output.format,
             jpeg_quality: output.jpeg_quality(),
             frames,
             only: None,
-            cancel,
-            _devices: devices,
+            job,
         })
-    }
-
-    /// Sets the most glyph, stroke and decoration instances one text node may draw, as
-    /// [`GpuCompositionRenderer::set_max_text_glyphs`] does.
-    pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
-        self.renderer.set_max_text_glyphs(glyphs);
-    }
-
-    /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
-    /// reports it in [`RenderReport::node_timing`].
-    pub fn set_profile_nodes(&mut self, profile: bool) {
-        self.renderer.set_profile_nodes(profile);
     }
 
     /// The range this render draws from.
@@ -147,10 +141,20 @@ impl<'a> ImageRender<'a> {
     /// the oldest slot's pixels go to the next encoder thread in turn, and the encoded frames are
     /// collected in the same order, so the images reach `on_image` in frame order.
     pub fn run(
-        mut self,
+        self,
         on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
         on_progress: &mut dyn FnMut(RenderProgress),
     ) -> Result<RenderReport, Error> {
+        self.run_for_session(on_image, on_progress)
+            .map(|(report, _)| report)
+    }
+
+    /// [`Self::run`], also returning the renderer when a session may keep it.
+    pub(super) fn run_for_session(
+        mut self,
+        on_image: &mut dyn FnMut(EncodedImage) -> anyhow::Result<()>,
+        on_progress: &mut dyn FnMut(RenderProgress),
+    ) -> Result<(RenderReport, Option<HeldRenderer>), Error> {
         let started = Instant::now();
         let frames: Box<dyn ExactSizeIterator<Item = u32>> = match self.only.take() {
             Some(frames) => Box::new(frames.into_iter()),
@@ -158,13 +162,15 @@ impl<'a> ImageRender<'a> {
         };
         let total_frames = frames.len() as u32;
         let mut timing = RenderTiming::default();
+        let job = &mut self.job;
+        let output_size = job.renderer.output_size(job.composition);
         let mut ring = ReadbackRing::for_frames(
-            &self.renderer.gpu_renderer().device,
-            texture_bytes(self.renderer.output_size(self.composition)),
+            &job.renderer.gpu_renderer().device,
+            texture_bytes(output_size),
             total_frames as usize,
         );
         let (format, jpeg_quality) = (self.format, self.jpeg_quality);
-        let cancel = self.cancel.clone();
+        let cancel = job.cancel.clone();
         thread::scope(|scope| -> Result<(), Error> {
             let workers = encode_workers(total_frames as usize);
             let mut pool = EncodePool::start(scope, workers, format, jpeg_quality);
@@ -182,24 +188,14 @@ impl<'a> ImageRender<'a> {
                 Ok::<(), Error>(())
             };
             for frame in frames {
-                self.cancel.check()?;
-                prefetch_media_frames(self.composition, &self.media_store, frame);
-                let rendered = render_raster(
-                    &mut self.renderer,
-                    self.composition,
-                    &self.media_store,
-                    frame,
-                    &mut timing,
-                )?;
-                let size = checked_size(
-                    self.renderer.output_size(self.composition),
-                    &rendered.raster,
-                    frame,
-                )?;
-                poll(&self.renderer, frame, &mut timing, None)?;
+                cancel.check()?;
+                job.prefetch(frame);
+                let rendered = job.render_raster(frame, &mut timing)?;
+                let size = checked_size(output_size, &rendered.raster, frame)?;
+                poll(&job.renderer, frame, &mut timing, None)?;
                 let read = read_back(&mut ring, &mut timing, |ring| {
                     ring.push(
-                        self.renderer.gpu_renderer(),
+                        job.renderer.gpu_renderer(),
                         ReadbackSource::Texture(&rendered.raster.texture, size),
                         frame,
                     )
@@ -212,14 +208,13 @@ impl<'a> ImageRender<'a> {
                     }
                 }
             }
-            let size = self.renderer.output_size(self.composition);
             while let Some((frame, pixels)) = read_back(&mut ring, &mut timing, |ring| {
-                ring.pop(self.renderer.gpu_renderer())
+                ring.pop(job.renderer.gpu_renderer())
             })
             .map_err(readback_failed)?
             {
-                self.cancel.check()?;
-                pool.send(frame, pixels, size)?;
+                cancel.check()?;
+                pool.send(frame, pixels, output_size)?;
                 if pool.outstanding() > pool.workers() {
                     deliver(&mut pool, &mut timing)?;
                 }
@@ -229,12 +224,9 @@ impl<'a> ImageRender<'a> {
             }
             Ok(())
         })?;
+        drop(ring);
         timing.total = started.elapsed();
-        Ok(RenderReport::finish(
-            &mut self.renderer,
-            total_frames,
-            timing,
-        ))
+        Ok(self.job.finish(total_frames, timing))
     }
 }
 

@@ -3,7 +3,7 @@ use std::{collections::VecDeque, num::NonZeroU32, ptr};
 use lumen_media::{AudioTimeline, ResampleStart, Rounding};
 
 use crate::{
-    FfmpegError, FfmpegErrorKind, Result,
+    FfmpegError, Result,
     ffi::{self, AvFrame, CodecContextGuard, sys},
     format::{InputContext, Packet, Rational},
 };
@@ -45,13 +45,8 @@ unsafe impl Send for AudioDecoder {}
 impl AudioDecoder {
     pub fn open(input: &InputContext, stream_index: usize) -> Result<Self> {
         let parameters = input.stream_parameters(stream_index)?;
-        let codec = unsafe { sys::avcodec_find_decoder((*parameters).codec_id) };
-        if codec.is_null() {
-            return Err(
-                FfmpegError::new("avcodec_find_decoder", "no audio decoder found")
-                    .with_kind(FfmpegErrorKind::Unsupported),
-            );
-        }
+        // SAFETY: the selected stream owns its parameters while the input is open.
+        let codec = ffi::find_decoder(unsafe { (*parameters).codec_id })?;
         let mut context = CodecContextGuard(unsafe { sys::avcodec_alloc_context3(codec) });
         if context.0.is_null() {
             return Err(FfmpegError::new(
@@ -390,6 +385,11 @@ impl AudioRangeReader {
     pub fn open(path: impl Into<String>) -> Result<Self> {
         let input = InputContext::open(path)?;
         let stream_index = input.best_audio_stream()?.stream_index;
+        Self::from_input(input, stream_index)
+    }
+
+    /// Reads the audio stream at `stream_index` of an input that has read no packets yet.
+    pub fn from_input(input: InputContext, stream_index: usize) -> Result<Self> {
         let decoder = AudioDecoder::open(&input, stream_index)?;
         let (start, start_time_base) = input.playback_start();
         let timeline = AudioTimeline::new(

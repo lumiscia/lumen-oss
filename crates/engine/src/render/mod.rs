@@ -6,12 +6,15 @@ mod error;
 mod fonts;
 mod gpu;
 mod image_render;
+mod job;
 mod media;
 mod output;
 mod plan;
 mod readback;
+mod session;
 
 use std::{
+    cell::LazyCell,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -22,7 +25,8 @@ use std::{
 use crate::{
     composition::Composition,
     diagnostic::Diagnostic,
-    media::{AssetResolver, BoundSources, MediaBindings},
+    error::MediaFailure,
+    media::{AssetResolver, BoundSources, MediaBindings, MediaMetadata},
 };
 use lumen_ffmpeg::{
     AudioEncoderConfig, QualityConfig, QualityRequest, VideoEncoderChoice, check_audio_encoder,
@@ -36,6 +40,7 @@ pub use gpu::{
     render_project_to_path,
 };
 pub use image_render::{EncodedImage, ImageRender};
+pub use job::RendererConfig;
 pub use lumen_gpu::GpuSettings;
 pub use media::{HARDWARE_DECODE_ENV, LocalMediaStore, is_enabled_flag};
 pub use output::{
@@ -43,6 +48,7 @@ pub use output::{
     SequenceLimits, check_video, frame_number_width, video_codecs,
 };
 pub use plan::{CheckReport, RenderPlan, RenderRequest, plan};
+pub use session::RenderSession;
 
 /// What renders take from their host. The library reads no environment variables: a binary reads
 /// [`FONT_DIR_ENV`], [`HARDWARE_DECODE_ENV`] and [`GpuSettings::from_env`], or its flags, and builds
@@ -227,14 +233,32 @@ pub fn checked_composition(
     bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> Result<(Composition, Vec<Diagnostic>), crate::json::ParseError> {
-    let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
-    let known_font = |family: &str| {
-        staged(family)
-            || bindings.asset(family).is_some()
-            || fonts.resolve(family, || None).is_some()
-    };
-    let store = media::UploadedMedia::new(staged, Arc::clone(&assets), bindings.clone(), config);
-    let composition = crate::json::parse_value_with_store(payload, &store)?;
+    // Only timing expressions need to open an uploaded file before the render starts.
+    let store = LazyCell::new(|| {
+        LocalMediaStore::with_fonts(
+            PathBuf::new(),
+            FontCatalog::without_media(None, false),
+            &RenderConfig::default(),
+        )
+        .with_assets(Arc::clone(&assets))
+        .with_bindings(bindings.clone())
+    });
+    let composition = crate::json::parse_value_with_metadata(payload, &mut move |name, kind| {
+        let details = if staged(name) {
+            "media from the manifest is fetched when the render starts, after its timing is \
+             read; upload it as an asset to read it in a timing expression"
+        } else if bindings.asset(name).is_none() {
+            "only uploaded assets can be read before the render starts"
+        } else {
+            return MediaMetadata::read(&*store, name, kind);
+        };
+        Err(MediaFailure::not_found(name, details)
+            .wanting(&[kind])
+            .into())
+    })?;
+    let fonts =
+        LazyCell::new(|| FontCatalog::without_media(config.font_dir(), config.system_fonts));
+    let known_font = |family: &str| staged(family) || fonts.resolve(family, || None).is_some();
     let diagnostics = crate::json::check_composition(
         &composition,
         payload,

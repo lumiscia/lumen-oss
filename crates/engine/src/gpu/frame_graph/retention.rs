@@ -203,7 +203,7 @@ fn source_identity(
     kind: AssetKind,
     source: &str,
 ) -> Option<MediaIdentity> {
-    Some(media?.resolve(source, kind).ok()?.identity)
+    media?.identity(source, kind).ok()
 }
 
 /// Whether what `media` serves for `source` as `kind` is no longer what was `seen`: another
@@ -218,8 +218,8 @@ pub(super) fn source_changed(
     let Some(media) = media else {
         return seen.is_some();
     };
-    match media.resolve(source, kind) {
-        Ok(resolved) => Some(&resolved.identity) != seen,
+    match media.identity(source, kind) {
+        Ok(identity) => Some(&identity) != seen,
         Err(error) => {
             let missing = error.failure().is_some_and(|failure| {
                 matches!(failure.reason, crate::error::MediaReason::NotFound { .. })
@@ -930,15 +930,15 @@ impl FrameCx<'_> {
 mod tests {
     use super::*;
     use crate::error::MediaError;
-    use crate::media::ResolvedMedia;
+    use crate::media::{FontResolver, ResolvedMedia};
 
-    /// Fails every source the way `failure` says.
+    /// Fails every font the way `failure` says.
     #[derive(Debug)]
     struct Failing(fn(&str) -> MediaError);
 
     impl MediaStore for Failing {
-        fn resolve(&self, source: &str, _kind: AssetKind) -> Result<ResolvedMedia, MediaError> {
-            Err(self.0(source))
+        fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+            Err(self.0(family))
         }
     }
 

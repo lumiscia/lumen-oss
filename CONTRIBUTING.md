@@ -16,9 +16,13 @@ Before opening a pull request, run:
 pnpm check
 pnpm test
 cargo fmt
-cargo check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test
 ```
+
+Keep behavior on the type that owns it. Prefer validated constructors, enums for mutually exclusive choices and consuming methods for one-way transitions. Use `TryFrom` for conversions that can fail. Keep implementation details private. Module-level functions are fine when no type owns the behavior; don't attach one to an unrelated type just to give it a home. Give lint suppressions a `reason = "..."` and explain unsafe blocks with `// SAFETY: ...`.
+
+Test an observable outcome. Prefer extending a fixture that already exercises the behavior. Keep compile-only cases in `*.types.ts` under a type-checked test directory. Oxlint checks focused and disabled Vitest cases and malformed assertions. Clippy requires a reason for ignored Rust tests.
 
 Windows development has basic CI coverage for TypeScript package builds and pure Rust crates that do not require local FFmpeg or renderer system libraries. Native renderer/server development is still Linux/macOS first; see [`docs/windows.md`](docs/windows.md) for the current Windows setup path and known gaps.
 

@@ -30,7 +30,6 @@ export interface VideoTimeline {
 /** The parts of a media index a timeline reads. Its display size comes before rotation. */
 export type VideoTimelineIndex = Pick<
   MediaIndex,
-  | "codec"
   | "displayHeight"
   | "displayWidth"
   | "duration"
@@ -45,7 +44,6 @@ export interface CreateVideoTimelineOptions {
   /** The rate to number frames at, or null for the stream's own. */
   fps: number | null;
   index: VideoTimelineIndex;
-  mimeType: string | null;
   streamId: string;
 }
 
@@ -56,7 +54,6 @@ export interface CreateVideoTimelineOptions {
 export function createVideoTimeline({
   fps: requestedFps,
   index,
-  mimeType,
   streamId,
 }: CreateVideoTimelineOptions): VideoTimeline {
   const nativeFps = normalizeFps(index.fps());
@@ -82,15 +79,10 @@ export function createVideoTimeline({
     metadata: {
       width: sideways ? height : width,
       height: sideways ? width : height,
-      duration,
       fps,
       frameCount,
-      firstTimestamp: 0,
-      mimeType,
       // The index holds the file's one video track.
       trackId: 1,
-      trackNumber: 1,
-      codec: index.codec(false),
     },
     seekFrame(frame: number) {
       assertFrameInRange(frame, frameCount, streamId);

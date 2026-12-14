@@ -597,10 +597,10 @@ fn text_upload_repeats_until_it_is_uploaded() {
     let gpu = gpu();
     let mut renderer = gpu.renderer();
 
-    let first = renderer
+    let regions = renderer
         .bind_frame(&composition, 0, &media, RenderTarget::Owned)
-        .unwrap();
-    let regions = first.atlas_region_count();
+        .unwrap()
+        .atlas_region_count();
     assert!(regions > 0);
 
     let rebound = renderer
@@ -611,7 +611,7 @@ fn text_upload_repeats_until_it_is_uploaded() {
         regions,
         "text uploads that were never applied must be repeated"
     );
-    renderer.upload_frame(&rebound).unwrap();
+    rebound.upload().unwrap();
 
     let unchanged = renderer
         .bind_frame(&composition, 0, &media, RenderTarget::Owned)
@@ -632,10 +632,11 @@ fn text_bind_ahead_restores_the_committed_frame() {
     let media = TestMedia::default();
     let gpu = gpu();
     let mut renderer = gpu.renderer();
-    let first = renderer
+    renderer
         .bind_frame(&composition, 0, &media, RenderTarget::Owned)
+        .unwrap()
+        .upload()
         .unwrap();
-    renderer.upload_frame(&first).unwrap();
     renderer
         .bind_frame(&composition, 1, &media, RenderTarget::Owned)
         .unwrap();
@@ -649,11 +650,12 @@ fn text_bind_ahead_restores_the_committed_frame() {
         "a bind that was never applied must not undo the committed atlas"
     );
 
-    renderer.upload_frame(&restored).unwrap();
+    restored.upload().unwrap();
     let again = renderer
         .bind_frame(&composition, 0, &media, RenderTarget::Owned)
         .unwrap();
     assert_eq!(again.atlas_region_count(), 0);
+    drop(again);
     let ahead = renderer
         .bind_frame(&composition, 1, &media, RenderTarget::Owned)
         .unwrap();

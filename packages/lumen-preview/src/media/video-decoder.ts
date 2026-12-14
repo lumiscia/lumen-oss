@@ -12,6 +12,8 @@ export class Picture {
   constructor(
     readonly color: VideoFrame,
     readonly alpha: VideoFrame | null = null,
+    /** Opaque, and shared only by the picture's clones and the pictures drawn from it. */
+    readonly identity: object = {},
   ) {}
 
   get timestamp(): number {
@@ -19,7 +21,7 @@ export class Picture {
   }
 
   clone(): Picture {
-    return new Picture(this.color.clone(), this.alpha?.clone() ?? null);
+    return new Picture(this.color.clone(), this.alpha?.clone() ?? null, this.identity);
   }
 
   close(): void {

@@ -8,10 +8,7 @@ use crate::node::{
 use super::displacement_map::EdgeMode;
 use super::gaussian;
 
-const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("glow.wgsl")
-);
+const SHADER: &str = wgsl!(color, "glow.wgsl");
 /// Keeps the brightest light well inside the half-float range the bright pass stores it in.
 const MAX_INTENSITY: f64 = 1000.0;
 

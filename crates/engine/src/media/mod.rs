@@ -21,6 +21,7 @@ mod resolver;
 mod sniff;
 mod store;
 #[cfg(all(test, feature = "ffmpeg"))]
+#[path = "../../../ffmpeg/tests/support/mod.rs"]
 pub(crate) mod test_ffmpeg;
 mod yuv;
 
@@ -29,8 +30,6 @@ pub use ffmpeg::{FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver
 
 pub use crate::node::source::text_fonts::check_font_files;
 pub use asset::{Asset, AssetKind, AssetResolver, NoAssets, SourceChecker};
-#[cfg(feature = "render")]
-pub(crate) use bindings::resolve_bound_asset;
 pub use bindings::{BoundSources, InvalidBindings, MediaBinding, MediaBindings};
 pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
@@ -50,10 +49,7 @@ pub use resolver::{
     LinearMediaFrame, MAX_LUT_BYTES, MediaFrame, VideoFrameResolver, VideoMetadata,
 };
 pub use sniff::{Sniff, sniff, sniff_kind};
-pub use store::{
-    EnvironmentFile, LutFile, MediaResolver, MediaStore, ModelFile, ResolvedMedia, ResolverKind,
-    TextSession, resolve_as,
-};
+pub use store::{FileKind, MediaStore, ResolvedMedia, TextSession};
 pub use yuv::{
     ChromaSubsampling, ColorPrimaries, Rotation, TransferFunction, YuvChroma, YuvColor, YuvFormat,
     YuvFrame, YuvLayout, YuvMatrix, YuvPlane, YuvPlanes,

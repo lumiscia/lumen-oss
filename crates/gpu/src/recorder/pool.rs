@@ -464,7 +464,9 @@ impl Recorder {
             } else {
                 self.pool_bytes -= entry.bytes;
                 self.stats.textures_destroyed += 1;
-                entry.texture.destroy();
+                if let Some(texture) = Arc::into_inner(entry.texture) {
+                    texture.destroy();
+                }
             }
         }
     }

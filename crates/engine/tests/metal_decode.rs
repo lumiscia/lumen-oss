@@ -15,8 +15,8 @@ use lumen_engine::{
     error::MediaError,
     gpu::{GpuCompositionRenderer, RenderTarget},
     media::{
-        AssetKind, FfmpegResolverOptions, FfmpegVideoResolver, MediaFrame, MediaIdentity,
-        MediaResolver, MediaStore, ResolvedMedia, VideoFrameResolver,
+        FfmpegResolverOptions, FfmpegVideoResolver, MediaFrame, MediaIdentity, MediaStore,
+        ResolvedMedia, VideoFrameResolver,
     },
 };
 use serde_json::json;
@@ -61,10 +61,10 @@ impl std::fmt::Debug for Store {
 }
 
 impl MediaStore for Store {
-    fn resolve(&self, source: &str, _: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        Ok(ResolvedMedia::new(
+    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
+        Ok((
             MediaIdentity::of_file(source),
-            MediaResolver::Video(Box::new(self.resolver(source)?)),
+            Box::new(self.resolver(source)?),
         ))
     }
 }

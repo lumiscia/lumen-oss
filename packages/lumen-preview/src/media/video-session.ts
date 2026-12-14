@@ -1,15 +1,11 @@
+import type { AudioIndex } from "../audio-decode.js";
 import type { MediaIndex } from "./indexed-media.js";
 import { createUprightVideoFrame, createVideoFramePayload, isYuvVideoFrame } from "./canvas.js";
 import { LumenMediaError, toMediaError } from "./errors.js";
-import { openIndexedMedia } from "./indexed-media.js";
+import { audioIndexOf, openIndexedMedia } from "./indexed-media.js";
 import type { MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
-import type {
-  MediaSourceInput,
-  VideoFrameMetadata,
-  VideoFramePayload,
-  VideoSourceRegistration,
-} from "./types.js";
+import type { VideoFrameMetadata, VideoFramePayload, VideoSourceRegistration } from "./types.js";
 import { Picture, PictureDecoder, supportedDecoderConfig } from "./video-decoder.js";
 import { VideoPacketReader } from "./video-packets.js";
 
@@ -75,6 +71,13 @@ export class VideoSession {
       const setup = await this.setupPromise?.catch(() => null);
       setup?.index.free();
     });
+  }
+
+  /** Share an existing picture index only while its session owns it. */
+  async audioIndex(signal: AbortSignal): Promise<AudioIndex | undefined> {
+    const setup = await this.setupPromise?.catch(() => undefined);
+    signal.throwIfAborted();
+    return setup && !this.disposed ? audioIndexOf(setup.index) : undefined;
   }
 
   async loadMetadata(): Promise<VideoFrameMetadata> {
@@ -154,7 +157,6 @@ export class VideoSession {
       const timeline = createVideoTimeline({
         fps: normalizeFps(this.registration.fps),
         index,
-        mimeType: `video/${opened.format}`,
         streamId: this.streamId,
       });
       const { track } = this.registration;
@@ -170,8 +172,9 @@ export class VideoSession {
       const description = index.config(false);
       const colorSpace = containerColorSpace(index);
       const displaySize = containerDisplaySize(index);
+      const codec = index.codec(false);
       const config = await supportedDecoderConfig({
-        codec: index.codec(false),
+        codec,
         codedWidth: index.width(),
         codedHeight: index.height(),
         ...(description.length > 0 && { description }),
@@ -187,7 +190,7 @@ export class VideoSession {
       if (!config) {
         throw new LumenMediaError(
           "track_not_decodable",
-          `video source "${this.streamId}" cannot be decoded in this browser`,
+          `video source "${this.streamId}" (${codec}) cannot be decoded in this browser`,
           { sourceId: this.streamId, wanted: ["video"] },
         );
       }
@@ -350,7 +353,11 @@ export class VideoSession {
     }
     try {
       return createVideoFramePayload(
-        new Picture(createUprightVideoFrame(color, rotation, width, height)),
+        new Picture(
+          createUprightVideoFrame(color, rotation, width, height),
+          null,
+          picture.identity,
+        ),
         width,
         height,
       );
@@ -377,13 +384,6 @@ export class VideoSession {
     );
     return next;
   }
-}
-
-export function createVideoRegistration(
-  source: MediaSourceInput,
-  options: Omit<VideoSourceRegistration, "source"> = {},
-): VideoSourceRegistration {
-  return { ...options, source };
 }
 
 export function dedupeFrameNumbers(frames: Iterable<number>): number[] {

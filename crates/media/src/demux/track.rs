@@ -1,14 +1,71 @@
-use super::{Codec, ColorTags, Error, Packet, Result};
+use super::{Error, MAX_PACKETS, Result};
+use crate::{Rounding, TimeBase, rescale};
 use std::ops::Range;
-
-/// The most packets one track may hold.
-pub const MAX_PACKETS: usize = 1 << 20;
 
 /// The longest display side a pixel aspect ratio may stretch a picture to.
 const MAX_DISPLAY_SIDE: u32 = 65_535;
 
 /// `f64` values per packet written by [`Track::write_batch`].
 pub const BATCH_STRIDE: usize = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    Avc,
+    Aac,
+    Vp9,
+    Opus,
+}
+
+impl Codec {
+    pub fn is_video(self) -> bool {
+        matches!(self, Self::Avc | Self::Vp9)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packet {
+    pub bytes: Range<u64>,
+    /// The VP9 alpha plane, a second VP9 stream carried as WebM BlockAdditional ID 1.
+    pub alpha: Option<Range<u64>>,
+    /// Presentation time in track ticks.
+    pub pts: i64,
+    /// Ticks until the next presented packet. Video durations are nominal.
+    pub duration: u32,
+    /// Decoding can start here without earlier packets.
+    pub key: bool,
+}
+
+/// A container's colour tags, as ISO/IEC 23091-2 code points. A tag is `None` when the container
+/// leaves it out or marks it unspecified, so the decoder's reading of the bitstream applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorTags {
+    pub primaries: Option<u8>,
+    pub transfer: Option<u8>,
+    pub matrix: Option<u8>,
+    pub full_range: Option<bool>,
+}
+
+impl ColorTags {
+    pub(super) fn new(
+        primaries: u64,
+        transfer: u64,
+        matrix: u64,
+        full_range: Option<bool>,
+    ) -> Self {
+        // 2 is unspecified for every tag; 0 is reserved for primaries and transfer.
+        let code = |value: u64, reserved: bool| {
+            u8::try_from(value)
+                .ok()
+                .filter(|&v| v != 2 && !(reserved && v == 0))
+        };
+        Self {
+            primaries: code(primaries, true),
+            transfer: code(transfer, true),
+            matrix: code(matrix, false),
+            full_range,
+        }
+    }
+}
 
 /// Packets `first..=target`, in decode order, produce the sample presented at a seek time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,10 +280,9 @@ impl Track {
 
     /// Ticks to microseconds, rounded half away from zero.
     pub fn micros(&self, ticks: i64) -> i64 {
-        let scale = i128::from(self.timescale);
-        let scaled = i128::from(ticks) * 1_000_000;
-        let rounded = (scaled + scaled.signum() * (scale / 2)) / scale;
-        rounded.clamp(i64::MIN.into(), i64::MAX.into()) as i64
+        const MICROS: TimeBase = TimeBase::new(1, 1_000_000).unwrap();
+        TimeBase::new(1, self.timescale)
+            .map_or(0, |tick| rescale(ticks, tick, MICROS, Rounding::Nearest))
     }
 
     /// Appends [`BATCH_STRIDE`] values per packet in `range`: byte start, byte end, pts and

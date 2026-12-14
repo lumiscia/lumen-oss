@@ -6,7 +6,7 @@ use std::ptr;
 use std::ptr::NonNull;
 
 use crate::{
-    FfmpegError, FfmpegErrorKind, Result,
+    FfmpegError, Result,
     encode::hw::AvBufferRef,
     ffi::{self, AvFrame, SWS_BILINEAR, sys},
     format::{InputContext, Packet, Rational},
@@ -544,7 +544,7 @@ impl VideoDecoder {
         };
         let codec = match (alpha_decoder, config.mode) {
             (Some(decoder), _) => decoder,
-            (None, DecodeMode::Cpu) => find_decoder(codec_id)?,
+            (None, DecodeMode::Cpu) => ffi::find_decoder(codec_id)?,
             (None, DecodeMode::Gpu(backend)) => {
                 find_hardware_decoder(codec_id, stable_codec, backend)?
             }
@@ -1526,22 +1526,6 @@ fn find_alpha_layer_decoder(codec_id: sys::AVCodecID) -> Option<*const sys::AVCo
     };
     let decoder = unsafe { sys::avcodec_find_decoder_by_name(name.as_ptr()) };
     (!decoder.is_null()).then_some(decoder)
-}
-
-fn find_decoder(codec_id: sys::AVCodecID) -> Result<*const sys::AVCodec> {
-    let decoder = unsafe { sys::avcodec_find_decoder(codec_id) };
-    if decoder.is_null() {
-        Err(FfmpegError::new(
-            "avcodec_find_decoder",
-            format!(
-                "no decoder found for {}",
-                crate::format::codec_name(codec_id)
-            ),
-        )
-        .with_kind(FfmpegErrorKind::Unsupported))
-    } else {
-        Ok(decoder)
-    }
 }
 
 /// Finds a decoder for `codec_id` that can decode on `backend`. The default decoder may not: AV1

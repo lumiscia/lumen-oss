@@ -1947,20 +1947,20 @@ impl crate::media::FontResolver for RobotoAndInter {
 }
 
 impl crate::media::MediaStore for RobotoWithInter {
-    fn resolve(
+    fn font(
         &self,
         name: &str,
-        kind: crate::media::AssetKind,
-    ) -> Result<crate::media::ResolvedMedia, crate::error::MediaError> {
-        if name != "Roboto" || kind != crate::media::AssetKind::Font {
+    ) -> Result<crate::media::ResolvedMedia<dyn crate::media::FontResolver>, crate::error::MediaError>
+    {
+        if name != "Roboto" {
             return Err(crate::error::MediaError::source_not_found(
                 name,
                 "not served",
             ));
         }
-        Ok(crate::media::ResolvedMedia::new(
+        Ok((
             crate::media::MediaIdentity::of_key("font-collection"),
-            crate::media::MediaResolver::Font(Box::new(RobotoAndInter)),
+            Box::new(RobotoAndInter),
         ))
     }
 

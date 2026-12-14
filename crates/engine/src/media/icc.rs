@@ -364,7 +364,7 @@ pub(crate) mod tests {
         encoded(ColorProfile::new_display_p3())
     }
 
-    pub(crate) fn adobe_rgb() -> Vec<u8> {
+    fn adobe_rgb() -> Vec<u8> {
         encoded(ColorProfile::new_adobe_rgb())
     }
 

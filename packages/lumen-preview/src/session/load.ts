@@ -15,6 +15,8 @@ export class Load {
   inputs: ResolvedPreviewInputs;
   // What the worker last said of this load's media.
   media: readonly MediaEntryState[] | null = null;
+  // The audio sources this load has reported failed to `onError`.
+  readonly reportedAudio = new Set<string>();
 
   constructor(
     readonly id: number,

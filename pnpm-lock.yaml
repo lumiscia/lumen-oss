@@ -77,9 +77,6 @@ importers:
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.0
-      binaryen:
-        specifier: 'catalog:'
-        version: 132.0.0
       jsdom:
         specifier: 'catalog:'
         version: 30.1.3
@@ -297,6 +294,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.5
+      binaryen:
+        specifier: 'catalog:'
+        version: 132.0.0
 
   tooling/generate-types:
     devDependencies:

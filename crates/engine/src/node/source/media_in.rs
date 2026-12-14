@@ -4,7 +4,7 @@ use lumen_media::frames::PlaybackRange;
 
 use crate::error::{MediaError, RenderError};
 use crate::gpu::frame_graph::{Staticness, held};
-use crate::media::{AssetKind, ImageResolver, VideoFrameResolver, resolve_as};
+use crate::media::AssetKind;
 use crate::node::playback::PlaybackEnd;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams};
 use crate::scope::FrameTime;
@@ -229,15 +229,11 @@ impl MediaIn {
         };
         let (width, height) = match self.resolve(ctx)? {
             MediaInKind::Image { image_id } => {
-                let metadata = resolve_as::<dyn ImageResolver>(media, &image_id)?
-                    .1
-                    .metadata();
+                let metadata = media.image(&image_id)?.1.metadata();
                 (metadata.width, metadata.height)
             }
             MediaInKind::Video { stream_id, .. } => {
-                let metadata = resolve_as::<dyn VideoFrameResolver>(media, &stream_id)?
-                    .1
-                    .metadata();
+                let metadata = media.video(&stream_id)?.1.metadata();
                 (metadata.width, metadata.height)
             }
         };
@@ -270,7 +266,7 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
         };
         let tex = match kind {
             MediaInKind::Image { image_id } => {
-                let (identity, resolver) = resolve_as::<dyn ImageResolver>(media, &image_id)?;
+                let (identity, resolver) = media.image(&image_id)?;
                 cx.read_source(AssetKind::Image, &image_id, Some(&identity));
                 if let Some(details) = resolver.color_warning() {
                     cx.warn(
@@ -296,7 +292,7 @@ impl crate::gpu::frame_graph::RecordNode for MediaIn {
                 playback,
                 alpha,
             } => {
-                let (identity, resolver) = resolve_as::<dyn VideoFrameResolver>(media, &stream_id)?;
+                let (identity, resolver) = media.video(&stream_id)?;
                 cx.ensure_media_fits(&stream_id, size)?;
                 // Frames are decoded at their native size and converted into a raster at the
                 // render scale.

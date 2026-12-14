@@ -7,12 +7,16 @@ repository.workspace = true
 description = "Media timing rules shared by Lumen's native and browser readers."
 exclude = ["tests"]
 
+[lints]
+workspace = true
+
 [lib]
 name = "lumen_media"
 path = "src/lib.rs"
 
 [features]
-demux = []
+mp4-index = []
+demux = ["mp4-index"]
 
 [package.metadata.docs.rs]
 features = ["demux"]

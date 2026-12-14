@@ -10,7 +10,7 @@ use lumen_gpu::{
 use crate::gpu::frame_graph::{CropParams, FrameCx, Raster, RenderProgram};
 use crate::node::NodeId;
 
-const SHADER: &str = include_str!("shaders/mips.wgsl");
+const SHADER: &str = wgsl!("shaders/mips.wgsl");
 const COPY_LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::staged(0, wgpu::ShaderStages::FRAGMENT, LayoutKind::Texture),
     LayoutEntry::staged(1, wgpu::ShaderStages::FRAGMENT, LayoutKind::Uniform),

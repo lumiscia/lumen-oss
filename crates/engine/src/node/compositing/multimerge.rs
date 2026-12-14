@@ -4,15 +4,9 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, compositing::BlendMode,
 };
 
-use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
+use crate::gpu::frame_graph::{ComputeProgram, size_class};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("blend.wgsl"),
-    include_str!("multimerge.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "blend.wgsl", "multimerge.wgsl");
 
 /// Composites a variadic stack of raster layers in order.
 #[derive(Debug, Clone, lumen_macros::Delegate)]
@@ -51,6 +45,11 @@ pub struct Multimerge {
 
 /// Most overlays one pass composites over its base.
 const MAX_PASS_OVERLAYS: usize = 8;
+/// Most rects of output texels one pass writes: the parts of its output it doesn't hold, and its
+/// overlays and the last pass's.
+const MAX_PASS_RECTS: usize = 2 * MAX_PASS_OVERLAYS + 4;
+/// Side of the square of texels one workgroup writes.
+const GROUP: u32 = 8;
 
 const RECORD_LAYOUT: &[lumen_gpu::LayoutEntry] = &[
     lumen_gpu::LayoutEntry::compute(0, lumen_gpu::LayoutKind::Texture),
@@ -78,61 +77,138 @@ const MULTIMERGE: ComputeProgram = ComputeProgram {
 struct MultimergeUniforms {
     opacity: f32,
     blend_mode: u32,
-    /// Output texel of the pass's first invocation, then canvas pixels of the first texels
-    /// of the output, base and each overlay.
-    start: [i32; 2],
+    /// Canvas pixels of the first texels of the output, base and each overlay.
     origin: [i32; 2],
     base_origin: [i32; 2],
-    overlay_origins: [[i32; 4]; MAX_PASS_OVERLAYS],
     /// Overlays the pass composites, in binding order.
     count: u32,
-    _pad: [u32; 3],
+    rect_count: u32,
+    /// The canvas pixels the base holds the stack in, as x, y, width and height. It is
+    /// transparent elsewhere.
+    base_rect: [i32; 4],
+    overlay_origins: [[i32; 4]; MAX_PASS_OVERLAYS],
+    /// The disjoint rects of output texels the pass writes, as x, y, width and height.
+    rects: [[u32; 4]; MAX_PASS_RECTS],
 }
 
-/// How many of the first `overlays` one pass takes: up to `MAX_PASS_OVERLAYS`, for as long as
-/// the box around them is no larger than their areas together. A pass writes that whole box, so
-/// layers that mostly overlap share a pass and layers scattered over the canvas keep their own.
-fn pass_len(overlays: &[crate::gpu::frame_graph::Raster]) -> usize {
-    let area = |rect: lumen_gpu::RectI| u64::from(rect.width) * u64::from(rect.height);
-    let mut rect = overlays[0].domain.data_rect;
-    let mut total = area(rect);
-    let mut len = 1;
-    for overlay in &overlays[1..overlays.len().min(MAX_PASS_OVERLAYS)] {
-        let next = overlay.domain.data_rect;
-        let union = rect.union(next);
-        total += area(next);
-        if area(union) > total {
-            break;
+impl Multimerge {
+    // A group composites at full precision before the rgba16float store rounds its pixels.
+    fn group_len(overlays: &[crate::gpu::frame_graph::Raster]) -> usize {
+        let area = |rect: lumen_gpu::RectI| u64::from(rect.width) * u64::from(rect.height);
+        let mut rect = overlays[0].domain.data_rect;
+        let mut total = area(rect);
+        let mut len = 1;
+        for overlay in &overlays[1..overlays.len().min(MAX_PASS_OVERLAYS)] {
+            let next = overlay.domain.data_rect;
+            let union = rect.union(next);
+            total += area(next);
+            if area(union) > total {
+                break;
+            }
+            rect = union;
+            len += 1;
         }
-        rect = union;
-        len += 1;
+        len
     }
-    len
-}
 
-/// `work` grown to hold `needed` within `display`. Each axis that `needed` leaves at least
-/// doubles, so however a stack's layers spread out, the sizes it grows through sum to a few times
-/// its last.
-fn grown(
-    work: lumen_gpu::RectI,
-    needed: lumen_gpu::RectI,
-    display: lumen_gpu::Size,
-) -> lumen_gpu::RectI {
-    let axis = |start: i32, len: u32, need_start: i32, need_len: u32, limit: u32| {
-        if start <= need_start
-            && i64::from(need_start) + i64::from(need_len) <= i64::from(start) + i64::from(len)
-        {
-            return (start, len);
+    /// Disjoint groups can share a dispatch without losing an intermediate rounding step.
+    fn pass_len(ready: &[crate::gpu::frame_graph::Raster], more: bool) -> usize {
+        let mut len = Self::group_len(ready);
+        while len < ready.len() {
+            let end = len + Self::group_len(&ready[len..]);
+            // The last group may still grow when the next layers arrive.
+            if end == ready.len() && more {
+                break;
+            }
+            if ready[len..end].iter().any(|next| {
+                ready[..len].iter().any(|prior| {
+                    !prior
+                        .domain
+                        .data_rect
+                        .intersection(next.domain.data_rect)
+                        .is_empty()
+                })
+            }) {
+                break;
+            }
+            len = end;
         }
-        let len = need_len.max(len.saturating_mul(2)).min(limit);
-        let start = need_start - (len.saturating_sub(need_len) / 2) as i32;
-        (start.clamp(0, limit.saturating_sub(len) as i32), len)
-    };
-    let (x, width) = axis(work.x, work.width, needed.x, needed.width, display.width);
-    let (y, height) = axis(work.y, work.height, needed.y, needed.height, display.height);
-    lumen_gpu::RectI::new(x, y, width, height)
-}
+        len
+    }
 
+    /// The parts of `rect` outside `hole`.
+    fn outside(rect: lumen_gpu::RectI, hole: lumen_gpu::RectI) -> [lumen_gpu::RectI; 4] {
+        let empty = lumen_gpu::RectI::new(0, 0, 0, 0);
+        let hole = rect.intersection(hole);
+        if hole.is_empty() {
+            return [rect, empty, empty, empty];
+        }
+        let (right, bottom) = (rect.x + rect.width as i32, rect.y + rect.height as i32);
+        let (hole_right, hole_bottom) = (hole.x + hole.width as i32, hole.y + hole.height as i32);
+        [
+            lumen_gpu::RectI::new(rect.x, rect.y, rect.width, (hole.y - rect.y) as u32),
+            lumen_gpu::RectI::new(
+                rect.x,
+                hole_bottom,
+                rect.width,
+                (bottom - hole_bottom) as u32,
+            ),
+            lumen_gpu::RectI::new(rect.x, hole.y, (hole.x - rect.x) as u32, hole.height),
+            lumen_gpu::RectI::new(hole_right, hole.y, (right - hole_right) as u32, hole.height),
+        ]
+    }
+
+    /// Merges rects that intersect into the box around them until none do.
+    fn merge_overlapping(rects: &mut Vec<lumen_gpu::RectI>) {
+        let mut index = 0;
+        while index < rects.len() {
+            let rect = rects[index];
+            match (index + 1..rects.len())
+                .find(|&other| !rect.intersection(rects[other]).is_empty())
+            {
+                Some(other) => {
+                    let other = rects.swap_remove(other);
+                    rects[index] = rect.union(other);
+                    index = 0;
+                }
+                None => index += 1,
+            }
+        }
+    }
+
+    /// Grow through fixed sizes derived from the display so moving layers reuse textures.
+    fn grown(
+        work: lumen_gpu::RectI,
+        needed: lumen_gpu::RectI,
+        display: lumen_gpu::Size,
+        max_side: u32,
+    ) -> lumen_gpu::RectI {
+        let axis = |start: i32, len: u32, need_start: i32, need_len: u32, limit: u32| {
+            if start <= need_start
+                && i64::from(need_start) + i64::from(need_len) <= i64::from(start) + i64::from(len)
+            {
+                return (start, len);
+            }
+            let mut len_to = limit;
+            loop {
+                let half = size_class(len_to.div_ceil(2)).min(limit);
+                if half >= len_to || half <= len || half < need_len {
+                    break;
+                }
+                len_to = half;
+            }
+            // A template can exceed the texture limit while its visible bounds still fit.
+            if len_to > max_side {
+                return (need_start, need_len);
+            }
+            let start = need_start - (len_to.saturating_sub(need_len) / 2) as i32;
+            (start.clamp(0, limit.saturating_sub(len_to) as i32), len_to)
+        };
+        let (x, width) = axis(work.x, work.width, needed.x, needed.width, display.width);
+        let (y, height) = axis(work.y, work.height, needed.y, needed.height, display.height);
+        lumen_gpu::RectI::new(x, y, width, height)
+    }
+}
 impl crate::gpu::frame_graph::RecordNode for Multimerge {
     fn programs(&self, programs: &mut crate::gpu::frame_graph::Programs<'_>) -> crate::Result<()> {
         programs.compute(&MULTIMERGE)
@@ -154,51 +230,52 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         })?;
         let display = first.domain.display_size();
         let program = cx.program(&MULTIMERGE)?;
-        // Layers are recorded a window of up to `MAX_PASS_OVERLAYS` at a time, just before the passes
-        // that composite them, so that a layer's texture is free again once its last pass has read
-        // it. The window is refilled only when the next pass would take all of it, since only then
-        // could more layers join that pass; passes stay grouped as with a full window, and the
-        // passes between refills are recorded back-to-back and share a compute pass. Compositing
-        // transparent over a pixel leaves it as it was, so the stack is written only where the
-        // layers so far have texels, and a pass changes its base only within its overlays' texels.
+        let limits = cx.rec.device().limits();
         let mut ready = Vec::with_capacity(MAX_PASS_OVERLAYS);
         let mut bounds = first.domain.data_rect;
-        // The passes before the last write a domain that grows ahead of the layers so far; the
-        // last writes the domain of all the layers.
+        // Only intermediate passes may grow beyond the compact domain used by downstream filters.
         let mut work = cx.domain_within(display, Some(bounds));
         let mut domain = work;
         // Passes alternate between two textures, made again whenever the domain they write
-        // changes. Each of the first two passes into them writes its whole texture; after that a
-        // texture still holds the stack from two passes before, which differs from the stack now
-        // only within this pass's overlays' texels and the last's.
-        let mut targets: [Option<lumen_gpu::TexRef>; 2] = [None; 2];
+        // changes. Each holds the stack as of its last pass within the output texels it kept,
+        // and that stack differs from the stack now only within the last pass's overlays. A
+        // pass writes those, its own overlays, and the texels it keeps that it didn't hold:
+        // those the layers so far reach, or all of them for the last pass.
+        let empty = lumen_gpu::RectI::new(0, 0, 0, 0);
+        let mut targets: [Option<(lumen_gpu::TexRef, lumen_gpu::RectI)>; 2] = [None; 2];
         let mut pass = 0;
         let mut current = first;
-        let mut last_rect = lumen_gpu::RectI::new(0, 0, 0, 0);
+        let mut current_rect = first.domain.data_rect;
+        let mut last: Vec<lumen_gpu::RectI> = Vec::with_capacity(MAX_PASS_OVERLAYS);
+        let mut needed = Vec::with_capacity(MAX_PASS_RECTS);
         loop {
-            if ready.is_empty() || pass_len(&ready) == ready.len() {
-                while ready.len() < MAX_PASS_OVERLAYS
-                    && let Some(&layer) = layers.next()
-                {
-                    ready.push(cx.input(layer)?);
-                }
+            while ready.len() < MAX_PASS_OVERLAYS
+                && let Some(&layer) = layers.next()
+            {
+                ready.push(cx.input(layer)?);
             }
             if ready.is_empty() {
                 break;
             }
-            let taken: Vec<_> = ready.drain(..pass_len(&ready)).collect();
-            let rect = taken
-                .iter()
-                .fold(lumen_gpu::RectI::new(0, 0, 0, 0), |union, overlay| {
-                    union.union(overlay.domain.data_rect)
-                });
+            let more = !layers.as_slice().is_empty();
+            let count = Self::pass_len(&ready, more);
+            let overlays = &ready[..count];
+            let rect = overlays.iter().fold(empty, |union, overlay| {
+                union.union(overlay.domain.data_rect)
+            });
             bounds = bounds.union(rect);
             let exact = cx.domain_within(display, Some(bounds));
-            let next = if ready.is_empty() && layers.as_slice().is_empty() {
+            let final_pass = !more && count == ready.len();
+            let next = if final_pass {
                 exact
             } else {
                 if !work.data_rect.contains(exact.data_rect) {
-                    let rect = grown(work.data_rect, exact.data_rect, display);
+                    let rect = Self::grown(
+                        work.data_rect,
+                        exact.data_rect,
+                        display,
+                        limits.max_texture_dimension_2d,
+                    );
                     work = cx.domain_within(display, Some(rect));
                 }
                 work
@@ -208,19 +285,54 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
                 targets = [None; 2];
                 pass = 0;
             }
-            let tex =
-                *targets[pass % 2].get_or_insert_with(|| cx.storage_target(domain.storage_size));
-            let changed = if pass < 2 {
-                domain.data_rect
-            } else {
-                rect.union(last_rect).intersection(domain.data_rect)
+            let (tex, held) = *targets[pass % 2]
+                .get_or_insert_with(|| (cx.storage_target(domain.storage_size), empty));
+            // Canvas rects as output texels, out to whole workgroups.
+            let output = lumen_gpu::RectI::from_size(domain.data_rect.size());
+            let texels = |rect: lumen_gpu::RectI| {
+                let rect = rect.intersection(domain.data_rect);
+                if rect.is_empty() {
+                    return empty;
+                }
+                let group = GROUP as i32;
+                let x = rect.x - domain.data_rect.x;
+                let y = rect.y - domain.data_rect.y;
+                let (x0, y0) = (x.div_euclid(group), y.div_euclid(group));
+                let x1 = (x + rect.width as i32 + group - 1).div_euclid(group);
+                let y1 = (y + rect.height as i32 + group - 1).div_euclid(group);
+                lumen_gpu::RectI::new(
+                    x0 * group,
+                    y0 * group,
+                    ((x1 - x0) * group) as u32,
+                    ((y1 - y0) * group) as u32,
+                )
+                .intersection(output)
             };
-            last_rect = rect;
+            let kept = if final_pass { output } else { texels(bounds) };
+            needed.clear();
+            needed.extend(Self::outside(kept, held));
+            needed.extend(
+                overlays
+                    .iter()
+                    .map(|overlay| texels(overlay.domain.data_rect)),
+            );
+            needed.extend(last.iter().map(|&rect| texels(rect)));
+            needed.retain(|rect| !rect.is_empty());
+            Self::merge_overlapping(&mut needed);
+            targets[pass % 2] = Some((tex, kept));
+            last.clear();
+            last.extend(overlays.iter().map(|overlay| overlay.domain.data_rect));
             pass += 1;
+            let mut rects = [[0; 4]; MAX_PASS_RECTS];
+            let mut groups = 0;
+            for (index, rect) in needed.iter().enumerate() {
+                rects[index] = [rect.x as u32, rect.y as u32, rect.width, rect.height];
+                groups += rect.width.div_ceil(GROUP) * rect.height.div_ceil(GROUP);
+            }
             let mut overlay_origins = [[0; 4]; MAX_PASS_OVERLAYS];
             // Bindings past the pass's overlays are never read.
             let mut textures = [current.tex; MAX_PASS_OVERLAYS];
-            for (index, overlay) in taken.iter().enumerate() {
+            for (index, overlay) in overlays.iter().enumerate() {
                 let [x, y] = overlay.origin();
                 overlay_origins[index] = [x, y, 0, 0];
                 textures[index] = overlay.tex;
@@ -228,34 +340,56 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
             let uniform = cx.rec.uniform(&MultimergeUniforms {
                 opacity: evaluated.opacity as f32,
                 blend_mode: evaluated.blend_mode as u32,
-                start: [
-                    changed.x - domain.data_rect.x,
-                    changed.y - domain.data_rect.y,
-                ],
                 origin: [domain.data_rect.x, domain.data_rect.y],
                 base_origin: current.origin(),
+                count: overlays.len() as u32,
+                rect_count: needed.len() as u32,
+                base_rect: [
+                    current_rect.x,
+                    current_rect.y,
+                    current_rect.width as i32,
+                    current_rect.height as i32,
+                ],
                 overlay_origins,
-                count: taken.len() as u32,
-                _pad: [0; 3],
+                rects,
             });
-            let mut bindings = vec![
+            let overlay = |index: usize| (3 + index as u32, lumen_gpu::Res::Tex(textures[index]));
+            let bindings = [
                 (0, lumen_gpu::Res::Tex(current.tex)),
                 (1, uniform),
                 (2, lumen_gpu::Res::Tex(tex)),
+                overlay(0),
+                overlay(1),
+                overlay(2),
+                overlay(3),
+                overlay(4),
+                overlay(5),
+                overlay(6),
+                overlay(7),
             ];
-            bindings.extend(
-                textures
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &tex)| (3 + index as u32, lumen_gpu::Res::Tex(tex))),
-            );
-            cx.dispatch(program, &bindings, dispatch_for(changed.size()));
+            if groups > 0 {
+                // The workgroups are numbered in rows of a grid no wider than the device allows.
+                let rows = groups.div_ceil(limits.max_compute_workgroups_per_dimension);
+                let dispatch = lumen_gpu::Dispatch {
+                    x: groups.div_ceil(rows),
+                    y: rows,
+                    z: 1,
+                };
+                cx.dispatch(program, &bindings, dispatch);
+            }
+            ready.drain(..count);
             current = crate::gpu::frame_graph::Raster {
                 tex,
                 domain,
                 bounds: None,
                 reduced: None,
             };
+            current_rect = lumen_gpu::RectI::new(
+                kept.x + domain.data_rect.x,
+                kept.y + domain.data_rect.y,
+                kept.width,
+                kept.height,
+            );
         }
         Ok(current)
     }

@@ -1,20 +1,17 @@
 use std::path::Path;
 
 use crate::{
-    audio::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE},
     composition::Composition,
-    gpu::{CudaNvencTarget, CudaNvencTargetPool, GpuCompositionRenderer, RenderTarget},
+    gpu::{CudaNvencTarget, CudaNvencTargetPool, RenderTarget},
 };
-use lumen_ffmpeg::{
-    AudioEncoderConfig, EncodeMode, Encoder, EncoderQuality, GpuBackend, MuxedEncoder, Rational,
-    VideoEncoderConfig,
-};
+use anyhow::anyhow;
+use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
 
-use super::{
-    Error, ErrorCode, RenderTiming, create_gpu_renderer, encode_failed, encoder_start_failed,
-    gpu_renderer_failed, has_audio, poll, timed,
+use super::{Error, RenderTiming, encode_failed, gpu_texture_encoder, poll, timed};
+use crate::render::{
+    device_budget::DeviceReservation,
+    job::{HeldRenderer, Job, RendererOpen},
 };
-use crate::render::media::LocalMediaStore;
 
 pub(in crate::render) struct CudaTarget {
     target: CudaNvencTarget,
@@ -23,59 +20,40 @@ pub(in crate::render) struct CudaTarget {
 }
 
 impl CudaTarget {
+    /// Opens a renderer holding `devices`, and NVENC on frames it draws into memory CUDA imports.
     pub(super) fn open(
         composition: &Composition,
-        media_store: &mut LocalMediaStore,
+        renderer: RendererOpen<'_>,
+        devices: DeviceReservation<'static>,
         output: &Path,
-        encoder: &Encoder,
-        quality: &EncoderQuality,
-        depth: lumen_ffmpeg::BitDepth,
-    ) -> Result<(GpuCompositionRenderer, Self), Error> {
-        let renderer = create_gpu_renderer(media_store).map_err(gpu_renderer_failed)?;
-        renderer
-            .check_output_size(composition)
-            .map_err(|err| Error::engine("the output can't be rendered", err))?;
-        let lumen_gpu::Size { width, height } = renderer.output_size(composition);
-        let pool = CudaNvencTargetPool::new(
-            renderer.gpu_renderer(),
-            lumen_gpu::Size::new(width, height),
-            depth.into(),
-            true,
-        )
-        .map_err(|err| {
-            Error::new(
-                ErrorCode::RenderFailed,
-                format!("failed to create CUDA/NVENC target pool: {err}"),
-                false,
-            )
-        })?;
-        let target = pool.acquire(renderer.gpu_renderer()).map_err(|err| {
-            Error::new(
-                ErrorCode::RenderFailed,
-                format!("failed to create CUDA/NVENC target: {err}"),
-                false,
-            )
-        })?;
+        candidate: &EncoderCandidate,
+        depth: BitDepth,
+    ) -> anyhow::Result<(HeldRenderer, Self)> {
+        let held = renderer.held(devices)?;
+        let gpu = held.renderer.gpu_renderer();
+        held.renderer.check_output_size(composition)?;
+        let size = held.renderer.output_size(composition);
+        let pool = CudaNvencTargetPool::new(gpu, size, depth.into(), true)
+            .map_err(|err| anyhow!("failed to create CUDA/NVENC target pool: {err}"))?;
+        let target = pool
+            .acquire(gpu)
+            .map_err(|err| anyhow!("failed to create CUDA/NVENC target: {err}"))?;
         tracing::info!(
             cuda_ordinal = pool.cuda_ordinal(),
             vulkan_device = %pool.vulkan_device().name,
             "created CUDA primary context for Vulkan device"
         );
-
-        let frame_rate = Rational::from_fps(composition.timeline().fps())
-            .map_err(|err| Error::new(ErrorCode::InvalidRenderProfile, err.to_string(), false))?;
-        let mut config = VideoEncoderConfig::cpu_rgba(width, height, frame_rate, encoder);
-        config.mode = EncodeMode::GpuTexture(GpuBackend::Cuda);
-        config.cuda_ordinal = Some(pool.cuda_ordinal());
-        config.quality = quality.clone();
-        config.bit_depth = depth;
-        let audio = has_audio(composition)
-            .then(|| AudioEncoderConfig::aac(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS as u16));
-        let encoder =
-            MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
-                .map_err(|err| encoder_start_failed(err.into()))?;
+        let encoder = gpu_texture_encoder(
+            composition,
+            output,
+            size,
+            candidate,
+            depth,
+            GpuBackend::Cuda,
+            |config| config.cuda_ordinal = Some(pool.cuda_ordinal()),
+        )?;
         Ok((
-            renderer,
+            held,
             Self {
                 target,
                 _pool: pool,
@@ -86,18 +64,17 @@ impl CudaTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        renderer: &mut GpuCompositionRenderer,
-        composition: &Composition,
-        media_store: &LocalMediaStore,
+        job: &mut Job,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
+        let renderer = &mut job.renderer;
         timed(&mut timing.render, || {
             renderer.render(
-                composition,
+                job.composition,
                 frame,
-                media_store,
+                &job.media,
                 RenderTarget::External(self.target.external_texture()),
             )
         })

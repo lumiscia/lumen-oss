@@ -6,13 +6,14 @@ mod nesting;
 mod timing;
 
 pub(crate) use assets::{MetadataRead, MetadataReads, check_assets};
+pub(crate) use expressions::MetadataCheck;
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     audio::AudioTimeline,
     error::{At, DocumentError, GraphValidationError, LumenError},
-    expr::{BuiltinFn, ExprNode, Expression, ExpressionValue},
+    expr::{BuiltinFn, ExprNode, Expression, ExpressionContext, ExpressionValue},
     graph::{Graph, TemplateOutputs},
     media::{AssetKind, AssetMetadata},
     node::{
@@ -110,6 +111,23 @@ pub struct Scene {
     pub render_settings: RenderSettings,
 }
 
+impl Scene {
+    /// The context of an expression evaluated once, rather than at a frame, in this scene, with
+    /// `metadata` for the `media_*` calls.
+    pub(crate) fn load_context<'a>(
+        &self,
+        metadata: Option<&'a AssetMetadata>,
+    ) -> ExpressionContext<'a> {
+        ExpressionContext {
+            fps: self.timeline.fps(),
+            width: self.render_settings.width,
+            height: self.render_settings.height,
+            metadata,
+            ..ExpressionContext::default()
+        }
+    }
+}
+
 /// The parts of a composition, assembled or edited before [`CompositionBuilder::build`] validates
 /// them into a [`Composition`].
 #[derive(Debug, lumen_macros::StructuralHash)]
@@ -128,10 +146,10 @@ pub struct CompositionBuilder {
     /// The metadata of the assets the `media_*` builtins read, by name. `None` for a composition
     /// checked without it, which never renders.
     pub metadata: Option<AssetMetadata>,
-    /// The root's values that an expression set when the composition loaded, by JSON pointer:
+    /// The root's values that an expression set when the composition loaded:
     /// `timeline.duration_frames` and audio clips' `duration_seconds`. Kept for the assets they read.
     #[structural_hash(skip)] // The values they gave are in the scene and the audio.
-    pub load_expressions: Vec<(String, Expression)>,
+    pub(crate) load_expressions: Vec<(crate::json::timing::Target, Expression)>,
 }
 
 /// A reusable composition with its own canvas, timeline and props. Its node ids are its own, so
@@ -146,6 +164,36 @@ pub struct CompositionTemplate {
     /// Plays wherever an audio clip places the template, in the template's time.
     #[structural_hash(skip)] // Audio is independent of what frames record and of GPU caches.
     pub audio: Option<AudioTimeline>,
+}
+
+/// The root or one of the templates of a composition, as [`CompositionBuilder::scenes`] visits
+/// them.
+#[derive(Clone, Copy)]
+struct ScenePart<'a> {
+    scene: &'a Scene,
+    audio: Option<&'a AudioTimeline>,
+    /// The template's name and props, or `None` for the root.
+    template: Option<(&'a str, &'a BTreeMap<String, PropDef>)>,
+}
+
+impl<'a> ScenePart<'a> {
+    /// The template's name, or `None` for the root.
+    fn name(&self) -> Option<&'a str> {
+        self.template.map(|(name, _)| name)
+    }
+
+    /// The props `prop('name')` reads, or `None` at the root, which has none.
+    fn props(&self) -> Option<&'a BTreeMap<String, PropDef>> {
+        self.template.map(|(_, props)| props)
+    }
+
+    /// `error`, located in the template when this is one.
+    fn locate(&self, error: LumenError) -> LumenError {
+        match self.name() {
+            Some(name) => error.in_template(name),
+            None => error,
+        }
+    }
 }
 
 /// A prop a template declares, which `prop('name')` reads inside it.
@@ -438,19 +486,15 @@ impl Composition {
     /// The audio clips that place a composition with no sound, each as the template it is in
     /// (`None` for the root), its index in that timeline's clips and the composition it places.
     pub(crate) fn silent_placements(&self) -> Vec<(Option<&str>, usize, &str)> {
-        let timelines = std::iter::once((None, self.audio())).chain(
-            self.compositions()
-                .iter()
-                .map(|(name, template)| (Some(name.as_str()), template.audio.as_ref())),
-        );
         let mut silent = Vec::new();
-        for (template, audio) in timelines {
-            for (index, clip) in audio.into_iter().flat_map(|audio| &audio.clips).enumerate() {
+        for part in self.parts.scenes() {
+            let clips = part.audio.into_iter().flat_map(|audio| &audio.clips);
+            for (index, clip) in clips.enumerate() {
                 if let Some(placed) = clip.placed_composition()
                     && self.compositions().contains_key(placed)
                     && !crate::audio::sounds(placed, self.compositions())
                 {
-                    silent.push((template, index, placed));
+                    silent.push((part.name(), index, placed));
                 }
             }
         }
@@ -467,14 +511,8 @@ impl Composition {
     pub(crate) fn unused_templates(&self) -> Vec<&str> {
         let mut unplaced: std::collections::BTreeSet<&str> =
             self.parts.compositions.keys().map(String::as_str).collect();
-        let scenes = std::iter::once((&self.parts.scene.graph, self.parts.audio.as_ref())).chain(
-            self.parts
-                .compositions
-                .values()
-                .map(|template| (&template.scene.graph, template.audio.as_ref())),
-        );
-        for (graph, audio) in scenes {
-            for name in placed_templates(graph, audio) {
+        for part in self.parts.scenes() {
+            for name in placed_templates(&part.scene.graph, part.audio) {
                 unplaced.remove(name);
             }
         }
@@ -585,7 +623,69 @@ impl Composition {
     }
 }
 
+/// A composition built without the metadata its `media_*` calls read: each load expression that
+/// reads it gave 1 and the constant expressions that read it are unchecked, so it never renders.
+/// Only [`Self::resolve`] gives the composition.
+pub(crate) struct Unresolved {
+    placeholder: Composition,
+    unchecked: Vec<MetadataCheck>,
+}
+
+impl Unresolved {
+    /// `placeholder`, as [`CompositionBuilder::build_with_assets`] built it without metadata, with
+    /// the constant expressions it left `unchecked`.
+    pub(crate) fn new(placeholder: Composition, unchecked: Vec<MetadataCheck>) -> Self {
+        Self {
+            placeholder,
+            unchecked,
+        }
+    }
+
+    /// The composition, after `set` gives it the metadata and the values its load expressions
+    /// give. Only what reads those is checked again: the unchecked constant expressions and the
+    /// root's audio, whose clip durations a load may set. The other checks read none of them and
+    /// passed when it was built.
+    pub(crate) fn resolve(
+        self,
+        set: impl FnOnce(&mut CompositionBuilder) -> Result<(), Vec<LumenError>>,
+    ) -> Result<Composition, Vec<LumenError>> {
+        let Self {
+            mut placeholder,
+            unchecked,
+        } = self;
+        set(&mut placeholder.parts)?;
+        let parts = &placeholder.parts;
+        let mut errors: Vec<_> = unchecked
+            .iter()
+            .filter_map(|check| check.problem(parts))
+            .collect();
+        if let Some(audio) = &parts.audio {
+            errors.extend(audio.problems(None, None, &parts.compositions));
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        placeholder.fingerprint = fingerprint(parts);
+        Ok(placeholder)
+    }
+}
+
 impl CompositionBuilder {
+    /// The root, then each template in name order.
+    fn scenes(&self) -> impl Iterator<Item = ScenePart<'_>> {
+        let root = ScenePart {
+            scene: &self.scene,
+            audio: self.audio.as_ref(),
+            template: None,
+        };
+        let templates = self.compositions.iter().map(|(name, template)| ScenePart {
+            scene: &template.scene,
+            audio: template.audio.as_ref(),
+            template: Some((name.as_str(), &template.props)),
+        });
+        std::iter::once(root).chain(templates)
+    }
+
     pub fn new(graph: Graph, timeline: TimelineSettings, render_settings: RenderSettings) -> Self {
         Self {
             scene: Scene {
@@ -609,15 +709,18 @@ impl CompositionBuilder {
     /// shaders, and that the media it reads is declared in `assets`.
     pub fn build(self) -> Result<Composition, Vec<LumenError>> {
         self.build_with_assets(None)
+            .map(|(composition, _)| composition)
     }
 
+    /// [`Self::build`] with the asset problems a load found, and the constant expressions it
+    /// leaves unchecked because they read metadata the builder lacks.
     pub(crate) fn build_with_assets(
         mut self,
         checked: Option<assets::AssetProblems>,
-    ) -> Result<Composition, Vec<LumenError>> {
+    ) -> Result<(Composition, Vec<MetadataCheck>), Vec<LumenError>> {
         let validated = self.validate();
-        let shaders = match (validated, resolve_shaders(&mut self)) {
-            (Ok(()), Ok(shaders)) => shaders,
+        let (shaders, unchecked) = match (validated, resolve_shaders(&mut self)) {
+            (Ok(unchecked), Ok(shaders)) => (shaders, unchecked),
             (validated, shaders) => {
                 return Err(validated
                     .err()
@@ -648,78 +751,64 @@ impl CompositionBuilder {
             parts: self,
         };
         compile_recorded_shaders(&composition)?;
-        Ok(composition)
+        Ok((composition, unchecked))
     }
 
-    fn validate(&self) -> Result<(), Vec<LumenError>> {
+    /// Every problem a build reports before its shaders and assets, or the constant expressions
+    /// left unchecked because they read metadata the builder lacks.
+    fn validate(&self) -> Result<Vec<MetadataCheck>, Vec<LumenError>> {
         let mut errors = Vec::new();
-
+        let mut unchecked = Vec::new();
         let root_problems = settings_problems(&self.scene);
-        errors.extend(root_problems.iter().map(|(field, details)| {
-            GraphValidationError::InvalidSettings {
-                at: At::default(),
-                field: field.clone(),
-                details: details.clone(),
-            }
-            .into()
-        }));
         let outputs = self.template_outputs();
-        match self.scene.graph.validate(&outputs, false) {
-            Ok(_) => {}
-            Err(graph_errors) => errors.extend(graph_errors),
-        }
-        for (name, template) in &self.compositions {
+        for part in self.scenes() {
+            let template = part.name();
             // A template that inherits a bad setting from the root is reported once, at the root.
             let inherited = |field: &str| {
-                root_problems
-                    .iter()
-                    .any(|(root_field, _)| root_field == field)
-                    && setting(&template.scene, field) == setting(&self.scene, field)
+                template.is_some()
+                    && root_problems
+                        .iter()
+                        .any(|(root_field, _)| root_field == field)
+                    && setting(part.scene, field) == setting(&self.scene, field)
             };
-            let defaults = template.props.iter().filter_map(|(prop, def)| {
-                let error = def.problem()?;
-                Some((
-                    format!("/props/{}/default", crate::diagnostic::escape(prop)),
-                    format!("prop `{prop}` default: {error}"),
-                ))
-            });
+            let defaults = part
+                .props()
+                .into_iter()
+                .flatten()
+                .filter_map(|(prop, def)| {
+                    let error = def.problem()?;
+                    Some((
+                        format!("/props/{}/default", crate::diagnostic::escape(prop)),
+                        format!("prop `{prop}` default: {error}"),
+                    ))
+                });
             errors.extend(
-                settings_problems(&template.scene)
+                settings_problems(part.scene)
                     .into_iter()
                     .filter(|(field, _)| !inherited(field))
                     .chain(defaults)
                     .map(|(field, details)| {
                         GraphValidationError::InvalidSettings {
-                            at: At::default().in_template(Some(name)),
+                            at: At::default().in_template(template),
                             field,
                             details,
                         }
                         .into()
                     }),
             );
-            if let Err(graph_errors) = template.scene.graph.validate(&outputs, true) {
-                errors.extend(
-                    graph_errors
-                        .into_iter()
-                        .map(|error| error.in_template(name)),
-                );
+            if let Err(graph_errors) = part.scene.graph.validate(&outputs, template.is_some()) {
+                errors.extend(graph_errors.into_iter().map(|error| part.locate(error)));
             }
         }
-        let scenes = std::iter::once((None, &self.scene)).chain(
-            self.compositions
-                .iter()
-                .map(|(name, template)| (Some(name), &template.scene)),
-        );
-        for (template, scene) in scenes {
-            let graph = &scene.graph;
-            let props = template.map(|name| &self.compositions[name].props);
+        for part in self.scenes() {
+            let (template, props, graph) = (part.name(), part.props(), &part.scene.graph);
             let mut clips = graph.nodes.values().filter_map(as_clip).collect::<Vec<_>>();
             clips.sort_unstable_by_key(|clip| clip.id);
             for clip in clips {
                 if let Err(details) = self.check_clip(clip, props) {
                     errors.push(
                         GraphValidationError::InvalidClip {
-                            at: At::param(clip.id, "").in_template(template.map(String::as_str)),
+                            at: At::param(clip.id, "").in_template(template),
                             details,
                         }
                         .into(),
@@ -732,26 +821,19 @@ impl CompositionBuilder {
                 if let Some(details) = prop_read_problem(node, props) {
                     errors.push(
                         GraphValidationError::InvalidPropRead {
-                            at: At::param(node.id(), "").in_template(template.map(String::as_str)),
+                            at: At::param(node.id(), "").in_template(template),
                             details,
                         }
                         .into(),
                     );
                 }
-                if let Some((param, details)) = media_source_problem(node, props) {
+                let invalid = media_source_problem(node, props)
+                    .into_iter()
+                    .chain(measured_node_problem(node, graph).map(|details| ("", details)));
+                for (param, details) in invalid {
                     errors.push(
                         DocumentError::InvalidParam {
-                            at: At::param(node.id(), param)
-                                .in_template(template.map(String::as_str)),
-                            details,
-                        }
-                        .into(),
-                    );
-                }
-                if let Some(details) = measured_node_problem(node, graph) {
-                    errors.push(
-                        DocumentError::InvalidParam {
-                            at: At::param(node.id(), "").in_template(template.map(String::as_str)),
+                            at: At::param(node.id(), param).in_template(template),
                             details,
                         }
                         .into(),
@@ -759,30 +841,18 @@ impl CompositionBuilder {
                 }
             }
             errors.extend(expressions::expression_problems(
-                scene,
-                template.map(String::as_str),
+                part,
                 &self.compositions,
                 self.metadata.as_ref(),
+                &mut unchecked,
             ));
         }
-        errors.extend(timing::timing_problems(
-            &self.scene,
-            self.audio.as_ref(),
-            &self.compositions,
-        ));
-        let timelines = std::iter::once((None, None, self.audio.as_ref())).chain(
-            self.compositions.iter().map(|(name, template)| {
-                (
-                    Some(name.as_str()),
-                    Some(&template.props),
-                    template.audio.as_ref(),
-                )
-            }),
-        );
-        for (template, props, audio) in timelines {
-            let Some(audio) = audio else {
+        errors.extend(self.timing_problems());
+        for part in self.scenes() {
+            let Some(audio) = part.audio else {
                 continue;
             };
+            let (template, props) = (part.name(), part.props());
             errors.extend(audio.problems(template, props, &self.compositions));
             for (index, clip) in audio.clips.iter().enumerate() {
                 let crate::audio::AudioContent::Composition(placement) = &clip.content else {
@@ -833,7 +903,7 @@ impl CompositionBuilder {
         }
 
         if errors.is_empty() {
-            Ok(())
+            Ok(unchecked)
         } else {
             Err(errors)
         }

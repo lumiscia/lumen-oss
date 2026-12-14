@@ -5,7 +5,7 @@ use lumen_engine::{
     diagnostic::Diagnostic,
     error::MediaError,
     gpu::RenderTarget,
-    media::{AssetKind, MediaStore, ResolvedMedia},
+    media::{FontResolver, MediaStore, ResolvedMedia},
 };
 use serde_json::{Value, json};
 
@@ -173,8 +173,8 @@ fn a_family_no_font_answers_to_falls_back_with_a_warning() {
 struct Unreadable;
 
 impl MediaStore for Unreadable {
-    fn resolve(&self, source: &str, _: AssetKind) -> Result<ResolvedMedia, MediaError> {
-        Err(MediaError::decode(source, "permission denied"))
+    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
+        Err(MediaError::decode(family, "permission denied"))
     }
 }
 
