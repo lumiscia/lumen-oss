@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::{
     CancelToken, ErrorCode, FrameRange, OutputFormat, RenderConfig, RenderOptions, RenderOutput,
-    SequenceLimits, archive::tests::read_zip, parse_composition, render_project,
+    RenderSession, SequenceLimits, archive::tests::read_zip, parse_composition, render_project,
     render_project_to_path,
 };
 
@@ -1158,4 +1158,133 @@ fn a_missing_audio_encoder_refuses_the_render_while_resolving() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn a_session_renders_what_single_renders_do_and_builds_programs_once() {
+    let setup = Setup::new();
+    let scratch = tempfile::tempdir().unwrap();
+    let (video, png) = (
+        video(range(Some(24), None)),
+        RenderOutput::of(OutputFormat::Png),
+    );
+    let mut session = RenderSession::new(Default::default());
+    let mut render = |composition: &Composition, output: RenderOutput| {
+        let options = setup.options(output);
+        session
+            .render(composition, &options, &mut |_| {})
+            .unwrap()
+            .bytes
+    };
+
+    let first = render(&ramp(true), video.clone());
+    let still = render(&transparent(), png.clone());
+    let programs = session
+        .created_programs()
+        .expect("the session keeps its renderer");
+    let second = {
+        let options = setup.options(video.clone());
+        session
+            .render(&ramp(true), &options, &mut |_| {})
+            .unwrap()
+            .bytes
+    };
+    assert_eq!(session.created_programs(), Some(programs));
+
+    let single = setup.render(&ramp(true), video);
+    let pixels = |bytes: &[u8]| -> Vec<Vec<u16>> {
+        let (frames, first_pts) = decode(bytes, scratch.path());
+        assert_eq!(first_pts, 0);
+        let samples = |frame: &YuvVideoFrame| {
+            (0..16)
+                .flat_map(|y| (0..16).map(move |x| (x, y)))
+                .flat_map(|(x, y)| frame.sample(x, y))
+                .collect()
+        };
+        frames.iter().map(samples).collect()
+    };
+    assert_eq!(pixels(&first), pixels(&single));
+    assert_eq!(pixels(&second), pixels(&single));
+    assert_eq!(
+        durations(&second, scratch.path()),
+        durations(&single, scratch.path())
+    );
+    let level = |bytes: &[u8]| mean_level(bytes, scratch.path(), 0, 4800);
+    assert_eq!(level(&second), level(&single));
+    assert_eq!(still, setup.render(&transparent(), png));
+    assert!(setup.nothing_left_behind());
+}
+
+#[test]
+fn a_session_reads_media_again_and_releases_its_renderer_when_a_render_fails() {
+    let setup = Setup::new();
+    let composition = |source: &str| {
+        parse_composition(&json!({
+            "timeline": { "fps": FPS, "duration_frames": 1 },
+            "render_settings": { "width": 16, "height": 16 },
+            "assets": { source: "image" },
+            "nodes": [
+                { "id": 1, "type": "media_in", "params": { "source": source } },
+                { "id": 2, "type": "media_output" }
+            ],
+            "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
+        }))
+        .unwrap()
+    };
+    let path = setup.media.path().join("still.png");
+    let write = |rgba: [u8; 4]| {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba(rgba))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    };
+    let (red, blue) = (write([255, 0, 0, 255]), write([0, 0, 255, 255]));
+    assert_eq!(red.len(), blue.len());
+    let options = setup.options(RenderOutput::of(OutputFormat::Png));
+    let mut session = RenderSession::new(Default::default());
+    let centre = |session: &mut RenderSession| {
+        let png = session
+            .render(&composition("still.png"), &options, &mut |_| {})
+            .unwrap()
+            .bytes;
+        image::load_from_memory(&png)
+            .unwrap()
+            .to_rgba8()
+            .get_pixel(8, 8)
+            .0
+    };
+
+    fs::write(&path, &red).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(centre(&mut session), [255, 0, 0, 255]);
+    // Written in place with the same length and time, the file keeps its identity.
+    fs::write(&path, &blue).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(centre(&mut session), [0, 0, 255, 255]);
+
+    let error = session
+        .render(&composition("missing.png"), &options, &mut |_| {})
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Engine("media.not_found"));
+    assert!(!session.is_open());
+    assert_eq!(centre(&mut session), [0, 0, 255, 255]);
+    assert!(session.is_open());
+
+    // Cancelled at its last progress report, after the render gave its renderer back.
+    let mut cancelled = setup.options(RenderOutput::of(OutputFormat::Png));
+    let cancel = CancelToken::new();
+    cancelled.cancel = cancel.clone();
+    let error = session
+        .render(&composition("still.png"), &cancelled, &mut |_| {
+            cancel.cancel()
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert!(!session.is_open());
 }

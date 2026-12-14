@@ -57,6 +57,14 @@ impl LocalMediaStore {
         Self::with_fonts(root, fonts, config)
     }
 
+    /// Release the decoder's device reference before returning its reservation.
+    pub(super) fn forget_decode_device(&mut self) {
+        #[cfg(all(target_os = "linux", feature = "vulkan"))]
+        {
+            self.video_options.vulkan_device = None;
+        }
+    }
+
     fn with_fonts(root: PathBuf, fonts: FontCatalog, config: &RenderConfig) -> Self {
         let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
         Self {

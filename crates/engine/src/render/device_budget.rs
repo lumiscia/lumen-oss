@@ -20,6 +20,8 @@ const RENDERER_CONTEXTS: u32 = 1;
 const LARGE_RENDERER_CONTEXTS: u32 = 4;
 /// The device FFmpeg opens for an encoder taking uploaded frames, which holds every queue it finds.
 const UPLOAD_ENCODER_CONTEXTS: u32 = 5;
+/// The most one render reserves: hardware decode and a Vulkan encoder taking uploaded frames.
+const LARGEST_RESERVATION: u32 = LARGE_RENDERER_CONTEXTS + UPLOAD_ENCODER_CONTEXTS;
 
 /// How often a render waiting for room looks at its cancel token.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
@@ -63,6 +65,8 @@ struct DeviceBudget {
 /// Renders start in the order they asked, so a stream of small ones can't hold back a large one.
 struct BudgetState {
     used: u32,
+    /// The part of `used` held by renderers kept between renders.
+    idle: u32,
     next_ticket: u64,
     /// The tickets still waiting, in the order they were taken.
     waiting: VecDeque<u64>,
@@ -71,6 +75,7 @@ struct BudgetState {
 pub(super) struct DeviceReservation<'a> {
     budget: &'a DeviceBudget,
     contexts: u32,
+    idle: bool,
 }
 
 impl DeviceBudget {
@@ -79,6 +84,7 @@ impl DeviceBudget {
             capacity,
             state: Mutex::new(BudgetState {
                 used: 0,
+                idle: 0,
                 next_ticket: 0,
                 waiting: VecDeque::new(),
             }),
@@ -122,17 +128,54 @@ impl DeviceBudget {
         Ok(DeviceReservation {
             budget: self,
             contexts,
+            idle: false,
         })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BudgetState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl DeviceReservation<'_> {
+    /// Marks the room held by a renderer kept for a later render, unless the room every kept
+    /// renderer holds would then leave too little for the largest render to start. Returns whether
+    /// it did.
+    pub(super) fn idle(&mut self) -> bool {
+        let mut state = self.budget.lock();
+        if !self.idle {
+            if state.idle + self.contexts + LARGEST_RESERVATION > self.budget.capacity {
+                return false;
+            }
+            state.idle += self.contexts;
+            self.idle = true;
+        }
+        true
+    }
+
+    /// Marks idle room in use again, unless a render is waiting for room, which this one may not
+    /// start ahead of. Returns whether it did.
+    pub(super) fn wake(&mut self) -> bool {
+        let mut state = self.budget.lock();
+        if self.idle {
+            if !state.waiting.is_empty() {
+                return false;
+            }
+            state.idle -= self.contexts;
+            self.idle = false;
+        }
+        true
     }
 }
 
 impl Drop for DeviceReservation<'_> {
     fn drop(&mut self) {
-        self.budget
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .used -= self.contexts;
+        let mut state = self.budget.lock();
+        state.used -= self.contexts;
+        if self.idle {
+            state.idle -= self.contexts;
+        }
+        drop(state);
         self.budget.freed.notify_all();
     }
 }
@@ -171,6 +214,40 @@ mod tests {
             waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         });
         assert_eq!(budget.state.lock().unwrap().used, 0);
+    }
+
+    #[test]
+    fn kept_renderers_leave_room_for_the_largest_render() {
+        let budget = DeviceBudget::new(LARGEST_RESERVATION + 2);
+        let mut kept: Vec<_> = (0..3).map(|_| reserve(&budget, 1)).collect();
+        assert!(kept[0].idle());
+        assert!(kept[1].idle());
+        assert!(!kept[2].idle());
+        assert!(kept[0].wake());
+        assert!(kept[2].idle());
+        drop(kept.remove(1));
+        assert!(kept[0].idle());
+        let state = budget.lock();
+        assert_eq!((state.used, state.idle), (2, 2));
+    }
+
+    #[test]
+    fn a_kept_renderer_does_not_wake_ahead_of_a_waiting_render() {
+        let budget = DeviceBudget::new(LARGEST_RESERVATION + 1);
+        let mut kept = reserve(&budget, 1);
+        assert!(kept.idle());
+        let busy = reserve(&budget, LARGEST_RESERVATION);
+        std::thread::scope(|scope| {
+            let budget = &budget;
+            let waiter = scope.spawn(move || drop(reserve(budget, LARGEST_RESERVATION)));
+            wait_for_waiting(budget, 1);
+            assert!(!kept.wake());
+            drop(busy);
+            waiter.join().unwrap();
+        });
+        assert!(kept.wake());
+        let state = budget.lock();
+        assert_eq!((state.used, state.idle), (1, 0));
     }
 
     #[test]

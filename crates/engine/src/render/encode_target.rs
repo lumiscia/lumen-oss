@@ -12,18 +12,19 @@ use crate::{
     },
 };
 use lumen_ffmpeg::{
-    BitDepth, CpuVideoFrame, EncoderCandidate, EncoderFamily, FfmpegError, PixelFormat,
+    BitDepth, CpuVideoFrame, Encoder, EncoderCandidate, EncoderFamily, FfmpegError, PixelFormat,
     VideoEncoderChoice, check_alpha, check_bit_depth,
 };
 use lumen_gpu::wgpu::{PollType, SubmissionIndex};
 
 use super::{
     CancelToken, Error, ErrorCode,
-    device_budget::{DeviceReservation, reserve_devices},
+    device_budget::reserve_devices,
     encoder::{AudioCancelled, EncoderSink, has_audio, write_composited_audio},
     gpu::{RenderTiming, create_gpu_renderer},
     media::LocalMediaStore,
     readback::{ReadbackRing, ReadbackSource},
+    session::HeldRenderer,
 };
 
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
@@ -60,50 +61,78 @@ pub(super) enum EncodeTarget {
 }
 
 pub(super) struct OpenedTarget {
-    pub renderer: GpuCompositionRenderer,
+    pub renderer: HeldRenderer,
     pub target: EncodeTarget,
     pub encoder: String,
     pub path: &'static str,
-    pub devices: DeviceReservation<'static>,
 }
 
 impl EncodeTarget {
     /// Opens the choice's encoders in order until one starts at the choice's bit depth and alpha,
-    /// warning for each that won't. A cancelled `cancel` ends the wait for GPU device room with
-    /// the cancelled error.
+    /// warning for each that won't. Encoders taking uploaded frames draw with `renderer` when
+    /// given one, and pass the renderer one of them opened to the next. A cancelled `cancel` ends
+    /// the wait for GPU device room with the cancelled error.
     pub(super) fn open(
         choice: &VideoEncoderChoice,
         composition: &Composition,
         media_store: &mut LocalMediaStore,
         output: &Path,
         cancel: &CancelToken,
+        mut renderer: Option<HeldRenderer>,
     ) -> Result<OpenedTarget, Error> {
-        choice
-            .open(
-                |candidate| {
-                    Self::open_encoder(
-                        candidate,
-                        candidate.encoder.family(),
-                        choice.bit_depth(),
-                        choice.alpha(),
-                        composition,
-                        media_store,
-                        output,
-                        cancel,
-                    )
-                    .map_err(WithCauses)
-                },
-                |warning| tracing::warn!("{warning}"),
-            )
+        let opened = choice.open(
+            |candidate| {
+                Self::open_encoder(
+                    candidate,
+                    candidate.encoder.family(),
+                    choice.bit_depth(),
+                    choice.alpha(),
+                    composition,
+                    media_store,
+                    output,
+                    cancel,
+                    &mut renderer,
+                )
+                .map_err(WithCauses)
+            },
+            |warning| tracing::warn!("{warning}"),
+        );
+        if opened.is_err() {
+            media_store.forget_decode_device();
+        }
+        opened
             .map(|(opened, _)| opened)
             .map_err(|WithCauses(error)| error)
     }
 
-    /// Opens one encoder on the target its family has, and CPU upload for the rest and for any
-    /// render with alpha, which only software encoders write. A hardware target that won't open
-    /// moves to CPU upload with the same encoder. An encoder that can't write `bit_depth`, or
-    /// alpha when asked for, fails to open.
-    #[allow(clippy::too_many_arguments)]
+    /// Whether one of the choice's encoders that can write its bit depth and alpha runs on a GPU or
+    /// media engine.
+    pub(super) fn may_encode_on_gpu(choice: &VideoEncoderChoice) -> bool {
+        choice.candidates().iter().any(|candidate| {
+            candidate.encoder.family().is_hardware()
+                && Self::check_writes(&candidate.encoder, choice.bit_depth(), choice.alpha())
+                    .is_ok()
+        })
+    }
+
+    /// Why `encoder` can't write `bit_depth`, with alpha when `alpha` is set, if it can't.
+    fn check_writes(encoder: &Encoder, bit_depth: BitDepth, alpha: bool) -> Result<(), String> {
+        check_bit_depth(encoder, bit_depth)?;
+        if alpha {
+            check_alpha(encoder, bit_depth)?;
+        }
+        Ok(())
+    }
+
+    /// Opens one encoder on the target its family has, and CPU upload for the rest. A hardware
+    /// target that won't open moves to CPU upload with the same encoder. CPU upload by a software
+    /// encoder draws with `renderer` when there is one, and leaves it there when the encoder won't
+    /// start; a hardware encoder closes it first, and closes the renderer it opens when it fails.
+    /// An encoder that can't write `bit_depth`, or alpha when asked for, fails to open.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the encoder, what it writes, and what the render shares with it"
+    )]
     fn open_encoder(
         candidate: &EncoderCandidate,
         family: EncoderFamily,
@@ -113,24 +142,22 @@ impl EncodeTarget {
         media_store: &mut LocalMediaStore,
         output: &Path,
         cancel: &CancelToken,
+        renderer: &mut Option<HeldRenderer>,
     ) -> Result<OpenedTarget, Error> {
         if cancel.is_cancelled() {
             return Err(Error::cancelled());
         }
-        let (encoder, quality) = (&candidate.encoder, &candidate.quality);
+        let encoder = &candidate.encoder;
         let name = encoder.name();
-        check_bit_depth(encoder, bit_depth)
-            .and_then(|()| {
-                if alpha {
-                    check_alpha(encoder, bit_depth)
-                } else {
-                    Ok(())
-                }
-            })
+        Self::check_writes(encoder, bit_depth, alpha)
             .map_err(|message| Error::new(ErrorCode::EncodeFailed, message, false))?;
         let hardware_decode = media_store.video_options.prefer_hardware_decode;
-        let target_family = if alpha { EncoderFamily::Other } else { family };
-        let unavailable: Option<anyhow::Error> = match target_family {
+        if family.is_hardware() {
+            // It opens a renderer of its own, which decoders share the device of.
+            media_store.forget_decode_device();
+            *renderer = None;
+        }
+        let unavailable: Option<anyhow::Error> = match family {
             #[cfg(all(target_os = "linux", feature = "vulkan"))]
             EncoderFamily::Vulkan => {
                 let devices = reserve_shared_video_device(cancel)?;
@@ -139,16 +166,15 @@ impl EncodeTarget {
                     media_store,
                     output,
                     encoder,
-                    quality,
+                    &candidate.quality,
                     bit_depth,
                 ) {
-                    Ok((renderer, target)) => {
+                    Ok((opened, target)) => {
                         return Ok(OpenedTarget {
-                            renderer,
+                            renderer: HeldRenderer::new(opened, devices),
                             target: Self::Vulkan(target),
                             encoder: name.to_string(),
                             path: "zero_copy",
-                            devices,
                         });
                     }
                     Err(error) => Some(error),
@@ -162,24 +188,23 @@ impl EncodeTarget {
                     media_store,
                     output,
                     encoder,
-                    quality,
+                    &candidate.quality,
                     bit_depth,
                 ) {
-                    Ok((renderer, target)) => {
+                    Ok((opened, target)) => {
                         return Ok(OpenedTarget {
-                            renderer,
+                            renderer: HeldRenderer::new(opened, devices),
                             target: Self::Cuda(target),
                             encoder: name.to_string(),
                             path: "cuda",
-                            devices,
                         });
-                    }
-                    Err(error) if error.code() == ErrorCode::InvalidRenderProfile => {
-                        return Err(error);
                     }
                     Err(error) => {
                         // The failed renderer's device goes before its room in the budget does.
-                        media_store.video_options.vulkan_device = None;
+                        media_store.forget_decode_device();
+                        if error.code() == ErrorCode::InvalidRenderProfile {
+                            return Err(error);
+                        }
                         Some(anyhow::Error::new(error))
                     }
                 }
@@ -187,14 +212,19 @@ impl EncodeTarget {
             #[cfg(all(target_os = "macos", feature = "metal"))]
             EncoderFamily::VideoToolbox => {
                 let devices = reserve_devices(family, hardware_decode, cancel)?;
-                match metal::MetalTarget::open(composition, media_store, output, encoder, quality) {
-                    Ok((renderer, target)) => {
+                match metal::MetalTarget::open(
+                    composition,
+                    media_store,
+                    output,
+                    encoder,
+                    &candidate.quality,
+                ) {
+                    Ok((opened, target)) => {
                         return Ok(OpenedTarget {
-                            renderer,
+                            renderer: HeldRenderer::new(opened, devices),
                             target: Self::Metal(target),
                             encoder: name.to_string(),
                             path: "zero_copy",
-                            devices,
                         });
                     }
                     Err(error) => Some(error),
@@ -203,8 +233,50 @@ impl EncodeTarget {
             _ => None,
         };
 
-        let devices = reserve_devices(family, hardware_decode, cancel)?;
-        let renderer = create_gpu_renderer(media_store).map_err(gpu_renderer_failed)?;
+        let held = match renderer.take() {
+            Some(held) => held,
+            None => {
+                let devices = reserve_devices(family, hardware_decode, cancel)?;
+                let opened = create_gpu_renderer(media_store).map_err(gpu_renderer_failed)?;
+                HeldRenderer::new(opened, devices)
+            }
+        };
+        match Self::open_upload(&held, candidate, bit_depth, alpha, composition, output) {
+            Ok(target) => {
+                if let Some(error) = unavailable {
+                    tracing::warn!(
+                        "{name} can't keep frames on the GPU, uploading them instead: {error:#}"
+                    );
+                }
+                Ok(OpenedTarget {
+                    renderer: held,
+                    target,
+                    encoder: name.to_string(),
+                    path: "cpu_upload",
+                })
+            }
+            Err(error) => {
+                // The upload room a hardware encoder reserved is more than the next one needs.
+                if family.is_hardware() {
+                    media_store.forget_decode_device();
+                } else {
+                    *renderer = Some(held);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Starts `candidate` on frames `renderer` converts to its YUV format and reads back.
+    fn open_upload(
+        renderer: &GpuCompositionRenderer,
+        candidate: &EncoderCandidate,
+        bit_depth: BitDepth,
+        alpha: bool,
+        composition: &Composition,
+        output: &Path,
+    ) -> Result<Self, Error> {
+        let (encoder, quality) = (&candidate.encoder, &candidate.quality);
         renderer
             .check_output_size(composition)
             .map_err(|err| Error::engine("failed to render", err))?;
@@ -220,19 +292,13 @@ impl EncodeTarget {
             alpha,
             has_audio(composition),
         )
-        .map_err(|err| {
-            // The next encoder tried makes its own renderer, and decoders must share its device.
-            #[cfg(all(target_os = "linux", feature = "vulkan"))]
-            {
-                media_store.video_options.vulkan_device = None;
-            }
-            encoder_start_failed(err)
-        })?;
+        .map_err(encoder_start_failed)?;
         let format = yuv_format(sink.input_format()).ok_or_else(|| {
             Error::new(
                 ErrorCode::EncodeFailed,
                 format!(
-                    "`{name}` takes {:?} frames, which lumen can't convert to",
+                    "`{}` takes {:?} frames, which lumen can't convert to",
+                    encoder.name(),
                     sink.input_format()
                 ),
                 false,
@@ -241,21 +307,10 @@ impl EncodeTarget {
         let layout = EncodeYuvLayout::new(size.width, size.height, format);
         let converter = YuvConverter::new(renderer.gpu_renderer(), layout, true);
         let ring = ReadbackRing::new(&renderer.gpu_renderer().device, layout.size());
-        if let Some(error) = unavailable {
-            tracing::warn!(
-                "{name} can't keep frames on the GPU, uploading them instead: {error:#}"
-            );
-        }
-        Ok(OpenedTarget {
-            renderer,
-            target: Self::Cpu {
-                sink,
-                converter,
-                ring,
-            },
-            encoder: name.to_string(),
-            path: "cpu_upload",
-            devices,
+        Ok(Self::Cpu {
+            sink,
+            converter,
+            ring,
         })
     }
 
@@ -657,6 +712,32 @@ mod start_failure_tests {
     }
 
     #[test]
+    fn only_hardware_encoders_that_can_write_the_output_may_encode_on_a_gpu() {
+        let choice = |encoders: &[&str]| {
+            VideoEncoderChoice::new(
+                encoders
+                    .iter()
+                    .map(|encoder| EncoderCandidate {
+                        encoder: Encoder::parse(encoder),
+                        quality: EncoderQuality::default(),
+                    })
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let alpha_mov = choice(&["prores_ks", "hevc_vulkan"])
+            .with_bit_depth(BitDepth::Ten)
+            .with_alpha(true);
+        assert!(!EncodeTarget::may_encode_on_gpu(&alpha_mov));
+        let ten_bit_h264 = choice(&["libx264", "h264_vulkan"]).with_bit_depth(BitDepth::Ten);
+        assert!(!EncodeTarget::may_encode_on_gpu(&ten_bit_h264));
+        assert!(EncodeTarget::may_encode_on_gpu(&choice(&[
+            "libx264",
+            "h264_vulkan"
+        ])));
+    }
+
+    #[test]
     fn an_output_in_a_missing_directory_is_output_io() {
         let _gpu = crate::render::gpu_test_guard();
         let missing = std::env::temp_dir()
@@ -753,7 +834,6 @@ mod tests {
             mut target,
             encoder,
             path,
-            devices: _devices,
         } = EncodeTarget::open_encoder(
             &candidate,
             EncoderFamily::Nvenc,
@@ -763,6 +843,7 @@ mod tests {
             &mut media_store,
             &output,
             &CancelToken::new(),
+            &mut None,
         )
         .unwrap();
 

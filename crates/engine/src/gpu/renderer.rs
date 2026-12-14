@@ -543,6 +543,18 @@ impl GpuCompositionRenderer {
         self.media_texture_cache.destroy_all();
     }
 
+    /// `release_resources`, keeping the programs of the renderer's own shaders, and dropping the
+    /// warnings and node timing not yet taken, for a render of another composition whose media
+    /// may differ under the same names.
+    #[cfg(feature = "render")]
+    pub(crate) fn release_keeping_programs(&mut self) {
+        self.abandon_open_frame();
+        self.graph.release_keeping_programs();
+        self.graph.take_diagnostics();
+        self.graph.take_node_timing();
+        self.media_texture_cache.destroy_all();
+    }
+
     /// `release_resources`, along with the text atlas and its cached glyphs.
     pub fn release_text_atlas(&mut self) {
         self.release_resources();
