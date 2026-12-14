@@ -114,6 +114,11 @@ function fakeTarget(overrides: Partial<NativeVideoFrameTarget> = {}) {
     setVideoFrame: vi.fn((id: string, frame: number) => frames.add(`${id}:${frame}`)),
     setVideoFrameYuv: vi.fn(),
     setVideoMetadata: vi.fn(),
+    shareVideoFrame: vi.fn((id: string, from: number, frame: number) => {
+      const held = frames.has(`${id}:${from}`);
+      if (held) frames.add(`${id}:${frame}`);
+      return held;
+    }),
     ...overrides,
   };
   return { frames, target };
@@ -362,6 +367,46 @@ describe("LumenMediaBridge", () => {
         await expect(bridge.loadVideoFrame("clip", 4)).rejects.toThrow("bad frame");
       },
     );
+
+    it("shares a held picture only with frames that show that same picture", async () => {
+      const { frames, target } = fakeTarget();
+      const bridge = new LumenMediaBridge(target);
+      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      // Every picture has one timestamp, so only identity tells them apart.
+      const [a, b] = [{}, {}];
+      const shows = [a, a, b, a, a];
+      mock.decode = async () => {
+        const frame = Object.assign(fakeFrame(), { timestamp: 0 });
+        return { picture: new Picture(frame as never, null, shows.shift()), width: 1, height: 1 };
+      };
+
+      await bridge.loadFrameRequirements({
+        images: [],
+        videos: [{ streamId: "clip", frames: [0, 1, 2] }],
+      });
+      await bridge.loadVideoFrame("clip", 3);
+      frames.delete("clip:3");
+      await bridge.loadVideoFrame("clip", 4);
+
+      const uploaded = vi.mocked(target.setVideoFrame).mock.calls.map((call) => call[1]);
+      expect(uploaded).toEqual([0, 2, 3, 4]);
+      expect(vi.mocked(target.shareVideoFrame!).mock.calls).toEqual([
+        ["clip", 0, 1],
+        ["clip", 3, 4],
+      ]);
+      expect(mock.frames.every((frame) => frame.closed)).toBe(true);
+
+      const older: NativeVideoFrameTarget = fakeTarget().target;
+      delete older.shareVideoFrame;
+      const olderBridge = new LumenMediaBridge(older);
+      await olderBridge.registerVideoSource("clip", "clip.mp4", FPS);
+      shows.push(a, a);
+      await olderBridge.loadFrameRequirements({
+        images: [],
+        videos: [{ streamId: "clip", frames: [0, 1] }],
+      });
+      expect(vi.mocked(older.setVideoFrame).mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    });
 
     it("joins a frame that is still loading instead of decoding it again", async () => {
       const { target } = fakeTarget();

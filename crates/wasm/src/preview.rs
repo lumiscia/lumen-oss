@@ -514,6 +514,18 @@ impl LumenPreviewController {
         })
     }
 
+    /// Shows frame `from`'s held picture as `frame` of the same stream too, without a copy.
+    /// False when `from` isn't held, so `frame` needs an upload of its own.
+    #[wasm_bindgen(js_name = "shareVideoFrame")]
+    pub fn share_video_frame(
+        &self,
+        stream_id: &str,
+        from: u32,
+        frame: u32,
+    ) -> Result<bool, JsValue> {
+        self.change_media(|media| media.share_video_frame(stream_id, from, frame))
+    }
+
     #[wasm_bindgen(js_name = "setVideoMetadata")]
     pub fn set_video_metadata(
         &self,
@@ -576,13 +588,14 @@ impl LumenPreviewController {
     /// Applies a media change, then re-derives the protected frames so registration, removal and
     /// timing changes take effect. Every playback and media change ends this way, so a change
     /// starts from protected frames that match the current playhead.
-    fn change_media(
+    fn change_media<T>(
         &self,
-        change: impl FnOnce(&WasmMediaStore) -> Result<(), &'static str>,
-    ) -> Result<(), JsValue> {
+        change: impl FnOnce(&WasmMediaStore) -> Result<T, &'static str>,
+    ) -> Result<T, JsValue> {
         let state = self.state()?;
-        change(&self.media).map_err(JsValue::from_str)?;
-        state.refresh_pins(&self.media)
+        let value = change(&self.media).map_err(JsValue::from_str)?;
+        state.refresh_pins(&self.media)?;
+        Ok(value)
     }
 
     fn reset_renderer(&self) -> Result<(), JsValue> {

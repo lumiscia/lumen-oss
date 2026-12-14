@@ -359,7 +359,11 @@ export class VideoSession {
     }
     try {
       return createVideoFramePayload(
-        new Picture(createUprightVideoFrame(color, rotation, width, height)),
+        new Picture(
+          createUprightVideoFrame(color, rotation, width, height),
+          null,
+          picture.identity,
+        ),
         width,
         height,
       );

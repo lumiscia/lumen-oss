@@ -155,4 +155,10 @@ export interface NativeVideoFrameTarget extends LumenMediaTarget {
     primaries?: string,
     transfer?: string,
   ): void;
+  /**
+   * Shows frame `from`'s held picture as `frame` of the same stream too, without a copy. False
+   * when `from` isn't held, so `frame` needs a picture of its own. Without it, every frame is
+   * handed over.
+   */
+  shareVideoFrame?(streamId: string, from: number, frame: number): boolean;
 }

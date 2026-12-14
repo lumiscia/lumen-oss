@@ -134,17 +134,19 @@ export async function syncVideoFrameToTarget(
   payload: VideoFramePayload,
   buffers: TransferBuffers,
   isCurrent: () => boolean = () => true,
+  uploaded?: () => void,
 ): Promise<void> {
   try {
     const { color } = payload.picture;
     if (isYuvVideoFrame(color)) {
-      await copyYuvToTarget(target, streamId, frame, payload, buffers, isCurrent);
+      await copyYuvToTarget(target, streamId, frame, payload, buffers, isCurrent, uploaded);
       return;
     }
 
     const pixels = await decodeVideoFramePixels(color, payload.width, payload.height);
     if (isCurrent()) {
       target.setVideoFrame(streamId, frame, pixels.width, pixels.height, pixels.rgba);
+      uploaded?.();
     }
   } finally {
     payload.picture.close();
@@ -189,6 +191,7 @@ async function copyYuvToTarget(
   }: VideoFramePayload,
   buffers: TransferBuffers,
   isCurrent: () => boolean,
+  uploaded?: () => void,
 ): Promise<void> {
   const { width, height } = color.visibleRect ?? {
     width: color.codedWidth,
@@ -241,6 +244,7 @@ async function copyYuvToTarget(
       sourceColorSpace?.primaries ?? undefined,
       sourceColorSpace?.transfer ?? undefined,
     );
+    uploaded?.();
   } finally {
     buffers.give(buffer);
   }
