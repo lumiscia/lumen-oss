@@ -47,14 +47,6 @@ pub(super) fn open_failure(source: &str, wanted: AssetKind, error: &FfmpegError)
         MediaFailure::not_found(source, "no such file")
     } else if error.is_unsupported() {
         MediaFailure::unsupported(source, error.message.clone())
-    } else if error.lacks_stream() {
-        let details = format!("the file has no {} stream", wanted.name());
-        MediaFailure::wrong_kind(
-            source,
-            &[wanted],
-            other_stream_kind(source, wanted),
-            details,
-        )
     } else if error.is_invalid_data() {
         match head_sniff(source).other_than(wanted) {
             Some(found) => MediaFailure::wrong_kind(
@@ -77,18 +69,31 @@ pub(super) fn open_failure(source: &str, wanted: AssetKind, error: &FfmpegError)
     failure.wanting(&[wanted])
 }
 
-fn wanted_phrase(wanted: AssetKind) -> String {
-    wanted.to_string()
-}
-
-/// The kind of media the file has instead of `wanted`, when it holds a stream of the other kind
-/// of FFmpeg media.
-fn other_stream_kind(source: &str, wanted: AssetKind) -> Option<AssetKind> {
-    let input = InputContext::open(source.to_string()).ok()?;
-    match wanted {
+/// Why `input` has no usable `wanted` stream. A missing stream names the other kind of FFmpeg
+/// media the file holds instead, if any.
+pub(super) fn stream_failure(
+    input: &InputContext,
+    wanted: AssetKind,
+    error: &FfmpegError,
+) -> MediaFailure {
+    if !error.lacks_stream() {
+        return open_failure(input.path(), wanted, error);
+    }
+    let other = match wanted {
         AssetKind::Video => input.best_audio_stream().ok().map(|_| AssetKind::Audio),
         _ => input.best_video_stream().ok().map(|_| AssetKind::Video),
-    }
+    };
+    let details = format!("the file has no {} stream", wanted.name());
+    MediaFailure::wrong_kind(input.path(), &[wanted], other, details).wanting(&[wanted])
+}
+
+/// Opens `source` for `wanted` media.
+pub(super) fn open_input(source: &str, wanted: AssetKind) -> Result<InputContext, MediaError> {
+    InputContext::open(source).map_err(|err| open_failure(source, wanted, &err).into())
+}
+
+fn wanted_phrase(wanted: AssetKind) -> String {
+    wanted.to_string()
 }
 
 /// What the start of the file at `source` says it is.

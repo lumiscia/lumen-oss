@@ -578,7 +578,7 @@ impl InputContext {
         stream: *mut sys::AVStream,
         count: i32,
     ) -> Result<Option<Vec<i64>>> {
-        use lumen_media::demux::mp4;
+        use lumen_media::demux::mp4::{self, MoovSearch};
         // The bytes and reads one lookup may take. A `moov` box for a million samples fits.
         const MAX_BYTES: u64 = 32 << 20;
         const MAX_READS: usize = 32;
@@ -640,19 +640,12 @@ impl InputContext {
             // Scan adjacent headers together. Leave the last read for the entire movie box.
             let mut pos = 0;
             for _ in 1..MAX_READS {
-                let start = pos;
-                let probe = read(start, PROBE_BYTES.min(size.checked_sub(start)?))?;
-                while pos < size && pos - start + 16 <= PROBE_BYTES {
-                    let header = &probe[(pos - start) as usize..];
-                    let found = mp4::top_level(header, pos, size).ok()?;
-                    match &found.kind {
-                        b"moov" => return Some((read(pos, found.end - pos)?, size)),
-                        b"moof" => return None,
-                        _ => pos = found.end,
+                let probe = read(pos, PROBE_BYTES.min(size.checked_sub(pos)?))?;
+                match mp4::find_moov(&probe, pos, size).ok()? {
+                    MoovSearch::Found(moov) => {
+                        return Some((read(moov.start, moov.end - moov.start)?, size));
                     }
-                }
-                if pos == size {
-                    return None;
+                    MoovSearch::Read { pos: next, .. } => pos = next,
                 }
             }
             None

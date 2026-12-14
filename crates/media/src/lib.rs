@@ -6,7 +6,7 @@ mod audio;
 mod time;
 mod video;
 
-#[cfg(feature = "demux")]
+#[cfg(feature = "mp4-index")]
 pub mod demux;
 pub mod frames;
 

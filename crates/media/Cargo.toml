@@ -15,7 +15,8 @@ name = "lumen_media"
 path = "src/lib.rs"
 
 [features]
-demux = []
+mp4-index = []
+demux = ["mp4-index"]
 
 [package.metadata.docs.rs]
 features = ["demux"]

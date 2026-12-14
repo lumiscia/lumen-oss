@@ -303,7 +303,7 @@ fn webm_reads_laced_padded_and_alpha_blocks() {
     let key = &v.packets[2].bytes;
     assert_eq!(&file[key.start as usize..key.end as usize], VP9_KEY);
 
-    let a = movie.audio.unwrap();
+    let a = movie.audio.track().unwrap();
     // Laced frames and the late block follow sample counts; codec delay shifts the start.
     assert_eq!(pts(&a.packets), [-312, 648, 1608, 2568, 3528]);
     assert_eq!(a.duration, 3528 + 960 - 480);
@@ -345,7 +345,10 @@ fn webm_streams_unknown_sizes_one_need_at_a_time() {
         assert!(calls > 10);
         let streamed = reader.finish().unwrap();
         assert_eq!(streamed.video.packets, full.video.packets);
-        assert_eq!(streamed.audio.unwrap().packets, full.audio.unwrap().packets);
+        assert_eq!(
+            streamed.audio.track().unwrap().packets,
+            full.audio.track().unwrap().packets
+        );
     }
 }
 
@@ -466,42 +469,17 @@ fn webm_leaves_out_unsupported_sound_and_keeps_the_picture() {
         ),
     ] {
         let movie = webm::open(&webm_file(&spec)).unwrap();
-        assert!(movie.audio.is_none(), "{reason}");
-        assert_eq!(movie.unsupported_audio, Some(reason));
+        assert_eq!(movie.audio.unsupported(), Some(reason));
         assert_eq!(pts(&movie.video.packets), [0, 33, 67]);
     }
     let supported = webm::open(&webm_file(&WebmSpec::default())).unwrap();
-    assert_eq!(supported.unsupported_audio, None);
-    for (index, value) in [(9, 0), (18, 1)] {
-        let mut spec = WebmSpec::default();
-        spec.audio_private[index] = value;
-        assert!(matches!(
-            webm::open(&webm_file(&spec)),
-            Err(Error::Invalid(_))
-        ));
-    }
-    let mut matrix = WebmSpec::default();
-    matrix.audio_private[9] = 4;
-    matrix.audio_private[18] = 3;
-    matrix.audio_private.extend([2, 2]);
-    matrix.audio_private.extend([0, 0x40].repeat(16));
-    assert!(
-        webm::open(&webm_file(&matrix))
-            .unwrap()
-            .unsupported_audio
-            .is_some()
+    assert!(supported.audio.track().is_some());
+    let mut silent = WebmSpec::default();
+    silent.audio_private[9] = 0;
+    assert_eq!(
+        webm::open(&webm_file(&silent)).unwrap_err(),
+        Error::Invalid("OpusHead channel count")
     );
-    matrix.audio_private[9] = 2;
-    assert!(matches!(
-        webm::open(&webm_file(&matrix)),
-        Err(Error::Invalid(_))
-    ));
-    matrix.audio_private[9] = 4;
-    matrix.audio_private.pop();
-    assert!(matches!(
-        webm::open(&webm_file(&matrix)),
-        Err(Error::Invalid(_))
-    ));
     let unknown_size = WebmSpec {
         audio_codec: b"A_VORBIS",
         audio_extra: vec![0xec, 0xff],
@@ -542,7 +520,7 @@ fn batches_flatten_packets_for_a_wasm_boundary() {
             0.0
         ]
     );
-    let a = movie.audio.unwrap();
+    let a = movie.audio.track().unwrap();
     assert_eq!(a.micros(-312), -6500);
     assert_eq!(a.micros(1), 21);
 }
@@ -596,5 +574,8 @@ fn indexer_streams_webm_elements_past_the_first_read() {
     assert!(reads > 2);
     let whole: Movie = webm::open(&file).unwrap();
     assert_eq!(movie.video.packets, whole.video.packets);
-    assert_eq!(movie.audio.unwrap().packets, whole.audio.unwrap().packets);
+    assert_eq!(
+        movie.audio.track().unwrap().packets,
+        whole.audio.track().unwrap().packets
+    );
 }

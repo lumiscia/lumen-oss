@@ -1,7 +1,18 @@
-use super::boxes::{find, get, wide, word};
-use crate::demux::{Error, MAX_PACKETS, Packet, Result, Track, rescale};
+use super::boxes::{children, find, get, wide, word};
+use crate::demux::{Error, MAX_PACKETS, Result, rescale};
 use std::ops::Range;
 
+/// `mvhd` and `mdhd` share their layout up to the timescale.
+pub(super) fn timescale(full_box: &[u8]) -> Result<u32> {
+    let at = if full_box.first() == Some(&1) { 20 } else { 12 };
+    match word(full_box, at)? {
+        0 => Err(Error::Invalid("zero timescale")),
+        scale => Ok(scale),
+    }
+}
+
+// Sample tables alone only check the edit list.
+#[cfg_attr(not(feature = "demux"), expect(dead_code))]
 pub(super) struct Edit {
     pub(super) start: i64,
     /// Added to media time to get presentation time.
@@ -41,7 +52,7 @@ pub(super) fn edit(trak: &[u8], movie_scale: u32, scale: u32) -> Result<Edit> {
             )
         };
         let length = i64::try_from(length).map_err(|_| Error::Invalid("edit duration"))?;
-        let length = rescale(length, scale.into(), movie_scale.into())?;
+        let length = rescale(length, movie_scale.into(), scale.into())?;
         if media_time == -1 && i == 0 && count > 1 {
             gap = length;
             continue;
@@ -91,43 +102,6 @@ fn runs(table: &[u8], n: usize) -> Result<impl Iterator<Item = u32>> {
             u32::from_be_bytes([c0, c1, c2, c3]) as usize,
         )
     }))
-}
-
-pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) -> Result<()> {
-    track.packets.reserve_exact(sample_count(table, file_len)?);
-    let mut dts = shift;
-    for_each_sample(table, file_len, |sample| {
-        let out_of_range = Error::Invalid("timestamp out of range");
-        let pts = dts
-            .checked_add(sample.composition_offset.into())
-            .ok_or(out_of_range)?;
-        let packet_end = pts
-            .checked_add(sample.duration.into())
-            .ok_or(out_of_range)?;
-        track.duration = track.duration.max(packet_end);
-        track.packets.push(Packet {
-            bytes: sample.bytes,
-            alpha: None,
-            pts,
-            duration: sample.duration,
-            key: sample.key,
-        });
-        dts = dts
-            .checked_add(sample.duration.into())
-            .ok_or(out_of_range)?;
-        Ok(())
-    })?;
-    // The shortest step is the base cadence of a clip with dropped frames.
-    if track.codec.is_video() {
-        let step = track
-            .packets
-            .iter()
-            .map(|p| p.duration)
-            .filter(|&d| d > 0)
-            .min();
-        track.frame_duration = step;
-    }
-    Ok(())
 }
 
 /// One sample from a track's sample tables, in decode order.
@@ -182,6 +156,14 @@ pub(super) fn for_each_sample(
         }
     };
     let mut durations = runs(get(table, b"stts")?, n)?;
+    // FFmpeg can use a later offset table while this walk reads the first.
+    let mut offset_tables = 0;
+    for child in children(table) {
+        offset_tables += usize::from(&child?.0 == b"ctts");
+    }
+    if offset_tables > 1 {
+        return Err(Error::Invalid("several ctts boxes"));
+    }
     let mut offsets = find(table, b"ctts")?.map(|t| runs(t, n)).transpose()?;
     let mut sync = find(table, b"stss")?
         .map(rows::<4>)

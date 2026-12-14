@@ -193,23 +193,23 @@ impl MediaIndex {
 
     #[wasm_bindgen(js_name = unsupportedAudio)]
     pub fn unsupported_audio(&self) -> Option<String> {
-        self.0.unsupported_audio.map(str::to_owned)
+        self.0.audio.unsupported().map(str::to_owned)
     }
 
     #[wasm_bindgen(js_name = hasAudio)]
     pub fn has_audio(&self) -> bool {
-        self.0.audio.is_some()
+        self.0.audio.track().is_some()
     }
 
     /// Zero without audio.
     pub fn channels(&self) -> u32 {
-        self.0.audio.as_ref().map_or(0, |audio| audio.channels)
+        self.0.audio.track().map_or(0, |audio| audio.channels)
     }
 
     /// Zero without audio.
     #[wasm_bindgen(js_name = sampleRate)]
     pub fn sample_rate(&self) -> u32 {
-        self.0.audio.as_ref().map_or(0, |audio| audio.sample_rate)
+        self.0.audio.track().map_or(0, |audio| audio.sample_rate)
     }
 
     /// The WebCodecs codec string, such as `avc1.64001f`, `mp4a.40.2`, `vp09.00.21.08` or `opus`.
@@ -281,7 +281,7 @@ impl MediaIndex {
         }
         self.0
             .audio
-            .as_ref()
+            .track()
             .ok_or_else(|| JsError::new("the media has no audio track"))
     }
 }

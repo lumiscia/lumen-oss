@@ -1,6 +1,6 @@
 use super::OPUS_RATE;
 use super::ebml::{Element, uint};
-use crate::demux::{Codec, ColorTags, Error, Result, Track, codec};
+use crate::demux::{AudioTrack, Codec, ColorTags, Error, Result, Track, codec};
 
 pub(super) struct Info {
     /// Nanoseconds per raw timestamp unit.
@@ -42,14 +42,12 @@ pub(super) struct AudioEntry {
 
 pub(super) struct Entries {
     pub(super) video: VideoEntry,
-    pub(super) audio: Option<AudioEntry>,
-    /// Why the first enabled audio track can't be indexed, when it is well formed but unsupported.
-    pub(super) unsupported_audio: Option<&'static str>,
+    pub(super) audio: AudioTrack<AudioEntry>,
 }
 
 impl Entries {
     pub(super) fn parse(element: Element) -> Result<Self> {
-        let (mut video, mut audio, mut unsupported_audio) = (None, None, None);
+        let (mut video, mut audio) = (None, AudioTrack::None);
         for entry in element.children() {
             let entry = entry?;
             if entry.id != 0xae || entry.uint(0xb9, 1)? == 0 {
@@ -58,7 +56,7 @@ impl Entries {
             let kind = entry.uint(0x83, 0)?;
             let wanted = match kind {
                 1 => video.is_none(),
-                2 => audio.is_none() && unsupported_audio.is_none(),
+                2 => matches!(audio, AudioTrack::None),
                 _ => false,
             };
             if !wanted {
@@ -83,19 +81,17 @@ impl Entries {
                         _ => {}
                     }
                 }
-                if encoded {
-                    unsupported_audio = Some("compressed or encrypted WebM tracks");
-                    continue;
-                }
-                if codec_id != b"A_OPUS" {
-                    unsupported_audio = Some("WebM audio other than Opus");
-                    continue;
-                }
-                match AudioEntry::opus(number, private, delay_ns, preroll_ns) {
-                    Ok(entry) => audio = Some(entry),
-                    Err(Error::Unsupported(reason)) => unsupported_audio = Some(reason),
-                    Err(error) => return Err(error),
-                }
+                audio = if encoded {
+                    AudioTrack::Unsupported("compressed or encrypted WebM tracks")
+                } else if codec_id != b"A_OPUS" {
+                    AudioTrack::Unsupported("WebM audio other than Opus")
+                } else {
+                    match AudioEntry::opus(number, private, delay_ns, preroll_ns) {
+                        Ok(entry) => AudioTrack::Present(entry),
+                        Err(Error::Unsupported(reason)) => AudioTrack::Unsupported(reason),
+                        Err(error) => return Err(error),
+                    }
+                };
             } else {
                 if entry.child(0x6d80)?.is_some() {
                     return Err(Error::Unsupported("compressed or encrypted WebM tracks"));
@@ -147,16 +143,11 @@ impl Entries {
                 });
             }
         }
-        let video = video.ok_or(if audio.is_some() || unsupported_audio.is_some() {
-            Error::AudioOnly
-        } else {
-            Error::Missing("video track")
+        let video = video.ok_or(match audio {
+            AudioTrack::None => Error::Missing("video track"),
+            _ => Error::AudioOnly,
         })?;
-        Ok(Entries {
-            video,
-            audio,
-            unsupported_audio,
-        })
+        Ok(Entries { video, audio })
     }
 }
 

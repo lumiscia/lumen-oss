@@ -24,7 +24,7 @@ use crate::{
 use super::{
     ffmpeg_failure,
     image::{FrameLruCache, media_frame_bytes},
-    open_failure,
+    open_failure, stream_failure,
 };
 
 const SEEK_REOPEN_THRESHOLD: u32 = 120;
@@ -217,26 +217,26 @@ impl GpuDecodeStatus {
 }
 
 impl LibavStreamDecoder {
-    /// Opens the source, and clears `prefer_hardware_decode` if the hardware decoder won't open, so
-    /// the source stays on the CPU and warns once.
+    #[cfg(test)]
     fn open(source: impl Into<String>, options: FfmpegResolverOptions) -> Result<Self, MediaError> {
-        Self::open_timed(source.into(), options, None)
+        Self::from_input(open_input(&source.into())?, options, None)
     }
 
-    /// Opens the source with its rate and frame count, which are resolved from the file unless
-    /// `timing` already holds them.
-    fn open_timed(
-        source: String,
+    /// Decodes an input that has read no packets yet, with its rate and frame count, which are
+    /// resolved from the file unless `timing` already holds them. Clears `prefer_hardware_decode`
+    /// if the hardware decoder won't open, so the source stays on the CPU and warns once.
+    fn from_input(
+        input: InputContext,
         mut options: FfmpegResolverOptions,
         timing: Option<(f64, u32)>,
     ) -> Result<Self, MediaError> {
-        let input = open_input(&source)?;
+        let source = input.path().to_string();
         if input.lacks_frame_timestamps() {
             return Err(MediaFailure::unsupported(&source, UNTIMED_FORMAT).into());
         }
         let stream = input
             .best_video_stream()
-            .map_err(|err| open_failure(&source, AssetKind::Video, &err))?;
+            .map_err(|err| stream_failure(&input, AssetKind::Video, &err))?;
         let stream_index = stream.stream_index;
         if stream.color.matrix == lumen_ffmpeg::ColorMatrix::Bt2020Cl {
             return Err(MediaFailure::unsupported(&source, CONSTANT_LUMINANCE).into());
@@ -783,8 +783,8 @@ impl LibavStreamDecoder {
     }
 
     fn reopen(&mut self) -> Result<(), MediaError> {
-        let mut reopened = Self::open_timed(
-            self.source.clone(),
+        let mut reopened = Self::from_input(
+            open_input(&self.source)?,
             self.options.clone(),
             Some((self.fps, self.frame_count)),
         )?;
@@ -826,13 +826,13 @@ enum WorkerRequest {
 type Startup = Result<(VideoMetadata, f64, GpuDecodeStatus, Option<String>, bool), MediaError>;
 
 fn run_decode_worker(
-    source: String,
+    input: InputContext,
     options: FfmpegResolverOptions,
     request_tx: mpsc::Sender<WorkerRequest>,
     request_rx: mpsc::Receiver<WorkerRequest>,
     startup_tx: mpsc::Sender<Startup>,
 ) {
-    let mut worker = match LibavStreamDecoder::open(source, options) {
+    let mut worker = match LibavStreamDecoder::from_input(input, options, None) {
         Ok(mut decoder) => {
             decoder.worker = Some(request_tx);
             let _ = startup_tx.send(Ok((
@@ -937,13 +937,20 @@ impl FfmpegVideoResolver {
         source: impl Into<String>,
         options: FfmpegResolverOptions,
     ) -> Result<Self, MediaError> {
-        let source = source.into();
+        Self::from_input(open_input(&source.into())?, options)
+    }
+
+    /// Decodes the best video stream of an input that has read no packets yet.
+    pub fn from_input(
+        input: InputContext,
+        options: FfmpegResolverOptions,
+    ) -> Result<Self, MediaError> {
+        let source = input.path().to_string();
         let (request_tx, request_rx) = mpsc::channel::<WorkerRequest>();
         let (startup_tx, startup_rx) = mpsc::channel();
-        let worker_source = source.clone();
         let worker_tx = request_tx.clone();
         let worker_handle = thread::spawn(move || {
-            run_decode_worker(worker_source, options, worker_tx, request_rx, startup_tx)
+            run_decode_worker(input, options, worker_tx, request_rx, startup_tx)
         });
         let startup = startup_rx.recv().unwrap_or_else(|_| {
             Err(MediaError::decode(
@@ -1247,8 +1254,7 @@ fn resolve_frame_count(
 }
 
 fn open_input(source: &str) -> Result<InputContext, MediaError> {
-    InputContext::open(source.to_string())
-        .map_err(|err| open_failure(source, AssetKind::Video, &err).into())
+    super::open_input(source, AssetKind::Video)
 }
 
 /// Reads `input` to its end, releasing each packet before reading the next.

@@ -6,8 +6,8 @@ use lumen_3d::model::ModelInfo;
 use lumen_engine::{
     error::{MediaError, MediaFailure},
     media::{
-        AssetKind, FfmpegAudioResolver, FfmpegVideoResolver, ImageFileResolver, ImageResolver,
-        Sniff, VideoFrameResolver, sniff,
+        AssetKind, FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver,
+        ImageFileResolver, ImageResolver, Sniff, VideoFrameResolver, sniff,
     },
 };
 use lumen_ffmpeg::{EncodeCodec, InputContext};
@@ -279,7 +279,7 @@ fn probe_environment(path: &Path) -> Result<MediaMetadata, Rejection> {
 }
 
 /// Video when a stream of more than one frame decodes; audio when only sound does, which counts
-/// a still such as cover art beside it.
+/// a still such as cover art beside it. The file is opened once unless both are tried.
 fn probe_av(path: &Path) -> Result<(MediaKind, MediaMetadata), Rejection> {
     let source = path.to_string_lossy().to_string();
     let input = InputContext::open(source.as_str()).map_err(|error| {
@@ -293,39 +293,42 @@ fn probe_av(path: &Path) -> Result<(MediaKind, MediaMetadata), Rejection> {
         }
     })?;
     let info = input.media_info();
-    drop(input);
     let duration_ms = info
         .duration_us
         .map(|duration| (duration.max(0) / 1000) as u64);
     let audio = info.audio_streams.first();
 
-    if let Some(stream) = info.video_streams.first() {
-        let video = FfmpegVideoResolver::open(source.as_str());
-        match video {
-            Ok(video) if audio.is_none() || video.metadata().frame_count > 1 => {
-                let metadata = video.metadata();
-                return Ok((
-                    MediaKind::Video,
-                    MediaMetadata {
-                        width: Some(metadata.width),
-                        height: Some(metadata.height),
-                        duration_ms,
-                        fps: Some(metadata.fps),
-                        frame_count: Some(metadata.frame_count),
-                        codec: EncodeCodec::of(stream.codec).map(|codec| codec.name().to_string()),
-                        has_audio: Some(audio.is_some()),
-                        ..MediaMetadata::default()
-                    },
-                ));
+    let sound = match info.video_streams.first() {
+        None => FfmpegAudioResolver::from_input(input),
+        Some(stream) => {
+            match FfmpegVideoResolver::from_input(input, FfmpegResolverOptions::default()) {
+                Ok(video) if audio.is_none() || video.metadata().frame_count > 1 => {
+                    let metadata = video.metadata();
+                    return Ok((
+                        MediaKind::Video,
+                        MediaMetadata {
+                            width: Some(metadata.width),
+                            height: Some(metadata.height),
+                            duration_ms,
+                            fps: Some(metadata.fps),
+                            frame_count: Some(metadata.frame_count),
+                            codec: EncodeCodec::of(stream.codec)
+                                .map(|codec| codec.name().to_string()),
+                            has_audio: Some(audio.is_some()),
+                            ..MediaMetadata::default()
+                        },
+                    ));
+                }
+                Err(error) if audio.is_none() => return Err(engine_rejection(error)),
+                // The video resolver kept the input, so the sound opens the file again.
+                _ => FfmpegAudioResolver::open(source.as_str()),
             }
-            Err(error) if audio.is_none() => return Err(engine_rejection(error)),
-            _ => {}
         }
-    }
+    };
     let Some(stream) = audio else {
         return Err(unreadable());
     };
-    FfmpegAudioResolver::open(source.as_str()).map_err(engine_rejection)?;
+    sound.map_err(engine_rejection)?;
     Ok((
         MediaKind::Audio,
         MediaMetadata {
