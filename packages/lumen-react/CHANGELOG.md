@@ -1,5 +1,17 @@
 # @lumiscia/lumen-react
 
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [5593faa]
+- Updated dependencies [7c39adf]
+- Updated dependencies [c4dea96]
+- Updated dependencies [4770a2b]
+- Updated dependencies [8ded3d7]
+- Updated dependencies [7911df1]
+  - @lumiscia/lumen-preview@0.8.2
+
 ## 0.8.1
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @lumiscia/lumen-preview
 
+## 0.8.2
+
+### Patch Changes
+
+- 5593faa: `lens_blur` with `depth` no longer leaves a faint cut in a small blurred foreground beside a large one: where the large blur stops reaching, the foreground now fades down the levels instead of switching at once.
+- 7c39adf: Fix hardware decode of open-GOP H.264 video (for example x264 with `open-gop=1`) when a render seeks past the first GOP or jumps between GOPs. After a seek, the decoder no longer receives the frames shown just before the keyframe it starts from. Those frames reference the GOP before the keyframe, which made VideoToolbox fail the render. Software decode already dropped them, so the frames shown are unchanged.
+- c4dea96: Compile built-in GPU shader modules and pipelines in parallel across CPU cores on native builds during composition preparation and first-frame binding, cutting uncached cold pipeline build times without needing a driver cache or pipeline seed.
+- 4770a2b: `RenderSession` keeps its GPU device for renders that decode video on hardware or encode with a Vulkan Video encoder such as `h264_vulkan`, and lends it to the next render whose needs it covers, instead of opening a new device every time. NVENC renders still close it. `RenderSession::open_video` and `RenderSession::open_image` open a `VideoRender` or `ImageRender` on the session, so callers keep the encoder name, encode path and `RenderReport`. When no GPU adapter is found, the error now also says what a fresh Vulkan instance reports, such as the driver's own failure.
+- 8ded3d7: Reuse a process-wide `wgpu::Instance` per instance setting across renders on native builds, fixing the Linux/NVIDIA failure where opening ~26 renderers sequentially in one process stopped finding a Vulkan driver because the driver library was repeatedly loaded and unloaded.
+- 7911df1: A composition may declare at most 1024 templates in `compositions`. A document with more is rejected with `document.invalid` at `/compositions` before its templates are read, so a small document of many empty templates no longer takes over 100 MiB to load.
+- @lumiscia/lumen-types@0.8.2
+
 ## 0.8.1
 
 ### Patch Changes
