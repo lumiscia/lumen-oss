@@ -12,10 +12,8 @@ use super::{
 
 /// The memory the image decoder may use for one image.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
-/// The most pixels a JPEG may declare for each byte of its file. Its decoder allocates the size
-/// the header declares however little data follows, and a real JPEG spends at least one bit on
-/// each 8 x 8 block of each component, so holds no more than 512 pixels a byte.
-const MAX_JPEG_PIXELS_PER_BYTE: u64 = 1024;
+/// JPEG and BMP can allocate the declared image even when little data follows.
+const MAX_PIXELS_PER_BYTE: u64 = 1024;
 
 #[derive(Debug, Clone)]
 struct CachedImage {
@@ -66,13 +64,20 @@ fn load_cached_image(source: &str) -> Result<CachedImage, MediaError> {
     let color_type = decoder.color_type();
     let (width, height) = decoder.dimensions();
     let pixels = u64::from(width) * u64::from(height);
-    let allowed = (encoded.len() as u64).saturating_mul(MAX_JPEG_PIXELS_PER_BYTE);
-    if format == Some(image::ImageFormat::Jpeg) && pixels > allowed {
+    let allowed = (encoded.len() as u64).saturating_mul(MAX_PIXELS_PER_BYTE);
+    let bounded = match format {
+        Some(image::ImageFormat::Jpeg) => Some("JPEG"),
+        Some(image::ImageFormat::Bmp) => Some("BMP"),
+        _ => None,
+    };
+    if let Some(name) = bounded
+        && pixels > allowed
+    {
         return Err(MediaFailure::too_large(
             source,
             format!(
-                "the JPEG declares {width} x {height} pixels, more than the {allowed} its {} \
-                 bytes can hold",
+                "the {name} declares {width} x {height} pixels, above the limit of {allowed} \
+                 pixels for a file of {} bytes",
                 encoded.len()
             ),
             allowed,
@@ -340,22 +345,33 @@ mod tests {
     }
 
     #[test]
-    fn a_jpeg_declaring_more_pixels_than_its_bytes_hold_is_refused_before_decoding() {
-        use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+    fn jpeg_and_bmp_pixel_limits_apply_before_decoding() {
+        use ::image::{
+            ExtendedColorType, ImageEncoder,
+            codecs::{bmp::BmpEncoder, jpeg::JpegEncoder},
+        };
 
+        let pixels = [200; 16 * 16 * 3];
         let mut jpeg = Vec::new();
         JpegEncoder::new(&mut jpeg)
-            .write_image(&[200; 16 * 16 * 3], 16, 16, ExtendedColorType::Rgb8)
+            .write_image(&pixels, 16, 16, ExtendedColorType::Rgb8)
             .expect("encode jpeg");
         let frame = jpeg.windows(2).position(|marker| marker == [0xFF, 0xC0]);
         let frame = frame.expect("a baseline frame header");
         jpeg[frame + 5..][..4].copy_from_slice(&[0x2E, 0xE0, 0x2E, 0xE0]);
-        let error = open(&jpeg, "jpg").expect_err("12000 x 12000 pixels in a small file");
-        assert!(
-            matches!(&error, MediaError::Failed(failure)
-                if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
-            "{error}"
-        );
+        let mut bmp = Vec::new();
+        BmpEncoder::new(&mut bmp)
+            .write_image(&pixels, 16, 16, ExtendedColorType::Rgb8)
+            .expect("encode bmp");
+        bmp[18..26].copy_from_slice(&[0xE0, 0x2E, 0, 0, 0xE0, 0x2E, 0, 0]);
+        for (file, extension) in [(jpeg, "jpg"), (bmp, "bmp")] {
+            let error = open(&file, extension).expect_err("12000 x 12000 pixels in a small file");
+            assert!(
+                matches!(&error, MediaError::Failed(failure)
+                    if matches!(failure.reason, crate::error::MediaReason::TooLarge { .. })),
+                "{extension}: {error}"
+            );
+        }
     }
 
     #[test]
