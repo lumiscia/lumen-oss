@@ -205,8 +205,8 @@ fn frame_counts_come_from_the_video_track() {
 
 /// Samples at 0, 1.5 and 2 s, an average of 1 fps on a 2 fps grid. Each frame of that grid shows the
 /// latest sample by its time, alone, in order and stepping back. So does a clip whose last sample is
-/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses. Without B-frames,
-/// an MP4's index holds the times, and its packets aren't read.
+/// held long. A constant rate clip keeps the average rate whatever FFmpeg guesses. For H.264 and
+/// HEVC MP4s, the movie index holds the times, and packets aren't read; AVI falls back to scanning.
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let indexed = |path: &std::path::Path| {
@@ -323,6 +323,7 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
         return;
     };
     assert!(encoded.success(), "encode the AVI clip");
+    assert!(!indexed(&avi));
     let source = avi.to_string_lossy().to_string();
     let mut stepping = LibavStreamDecoder::open(source.clone(), Default::default()).expect("open");
     for frame in [0, 1, 2, 14, 13, 8, 29, 7] {
@@ -358,7 +359,7 @@ fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     if !ffmpeg(&args, &hevc) {
         return;
     }
-    assert!(!indexed(&hevc));
+    assert!(indexed(&hevc));
     let alternating =
         LibavStreamDecoder::open(hevc.to_string_lossy().to_string(), Default::default())
             .expect("open");
