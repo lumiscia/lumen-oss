@@ -4,8 +4,9 @@
 //!
 //! `LUMEN_VULKAN_DECODE_FIXTURES=<dir>` checks every patch clip in the directory instead of
 //! generating a few. `LUMEN_VULKAN_DECODE_FILES=<a.mp4>:<b.mkv>` adds real footage to the playback
-//! checks and prints how close each file came. `LUMEN_VULKAN_DECODE_REQUIRED=1` fails the IDR seek
-//! test instead of skipping it, for runs on hardware that should be able to run it.
+//! checks and prints how close each file came. `LUMEN_VULKAN_DECODE_REQUIRED=1` fails the IDR and
+//! open-GOP seek tests instead of skipping them, for runs on hardware that should be able to run
+//! them.
 //! `LUMEN_VULKAN_DECODE_EXPECT=libx265_yuv420p10le,libsvtav1_yuv420p10le` fails the patch test
 //! unless a clip whose file name contains each tag decodes on the GPU and matches software.
 #![cfg(all(target_os = "linux", feature = "ffmpeg", feature = "vulkan"))]
@@ -885,6 +886,44 @@ fn seeking_back_from_frames_an_idr_frame_released_matches_software() {
     );
     if !compared {
         skip_unless_required("Vulkan Video can't decode HEVC here");
+    }
+}
+
+/// Seeks onto the frames that show just before an open GOP's keyframe, which reference the GOP
+/// before it, and jumps between GOPs. `libx265` makes open GOPs by default.
+#[test]
+fn seeks_into_open_gops_match_software() {
+    let Some(mut renderers) = Renderers::new() else {
+        return skip_unless_required("no Vulkan Video decode device");
+    };
+    let directory = tempfile::tempdir().expect("temp dir");
+    let h264 = [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "14",
+        "-bf",
+        "3",
+        "-x264-params",
+        "open-gop=1:scenecut=0",
+    ];
+    let clips =
+        [h264.as_slice(), ENCODERS[1]].map(|encoder| motion_clip(directory.path(), encoder));
+    let mut compared = false;
+    for clip in clips.iter().flatten() {
+        let source = clip.to_string_lossy();
+        compared |= compare_playback(
+            &mut renderers,
+            &format!("{source} seeks into open GOPs"),
+            json!([media(1, &source)]),
+            &[&source],
+            [30, 59, 58, 35, 34, 70, 47, 100, 9],
+        );
+    }
+    if !compared {
+        skip_unless_required("Vulkan Video can't decode H.264 or HEVC here");
     }
 }
 
