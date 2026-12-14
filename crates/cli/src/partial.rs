@@ -49,6 +49,11 @@ pub(super) fn render_to_partial(
         fs::set_permissions(&partial, existing.permissions())
             .with_context(|| format!("failed to set permissions for {}", output.display()))?;
     }
+    // Publication starts here. An interrupt after this check can still set the exit status.
+    anyhow::ensure!(
+        super::interrupt::Interrupt::received() == 0,
+        "render cancelled"
+    );
     partial
         .persist(&destination)
         .with_context(|| format!("failed to write output {}", output.display()))?;

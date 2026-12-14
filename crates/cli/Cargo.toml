@@ -38,5 +38,8 @@ tracing-subscriber = { version = "0.3.22", features = ["fmt", "env-filter"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 lumen-engine = { workspace = true, features = ["vulkan"] }

@@ -38,11 +38,11 @@ fn main() {
         Command::Render(args) => run(&args).map(|()| true),
         Command::Preview(args) => preview::preview(&args).map(|()| true),
     };
+    interrupt::Interrupt::end_like_the_signal();
     match result {
         Ok(true) => {}
         Ok(false) => std::process::exit(1),
         Err(error) => {
-            interrupt::end_like_the_signal();
             eprintln!("{}", failure_line(&error));
             std::process::exit(1);
         }
@@ -136,7 +136,7 @@ fn run(args: &RenderArgs) -> Result<()> {
         .source
         .scaled_media_store(args.scale)?
         .explaining_missing_sources();
-    let cancel = interrupt::cancel_on_signals();
+    let cancel = interrupt::Interrupt::install();
 
     if let Some(choice) = render_plan.encoder {
         return render_to_partial(&args.output, |partial| {
