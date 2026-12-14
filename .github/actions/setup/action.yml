@@ -11,6 +11,9 @@ inputs:
   wasm-bindgen:
     description: Install the wasm-bindgen CLI. Its version matches crates/wasm/Cargo.toml.
     default: "false"
+  release-wasm:
+    description: Install wasm-bindgen, native wasm-opt and cargo-about for the release build.
+    default: "false"
 
 runs:
   using: composite
@@ -72,6 +75,26 @@ runs:
         key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
     - uses: taiki-e/install-action@v2
-      if: inputs.wasm-bindgen == 'true'
+      if: inputs.wasm-bindgen == 'true' || inputs.release-wasm == 'true'
       with:
         tool: wasm-bindgen@0.2.129
+
+    - uses: taiki-e/install-action@v2
+      if: inputs.release-wasm == 'true'
+      with:
+        tool: cargo-about@0.9.3
+
+    - name: Install native wasm-opt
+      if: inputs.release-wasm == 'true'
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        # Match the binaryen version in pnpm-lock.yaml.
+        url=https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz
+        if ! curl -fsSL --max-time 45 -o binaryen.tar.gz "$url"; then
+          echo "::warning::Native wasm-opt unavailable, using the npm package"
+          exit 0
+        fi
+        echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  binaryen.tar.gz" | sha256sum -c -
+        tar -xzf binaryen.tar.gz --strip-components=2 binaryen-version_132/bin/wasm-opt
+        echo "WASM_OPT=$RUNNER_TEMP/wasm-opt" >> "$GITHUB_ENV"

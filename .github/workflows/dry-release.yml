@@ -15,6 +15,7 @@ on:
       - crates/*/Cargo.toml
       - crates/cli/release/about.*
       - packages/*/package.json
+      - tooling/generate-bindings/**
       - tooling/release/**
       - package.json
       - pnpm-workspace.yaml
@@ -28,8 +29,12 @@ permissions:
 
 jobs:
   verify:
-    name: Dry Release
+    name: Dry Release (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [npm, crates]
 
     steps:
       - uses: actions/checkout@v5
@@ -42,20 +47,20 @@ jobs:
           cache: pnpm
 
       - uses: extractions/setup-just@v3
+        if: matrix.target == 'npm'
 
       - name: Install Rust targets
+        if: matrix.target == 'npm'
         run: rustup target add wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
-
-      - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-about@0.9.3
+          shared-key: release-${{ matrix.target }}
 
       - uses: ./.github/actions/setup
         with:
-          native: "true"
-          wasm-bindgen: "true"
+          native: ${{ matrix.target == 'crates' }}
+          release-wasm: ${{ matrix.target == 'npm' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -90,5 +95,5 @@ jobs:
             git diff --exit-code Cargo.toml Cargo.lock crates/*/Cargo.toml pnpm-lock.yaml packages/*/package.json
           fi
 
-      - name: Dry-run release build and crate publish
-        run: pnpm release:dry-run
+      - name: Dry-run ${{ matrix.target }} release
+        run: pnpm release:dry-run:${{ matrix.target }}

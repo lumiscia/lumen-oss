@@ -35,7 +35,7 @@ try {
           "-C",
           "tooling/generate-bindings",
           "exec",
-          "wasm-opt",
+          process.env.WASM_OPT ?? "wasm-opt",
           "-Oz",
           "-o",
           file,
