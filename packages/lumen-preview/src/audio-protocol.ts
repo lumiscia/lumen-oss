@@ -1,3 +1,5 @@
+import type { MediaFailure } from "@lumiscia/lumen-types";
+
 // Types and literals shared by `audio-engine.ts`, the preview worker that mixes, and
 // `audio-worklet.ts`. The worklet is served as a standalone script, so it imports only types from
 // here and declares its own copies of the constants, typed against these.
@@ -33,6 +35,18 @@ export type AudioChunkMessage = {
   samples: Float32Array;
   startSample: number;
   type: "chunk";
+};
+
+/**
+ * The windows of open audio source `id` that the mixer's plan plays and it doesn't hold, as
+ * `[start, end)` frame pairs, which the engine decodes in place of those it asked for before.
+ * `request` counts the worker's asks.
+ */
+export type AudioWindowsMessage = {
+  id: string;
+  request: number;
+  type: "audio-windows";
+  windows: Float64Array;
 };
 
 /** From the engine to the worklet. */
@@ -83,6 +97,27 @@ export type AudioMixerMessage =
       /** Interleaved stereo at {@link LUMEN_AUDIO_SAMPLE_RATE}, held until replaced or removed. */
       samples: Float32Array;
       type: "set-audio-source";
+    }
+  | {
+      /** The source's length, of which the mixer holds only the windows it asks for. */
+      frames: number;
+      id: string;
+      type: "open-audio-source";
+    }
+  | {
+      end: number;
+      id: string;
+      /** Frames `[start, end)` of an open source, or fewer where it ends. */
+      samples: Float32Array;
+      start: number;
+      type: "add-audio-window";
+    }
+  | {
+      failure: MediaFailure;
+      id: string;
+      /** The newest {@link AudioWindowsMessage} the engine had for `id` when a window failed. */
+      request: number;
+      type: "audio-window-failed";
     }
   | {
       frames: number;

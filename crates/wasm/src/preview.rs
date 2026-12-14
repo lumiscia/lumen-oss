@@ -163,9 +163,9 @@ impl LumenPreviewController {
         mixer: &PlanMixer<PreviewSource>,
     ) -> Result<Composition, ParseError> {
         lumen_engine::json::parse_value_with_metadata(root, &mut |name, kind| match kind {
-            AssetKind::Audio => (mixer.source(name))
-                .map(|samples| MediaMetadata {
-                    duration_seconds: Some((samples.len() / 2) as f64 / 48_000.0),
+            AssetKind::Audio => (mixer.source_frames(name))
+                .map(|frames| MediaMetadata {
+                    duration_seconds: Some(frames as f64 / 48_000.0),
                     ..MediaMetadata::default()
                 })
                 .ok_or_else(|| metadata_unavailable(name, kind)),
@@ -875,6 +875,16 @@ mod tests {
                 .expect("mix")
                 .iter()
                 .all(|sample| *sample == 0.0)
+        );
+
+        // Of a long source the clip plays only its 1.5 s from 0.25 s, with interpolation taps.
+        controller
+            .open_audio_source("song".to_string(), 3_600.0 * 48_000.0)
+            .expect("open");
+        let windows = controller.audio_windows("song").expect("windows");
+        assert!(
+            matches!(windows[..], [12_000.0, end] if (84_000.0..84_003.0).contains(&end)),
+            "{windows:?}"
         );
         controller.clear().expect("clear");
         assert_eq!(controller.plan_audio().expect("cleared"), None);

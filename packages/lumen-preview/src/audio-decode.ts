@@ -1,5 +1,6 @@
 import { LUMEN_AUDIO_CHANNELS, LUMEN_AUDIO_SAMPLE_RATE } from "./audio-protocol.js";
 import { sourceInputToBlob } from "./media/source.js";
+import { mod } from "./playback-range.js";
 import type { MediaSourceInput } from "./media/types.js";
 
 /**
@@ -46,21 +47,63 @@ const CHUNK_SECONDS = 10;
 const RESAMPLE_MARGIN_FRAMES = 1_024;
 
 /**
- * Decodes `source` to interleaved 48 kHz stereo. Sound that `probe` indexes is timed from the
- * start of its movie's presentation. Other sound plays from its first sample.
+ * Sound decoded on either side of a window and then dropped, in output frames. It covers the
+ * packets a decoder may swallow or prime with, and the resampling margin.
  */
-export async function decodeStereo(
+const WINDOW_EDGE_FRAMES = 0.2 * LUMEN_AUDIO_SAMPLE_RATE;
+
+/**
+ * Sound as the mixer holds it, interleaved 48 kHz stereo: decoded whole, or `frames` long and
+ * decoded a window at a time. Window frames count from the movie's presentation start, as whole
+ * sound does.
+ */
+export type OpenedAudio =
+  | { samples: Float32Array }
+  | {
+      frames: number;
+      /** Frames `[start, end)`, or fewer where the sound ends. */
+      decode(start: number, end: number, signal: AbortSignal): Promise<Float32Array>;
+    };
+
+/**
+ * Reads `source` for decoding. Sound that `probe` indexes is timed from the start of its movie's
+ * presentation, and decodes by window when `windowed` and {@link decodesByWindow}. Other sound
+ * decodes whole, and without an index plays from its first sample.
+ */
+export async function openAudio(
   source: MediaSourceInput,
   signal: AbortSignal,
   probe?: AudioIndexProbe,
-): Promise<Float32Array> {
+  windowed = false,
+): Promise<OpenedAudio> {
   const blob = await sourceInputToBlob(source, signal);
   const index = probe ? await probe(blob, signal) : null;
   signal.throwIfAborted();
-  if (!index) return decodeWhole(blob);
+  if (!index) return { samples: await decodeWhole(blob) };
   const config = await decoderConfig(index);
   if (!config) throw new Error(`This browser cannot decode ${index.codec} audio with WebCodecs.`);
-  return decodeIndexed(blob, index, config, signal);
+  const frames = Math.round(toFrames(index.duration));
+  const aligned = decodesByWindow(index);
+  const decode = (start: number, end: number, windowSignal: AbortSignal) =>
+    decodeIndexed(blob, index, config, start, end, windowSignal, aligned);
+  if (windowed && aligned) return { frames, decode };
+  return { samples: await decode(0, frames, signal) };
+}
+
+/**
+ * Whether a window of the track decodes to the samples the whole track does: AAC, which a decoder
+ * settles on within a packet, in packets that follow on without gaps. Placing runs smooths a
+ * packet's jitter over from the first packet decoded, which a window doesn't share.
+ */
+function decodesByWindow(index: AudioIndex): boolean {
+  const { packets } = index;
+  if (!index.codec.startsWith("mp4a.")) return false;
+  for (let at = PACKET_STRIDE; at < packets.length; at += PACKET_STRIDE) {
+    const follows = (packets[at - PACKET_STRIDE + 2] ?? 0) + (packets[at - PACKET_STRIDE + 3] ?? 0);
+    // Whole microseconds, each rounded on its own.
+    if (Math.abs((packets[at + 2] ?? 0) - follows) > 2) return false;
+  }
+  return true;
 }
 
 /** Only from its first sound, so it can't line up with a picture. */
@@ -87,19 +130,46 @@ async function decoderConfig(index: AudioIndex): Promise<AudioDecoderConfig | nu
   return supported ? config : null;
 }
 
+/** Frames `[from, to)` of an indexed track, decoded from the packets that play them and those near. */
 async function decodeIndexed(
   blob: Blob,
   index: AudioIndex,
   config: AudioDecoderConfig,
+  from: number,
+  to: number,
   signal: AbortSignal,
+  aligned: boolean,
 ): Promise<Float32Array> {
   const packets = audioPackets(index.packets);
-  const first = packets[0]?.time ?? 0;
+  const first = packets.findIndex(
+    ({ time, duration }) => time + duration > from - WINDOW_EDGE_FRAMES,
+  );
+  if (first < 0) return new Float32Array(0);
+  let last = first;
+  while (last < packets.length && (packets[last]?.time ?? 0) < to + WINDOW_EDGE_FRAMES) last += 1;
+  const used = packets.slice(first, last);
+  const [head] = used;
+  const tail = used.at(-1);
+  if (!head || !tail) return new Float32Array(0);
+  const batch = index.packets.subarray(first * PACKET_STRIDE, last * PACKET_STRIDE);
+  const lead = (batch[2] ?? 0) - (index.packets[2] ?? 0);
+  if (aligned) {
+    // Anchor whole tracks and excerpts to the first packet's sample grid. Rounding a packet timestamp
+    // independently can otherwise shift a resampled excerpt by one output frame.
+    const origin = toFrames(index.packets[2] ?? 0);
+    for (const packet of used) {
+      const offset = Math.round(
+        ((packet.time - origin) * index.sampleRate) / LUMEN_AUDIO_SAMPLE_RATE,
+      );
+      packet.time = origin + outputFrames(offset, index.sampleRate);
+    }
+  }
+  const writer = new StereoWriter(Math.ceil(tail.time + tail.duration - head.time) + 4_096, lead);
+  const pieces = await decodePackets(blob, batch, config, writer, signal);
+  const runs = placeRuns(pieces, pieceTimes(pieces, used), JITTER_FRAMES);
   const length = Math.round(toFrames(index.duration));
-  const writer = new StereoWriter(Math.ceil(length - Math.min(0, first)) + LUMEN_AUDIO_SAMPLE_RATE);
-  const pieces = await decodePackets(blob, index.packets, config, writer, signal);
-  const runs = placeRuns(pieces, pieceTimes(pieces, packets), JITTER_FRAMES);
-  return arrangeRuns(await writer.finish(), runs, Math.round(toFrames(index.start)), length);
+  const keepFrom = Math.max(from, Math.round(toFrames(index.start)));
+  return arrangeRuns(await writer.finish(), runs, keepFrom, Math.min(to, length), from);
 }
 
 /** A packet's time and stated length, in output frames. */
@@ -299,20 +369,23 @@ export function placeRuns(
 }
 
 /**
- * Lays `runs` of `samples` out from frame `startFrame` to before `length`, in place when that only drops what
- * comes before and after.
+ * Lays `runs` of `samples` out as frames `[keepFrom, keepTo)` at their place from frame `origin`,
+ * in place when that only drops what comes before and after.
  */
 function arrangeRuns(
   samples: Float32Array,
   runs: readonly AudioRun[],
-  startFrame: number,
-  length: number,
+  keepFrom: number,
+  keepTo: number,
+  origin: number,
 ): Float32Array {
   const placed = runs
     .map(({ from, to, at }) => {
-      const start = Math.max(startFrame, Math.round(at));
-      const first = Math.round(from) + start - Math.round(at);
-      return { first, end: Math.min(Math.round(to), first + length - start), start };
+      // Rounded once, so every decode that holds a run's sound places it alike.
+      const shift = Math.round(at - from);
+      const first = Math.max(Math.round(from), keepFrom - shift);
+      const end = Math.min(Math.round(to), keepTo - shift);
+      return { first, end, start: first + shift - origin };
     })
     .filter(({ first, end }) => first < end);
   const [only] = placed;
@@ -330,7 +403,7 @@ function arrangeRuns(
   return output;
 }
 
-type Chunk = { buffer: AudioBuffer; filled: number; margin: number };
+type Chunk = { buffer: AudioBuffer; filled: number; margin: number; period: number };
 
 /**
  * Converts decoded samples, one after another, to interleaved 48 kHz stereo. It works in chunks so
@@ -340,9 +413,12 @@ type Chunk = { buffer: AudioBuffer; filled: number; margin: number };
 class StereoWriter {
   #chunk: Chunk | null = null;
   #frames = 0;
+  /** Microseconds from the track's first packet to the first this writer is given. */
+  #lead: number;
   #output: Float32Array;
 
-  constructor(expectedFrames: number) {
+  constructor(expectedFrames: number, lead = 0) {
+    this.#lead = lead;
     this.#output = new Float32Array(expectedFrames * LUMEN_AUDIO_CHANNELS);
   }
 
@@ -352,7 +428,13 @@ class StereoWriter {
     if (open && (open.sampleRate !== sampleRate || open.numberOfChannels !== numberOfChannels)) {
       await this.#flush();
     }
-    this.#chunk ??= createChunk(numberOfChannels, sampleRate);
+    if (!this.#chunk) {
+      this.#chunk = createChunk(numberOfChannels, sampleRate);
+      // Silence before the first sound puts it where it falls among the resampled frames of the
+      // whole track, so a window resamples to the same samples.
+      this.#chunk.filled += mod(Math.round((this.#lead * sampleRate) / 1e6), this.#chunk.period);
+      this.#lead = 0;
+    }
     const written = this.#chunk.filled - this.#chunk.margin;
     const from = this.#frames + outputFrames(written, sampleRate);
 
@@ -426,7 +508,7 @@ function createChunk(numberOfChannels: number, sampleRate: number): Chunk {
   const margin = period === 1 ? 0 : period * Math.ceil(RESAMPLE_MARGIN_FRAMES / period);
   const length = sampleRate * CHUNK_SECONDS + 2 * margin;
   const buffer = new AudioBuffer({ length, numberOfChannels, sampleRate });
-  return { buffer, filled: margin, margin };
+  return { buffer, filled: margin, margin, period };
 }
 
 /** Exact when it comes to a whole number of frames, as dividing the rates first isn't. */
