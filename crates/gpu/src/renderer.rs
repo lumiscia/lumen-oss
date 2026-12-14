@@ -77,9 +77,8 @@ pub struct GpuSettings {
     pub backend_options: wgpu::BackendOptions,
     pub power_preference: wgpu::PowerPreference,
     pub force_fallback_adapter: bool,
-    /// A trusted Vulkan seed, or an empty cache for collecting pipelines offline.
     #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-    pub pipeline_seed: Option<crate::PipelineSeed>,
+    pub pipeline_cache: crate::PipelineCacheMode,
 }
 
 impl Default for GpuSettings {
@@ -95,7 +94,7 @@ impl Default for GpuSettings {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-            pipeline_seed: None,
+            pipeline_cache: crate::PipelineCacheMode::Disabled,
         }
     }
 }
@@ -118,7 +117,7 @@ impl GpuSettings {
                 .unwrap_or(wgpu::PowerPreference::HighPerformance),
             force_fallback_adapter: env_flag("LUMEN_GPU_FORCE_FALLBACK_ADAPTER"),
             #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-            pipeline_seed: crate::PipelineSeed::from_env(),
+            pipeline_cache: crate::PipelineCacheMode::from_env(),
         }
     }
 
@@ -128,9 +127,9 @@ impl GpuSettings {
     ) -> Result<(Renderer, T)> {
         let opened = create(self).await?;
         #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-        if let Some(seed) = &self.pipeline_seed {
+        if self.pipeline_cache.is_enabled() {
             let (mut renderer, extra) = opened;
-            match seed.open(&renderer.device).await {
+            match self.pipeline_cache.open(&renderer.device).await {
                 Ok(cache) => {
                     renderer.pipeline_cache = cache;
                     return Ok((renderer, extra));
@@ -140,7 +139,7 @@ impl GpuSettings {
                     drop((extra, renderer));
                     tracing::warn!(target: "lumen_gpu", %error, "retrying without Vulkan pipeline cache");
                     return create(&Self {
-                        pipeline_seed: None,
+                        pipeline_cache: crate::PipelineCacheMode::Disabled,
                         ..self.clone()
                     })
                     .await;
@@ -152,7 +151,7 @@ impl GpuSettings {
 
     pub(crate) fn required_features(&self, _adapter: &wgpu::Adapter) -> wgpu::Features {
         #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
-        if self.pipeline_seed.is_some() {
+        if self.pipeline_cache.is_enabled() {
             return _adapter.features() & wgpu::Features::PIPELINE_CACHE;
         }
         wgpu::Features::empty()

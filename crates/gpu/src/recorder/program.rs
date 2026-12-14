@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use super::{FrameError, MAX_DYNAMIC_PROGRAMS, ProgramRef, Recorder, Result};
 use crate::renderer::ValidationScope;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayoutKind {
     Texture,
     /// A filterable float texture of three dimensions.
@@ -25,7 +25,7 @@ pub enum LayoutKind {
     ComparisonSampler,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LayoutEntry {
     pub binding: u32,
     pub visibility: wgpu::ShaderStages,
@@ -59,7 +59,32 @@ pub(super) enum RuntimeProgram {
 /// they're built from.
 pub(super) struct StaticShader {
     module: wgpu::ShaderModule,
-    programs: foldhash::HashMap<String, ProgramRef>,
+    programs: foldhash::HashMap<StaticProgramKey, ProgramRef>,
+}
+
+/// What a `'static` shader's program is built from beside the shader, by value, since equal
+/// layouts and overrides needn't share an address.
+#[derive(PartialEq, Eq, Hash)]
+struct StaticProgramKey {
+    entry: &'static str,
+    render: Option<(&'static str, u64, RenderTargetSpec)>,
+    layout: Box<[LayoutEntry]>,
+    /// The declared overrides, with each value's bits.
+    constants: Box<[(&'static str, u64)]>,
+}
+
+impl StaticProgramKey {
+    fn new(key: &ProgramKey, layout: &[LayoutEntry], constants: &[(&'static str, f64)]) -> Self {
+        Self {
+            entry: key.entry,
+            render: key.render,
+            layout: layout.into(),
+            constants: constants
+                .iter()
+                .map(|&(name, value)| (name, value.to_bits()))
+                .collect(),
+        }
+    }
 }
 
 pub(super) struct ProgramEntry {
@@ -208,10 +233,9 @@ impl Recorder {
         let source = shader();
         let constants = self.declared_overrides(&source);
         let shared = match &source {
-            Cow::Borrowed(shader) => Some((
-                *shader,
-                format!("compute {:?} {layout:?} {constants:?}", key.entry),
-            )),
+            Cow::Borrowed(shader) => {
+                Some((*shader, StaticProgramKey::new(&key, layout, &constants)))
+            }
             Cow::Owned(_) => None,
         };
         let dynamic = shared.is_none();
@@ -320,8 +344,7 @@ impl Recorder {
             )));
         }
         let constants = self.declared_overrides(shader);
-        let parts =
-            format!("render {vertex:?} {fragment:?} {variant} {target:?} {layout:?} {constants:?}");
+        let parts = StaticProgramKey::new(&key, layout, &constants);
         let shared = self.static_shaders.get(shader);
         if let Some(&program) = shared.and_then(|shared| shared.programs.get(&parts)) {
             self.program_keys.insert(key, program);
@@ -406,7 +429,7 @@ impl Recorder {
         &mut self,
         shader: &'static str,
         module: wgpu::ShaderModule,
-        parts: String,
+        parts: StaticProgramKey,
         program: ProgramRef,
     ) {
         self.static_shaders
