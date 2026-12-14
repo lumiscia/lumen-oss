@@ -9,13 +9,7 @@ use crate::node::{
 
 use super::displacement_map::grown;
 
-const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/angle.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("../../gpu/shaders/matte.wgsl"),
-    include_str!("lens_blur.wgsl")
-);
+const SHADER: &str = wgsl!(angle, color, sampling, matte, "lens_blur.wgsl");
 
 /// The largest circle, in texels of the level it is gathered on, before the blur moves to a level
 /// of half the resolution. A gather reads at most about 155 texels of its level, and about 210

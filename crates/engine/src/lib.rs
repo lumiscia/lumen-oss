@@ -22,6 +22,9 @@ use crate::error::LumenError;
 #[cfg(all(feature = "ffmpeg", target_arch = "wasm32", target_os = "unknown"))]
 compile_error!("Lumen's ffmpeg feature is native-only; use browser media APIs on wasm.");
 
+#[macro_use]
+mod shader;
+
 pub mod audio;
 pub mod composition;
 pub mod diagnostic;

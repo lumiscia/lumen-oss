@@ -7,7 +7,7 @@ use crate::node::{
 
 use super::displacement_map::grown;
 
-const SHADER: &str = include_str!("erode_dilate.wgsl");
+const SHADER: &str = wgsl!("erode_dilate.wgsl");
 
 /// Where a distance is measured from, and so the shape a grown or shrunk edge takes.
 #[derive(

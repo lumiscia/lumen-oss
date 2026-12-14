@@ -7,10 +7,7 @@ use crate::node::{
 
 use super::gaussian;
 
-const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("sharpen.wgsl")
-);
+const SHADER: &str = wgsl!(color, "sharpen.wgsl");
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]
 pub struct SharpenParams {

@@ -3,12 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("channels.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, sampling, "channels.wgsl");
 
 /// Where an output channel of `channels` takes its value from. Values are read from the straight
 /// colour as they are, with no transfer function, and luma is Rec. 709 on the linear colour.

@@ -3,11 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("halftone.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "halftone.wgsl");
 const HALFTONE: ComputeProgram = ComputeProgram::spatial("halftone", SHADER);
 
 /// What each cell of a halftone draws.

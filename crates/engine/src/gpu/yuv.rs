@@ -189,10 +189,10 @@ impl YuvConverter {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lumen RGBA to YUV"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("shaders/color.wgsl"),
-                    include_str!("shaders/dither.wgsl"),
-                    include_str!("shaders/rgba_to_yuv.wgsl")
+                wgsl!(
+                    "shaders/color.wgsl",
+                    "shaders/dither.wgsl",
+                    "shaders/rgba_to_yuv.wgsl"
                 )
                 .into(),
             ),

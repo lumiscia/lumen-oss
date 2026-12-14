@@ -5,11 +5,7 @@ use crate::node::{NodeId, NodeParams, OutputRef};
 
 use crate::gpu::frame_graph::ComputeProgram;
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("levels.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "levels.wgsl");
 const LEVELS: ComputeProgram = ComputeProgram::spatial("levels", SHADER);
 
 /// Remaps raster black, white, gamma, and output range of the sRGB-encoded colour.

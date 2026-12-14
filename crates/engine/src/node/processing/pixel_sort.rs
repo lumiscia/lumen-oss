@@ -3,11 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::gpu::frame_graph::{ComputeProgram, Raster};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("pixel_sort.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "pixel_sort.wgsl");
 const PIXEL_SORT: ComputeProgram = ComputeProgram::spatial("pixel-sort", SHADER);
 
 /// Most device pixels one sorted segment may hold: the keys of a segment sit in workgroup memory.

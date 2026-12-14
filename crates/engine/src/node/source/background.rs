@@ -3,11 +3,11 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, vector::paint::Paint,
 };
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../vector/paint/paint.wgsl"),
-    include_str!("background.wgsl")
+pub(crate) const SHADER: &str = wgsl!(
+    alpha,
+    color,
+    "../vector/paint/paint.wgsl",
+    "background.wgsl"
 );
 
 #[derive(Debug, Clone, lumen_macros::Delegate)]

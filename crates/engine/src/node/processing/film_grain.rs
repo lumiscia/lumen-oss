@@ -5,11 +5,7 @@ use crate::node::{
     DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef, finite_or,
 };
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("film_grain.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "film_grain.wgsl");
 const FILM_GRAIN: ComputeProgram = ComputeProgram::spatial("film-grain", SHADER);
 
 /// How much coarser the second octave of grain is than the first.

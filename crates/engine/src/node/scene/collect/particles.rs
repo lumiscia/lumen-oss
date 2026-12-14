@@ -20,10 +20,7 @@ use crate::media::FileKind;
 use crate::node::scene::{Particles3d, Shape3dKind};
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, required_input};
 
-const SHADER: &str = concat!(
-    include_str!("../../../gpu/shaders/angle.wgsl"),
-    include_str!("../particles.wgsl")
-);
+const SHADER: &str = wgsl!(angle, "../particles.wgsl");
 const LAYOUT: &[LayoutEntry] = &[
     LayoutEntry::compute(0, LayoutKind::Uniform),
     LayoutEntry::compute(1, LayoutKind::Storage),

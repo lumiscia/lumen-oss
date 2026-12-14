@@ -3,11 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::gpu::frame_graph::ComputeProgram;
 use crate::node::{DelegateEvalContext, DelegateEvaluable, NodeId, NodeParams, OutputRef};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("ordered_dither.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, "ordered_dither.wgsl");
 const ORDERED_DITHER: ComputeProgram = ComputeProgram::spatial("ordered-dither", SHADER);
 
 /// The threshold matrix an ordered dither compares against.

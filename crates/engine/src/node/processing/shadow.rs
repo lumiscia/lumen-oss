@@ -6,11 +6,7 @@ use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
 
 use super::gaussian;
 
-const COMPOSITE_SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("shadow.wgsl")
-);
+const COMPOSITE_SHADER: &str = wgsl!(alpha, color, "shadow.wgsl");
 
 /// Composites a blurred alpha shadow behind a raster.
 #[derive(Debug, Clone, lumen_macros::Delegate)]

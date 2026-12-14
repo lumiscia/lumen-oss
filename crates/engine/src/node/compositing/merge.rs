@@ -7,14 +7,7 @@ use crate::node::{
 
 use crate::gpu::frame_graph::{ComputeProgram, dispatch_for};
 
-pub(crate) const SHADER: &str = concat!(
-    include_str!("../../gpu/shaders/alpha.wgsl"),
-    include_str!("../../gpu/shaders/color.wgsl"),
-    include_str!("../../gpu/shaders/sampling.wgsl"),
-    include_str!("../../gpu/shaders/matte.wgsl"),
-    include_str!("blend.wgsl"),
-    include_str!("merge.wgsl")
-);
+pub(crate) const SHADER: &str = wgsl!(alpha, color, sampling, matte, "blend.wgsl", "merge.wgsl");
 
 /// How the `mask` raster is turned into a per-pixel overlay weight.
 #[derive(
