@@ -5,8 +5,10 @@
 //! BlockGroups; laced audio; unknown-size Segments and Clusters as written by live recorders;
 //! VP9 alpha in BlockAdditional ID 1; Opus CodecDelay, SeekPreRoll and a final DiscardPadding;
 //! any TimestampScale; DisplayWidth, DisplayHeight and the Colour element's matrix, range,
-//! transfer and primaries, but not PixelCrop. Tracks with ContentEncodings, laced video, video
-//! timestamps that go backwards and DiscardPadding before the last audio block are rejected.
+//! transfer and primaries, but not PixelCrop. A video track with ContentEncodings, laced video,
+//! video timestamps that go backwards and DiscardPadding before the last audio block are
+//! rejected. A well-formed audio track outside the subset is left out and named in
+//! [`Movie::unsupported_audio`].
 //!
 //! [`Reader`] indexes a file element by element, so a host can stream it through a small buffer.
 //! Skipped elements such as SeekHead and Cues are passed over by offset without being read.
@@ -20,7 +22,7 @@ use super::{Error, Movie, Result, Track, codec, rescale};
 use blocks::finish_video;
 use ebml::{Element, head, uint};
 use std::ops::Range;
-use tracks::{AudioEntry, Info, VideoEntry, info, tracks};
+use tracks::{Entries, Info, info};
 
 mod blocks;
 mod ebml;
@@ -95,8 +97,9 @@ pub struct Reader {
     pos: u64,
     cluster: Option<Cluster>,
     info: Option<Info>,
-    entries: Option<(VideoEntry, Option<AudioEntry>)>,
+    entries: Option<Entries>,
     video: Option<Video>,
+    unsupported_audio: Option<&'static str>,
     audio: Option<Audio>,
     laces: Vec<Range<usize>>,
 }
@@ -160,6 +163,7 @@ impl Reader {
             info: None,
             entries: None,
             video: None,
+            unsupported_audio: None,
             audio: None,
             laces: Vec::new(),
         })
@@ -249,7 +253,7 @@ impl Reader {
     fn element(&mut self, element: Element) -> Result<()> {
         match element.id {
             INFO => self.info = Some(info(element)?),
-            TRACKS => self.entries = Some(tracks(element)?),
+            TRACKS => self.entries = Some(Entries::parse(element)?),
             TIMESTAMP => {
                 let base = i64::try_from(uint(element.data)?)
                     .map_err(|_| Error::Invalid("Cluster timestamp"))?;
@@ -271,7 +275,11 @@ impl Reader {
             .info
             .as_ref()
             .ok_or(Error::Missing("Info before the first Cluster"))?;
-        let (video, audio) = self
+        let Entries {
+            video,
+            audio,
+            unsupported_audio,
+        } = self
             .entries
             .take()
             .ok_or(Error::Missing("Tracks before the first Cluster"))?;
@@ -293,6 +301,7 @@ impl Reader {
             track,
             step: info.scale / common,
         });
+        self.unsupported_audio = unsupported_audio;
         if let Some(audio) = audio {
             let delay = match audio.delay_ns {
                 Some(ns) => rescale(ns as i64, OPUS_RATE.into(), NANOS)?,
@@ -345,6 +354,8 @@ impl Reader {
                 Some(audio_track)
             }
         };
-        Movie::new(track, audio)
+        let mut movie = Movie::new(track, audio)?;
+        movie.unsupported_audio = self.unsupported_audio;
+        Ok(movie)
     }
 }

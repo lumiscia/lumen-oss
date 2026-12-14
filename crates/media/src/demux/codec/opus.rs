@@ -14,7 +14,33 @@ pub(in crate::demux) fn opus_head(head: &[u8]) -> Result<OpusHead> {
         return Err(Error::Unsupported("OpusHead major version"));
     }
     let channels = u32::from(head[9]);
-    if head[18] != 0 || !(1..=2).contains(&channels) {
+    let valid_channels = match head[18] {
+        0 => channels <= 2,
+        1 => channels <= 8,
+        // RFC 8486 §3.3 permits an ambisonic order plus optional stereo.
+        2 | 3 => (1..=15).any(|n| channels == n * n || channels == n * n + 2),
+        _ => true,
+    };
+    if channels == 0 || !valid_channels {
+        return Err(Error::Invalid("OpusHead channel count"));
+    }
+    if head[18] != 0 {
+        let [streams, coupled, mapping @ ..] = &head[19..] else {
+            return Err(Error::Invalid("OpusHead channel mapping"));
+        };
+        let decoded = usize::from(*streams) + usize::from(*coupled);
+        let count = usize::from(head[9]);
+        let valid = match head[18] {
+            // RFC 8486 §3.2 stores a matrix of 16-bit coefficients.
+            3 => mapping.len() >= 2 * count * decoded,
+            1 | 2 | 255 => mapping
+                .get(..count)
+                .is_some_and(|map| map.iter().all(|&ch| ch == 255 || usize::from(ch) < decoded)),
+            _ => return Err(Error::Unsupported("Opus channel mapping family")),
+        };
+        if *streams == 0 || coupled > streams || decoded > 255 || !valid {
+            return Err(Error::Invalid("OpusHead channel mapping"));
+        }
         return Err(Error::Unsupported("Opus other than mono or stereo"));
     }
     Ok(OpusHead {
