@@ -13,11 +13,22 @@ pub(super) struct Interrupt {
 static INTERRUPT: OnceLock<Interrupt> = OnceLock::new();
 
 impl Interrupt {
+    /// Installs the handlers once, however often it's called.
     pub(super) fn install() -> CancelToken {
-        let state = INTERRUPT.get_or_init(|| Self {
-            cancel: CancelToken::new(),
-            received: AtomicI32::new(0),
-        });
+        INTERRUPT
+            .get_or_init(|| {
+                Self::register_handlers();
+                Self {
+                    cancel: CancelToken::new(),
+                    received: AtomicI32::new(0),
+                }
+            })
+            .cancel
+            .clone()
+    }
+
+    /// An interrupt before the state is set takes the default action.
+    fn register_handlers() {
         #[cfg(unix)]
         for signal in [libc::SIGINT, libc::SIGTERM] {
             let handler = Self::on_signal as extern "C" fn(libc::c_int);
@@ -35,7 +46,6 @@ impl Interrupt {
                 );
             }
         }
-        state.cancel.clone()
     }
 
     /// The first interrupt requests cleanup. A second one ends the process at once.

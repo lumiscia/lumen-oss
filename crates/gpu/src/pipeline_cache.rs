@@ -6,60 +6,59 @@ use sha2::{Digest, Sha256};
 
 use crate::Renderer;
 
-/// An empty cache collects built-in pipelines for export. A loaded seed belongs to one
-/// deployment and never comes from a composition or an asset.
+/// How the renderer uses a Vulkan pipeline cache.
 #[derive(Clone, Default)]
-pub struct PipelineSeed(Option<Arc<[u8]>>);
+pub enum PipelineCacheMode {
+    #[default]
+    Disabled,
+    /// An empty cache that collects built-in pipelines for export.
+    Collect,
+    /// A trusted export for one deployment, which never comes from a composition or an asset.
+    Seeded(Arc<[u8]>),
+}
 
-impl std::fmt::Debug for PipelineSeed {
+impl std::fmt::Debug for PipelineCacheMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PipelineSeed")
-            .field("bytes", &self.0.as_deref().map_or(0, <[u8]>::len))
-            .finish()
+        match self {
+            Self::Disabled => f.write_str("Disabled"),
+            Self::Collect => f.write_str("Collect"),
+            Self::Seeded(data) => write!(f, "Seeded({} bytes)", data.len()),
+        }
     }
 }
 
-impl PipelineSeed {
-    pub(crate) fn from_env() -> Option<Self> {
-        let path = env::var_os("LUMEN_PIPELINE_CACHE")?;
-        match Self::load(Path::new(&path)) {
-            Ok(seed) => Some(seed),
+impl PipelineCacheMode {
+    /// A seed at `LUMEN_PIPELINE_CACHE` whose SHA-256 is `LUMEN_PIPELINE_CACHE_SHA256`, or
+    /// disabled without one.
+    pub(crate) fn from_env() -> Self {
+        let Some(path) = env::var_os("LUMEN_PIPELINE_CACHE") else {
+            return Self::Disabled;
+        };
+        let seed = env::var("LUMEN_PIPELINE_CACHE_SHA256")
+            .context("missing LUMEN_PIPELINE_CACHE_SHA256")
+            .and_then(|digest| load(Path::new(&path), &digest));
+        match seed {
+            Ok(data) => Self::Seeded(data),
             Err(error) => {
                 tracing::warn!(target: "lumen_gpu", %error, "ignoring Vulkan pipeline seed");
-                None
+                Self::Disabled
             }
         }
     }
 
-    fn load(path: &Path) -> Result<Self> {
-        let digest = env::var("LUMEN_PIPELINE_CACHE_SHA256")
-            .context("missing LUMEN_PIPELINE_CACHE_SHA256")?;
-        ensure!(
-            fs::metadata(path)?.is_file(),
-            "expected a regular pipeline seed file"
-        );
-        Self::read(fs::File::open(path)?, &digest)
-    }
-
-    fn read(file: impl Read, digest: &str) -> Result<Self> {
-        const LIMIT: u64 = 32 * 1024 * 1024;
-        let mut data = Vec::new();
-        file.take(LIMIT + 1).read_to_end(&mut data)?;
-        ensure!(
-            !data.is_empty() && data.len() as u64 <= LIMIT,
-            "invalid pipeline seed size"
-        );
-        ensure!(
-            format!("{:x}", Sha256::digest(&data)) == digest,
-            "pipeline seed checksum mismatch"
-        );
-        Ok(Self(Some(data.into())))
+    pub(crate) fn is_enabled(&self) -> bool {
+        !matches!(self, Self::Disabled)
     }
 
     pub(crate) async fn open(
         &self,
         device: &wgpu::Device,
     ) -> Result<Option<wgpu::PipelineCache>, wgpu::Error> {
+        let data = match self {
+            Self::Disabled => return Ok(None),
+            Self::Collect => None,
+            Self::Seeded(data) => Some(&**data),
+        };
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
             return Ok(None);
         }
@@ -71,7 +70,7 @@ impl PipelineSeed {
         let cache = unsafe {
             device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
                 label: Some("Lumen built-in pipelines"),
-                data: self.0.as_deref(),
+                data,
                 fallback: false,
             })
         };
@@ -84,9 +83,32 @@ impl PipelineSeed {
             tracing::warn!(target: "lumen_gpu", %error, "incompatible Vulkan pipeline seed");
             return Ok(None);
         }
-        tracing::info!(target: "lumen_gpu", seeded = self.0.is_some(), "opened Vulkan pipeline cache");
+        tracing::info!(target: "lumen_gpu", seeded = data.is_some(), "opened Vulkan pipeline cache");
         Ok(Some(cache))
     }
+}
+
+fn load(path: &Path, digest: &str) -> Result<Arc<[u8]>> {
+    ensure!(
+        fs::metadata(path)?.is_file(),
+        "expected a regular pipeline seed file"
+    );
+    read(fs::File::open(path)?, digest)
+}
+
+fn read(file: impl Read, digest: &str) -> Result<Arc<[u8]>> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let mut data = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    ensure!(
+        !data.is_empty() && data.len() as u64 <= LIMIT,
+        "invalid pipeline seed size"
+    );
+    ensure!(
+        format!("{:x}", Sha256::digest(&data)) == digest,
+        "pipeline seed checksum mismatch"
+    );
+    Ok(data.into())
 }
 
 impl Renderer {
@@ -104,7 +126,7 @@ mod tests {
     #[test]
     fn a_seed_requires_the_pinned_export_and_reopens_on_the_same_device() {
         let settings = GpuSettings {
-            pipeline_seed: Some(PipelineSeed::default()),
+            pipeline_cache: PipelineCacheMode::Collect,
             ..GpuSettings::default()
         };
         let renderer = pollster::block_on(Renderer::new_with_settings(&settings)).unwrap();
@@ -117,8 +139,8 @@ mod tests {
         }
         let data = renderer.pipeline_cache_data().unwrap();
         let digest = format!("{:x}", Sha256::digest(&data));
-        assert!(PipelineSeed::read(&data[..data.len() - 1], &digest).is_err());
-        let seed = PipelineSeed::read(data.as_slice(), &digest).unwrap();
+        assert!(read(&data[..data.len() - 1], &digest).is_err());
+        let seed = PipelineCacheMode::Seeded(read(data.as_slice(), &digest).unwrap());
         assert!(
             pollster::block_on(seed.open(&renderer.device))
                 .unwrap()

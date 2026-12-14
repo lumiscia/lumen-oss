@@ -3,7 +3,7 @@
 fn main() -> anyhow::Result<()> {
     use anyhow::Context;
     use lumen_engine::{gpu::GpuCompositionRenderer, json};
-    use lumen_gpu::{GpuSettings, wgpu::TextureFormat};
+    use lumen_gpu::{GpuSettings, PipelineCacheMode, wgpu::TextureFormat};
     use std::{env, fs, io::Write};
 
     let mut args = env::args_os().skip(1);
@@ -12,7 +12,7 @@ fn main() -> anyhow::Result<()> {
         .context("expected output path and composition files")?;
     anyhow::ensure!(args.len() > 0, "expected at least one composition");
     let settings = GpuSettings {
-        pipeline_seed: Some(Default::default()),
+        pipeline_cache: PipelineCacheMode::Collect,
         ..GpuSettings::from_env()
     };
     let mut renderer = pollster::block_on(GpuCompositionRenderer::new_with_settings(&settings))?;
