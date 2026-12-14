@@ -99,10 +99,16 @@ async function previewSample(packageDir, build, file, hasMovie) {
     work();
     return performance.now() - started;
   };
-  const load = () => {
-    wasm.mediaDependencies(source);
-    controller.loadComposition(source);
-  };
+  const load =
+    controller.prepareComposition && controller.loadPrepared && controller.discardPrepared
+      ? () => {
+          controller.prepareComposition(source);
+          controller.loadPrepared();
+        }
+      : () => {
+          wasm.mediaDependencies(source);
+          controller.loadComposition(source);
+        };
   const first = timed(load);
   const reloads = Array.from({ length: 20 }, () => timed(load));
   const frames = controller.durationFrames();
@@ -324,7 +330,7 @@ async function main() {
       ],
       [
         "Node, CPU-only WebAssembly",
-        "No GPU, worker, decoding or playback; `movie` has sound and plans it. Not comparable with the native rows.",
+        "Loads follow each build’s worker calls, using prepared compositions when supported. The movie also plans audio. Timings exclude worker messaging, decoding, playback and GPU work.",
         preview,
         {
           first_load_ms: "first load",
