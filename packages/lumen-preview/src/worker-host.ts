@@ -568,7 +568,8 @@ export function createLumenPreviewWorkerHost({
               signal.throwIfAborted();
               const shared = await target.bridge.sharedAudio(source, input, signal);
               signal.throwIfAborted();
-              if (shared) return requestAudio(source, input, signal, windowed, shared);
+              if (shared?.source.audio)
+                return requestAudio(source, input, signal, windowed, shared);
             }
             return requestAudio(source, input, signal, windowed);
           }
@@ -615,6 +616,13 @@ export function createLumenPreviewWorkerHost({
         }
       };
       audioRequests.set(requestId, { input, settle, signal, source, reader });
+      reader?.invalidated?.addEventListener(
+        "abort",
+        () => {
+          if (audioRequests.has(requestId)) requireLifecycle().reload(`audio:${source}`);
+        },
+        { once: true, signal },
+      );
       signal.addEventListener("abort", () => settle(null), { once: true });
       scope.postMessage({
         input,
@@ -745,17 +753,11 @@ export function createLumenPreviewWorkerHost({
     if (!request) throw new DOMException("Audio source released", "AbortError");
     const signal = AbortSignal.any([request.signal, cancel]);
     if (call.kind === "audio-bytes") {
-      const reader = request.reader;
-      if (!reader) throw new DOMException("Audio source released", "AbortError");
-      try {
-        const bytes = await reader.audio?.(call.start, call.end, signal);
-        signal.throwIfAborted();
-        if (bytes && reader.audio) return bytes;
-      } finally {
-        // Losing version proof invalidates every window, including those already mixed.
-        if (!reader.audio && !signal.aborted) requireLifecycle().reload(`audio:${request.source}`);
-      }
-      throw new DOMException("Audio source released", "AbortError");
+      const read = request.reader?.audio;
+      if (!read) throw new DOMException("Audio source released", "AbortError");
+      const bytes = await read(call.start, call.end, signal);
+      signal.throwIfAborted();
+      return bytes;
     }
     const { bridge } = requireController();
     const shared = await bridge.audioIndex(request.source, request.input, signal);

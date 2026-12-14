@@ -480,7 +480,11 @@ describe("createLumenPreviewWorkerHost", () => {
       const index = { packets: new Float64Array(7) };
       const data = new Blob(["movie"]);
       const audio = vi.fn(async (start: number, end: number) => data.slice(start, end));
-      const reader: { audio?: typeof audio } = { audio };
+      const change = new AbortController();
+      const reader: { audio?: typeof audio; invalidated: AbortSignal } = {
+        audio,
+        invalidated: change.signal,
+      };
       video.sharedAudio.mockImplementation(async () => reader.audio && { index, source: reader });
       gpuReady.resolve();
       await startWorker();
@@ -505,19 +509,18 @@ describe("createLumenPreviewWorkerHost", () => {
       call(1, bytes);
       await settle();
       delete reader.audio;
-      call(2, bytes);
+      change.abort();
       await settle();
       expect(sent.filter((event) => event.type === "audio-source-released")).toHaveLength(1);
       const fresh = sent.filter((event) => event.type === "audio-source").at(-1);
       expect(fresh?.requestId).not.toBe(request.requestId);
       expect(fresh?.index).toBeUndefined();
-      call(3, bytes);
+      call(2, bytes);
       await settle();
       const replies = sent.filter((event) => event.type === "engine-call-settled");
       expect(replies).toMatchObject([
         { error: null, requestId: 1, result: expect.any(Blob) },
         { error: expect.anything(), requestId: 2, result: null },
-        { error: expect.anything(), requestId: 3, result: null },
       ]);
       expect(audio).toHaveBeenCalledWith(1, 4, expect.any(AbortSignal));
       expect(probeAudio).not.toHaveBeenCalled();

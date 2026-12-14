@@ -127,6 +127,8 @@ describe("openByteSource", () => {
     let tag: string | null = '"v1"';
     let url = "https://media.test/a.mp4";
     serve((request) => {
+      if (tag === "short")
+        return new Response(null, { status: 416, headers: { "Content-Range": "bytes */15" } });
       const response = ranged(request);
       Object.defineProperty(response, "url", { value: url });
       if (tag) response.headers.set("ETag", tag);
@@ -140,10 +142,16 @@ describe("openByteSource", () => {
     await expect(source.audio!(MiB, MiB + 1, signal)).rejects.toThrow(/changed/);
     expect(source.audio).toBeUndefined();
 
+    const shorter = await open();
+    tag = "short";
+    await expect(shorter.audio!(MiB, MiB + 1, signal)).rejects.toThrow(/416/);
+    expect(shorter.invalidated?.aborted).toBe(true);
+    tag = '"v1"';
     const picture = await open();
     tag = null;
     expect(await picture.read(MiB, MiB + 1)).toEqual(file.slice(MiB, MiB + 1));
     expect(picture.audio).toBeUndefined();
+    expect(picture.invalidated?.aborted).toBe(true);
     for (const invalid of [null, 'W/"v1"', '"bad tag"']) {
       tag = invalid;
       expect((await open()).audio).toBeUndefined();
@@ -178,6 +186,36 @@ describe("openByteSource", () => {
     await expect(pending).rejects.toThrow();
     expect(requests.at(-1)?.signal.aborted).toBe(true);
     expect(requests[1]?.signal.aborted).toBe(false);
+    let resume!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise<Response>((resolve) => {
+          resume = resolve;
+        }),
+    );
+    const picture = source.read(MiB, MiB + 1);
+    const wait = new AbortController();
+    const audio = source.audio!(MiB, MiB + 1, wait.signal);
+    wait.abort();
+    await expect(audio).rejects.toThrow();
+    const response = ranged(
+      new Request("https://media.test/a.mp4", { headers: { Range: "bytes=1048576-2097151" } }),
+    );
+    response.headers.set("ETag", '"a"');
+    Object.defineProperty(response, "url", { value: "https://media.test/a.mp4" });
+    resume(response);
+    await picture;
+    vi.stubGlobal("fetch", () => {
+      throw new Error("already cached");
+    });
+    const cached = await source.audio!(MiB - 5, 2 * MiB + 5, new AbortController().signal);
+    expect(
+      Buffer.compare(
+        new Uint8Array(await cached.arrayBuffer()),
+        file.subarray(MiB - 5, 2 * MiB + 5),
+      ),
+    ).toBe(0);
   });
 
   it("fails reads once its signal aborts", async () => {
