@@ -339,6 +339,8 @@ pub struct VideoRender<'a> {
     target: EncodeTarget,
     encoder: String,
     path: &'static str,
+    /// The session [`run`](Self::run) gives the renderer back to.
+    session: Option<&'a mut RenderSession>,
     // Last, so the encoder closes before the devices it may share do.
     job: Job<'a>,
 }
@@ -370,7 +372,8 @@ impl<'a> VideoRender<'a> {
         )
     }
 
-    /// [`Self::open`], with `session`'s renderer when it lends one.
+    /// [`Self::open`], with `session`'s renderer when it lends one. The render doesn't give it
+    /// back: [`Self::run_for_session`] returns it.
     #[allow(
         clippy::too_many_arguments,
         reason = "what `open` takes, and the session that may lend its renderer"
@@ -414,14 +417,13 @@ impl<'a> VideoRender<'a> {
         .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
         tracing::info!(encoder = %choice.first().encoder, codec = ?info.codec, "selected video encoder");
 
-        let gpu_encoder = EncodeTarget::may_encode_on_gpu(&choice);
         let (job, opened) = Job::open(
             composition,
             media_store,
             renderer,
             cancel,
             session,
-            gpu_encoder,
+            EncodeTarget::gpu_encoder(&choice),
             |renderer, lent, cancel| {
                 EncodeTarget::open(&choice, composition, renderer, output, cancel, lent)
             },
@@ -431,6 +433,7 @@ impl<'a> VideoRender<'a> {
             target: opened.target,
             encoder: opened.encoder,
             path: opened.path,
+            session: None,
             job,
         };
         tracing::info!(
@@ -461,6 +464,14 @@ impl<'a> VideoRender<'a> {
         Ok(video)
     }
 
+    /// This render, giving its renderer to `session` once it has run.
+    pub(super) fn kept_by(self, session: &'a mut RenderSession) -> Self {
+        Self {
+            session: Some(session),
+            ..self
+        }
+    }
+
     /// The encoder that opened, which is a later candidate when an earlier one wouldn't.
     pub fn encoder(&self) -> &str {
         &self.encoder
@@ -474,9 +485,18 @@ impl<'a> VideoRender<'a> {
     /// Renders and encodes the frames of the range, then the audio of the same span, and finishes
     /// the output, which starts at time 0. Cancelling stops it at the next frame boundary, audio
     /// chunk or drained frame, and before the encoder finishes; once the output is complete it is
-    /// too late.
-    pub fn run(self, on_progress: &mut dyn FnMut(RenderProgress)) -> Result<RenderReport, Error> {
-        self.run_for_session(on_progress).map(|(report, _)| report)
+    /// too late. A render opened with [`RenderSession::open_video`] then gives its renderer back to
+    /// the session.
+    pub fn run(
+        mut self,
+        on_progress: &mut dyn FnMut(RenderProgress),
+    ) -> Result<RenderReport, Error> {
+        let session = self.session.take();
+        let (report, held) = self.run_for_session(on_progress)?;
+        if let (Some(session), Some(held)) = (session, held) {
+            session.keep(held);
+        }
+        Ok(report)
     }
 
     /// [`Self::run`], also returning the renderer when a session may keep it.
@@ -518,12 +538,12 @@ pub fn create_gpu_renderer(
     media_store: &mut LocalMediaStore,
     config: &RendererConfig,
 ) -> anyhow::Result<GpuCompositionRenderer> {
-    let (renderer, decode_device) = RendererOpen {
+    let (renderer, video) = RendererOpen {
         config,
         hardware_decode: media_store.video_options.prefer_hardware_decode,
     }
     .renderer()?;
-    media_store.decode_on(&decode_device);
+    media_store.decode_on(&video);
     Ok(renderer)
 }
 

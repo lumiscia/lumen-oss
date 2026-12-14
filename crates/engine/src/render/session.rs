@@ -1,21 +1,28 @@
 use std::path::Path;
 
 use crate::composition::Composition;
+use lumen_ffmpeg::VideoEncoderChoice;
 use lumen_gpu::GpuSettings;
 
 use super::{
-    Error, OutputFormat, RenderOptions, RenderProgress, RenderedOutput,
+    CancelToken, Error, ImageRender, OutputFormat, RenderOptions, RenderOutput, RenderProgress,
+    RenderedOutput, VideoRender,
     gpu::render_to_path,
-    job::{HeldRenderer, RendererConfig},
+    job::{DeviceNeeds, HeldRenderer, RendererConfig},
+    media::LocalMediaStore,
 };
 
 /// Reuses a GPU device and static shader programs across sequential renders. Each job
 /// opens its own media, fonts and encoder and starts its output at time zero. Every job opens its
 /// renderer with the session's [`GpuSettings`] in place of `options.config.gpu`.
 ///
-/// Stills, image sequences and videos with only eligible software encoders draw with the session's
-/// renderer. Hardware decode or an eligible hardware encoder closes it and opens a renderer of the
-/// job's own, including encoder fallbacks, which the session doesn't keep.
+/// A job draws with the session's renderer when its device does what the job may need: decode
+/// video on hardware, and share it with a Vulkan Video encoder such as `h264_vulkan`. Otherwise the
+/// session closes it and the job opens a renderer that does, which the session keeps afterwards.
+/// A Vulkan Video encoder that won't start on the session's device closes it, and the encoders
+/// after it fall back to a renderer of their own. A job that may encode with NVENC, VideoToolbox
+/// or another encoder that opens devices of its own closes the session's renderer, and the session
+/// doesn't keep that job's.
 ///
 /// An idle session retains the text atlas and one device reservation. The device
 /// allocator can retain roughly the peak GPU memory of the largest job. Call
@@ -58,6 +65,60 @@ impl RenderSession {
         render_to_path(Some(self), composition, options, path, on_progress)
     }
 
+    /// Opens a render as [`VideoRender::open`] does, with the session's renderer where it can and
+    /// the session's [`GpuSettings`] in place of `renderer.gpu`. [`VideoRender::run`] gives the
+    /// renderer back to the session once the output is complete.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what `VideoRender::open` takes, on the session"
+    )]
+    pub fn open_video<'a>(
+        &'a mut self,
+        composition: &'a Composition,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
+        choice: VideoEncoderChoice,
+        output: &Path,
+        render: &RenderOutput,
+        cancel: CancelToken,
+    ) -> Result<VideoRender<'a>, Error> {
+        let renderer = self.renderer_config(renderer);
+        let video = VideoRender::open_with(
+            composition,
+            media_store,
+            &renderer,
+            choice,
+            output,
+            render,
+            cancel,
+            Some(&mut *self),
+        )?;
+        Ok(video.kept_by(self))
+    }
+
+    /// Opens a render as [`ImageRender::open`] does, with the session's renderer where it can and
+    /// the session's [`GpuSettings`] in place of `renderer.gpu`. [`ImageRender::run`] gives the
+    /// renderer back to the session once it has handed over every frame.
+    pub fn open_image<'a>(
+        &'a mut self,
+        composition: &'a Composition,
+        media_store: LocalMediaStore,
+        renderer: &RendererConfig,
+        output: &RenderOutput,
+        cancel: CancelToken,
+    ) -> Result<ImageRender<'a>, Error> {
+        let renderer = self.renderer_config(renderer);
+        let image = ImageRender::open_with(
+            composition,
+            media_store,
+            &renderer,
+            output,
+            cancel,
+            Some(&mut *self),
+        )?;
+        Ok(image.kept_by(self))
+    }
+
     /// Closes the kept renderer and gives its room in the device budget back. The next render
     /// opens another.
     pub fn release(&mut self) {
@@ -69,13 +130,27 @@ impl RenderSession {
         self.kept.is_some()
     }
 
-    /// The kept renderer, set up for a job with `config`. While another render waits for room it
-    /// closes instead, and the job opens one in its turn.
-    pub(super) fn lend(&mut self, config: &RendererConfig) -> Result<Option<HeldRenderer>, Error> {
+    /// `config` with the session's GPU settings.
+    fn renderer_config(&self, config: &RendererConfig) -> RendererConfig {
+        RendererConfig {
+            gpu: self.gpu.clone(),
+            ..config.clone()
+        }
+    }
+
+    /// The kept renderer, set up for a job with `config`, when its device covers the job's
+    /// `needs`. It closes instead when it doesn't, when the job has no `needs` it can meet because
+    /// its encoders open devices of their own, or while another render waits for room, and the job
+    /// opens one in its turn.
+    pub(super) fn lend(
+        &mut self,
+        config: &RendererConfig,
+        needs: Option<DeviceNeeds>,
+    ) -> Result<Option<HeldRenderer>, Error> {
         let Some(mut kept) = self.kept.take() else {
             return Ok(None);
         };
-        if !kept.devices.wake() {
+        if !needs.is_some_and(|needs| kept.covers(needs)) || !kept.devices.wake() {
             return Ok(None);
         }
         config
@@ -84,10 +159,11 @@ impl RenderSession {
         Ok(Some(kept))
     }
 
-    /// Keeps `held` for the next render with only the programs of its own shaders, or closes it
-    /// when the budget has too little room to spare for it.
+    /// Keeps `held` for the next render with only the programs of its own shaders and the room its
+    /// device takes, or closes it when the budget has too little room to spare for it.
     pub(super) fn keep(&mut self, mut held: HeldRenderer) {
         held.renderer.release_keeping_programs();
+        held.reserve_only_renderer();
         if held.devices.idle() {
             self.kept = Some(held);
         }
@@ -98,5 +174,11 @@ impl RenderSession {
     pub(super) fn created_programs(&self) -> Option<u64> {
         let kept = self.kept.as_ref()?;
         Some(kept.renderer.created_program_count())
+    }
+
+    /// Whether the kept renderer's device covers `needs`, when there is one.
+    #[cfg(test)]
+    pub(super) fn kept_covers(&self, needs: DeviceNeeds) -> Option<bool> {
+        Some(self.kept.as_ref()?.covers(needs))
     }
 }

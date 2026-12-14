@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     CancelToken, Error, RenderReport, RenderTiming,
-    device_budget::{DeviceReservation, reserve_devices},
+    device_budget::{DeviceReservation, renderer_contexts, reserve_devices},
     encode_target::{gpu_renderer_failed, timed},
     media::LocalMediaStore,
     session::RenderSession,
@@ -20,10 +20,31 @@ use super::{
 
 const MEDIA_PREFETCH_LOOKAHEAD_FRAMES: u32 = 30;
 
+/// The FFmpeg Vulkan device on a renderer's own device, which video decoders and encoders share.
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
-pub(super) type DecodeDevice = Option<lumen_ffmpeg::VulkanDevice>;
+pub(super) type VideoDevice = Option<lumen_ffmpeg::VulkanDevice>;
 #[cfg(not(all(target_os = "linux", feature = "vulkan")))]
-pub(super) type DecodeDevice = ();
+pub(super) type VideoDevice = ();
+
+/// The hardware encoders a render may open, by how they find a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GpuEncoder {
+    /// Only software encoders.
+    None,
+    /// Vulkan Video encoders, which share the renderer's device.
+    Vulkan,
+    /// NVENC, VideoToolbox or another encoder that opens devices of its own.
+    Other,
+}
+
+/// What a render needs its renderer's device to do besides drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DeviceNeeds {
+    /// Decoders share the device.
+    pub decode: bool,
+    /// A Vulkan Video encoder shares the device.
+    pub vulkan_encode: bool,
+}
 
 /// How a render opens its renderer, and what it sets on it.
 #[derive(Debug, Clone)]
@@ -84,15 +105,33 @@ impl RendererOpen<'_> {
 
     /// A renderer holding `devices`.
     pub(super) fn held(self, devices: DeviceReservation<'static>) -> Result<HeldRenderer, Error> {
-        let (renderer, decode_device) = self.renderer().map_err(gpu_renderer_failed)?;
+        let (renderer, video) = self.renderer().map_err(gpu_renderer_failed)?;
         Ok(HeldRenderer {
             renderer,
-            decode_device,
+            video,
             devices,
         })
     }
 
-    pub(super) fn renderer(self) -> anyhow::Result<(GpuCompositionRenderer, DecodeDevice)> {
+    /// A renderer holding `devices` on a device with Vulkan Video encode queues, which decoders
+    /// share too where the hardware has them.
+    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+    pub(super) fn vulkan_video(
+        self,
+        devices: DeviceReservation<'static>,
+    ) -> anyhow::Result<HeldRenderer> {
+        let (mut renderer, device) = pollster::block_on(
+            GpuCompositionRenderer::new_vulkan_video_with_settings(&self.config.gpu),
+        )?;
+        self.config.apply(&mut renderer)?;
+        Ok(HeldRenderer {
+            renderer,
+            video: Some(device),
+            devices,
+        })
+    }
+
+    pub(super) fn renderer(self) -> anyhow::Result<(GpuCompositionRenderer, VideoDevice)> {
         #[cfg(all(target_os = "linux", feature = "vulkan"))]
         if self.hardware_decode {
             match pollster::block_on(GpuCompositionRenderer::new_vulkan_decode_with_settings(
@@ -109,16 +148,45 @@ impl RendererOpen<'_> {
             pollster::block_on(GpuCompositionRenderer::new_with_settings(&self.config.gpu))
                 .context("failed to initialize wgpu renderer")?;
         self.config.apply(&mut renderer)?;
-        Ok((renderer, DecodeDevice::default()))
+        Ok((renderer, VideoDevice::default()))
     }
 }
 
 /// A renderer between renders, or on its way into one. The reservation is last, so the renderer
-/// and decode device drop before another render can start.
+/// and video device drop before another render can start.
 pub(super) struct HeldRenderer {
     pub(super) renderer: GpuCompositionRenderer,
-    pub(super) decode_device: DecodeDevice,
+    /// The FFmpeg device on the renderer's device, kept whether or not this render decodes on it,
+    /// so a later render can.
+    pub(super) video: VideoDevice,
     pub(super) devices: DeviceReservation<'static>,
+}
+
+impl HeldRenderer {
+    /// Whether the device can do what `needs` asks of it.
+    pub(super) fn covers(&self, needs: DeviceNeeds) -> bool {
+        let (decodes, encodes) = self.video_queues();
+        (decodes || !needs.decode) && (encodes || !needs.vulkan_encode)
+    }
+
+    /// Whether the device has video decode and video encode queues FFmpeg can use.
+    fn video_queues(&self) -> (bool, bool) {
+        #[cfg(all(target_os = "linux", feature = "vulkan"))]
+        if let Some(device) = &self.video {
+            return (device.can_decode(), device.can_encode());
+        }
+        (false, false)
+    }
+
+    /// Gives back any room past what the renderer's device takes alone, such as an encoder's
+    /// device that has closed.
+    pub(super) fn reserve_only_renderer(&mut self) {
+        #[cfg(all(target_os = "linux", feature = "vulkan"))]
+        let shares_video = self.video.is_some();
+        #[cfg(not(all(target_os = "linux", feature = "vulkan")))]
+        let shares_video = false;
+        self.devices.shrink(renderer_contexts(shares_video));
+    }
 }
 
 /// Per-render state. Fields drop in order: the media decoders close before the renderer, and the
@@ -128,25 +196,26 @@ pub(super) struct Job<'a> {
     pub(super) media: LocalMediaStore,
     pub(super) cancel: CancelToken,
     pub(super) renderer: GpuCompositionRenderer,
-    decode_device: DecodeDevice,
+    video: VideoDevice,
     devices: DeviceReservation<'static>,
-    /// Whether a session may keep the renderer: it holds no device for a hardware encoder or
-    /// decoders.
+    /// Whether a session may keep the renderer: the render opens no encoder with devices of its
+    /// own.
     reusable: bool,
 }
 
 impl<'a> Job<'a> {
     /// Opens the render's renderer with `open`, which is given `session`'s renderer, set up for
-    /// `config`, when the render needs no hardware encoder or decoders. Those need devices of their
-    /// own, so the session closes its renderer before the render waits for room. Decoders attach
-    /// only after encoder fallback has chosen the final renderer.
+    /// `config`, when its device decodes on hardware and shares a Vulkan Video encoder as far as
+    /// the render may need. Otherwise, or when `encoder` is [`GpuEncoder::Other`], whose encoders
+    /// open devices of their own, the session closes its renderer before the render waits for
+    /// room. Decoders attach only after encoder fallback has chosen the final renderer.
     pub(super) fn open<T>(
         composition: &'a Composition,
         mut media: LocalMediaStore,
         config: &RendererConfig,
         cancel: CancelToken,
         session: Option<&mut RenderSession>,
-        gpu_encoder: bool,
+        encoder: GpuEncoder,
         open: impl FnOnce(
             RendererOpen<'_>,
             Option<HeldRenderer>,
@@ -154,13 +223,13 @@ impl<'a> Job<'a> {
         ) -> Result<(HeldRenderer, T), Error>,
     ) -> Result<(Self, T), Error> {
         let hardware_decode = media.video_options.prefer_hardware_decode;
-        let reusable = !gpu_encoder && !hardware_decode;
+        let needs = (encoder != GpuEncoder::Other).then_some(DeviceNeeds {
+            decode: hardware_decode,
+            vulkan_encode: encoder == GpuEncoder::Vulkan,
+        });
+        let reusable = needs.is_some();
         let lent = match session {
-            Some(session) if reusable => session.lend(config)?,
-            Some(session) => {
-                session.release();
-                None
-            }
+            Some(session) => session.lend(config, needs)?,
             None => None,
         };
         let renderer = RendererOpen {
@@ -170,16 +239,16 @@ impl<'a> Job<'a> {
         let (held, opened) = open(renderer, lent, &cancel)?;
         let HeldRenderer {
             renderer,
-            decode_device,
+            video,
             devices,
         } = held;
-        media.decode_on(&decode_device);
+        media.decode_on(&video);
         let job = Self {
             composition,
             media,
             cancel,
             renderer,
-            decode_device,
+            video,
             devices,
             reusable,
         };
@@ -249,7 +318,7 @@ impl<'a> Job<'a> {
         let Self {
             media,
             mut renderer,
-            decode_device,
+            video,
             devices,
             reusable,
             ..
@@ -258,7 +327,7 @@ impl<'a> Job<'a> {
         drop(media);
         let held = HeldRenderer {
             renderer,
-            decode_device,
+            video,
             devices,
         };
         (report, reusable.then_some(held))

@@ -78,10 +78,9 @@ impl Renderer {
         let mut instance_desc = settings.instance_descriptor();
         instance_desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(instance_desc);
-        let adapter = instance
-            .request_adapter(&settings.adapter_options())
-            .await
-            .context("no Vulkan wgpu adapter")?;
+        let adapter = settings
+            .request_adapter(&instance, wgpu::Backends::VULKAN, "no Vulkan wgpu adapter")
+            .await?;
         let adapter_info = adapter.get_info();
         let limits = adapter.limits();
         let required_features = settings.required_features(&adapter);

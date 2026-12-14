@@ -18,7 +18,7 @@ use super::{
     CancelToken, Error, ErrorCode,
     encoder::{AudioCancelled, EncoderSink, has_audio, write_composited_audio},
     gpu::RenderTiming,
-    job::{HeldRenderer, Job, RendererOpen},
+    job::{GpuEncoder, HeldRenderer, Job, RendererOpen},
     readback::{ReadbackRing, ReadbackSource},
 };
 
@@ -70,9 +70,10 @@ pub(super) struct OpenedTarget {
 impl EncodeTarget {
     /// Opens the choice's encoders in order until one starts at the choice's bit depth and alpha,
     /// warning for each that won't, and returns it with the renderer that draws for it, opened as
-    /// `renderer` says. Encoders taking uploaded frames draw with `lent` when given one, and pass
-    /// the renderer one of them opened to the next. A cancelled `cancel` ends the wait for GPU
-    /// device room with the cancelled error.
+    /// `renderer` says. Software encoders, and a Vulkan Video encoder on its device, draw with
+    /// `lent` when given one, and encoders taking uploaded frames pass the renderer one of them
+    /// opened to the next. A cancelled `cancel` ends the wait for GPU device room with the
+    /// cancelled error.
     pub(super) fn open(
         choice: &VideoEncoderChoice,
         composition: &Composition,
@@ -103,14 +104,25 @@ impl EncodeTarget {
             .map_err(|WithCauses(error)| error)
     }
 
-    /// Whether one of the choice's encoders that can write its bit depth and alpha runs on a GPU or
-    /// media engine.
-    pub(super) fn may_encode_on_gpu(choice: &VideoEncoderChoice) -> bool {
-        choice.candidates().iter().any(|candidate| {
-            candidate.encoder.family().is_hardware()
-                && Self::check_writes(&candidate.encoder, choice.bit_depth(), choice.alpha())
-                    .is_ok()
-        })
+    /// The hardware encoders among the choice's that can write its bit depth and alpha.
+    pub(super) fn gpu_encoder(choice: &VideoEncoderChoice) -> GpuEncoder {
+        let mut hardware = choice
+            .candidates()
+            .iter()
+            .filter(|candidate| {
+                candidate.encoder.family().is_hardware()
+                    && Self::check_writes(&candidate.encoder, choice.bit_depth(), choice.alpha())
+                        .is_ok()
+            })
+            .map(|candidate| candidate.encoder.family())
+            .peekable();
+        if hardware.peek().is_none() {
+            GpuEncoder::None
+        } else if hardware.all(|family| family == EncoderFamily::Vulkan) {
+            GpuEncoder::Vulkan
+        } else {
+            GpuEncoder::Other
+        }
     }
 
     /// Why `encoder` can't write `bit_depth`, with alpha when `alpha` is set, if it can't.
@@ -125,8 +137,10 @@ impl EncodeTarget {
     /// Opens one encoder on the target its family has, and CPU upload for the rest. A hardware
     /// target that won't open moves to CPU upload with the same encoder. CPU upload by a software
     /// encoder draws with `lent` when there is one, and leaves it there when the encoder won't
-    /// start; a hardware encoder closes it first, and closes the renderer it opens when it fails.
-    /// An encoder that can't write `bit_depth`, or alpha when asked for, fails to open.
+    /// start. A Vulkan Video encoder draws with `lent` when its device has encode queues, and
+    /// otherwise every hardware encoder closes it first. A hardware encoder closes the renderer it
+    /// drew with when it fails, lent or not. An encoder that can't write `bit_depth`, or alpha when
+    /// asked for, fails to open.
     #[allow(
         clippy::too_many_arguments,
         reason = "the encoder, what it writes, and what the render shares with it"
@@ -149,23 +163,25 @@ impl EncodeTarget {
         let name = encoder.name();
         Self::check_writes(encoder, bit_depth, alpha)
             .map_err(|message| Error::new(ErrorCode::EncodeFailed, message, false))?;
-        if family.is_hardware() {
+        if family.is_hardware() && family != EncoderFamily::Vulkan {
             // It opens a renderer of its own, which decoders share the device of.
             *lent = None;
         }
         let on_gpu: Option<anyhow::Result<(HeldRenderer, Self, &'static str)>> = match family {
             #[cfg(all(target_os = "linux", feature = "vulkan"))]
             EncoderFamily::Vulkan => {
-                let devices = reserve_shared_video_device(cancel)?;
+                let shares = super::job::DeviceNeeds {
+                    decode: false,
+                    vulkan_encode: true,
+                };
+                let held = match lent.take().filter(|held| held.covers(shares)) {
+                    Some(held) => Ok(held),
+                    None => renderer.vulkan_video(reserve_shared_video_device(cancel)?),
+                };
                 Some(
-                    vulkan::VulkanTarget::open(
-                        composition,
-                        renderer,
-                        devices,
-                        output,
-                        candidate,
-                        bit_depth,
-                    )
+                    held.and_then(|held| {
+                        vulkan::VulkanTarget::open(composition, held, output, candidate, bit_depth)
+                    })
                     .map(|(held, target)| (held, Self::Vulkan(target), "zero_copy")),
                 )
             }
@@ -212,7 +228,8 @@ impl EncodeTarget {
             None => None,
         };
 
-        let held = match lent.take() {
+        // A hardware encoder reserves room for the device it opens, which a lent renderer lacks.
+        let held = match lent.take().filter(|_| !family.is_hardware()) {
             Some(held) => held,
             None => renderer.reserve(family, cancel)?,
         };
@@ -675,7 +692,7 @@ mod start_failure_tests {
     }
 
     #[test]
-    fn only_hardware_encoders_that_can_write_the_output_may_encode_on_a_gpu() {
+    fn only_hardware_encoders_that_can_write_the_output_count_as_gpu_encoders() {
         let choice = |encoders: &[&str]| {
             VideoEncoderChoice::new(
                 encoders
@@ -691,13 +708,17 @@ mod start_failure_tests {
         let alpha_mov = choice(&["prores_ks", "hevc_vulkan"])
             .with_bit_depth(BitDepth::Ten)
             .with_alpha(true);
-        assert!(!EncodeTarget::may_encode_on_gpu(&alpha_mov));
+        assert_eq!(EncodeTarget::gpu_encoder(&alpha_mov), GpuEncoder::None);
         let ten_bit_h264 = choice(&["libx264", "h264_vulkan"]).with_bit_depth(BitDepth::Ten);
-        assert!(!EncodeTarget::may_encode_on_gpu(&ten_bit_h264));
-        assert!(EncodeTarget::may_encode_on_gpu(&choice(&[
-            "libx264",
-            "h264_vulkan"
-        ])));
+        assert_eq!(EncodeTarget::gpu_encoder(&ten_bit_h264), GpuEncoder::None);
+        assert_eq!(
+            EncodeTarget::gpu_encoder(&choice(&["libx264", "h264_vulkan"])),
+            GpuEncoder::Vulkan
+        );
+        assert_eq!(
+            EncodeTarget::gpu_encoder(&choice(&["h264_vulkan", "h264_nvenc", "libx264"])),
+            GpuEncoder::Other
+        );
     }
 
     #[test]
@@ -805,7 +826,7 @@ mod tests {
             &crate::render::RendererConfig::default(),
             CancelToken::new(),
             None,
-            false,
+            GpuEncoder::Other,
             |renderer, mut lent, cancel| {
                 EncodeTarget::open_encoder(
                     &candidate,

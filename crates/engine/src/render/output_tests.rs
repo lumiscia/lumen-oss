@@ -10,9 +10,9 @@ use lumen_ffmpeg::{
 use serde_json::json;
 
 use super::{
-    CancelToken, ErrorCode, FrameRange, OutputFormat, RenderConfig, RenderOptions, RenderOutput,
-    RenderSession, SequenceLimits, archive::tests::read_zip, parse_composition, render_project,
-    render_project_to_path,
+    CancelToken, ErrorCode, FrameRange, LocalMediaStore, OutputFormat, RenderConfig, RenderOptions,
+    RenderOutput, RenderSession, RendererConfig, SequenceLimits, archive::tests::read_zip,
+    job::DeviceNeeds, parse_composition, render_project, render_project_to_path,
 };
 
 const FPS: u32 = 24;
@@ -1287,4 +1287,97 @@ fn a_session_reads_media_again_and_releases_its_renderer_when_a_render_fails() {
         .unwrap_err();
     assert_eq!(error.code(), ErrorCode::Cancelled);
     assert!(!session.is_open());
+}
+
+#[test]
+fn a_session_lends_its_hardware_decode_renderer_to_the_renders_it_covers() {
+    let setup = Setup::new();
+    let options = |output| {
+        let mut options = setup.options(output);
+        options.config.hardware_decode = true;
+        options
+    };
+    let mut session = RenderSession::new(Default::default());
+    let render = |session: &mut RenderSession, output| {
+        session
+            .render(&ramp(false), &options(output), &mut |_| {})
+            .unwrap();
+        assert!(session.is_open());
+    };
+
+    render(&mut session, video(range(Some(24), Some(26))));
+    render(&mut session, RenderOutput::of(OutputFormat::Png));
+    let programs = session.created_programs();
+    render(&mut session, video(range(Some(24), Some(26))));
+    let decodes = DeviceNeeds {
+        decode: true,
+        vulkan_encode: false,
+    };
+    if session.kept_covers(decodes) == Some(true) {
+        assert_eq!(session.created_programs(), programs);
+    } else {
+        eprintln!("no Vulkan Video decode device; each render opened its own renderer");
+    }
+}
+
+/// Run with `RADV_PERFTEST=video_encode` on RADV, whose AV1 encoder is otherwise off.
+#[test]
+fn a_session_lends_its_vulkan_video_renderer_to_renders_it_opens() {
+    let setup = Setup::new();
+    let composition = parse_composition(&json!({
+        "timeline": { "fps": FPS, "duration_frames": 4 },
+        "render_settings": { "width": 256, "height": 256 },
+        "nodes": [
+            { "id": 1, "type": "background", "params": { "paint": [255, 0, 0, 255], "width": 256, "height": 256 } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
+    }))
+    .unwrap();
+    let output = setup.temp.path().join("out.mp4");
+    let media = || LocalMediaStore::new(setup.media.path().to_path_buf(), &RenderConfig::default());
+    let encode = |session: &mut RenderSession| {
+        let render = session.open_video(
+            &composition,
+            media(),
+            &RendererConfig::default(),
+            VideoEncoderChoice::single("av1_vulkan", EncoderQuality::default()),
+            &output,
+            &RenderOutput::of(OutputFormat::Mp4),
+            CancelToken::new(),
+        )?;
+        let (encoder, path) = (render.encoder().to_owned(), render.path());
+        let report = render.run(&mut |_| {})?;
+        assert_eq!((encoder.as_str(), report.frames), ("av1_vulkan", 4));
+        Ok::<_, super::Error>(path)
+    };
+    let mut session = RenderSession::new(Default::default());
+    match encode(&mut session) {
+        Ok("zero_copy") => {}
+        result => {
+            eprintln!("av1_vulkan doesn't encode on the GPU here ({result:?}); skipping");
+            return;
+        }
+    }
+    let shares_encoder = DeviceNeeds {
+        decode: false,
+        vulkan_encode: true,
+    };
+    assert_eq!(session.kept_covers(shares_encoder), Some(true));
+
+    let still = session
+        .open_image(
+            &composition,
+            media(),
+            &RendererConfig::default(),
+            &RenderOutput::of(OutputFormat::Png),
+            CancelToken::new(),
+        )
+        .unwrap();
+    still.run(&mut |_| Ok(()), &mut |_| {}).unwrap();
+    assert_eq!(session.kept_covers(shares_encoder), Some(true));
+    let programs = session.created_programs();
+
+    assert_eq!(encode(&mut session).unwrap(), "zero_copy");
+    assert_eq!(session.created_programs(), programs);
 }
