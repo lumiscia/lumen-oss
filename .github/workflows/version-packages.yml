@@ -131,10 +131,11 @@ jobs:
           git push --force-with-lease=refs/heads/"$RELEASE_BRANCH" origin "$RELEASE_BRANCH"
 
           pr_number="$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number')"
+          body="Version packages from pending changesets. Approve the workflows on this PR to run CI, Dry Release and the CLI builds."
           if [ -n "$pr_number" ]; then
-            gh pr edit "$pr_number" --title "$RELEASE_TITLE" --body "Version packages from pending changesets."
+            gh pr edit "$pr_number" --title "$RELEASE_TITLE" --body "$body"
           else
-            gh pr create --base main --head "$RELEASE_BRANCH" --title "$RELEASE_TITLE" --body "Version packages from pending changesets."
+            gh pr create --base main --head "$RELEASE_BRANCH" --title "$RELEASE_TITLE" --body "$body"
           fi
 
       - name: Record the beta commit for Release
@@ -145,7 +146,9 @@ jobs:
           path: ${{ runner.temp }}/candidate
           if-no-files-found: error
 
-      - name: Trigger release branch checks
+      # Stable candidates get these checks on the version PR. Betas have no PR.
+      - name: Trigger beta branch checks
+        if: inputs.beta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

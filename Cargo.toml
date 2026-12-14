@@ -39,6 +39,10 @@ should_panic_without_expect = "deny"
 lto = true
 codegen-units = 1
 
+# Large glyphs spend most of their test time generating distance fields.
+[profile.test.package.fdsm]
+opt-level = 3
+
 # basisu 0.1.0's arithmetic overflows on some corrupt ETC1S streams, where wrapping, as release
 # builds do, keeps its loops bounded. This makes this workspace's dev builds and tests wrap too;
 # crates depending on lumen-engine-3d keep their own profiles.
