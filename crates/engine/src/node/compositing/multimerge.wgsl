@@ -12,9 +12,7 @@ struct MultimergeParams {
     base_rect: vec4<i32>,
     overlay_origins: array<vec4<i32>, 8>,
     // The disjoint rects of output texels the pass writes, as x, y, width and height.
-    rects: array<vec4<u32>, 32>,
-    // The first workgroup of each rect, four to an element.
-    firsts: array<vec4<u32>, 8>,
+    rects: array<vec4<u32>, 20>,
 }
 
 @group(0) @binding(0) var base_tex: texture_2d<f32>;
@@ -41,10 +39,6 @@ fn with_overlay(stack: vec4<f32>, tex: texture_2d<f32>, index: u32, pixel: vec2<
     return composite(stack, overlay * clamp(params.opacity, 0.0, 1.0), params.blend_mode);
 }
 
-fn first_group(rect: u32) -> u32 {
-    return params.firsts[rect / 4u][rect % 4u];
-}
-
 // Each workgroup writes an 8 × 8 square of one of the pass's rects, numbered rect by rect and
 // row by row within each.
 @compute @workgroup_size(8, 8, 1)
@@ -53,20 +47,20 @@ fn cs_main(
     @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
-    let index = group.y * groups.x + group.x;
+    var square = group.y * groups.x + group.x;
     var rect = 0u;
-    var after = params.rect_count;
-    while (rect + 1u < after) {
-        let middle = (rect + after) / 2u;
-        if (index >= first_group(middle)) {
-            rect = middle;
-        } else {
-            after = middle;
+    var across = 0u;
+    loop {
+        let bounds = params.rects[rect];
+        across = (bounds.z + 7u) / 8u;
+        let count = across * ((bounds.w + 7u) / 8u);
+        if (square < count || rect + 1u >= params.rect_count) {
+            break;
         }
+        square -= count;
+        rect += 1u;
     }
     let bounds = params.rects[rect];
-    let square = index - first_group(rect);
-    let across = (bounds.z + 7u) / 8u;
     let offset = vec2<u32>(square % across, square / across) * 8u + local.xy;
     if (any(offset >= bounds.zw)) {
         return;

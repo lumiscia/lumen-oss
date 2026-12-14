@@ -45,8 +45,9 @@ pub struct Multimerge {
 
 /// Most overlays one pass composites over its base.
 const MAX_PASS_OVERLAYS: usize = 8;
-/// Most rects of output texels one pass writes.
-const MAX_PASS_RECTS: usize = 32;
+/// Most rects of output texels one pass writes: the parts of its output it doesn't hold, and its
+/// overlays and the last pass's.
+const MAX_PASS_RECTS: usize = 2 * MAX_PASS_OVERLAYS + 4;
 /// Side of the square of texels one workgroup writes.
 const GROUP: u32 = 8;
 
@@ -88,8 +89,6 @@ struct MultimergeUniforms {
     overlay_origins: [[i32; 4]; MAX_PASS_OVERLAYS],
     /// The disjoint rects of output texels the pass writes, as x, y, width and height.
     rects: [[u32; 4]; MAX_PASS_RECTS],
-    /// The first workgroup of each rect, four to an element.
-    firsts: [[u32; 4]; MAX_PASS_RECTS / 4],
 }
 
 impl Multimerge {
@@ -159,58 +158,22 @@ impl Multimerge {
         ]
     }
 
-    /// Disjoint rects covering `rects`, which this sorts. They are cut into bands at their top and
-    /// bottom edges, and a span of a band continues the rect above it when that rect spans the same
-    /// columns.
-    fn disjoint(rects: &mut [lumen_gpu::RectI]) -> Vec<lumen_gpu::RectI> {
-        let bottom = |rect: &lumen_gpu::RectI| rect.y + rect.height as i32;
-        let right = |rect: &lumen_gpu::RectI| rect.x + rect.width as i32;
-        // Rects in column order give each band's spans in column order.
-        rects.sort_unstable_by_key(|rect| rect.x);
-        let mut edges = Vec::with_capacity(2 * rects.len());
-        edges.extend(rects.iter().flat_map(|rect| [rect.y, bottom(rect)]));
-        edges.sort_unstable();
-        edges.dedup();
-        let mut done = Vec::with_capacity(2 * rects.len());
-        let mut open: Vec<lumen_gpu::RectI> = Vec::with_capacity(rects.len());
-        let mut below: Vec<lumen_gpu::RectI> = Vec::with_capacity(rects.len());
-        for band in edges.windows(2) {
-            let (top, end) = (band[0], band[1]);
-            let mut close = |x0: i32, x1: i32| {
-                let above = open
-                    .iter()
-                    .position(|rect| rect.x == x0 && right(rect) == x1 && bottom(rect) == top);
-                below.push(match above {
-                    Some(index) => {
-                        let mut rect = open.swap_remove(index);
-                        rect.height += (end - top) as u32;
-                        rect
-                    }
-                    None => lumen_gpu::RectI::new(x0, top, (x1 - x0) as u32, (end - top) as u32),
-                });
-            };
-            let mut span: Option<(i32, i32)> = None;
-            for rect in rects
-                .iter()
-                .filter(|rect| rect.y <= top && bottom(rect) >= end)
+    /// Merges rects that intersect into the box around them until none do.
+    fn merge_overlapping(rects: &mut Vec<lumen_gpu::RectI>) {
+        let mut index = 0;
+        while index < rects.len() {
+            let rect = rects[index];
+            match (index + 1..rects.len())
+                .find(|&other| !rect.intersection(rects[other]).is_empty())
             {
-                span = match span {
-                    Some((x0, x1)) if rect.x <= x1 => Some((x0, x1.max(right(rect)))),
-                    Some((x0, x1)) => {
-                        close(x0, x1);
-                        Some((rect.x, right(rect)))
-                    }
-                    None => Some((rect.x, right(rect))),
-                };
+                Some(other) => {
+                    let other = rects.swap_remove(other);
+                    rects[index] = rect.union(other);
+                    index = 0;
+                }
+                None => index += 1,
             }
-            if let Some((x0, x1)) = span {
-                close(x0, x1);
-            }
-            done.append(&mut open);
-            std::mem::swap(&mut open, &mut below);
         }
-        done.append(&mut open);
-        done
     }
 
     /// Grow through fixed sizes derived from the display so moving layers reuse textures.
@@ -284,7 +247,7 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
         let mut current = first;
         let mut current_rect = first.domain.data_rect;
         let mut last: Vec<lumen_gpu::RectI> = Vec::with_capacity(MAX_PASS_OVERLAYS);
-        let mut needed = Vec::with_capacity(2 * MAX_PASS_OVERLAYS + 4);
+        let mut needed = Vec::with_capacity(MAX_PASS_RECTS);
         loop {
             while ready.len() < MAX_PASS_OVERLAYS
                 && let Some(&layer) = layers.next()
@@ -355,20 +318,15 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
             );
             needed.extend(last.iter().map(|&rect| texels(rect)));
             needed.retain(|rect| !rect.is_empty());
-            let mut changed = Self::disjoint(&mut needed);
-            if changed.len() > MAX_PASS_RECTS {
-                changed = vec![needed.iter().fold(empty, |union, &rect| union.union(rect))];
-            }
+            Self::merge_overlapping(&mut needed);
             targets[pass % 2] = Some((tex, kept));
             last.clear();
             last.extend(overlays.iter().map(|overlay| overlay.domain.data_rect));
             pass += 1;
             let mut rects = [[0; 4]; MAX_PASS_RECTS];
-            let mut firsts = [[0; 4]; MAX_PASS_RECTS / 4];
             let mut groups = 0;
-            for (index, rect) in changed.iter().enumerate() {
+            for (index, rect) in needed.iter().enumerate() {
                 rects[index] = [rect.x as u32, rect.y as u32, rect.width, rect.height];
-                firsts[index / 4][index % 4] = groups;
                 groups += rect.width.div_ceil(GROUP) * rect.height.div_ceil(GROUP);
             }
             let mut overlay_origins = [[0; 4]; MAX_PASS_OVERLAYS];
@@ -385,7 +343,7 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
                 origin: [domain.data_rect.x, domain.data_rect.y],
                 base_origin: current.origin(),
                 count: overlays.len() as u32,
-                rect_count: changed.len() as u32,
+                rect_count: needed.len() as u32,
                 base_rect: [
                     current_rect.x,
                     current_rect.y,
@@ -394,19 +352,21 @@ impl crate::gpu::frame_graph::RecordNode for Multimerge {
                 ],
                 overlay_origins,
                 rects,
-                firsts,
             });
-            let mut bindings = vec![
+            let overlay = |index: usize| (3 + index as u32, lumen_gpu::Res::Tex(textures[index]));
+            let bindings = [
                 (0, lumen_gpu::Res::Tex(current.tex)),
                 (1, uniform),
                 (2, lumen_gpu::Res::Tex(tex)),
+                overlay(0),
+                overlay(1),
+                overlay(2),
+                overlay(3),
+                overlay(4),
+                overlay(5),
+                overlay(6),
+                overlay(7),
             ];
-            bindings.extend(
-                textures
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &tex)| (3 + index as u32, lumen_gpu::Res::Tex(tex))),
-            );
             if groups > 0 {
                 // The workgroups are numbered in rows of a grid no wider than the device allows.
                 let rows = groups.div_ceil(limits.max_compute_workgroups_per_dimension);
