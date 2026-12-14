@@ -13,10 +13,14 @@ use lumen_ffmpeg::{
 use lumen_gpu::wgpu::SubmissionIndex;
 
 use super::{
-    Error, RenderTiming, checked_size, encode_failed, has_audio, poll, render_failed,
-    render_raster, timed,
+    Error, RenderTiming, checked_size, encode_failed, has_audio, poll, render_failed, timed,
 };
-use crate::render::{encoder::warn_if_container_cropped, media::LocalMediaStore};
+use crate::render::{
+    device_budget::DeviceReservation,
+    encoder::warn_if_container_cropped,
+    job::{HeldRenderer, Job},
+    media::LocalMediaStore,
+};
 
 pub(in crate::render) struct VulkanTarget {
     target: VulkanVideoTarget,
@@ -25,16 +29,17 @@ pub(in crate::render) struct VulkanTarget {
 }
 
 impl VulkanTarget {
-    /// Opens a renderer and encoder on one Vulkan device, so frames never leave the GPU. Decoders
-    /// share the device too where the hardware has them.
+    /// Opens a renderer holding `devices` and an encoder on one Vulkan device, so frames never
+    /// leave the GPU. Decoders share the device too where the hardware has them.
     pub(super) fn open(
         composition: &Composition,
-        media_store: &mut LocalMediaStore,
+        media_store: &LocalMediaStore,
         output: &Path,
         encoder: &Encoder,
         quality: &EncoderQuality,
         depth: lumen_ffmpeg::BitDepth,
-    ) -> anyhow::Result<(GpuCompositionRenderer, Self)> {
+        devices: DeviceReservation<'static>,
+    ) -> anyhow::Result<(HeldRenderer, Self)> {
         let (mut renderer, device) = pollster::block_on(
             GpuCompositionRenderer::new_vulkan_video_with_settings(&media_store.gpu),
         )?;
@@ -68,9 +73,9 @@ impl VulkanTarget {
             MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
                 .context("lumen-ffmpeg Vulkan encoder failed to start")?;
         warn_if_container_cropped(&encoder);
-        media_store.video_options.vulkan_device = device.can_decode().then_some(device);
+        let decode_device = device.can_decode().then_some(device);
         Ok((
-            renderer,
+            HeldRenderer::new(renderer, decode_device, devices),
             Self {
                 target,
                 encoder,
@@ -81,16 +86,14 @@ impl VulkanTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        renderer: &mut GpuCompositionRenderer,
-        composition: &Composition,
-        media_store: &LocalMediaStore,
+        job: &mut Job,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
-        let RenderedFrame { raster, submission } =
-            render_raster(renderer, composition, media_store, frame, timing)?;
-        checked_size(renderer.output_size(composition), &raster, frame)?;
+        let RenderedFrame { raster, submission } = job.render_raster(frame, timing)?;
+        let renderer = &job.renderer;
+        checked_size(renderer.output_size(job.composition), &raster, frame)?;
         let video_frame = timed(&mut timing.render, || {
             self.target.convert(
                 renderer.gpu_renderer(),
