@@ -87,33 +87,34 @@ impl MediaBindings {
     pub fn path<'a>(&'a self, source: &'a str) -> &'a str {
         self.file(source).unwrap_or(source)
     }
-}
 
-/// The asset `id` that `name` is bound to, which must be of one of `kinds`, or a video with sound
-/// when audio is one of them. Failures name `name`.
-pub(crate) fn resolve_bound_asset(
-    assets: &dyn AssetResolver,
-    name: &str,
-    id: &str,
-    kinds: &[AssetKind],
-) -> Result<Asset, MediaError> {
-    let bound = format!("`{name}` is bound to stored media `{id}`");
-    let Some(asset) = assets.resolve(id) else {
-        let details = format!("{bound}, which this host doesn't have");
-        return Err(MediaFailure::not_found(name, details).wanting(kinds).into());
-    };
-    let kind = asset.kind();
-    if kinds.contains(&kind) {
-        return Ok(asset);
-    }
-    if kind == AssetKind::Video && kinds.contains(&AssetKind::Audio) {
-        if assets.video_has_audio(id) {
-            return Ok(asset);
+    /// Resolves a stored asset by its binding. A video can supply audio if it has sound.
+    pub(crate) fn bound_asset(
+        &self,
+        assets: &dyn AssetResolver,
+        name: &str,
+        kinds: &[AssetKind],
+    ) -> Result<Option<(&str, Asset)>, MediaError> {
+        let Some(id) = self.asset(name) else {
+            return Ok(None);
+        };
+        let bound = format!("`{name}` is bound to stored media `{id}`");
+        let Some(asset) = assets.resolve(id) else {
+            let details = format!("{bound}, which this host doesn't have");
+            return Err(MediaFailure::not_found(name, details).wanting(kinds).into());
+        };
+        let kind = asset.kind();
+        let as_sound = kind == AssetKind::Video && kinds.contains(&AssetKind::Audio);
+        if !kinds.contains(&kind) && !(as_sound && assets.video_has_audio(id)) {
+            let details = if as_sound {
+                format!("{bound}, a video without sound")
+            } else {
+                bound
+            };
+            return Err(MediaFailure::wrong_kind(name, kinds, Some(kind), details).into());
         }
-        let details = format!("{bound}, a video without sound");
-        return Err(MediaFailure::wrong_kind(name, kinds, Some(kind), details).into());
+        Ok(Some((id, asset)))
     }
-    Err(MediaFailure::wrong_kind(name, kinds, Some(kind), bound).into())
 }
 
 /// Checks sources as a host without a filesystem of its own resolves them: a name `bindings`
@@ -128,8 +129,8 @@ pub struct BoundSources<'a> {
 
 impl SourceChecker for BoundSources<'_> {
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
-        match self.bindings.asset(source) {
-            Some(id) => resolve_bound_asset(self.assets, source, id, kinds).map(drop),
+        match self.bindings.bound_asset(self.assets, source, kinds)? {
+            Some(_) => Ok(()),
             None if (self.staged)(source) => Ok(()),
             None => Err(MediaFailure::not_found(
                 source,

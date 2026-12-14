@@ -12,7 +12,7 @@ use crate::{
         Asset, AssetKind, AssetResolver, FfmpegAudioResolver, FfmpegResolverOptions,
         FfmpegVideoResolver, FileKind, FileResolver, FontResolver, ImageFileResolver,
         ImageResolver, MediaBindings, MediaIdentity, MediaStore, NoAssets, ResolvedMedia,
-        SourceChecker, TextSession, VideoFrameResolver, resolve_bound_asset,
+        SourceChecker, TextSession, VideoFrameResolver,
     },
 };
 use anyhow::{Context, anyhow};
@@ -48,13 +48,17 @@ pub struct LocalMediaStore {
 
 impl LocalMediaStore {
     pub fn new(root: PathBuf, config: &RenderConfig) -> Self {
-        let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
-        let fonts = FontCatalog::new(config.font_dir(), &root, config.system_fonts);
         tracing::info!(
             media_root = %root.display(),
-            prefer_hardware_decode = video_options.prefer_hardware_decode,
+            prefer_hardware_decode = config.hardware_decode,
             "created local media store"
         );
+        let fonts = FontCatalog::new(config.font_dir(), &root, config.system_fonts);
+        Self::with_fonts(root, fonts, config)
+    }
+
+    fn with_fonts(root: PathBuf, fonts: FontCatalog, config: &RenderConfig) -> Self {
+        let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
         Self {
             root,
             assets: Arc::new(NoAssets),
@@ -108,6 +112,15 @@ impl LocalMediaStore {
         })
     }
 
+    // Two stores can use the same id for different content.
+    fn asset_identity(id: &str, files: &[PathBuf]) -> MediaIdentity {
+        let mut key = format!("asset:{id}");
+        for file in files {
+            key.push_str(&format!(":{file:?}"));
+        }
+        MediaIdentity::of_key(&key)
+    }
+
     /// The file `source` names: the stored media it is bound to, which must be of kind `kind` and
     /// is named by its id, or a file under the root, which is named by the file's metadata when it
     /// is opened. An image's path is found the first time only.
@@ -116,19 +129,12 @@ impl LocalMediaStore {
         source: &str,
         kind: AssetKind,
     ) -> Result<(String, Option<MediaIdentity>), MediaError> {
-        if let Some(id) = self.bindings.asset(source) {
-            return match resolve_bound_asset(&*self.assets, source, id, &[kind])? {
-                Asset::Image(path)
-                | Asset::Video(path)
-                | Asset::Audio(path)
-                | Asset::Model(path)
-                | Asset::Environment(path)
-                | Asset::Lut(path) => {
-                    let identity = asset_identity(id, [&path]);
-                    Ok((path.to_string_lossy().to_string(), Some(identity)))
-                }
-                Asset::Font(_) => unreachable!("fonts resolve as fonts only"),
-            };
+        let bound = self.bindings.bound_asset(&*self.assets, source, &[kind])?;
+        if let Some((id, asset)) = bound {
+            let identity = Self::asset_identity(id, asset.files());
+            // Only a font has more than one file, and fonts resolve as fonts only.
+            let path = asset.files()[0].to_string_lossy().to_string();
+            return Ok((path, Some(identity)));
         }
         if kind == AssetKind::Image
             && let Some(path) = (self.image_paths.read())
@@ -151,22 +157,21 @@ impl LocalMediaStore {
 
     /// The fonts `font_family` names: the stored font or file bound to it, or the family's files.
     fn resolved_font(&self, font_family: &str) -> Result<Option<ResolvedFont>, MediaError> {
-        if let Some(id) = self.bindings.asset(font_family) {
-            return match resolve_bound_asset(&*self.assets, font_family, id, &[AssetKind::Font])? {
-                Asset::Font(files) => {
-                    let identity = asset_identity(id, &files);
-                    Ok(Some(ResolvedFont::new(font_family, identity, files)))
-                }
-                _ => unreachable!("a font binding resolves only to a font"),
-            };
+        let font = [AssetKind::Font];
+        let bound = self
+            .bindings
+            .bound_asset(&*self.assets, font_family, &font)?;
+        if let Some((id, Asset::Font(files))) = bound {
+            let identity = Self::asset_identity(id, &files);
+            return Ok(Some(ResolvedFont::new(font_family, identity, files)));
         }
         if self.bindings.file(font_family).is_some() {
-            let file = self.local_path(font_family, &[AssetKind::Font])?;
+            let file = self.local_path(font_family, &font)?;
             return Ok(self.fonts.resolve(font_family, || Some(file)));
         }
-        Ok(self.fonts.resolve(font_family, || {
-            resolve_local_path_with_root(font_family, &self.root).ok()
-        }))
+        Ok(self
+            .fonts
+            .resolve(font_family, || self.local_path(font_family, &font).ok()))
     }
 
     /// `source` opened through `cache` by `open`, which is given the file it names, as a resolver
@@ -204,24 +209,21 @@ impl<'a> UploadedMedia<'a> {
             hardware_decode: false,
             ..config.clone()
         };
-        // Only uploaded media resolves, so no file under the root is read.
-        let root = config.temp_dir.clone().unwrap_or_else(std::env::temp_dir);
-        let store = LocalMediaStore::new(root, &config)
+        // Only uploaded media resolves, so no path under a root is looked up, and the catalog
+        // answers only `knows_font`.
+        let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
+        let store = LocalMediaStore::with_fonts(PathBuf::new(), fonts, &config)
             .with_assets(assets)
             .with_bindings(bindings);
         Self { store, staged }
     }
-}
 
-impl std::fmt::Debug for UploadedMedia<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UploadedMedia")
-            .field("store", &self.store)
-            .finish_non_exhaustive()
+    /// Whether the render resolves `family` without an upload: from the media `staged` names,
+    /// the font directory or the system.
+    pub(super) fn knows_font(&self, family: &str) -> bool {
+        (self.staged)(family) || self.store.fonts.resolve(family, || None).is_some()
     }
-}
 
-impl UploadedMedia<'_> {
     /// The store to resolve `source` from, if it is an uploaded asset.
     fn uploaded(&self, source: &str, kind: AssetKind) -> Result<&LocalMediaStore, MediaError> {
         let details = if (self.staged)(source) {
@@ -235,6 +237,14 @@ impl UploadedMedia<'_> {
         Err(MediaFailure::not_found(source, details)
             .wanting(&[kind])
             .into())
+    }
+}
+
+impl std::fmt::Debug for UploadedMedia<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadedMedia")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
     }
 }
 
@@ -348,16 +358,6 @@ impl<T: AudioResolver> AudioResolver for Written<T> {
     }
 }
 
-/// An asset, by its id and where its store keeps it, as an asset's content never changes under
-/// its id and two stores in one process may use one id.
-fn asset_identity<P: AsRef<Path>>(id: &str, files: impl IntoIterator<Item = P>) -> MediaIdentity {
-    let mut key = format!("asset:{id}");
-    for file in files {
-        key.push_str(&format!(":{:?}", file.as_ref()));
-    }
-    MediaIdentity::of_key(&key)
-}
-
 /// The resolver cached for the file `source`, opened with `open` if there is none, and named by
 /// `identity`, or else by what the file was just before. Concurrent first requests may each open
 /// one, but all of them get the one that was cached first.
@@ -405,10 +405,10 @@ pub fn is_enabled_flag(value: &str) -> bool {
 /// must name a file under the root as a render finds it, which is not opened.
 impl SourceChecker for LocalMediaStore {
     fn check_source(&self, source: &str, kinds: &[AssetKind]) -> Result<(), MediaError> {
-        if let Some(id) = self.bindings.asset(source) {
-            return resolve_bound_asset(&*self.assets, source, id, kinds).map(drop);
+        match self.bindings.bound_asset(&*self.assets, source, kinds)? {
+            Some(_) => Ok(()),
+            None => self.local_path(source, kinds).map(drop),
         }
-        self.local_path(source, kinds).map(drop)
     }
 
     fn checks_font(&self, family: &str) -> bool {
@@ -660,7 +660,7 @@ mod tests {
     use crate::{
         error::MediaReason,
         expr::{Expression, ExpressionContext},
-        media::{MediaBinding, MediaMetadata, test_ffmpeg::ffmpeg},
+        media::{Asset, MediaBinding, MediaMetadata, test_ffmpeg::ffmpeg},
     };
 
     use super::*;
@@ -956,7 +956,7 @@ mod tests {
         let stored = dir.path().join("m_1");
         std::fs::write(&stored, b"glTF").unwrap();
         let store = LocalMediaStore::new(dir.path().to_path_buf(), &RenderConfig::default())
-            .with_assets(Arc::new(Assets(HashMap::from([
+            .with_assets(Arc::new(Stored(HashMap::from([
                 ("one", Asset::Model(stored.clone())),
                 ("two", Asset::Model(stored.clone())),
                 ("face", Asset::Font(vec![stored.clone()])),
@@ -1111,8 +1111,9 @@ mod tests {
         ));
     }
 
-    #[derive(Debug)]
-    struct Assets(HashMap<&'static str, Asset>);
+    /// Stored media by id, where `talk` is the one video with sound.
+    #[derive(Debug, Clone)]
+    struct Stored(HashMap<&'static str, Asset>);
 
     /// Each of `ids` bound, under its own name, to the stored media of that id.
     fn bound(ids: &[&str]) -> MediaBindings {
@@ -1124,9 +1125,13 @@ mod tests {
         .unwrap()
     }
 
-    impl AssetResolver for Assets {
+    impl AssetResolver for Stored {
         fn resolve(&self, id: &str) -> Option<Asset> {
             self.0.get(id).cloned()
+        }
+
+        fn video_has_audio(&self, id: &str) -> bool {
+            id == "talk"
         }
     }
 
@@ -1156,7 +1161,7 @@ mod tests {
             return;
         }
         let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
-            .with_assets(Arc::new(Assets(HashMap::from([(
+            .with_assets(Arc::new(Stored(HashMap::from([(
                 "voice",
                 Asset::Audio(stored.clone()),
             )]))))
@@ -1190,7 +1195,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
-            .with_assets(Arc::new(Assets(HashMap::from([
+            .with_assets(Arc::new(Stored(HashMap::from([
                 ("logo", Asset::Image(image.clone())),
                 ("brand", Asset::Font(vec![font])),
                 ("fox", Asset::Model(fox)),
@@ -1228,7 +1233,7 @@ mod tests {
         file.set_len(lumen_3d::model::MAX_MODEL_BYTES as u64 + 1)
             .unwrap();
         let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
-            .with_assets(Arc::new(Assets(HashMap::from([(
+            .with_assets(Arc::new(Stored(HashMap::from([(
                 "big",
                 Asset::Model(big),
             )]))))
@@ -1248,20 +1253,6 @@ mod tests {
         let missing = without_assets.font("brand").err().unwrap();
         assert_eq!(missing.code(), "media.not_found");
     }
-    /// Holds a video with sound, `talk`, and one without, `still`.
-    #[derive(Debug)]
-    struct Stored(HashMap<&'static str, Asset>);
-
-    impl AssetResolver for Stored {
-        fn resolve(&self, id: &str) -> Option<Asset> {
-            self.0.get(id).cloned()
-        }
-
-        fn video_has_audio(&self, id: &str) -> bool {
-            id == "talk"
-        }
-    }
-
     #[test]
     fn a_name_bound_to_an_asset_reads_as_it_and_a_video_with_sound_as_audio() {
         let dir = tempfile::tempdir().unwrap();
@@ -1291,7 +1282,7 @@ mod tests {
         ))
         .unwrap();
         let store = LocalMediaStore::new(root.clone(), &RenderConfig::default())
-            .with_assets(Arc::new(Stored(assets.0.clone())))
+            .with_assets(Arc::new(assets.clone()))
             .with_bindings(bindings.clone());
         let sources = crate::media::BoundSources {
             assets: &assets,

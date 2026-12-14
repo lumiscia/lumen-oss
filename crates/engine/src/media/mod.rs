@@ -29,8 +29,6 @@ pub use ffmpeg::{FfmpegAudioResolver, FfmpegResolverOptions, FfmpegVideoResolver
 
 pub use crate::node::source::text_fonts::check_font_files;
 pub use asset::{Asset, AssetKind, AssetResolver, NoAssets, SourceChecker};
-#[cfg(feature = "render")]
-pub(crate) use bindings::resolve_bound_asset;
 pub use bindings::{BoundSources, InvalidBindings, MediaBinding, MediaBindings};
 pub use identity::MediaIdentity;
 #[cfg(feature = "image")]
