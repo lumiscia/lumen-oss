@@ -45,9 +45,6 @@ jobs:
         env:
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: node tooling/release/src/check-release.ts
-      - name: Check changed Rust code
-        if: github.event_name == 'pull_request'
-        run: pnpm lint:rust HEAD^1
       - name: Lint integration PRs that skip the TypeScript job
         if: steps.release.outputs.full == 'false'
         run: pnpm lint

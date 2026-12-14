@@ -714,28 +714,6 @@ impl InputContext {
         }
     }
 
-    pub(crate) fn find_decoder(codec_id: sys::AVCodecID) -> Result<*const sys::AVCodec> {
-        // SAFETY: FFmpeg returns a registered decoder or null for an unsupported codec.
-        let decoder = unsafe { sys::avcodec_find_decoder(codec_id) };
-        if !decoder.is_null() {
-            return Ok(decoder);
-        }
-        // SAFETY: a non-null codec name is a static, zero-terminated string.
-        let name = unsafe {
-            let name = sys::avcodec_get_name(codec_id);
-            if name.is_null() {
-                "unknown".into()
-            } else {
-                CStr::from_ptr(name).to_string_lossy()
-            }
-        };
-        Err(crate::FfmpegError::new(
-            "avcodec_find_decoder",
-            format!("no decoder found for {name}"),
-        )
-        .with_kind(FfmpegErrorKind::Unsupported))
-    }
-
     pub(crate) fn stream_parameters(
         &self,
         stream_index: usize,

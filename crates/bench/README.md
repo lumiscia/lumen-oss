@@ -67,25 +67,6 @@ Nodes without expressions or media keep their output after the first frame, so `
 
 With `--save PATH`, a run that selects exactly one encoding output writes to `PATH`. Otherwise `PATH` is a prefix and each file is named `<stem>_<composition>_<mode>.<ext>`.
 
-## Comparing two builds
-
-`compare/compare.mjs` runs the same inputs against two existing builds and prints one Markdown report. It builds nothing. Each side is a directory holding a release `lumen-bench-frame-graph` and a `@lumiscia/lumen-preview` package with `dist/` and `wasm/` (an installed release or a local build). You name each revision with `--base-label` and `--candidate-label`; the report prints those labels beside the sha256 of the binary and of the package files that ran, and says so when both sides hash the same (a calibration).
-
-```bash
-node crates/bench/compare/compare.mjs \
-  --base-bin ../lumen-base/target/release --base-preview path/to/node_modules/@lumiscia/lumen-preview --base-label 0.8.0 \
-  --candidate-bin target/release --candidate-preview packages/lumen-preview --candidate-label my-branch \
-  --samples 5 --json compare.json
-```
-
-Every sample runs each side in fresh processes and alternates which side goes first. The scenes are written from `compare/turned-copies.json` (the scene in #865, which mixes frames of one copy, 72 copies and rotation) and two variants that rotate over their whole timeline and differ only in copy count. Their sha256 is in the report.
-
-- Native GPU frames: the first frame, the first pass over the scene and the later passes, which include bind time, and the maximum RSS sampled during the run (unavailable where the platform gives none). A run fails if the frame count, pass count or sequence differs from the request, or if the two sides ran on different adapters.
-- Node, CPU-only WebAssembly: loading, reloading and frame requirements for the same scenes in the 2D and full builds, plus loading a video with sound and planning its audio. Each build uses the same pair of calls as its preview worker. Builds with prepared loading reuse the checked composition. Older builds call `mediaDependencies` and `loadComposition`. The timings exclude worker messaging, decoding, playback and GPU work.
-- Payload: the documented `createLumenPreview` and `mountPreview` app, minified with esbuild, and the worker (with its WebAssembly glue), audio worklet and WebAssembly files the runtime names, as raw and gzip level 9 bytes per part with totals for the 2D and full builds. The app is split into its static and dynamic import graphs. These are file sizes; no download is observed.
-
-Missing inputs are listed under "Not covered", and `--json` writes the raw samples. Run both sides on an otherwise idle machine; the report records the load average before and after.
-
 ## Development
 
 ```bash

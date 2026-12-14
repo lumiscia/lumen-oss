@@ -46,7 +46,7 @@ impl AudioDecoder {
     pub fn open(input: &InputContext, stream_index: usize) -> Result<Self> {
         let parameters = input.stream_parameters(stream_index)?;
         // SAFETY: the selected stream owns its parameters while the input is open.
-        let codec = InputContext::find_decoder(unsafe { (*parameters).codec_id })?;
+        let codec = ffi::find_decoder(unsafe { (*parameters).codec_id })?;
         let mut context = CodecContextGuard(unsafe { sys::avcodec_alloc_context3(codec) });
         if context.0.is_null() {
             return Err(FfmpegError::new(
