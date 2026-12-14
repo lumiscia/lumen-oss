@@ -16,7 +16,7 @@ use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOptions, RenderOutput, RenderProgress,
     SequenceLimits,
     archive::{ArchiveError, StoredZip},
-    encode_target::{EncodeTarget, OpenedTarget},
+    encode_target::EncodeTarget,
     image_render::ImageRender,
     job::{HeldRenderer, Job},
     media::{LocalMediaStore, media_root},
@@ -400,14 +400,7 @@ impl<'a> VideoRender<'a> {
         tracing::info!(encoder = %choice.first().encoder, codec = ?info.codec, "selected video encoder");
 
         let gpu_encoder = EncodeTarget::may_encode_on_gpu(&choice);
-        let (
-            mut job,
-            OpenedTarget {
-                target,
-                encoder,
-                path,
-            },
-        ) = Job::open(
+        let (job, opened) = Job::open(
             composition,
             media_store,
             cancel,
@@ -417,8 +410,19 @@ impl<'a> VideoRender<'a> {
                 EncodeTarget::open(&choice, composition, media, output, cancel, lent)
             },
         )?;
-        tracing::info!(encoder, path, "opened video encoder");
-        if let Some(adapter) = job.renderer.gpu_renderer().adapter_info() {
+        let mut video = Self {
+            frames,
+            target: opened.target,
+            encoder: opened.encoder,
+            path: opened.path,
+            job,
+        };
+        tracing::info!(
+            encoder = video.encoder,
+            path = video.path,
+            "opened video encoder"
+        );
+        if let Some(adapter) = video.job.renderer.gpu_renderer().adapter_info() {
             tracing::info!(
                 adapter = %adapter.name,
                 backend = ?adapter.backend,
@@ -437,14 +441,8 @@ impl<'a> VideoRender<'a> {
         } else {
             OutputAlpha::Opaque
         };
-        job.compile(alpha, target.output_format())?;
-        Ok(Self {
-            frames,
-            target,
-            encoder,
-            path,
-            job,
-        })
+        video.job.compile(alpha, video.target.output_format())?;
+        Ok(video)
     }
 
     /// Sets the most glyph, stroke and decoration instances one text node may draw, as

@@ -68,7 +68,7 @@ impl LocalMediaStore {
         let () = *device;
     }
 
-    fn with_fonts(root: PathBuf, fonts: FontCatalog, config: &RenderConfig) -> Self {
+    pub(super) fn with_fonts(root: PathBuf, fonts: FontCatalog, config: &RenderConfig) -> Self {
         let video_options = FfmpegResolverOptions::with_hardware_decode(config.hardware_decode);
         Self {
             root,
@@ -198,90 +198,6 @@ impl LocalMediaStore {
         let (identity, inner) = cached_resolver(cache, &resolved, identity, || open(&resolved))
             .map_err(|error| error.written_as(&resolved, source))?;
         Ok((identity, Written::new(source, &resolved, inner)))
-    }
-}
-
-/// The media a host has uploaded before a render, under the names its bindings
-/// bind to assets. The media it fetches when the render starts, which `staged` names, and files
-/// under a media root aren't there yet, and fail to resolve.
-pub(super) struct UploadedMedia<'a> {
-    store: LocalMediaStore,
-    staged: &'a (dyn Fn(&str) -> bool + Sync),
-}
-
-impl<'a> UploadedMedia<'a> {
-    pub(super) fn new(
-        staged: &'a (dyn Fn(&str) -> bool + Sync),
-        assets: Arc<dyn AssetResolver>,
-        bindings: MediaBindings,
-        config: &RenderConfig,
-    ) -> Self {
-        let config = RenderConfig {
-            hardware_decode: false,
-            ..config.clone()
-        };
-        // Only uploaded media resolves, so no path under a root is looked up, and the catalog
-        // answers only `knows_font`.
-        let fonts = FontCatalog::without_media(config.font_dir(), config.system_fonts);
-        let store = LocalMediaStore::with_fonts(PathBuf::new(), fonts, &config)
-            .with_assets(assets)
-            .with_bindings(bindings);
-        Self { store, staged }
-    }
-
-    /// Whether the render resolves `family` without an upload: from the media `staged` names,
-    /// the font directory or the system.
-    pub(super) fn knows_font(&self, family: &str) -> bool {
-        (self.staged)(family) || self.store.fonts.resolve(family, || None).is_some()
-    }
-
-    /// The store to resolve `source` from, if it is an uploaded asset.
-    fn uploaded(&self, source: &str, kind: AssetKind) -> Result<&LocalMediaStore, MediaError> {
-        let details = if (self.staged)(source) {
-            "media from the manifest is fetched when the render starts, after its timing is \
-             read; upload it as an asset to read it in a timing expression"
-        } else if self.store.bindings.asset(source).is_none() {
-            "only uploaded assets can be read before the render starts"
-        } else {
-            return Ok(&self.store);
-        };
-        Err(MediaFailure::not_found(source, details)
-            .wanting(&[kind])
-            .into())
-    }
-}
-
-impl std::fmt::Debug for UploadedMedia<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UploadedMedia")
-            .field("store", &self.store)
-            .finish_non_exhaustive()
-    }
-}
-
-impl MediaStore for UploadedMedia<'_> {
-    fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
-        self.uploaded(source, AssetKind::Image)?.image(source)
-    }
-
-    fn video(&self, source: &str) -> Result<ResolvedMedia<dyn VideoFrameResolver>, MediaError> {
-        self.uploaded(source, AssetKind::Video)?.video(source)
-    }
-
-    fn audio(&self, source: &str) -> Result<ResolvedMedia<dyn AudioResolver>, MediaError> {
-        self.uploaded(source, AssetKind::Audio)?.audio(source)
-    }
-
-    fn font(&self, family: &str) -> Result<ResolvedMedia<dyn FontResolver>, MediaError> {
-        self.uploaded(family, AssetKind::Font)?.font(family)
-    }
-
-    fn file(
-        &self,
-        source: &str,
-        kind: FileKind,
-    ) -> Result<ResolvedMedia<dyn FileResolver>, MediaError> {
-        self.uploaded(source, kind.into())?.file(source, kind)
     }
 }
 

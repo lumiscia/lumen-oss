@@ -14,6 +14,7 @@ mod readback;
 mod session;
 
 use std::{
+    cell::LazyCell,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -24,7 +25,8 @@ use std::{
 use crate::{
     composition::Composition,
     diagnostic::Diagnostic,
-    media::{AssetResolver, BoundSources, MediaBindings},
+    error::MediaFailure,
+    media::{AssetResolver, BoundSources, MediaBindings, MediaMetadata},
 };
 use lumen_ffmpeg::{
     AudioEncoderConfig, QualityConfig, QualityRequest, VideoEncoderChoice, check_audio_encoder,
@@ -230,10 +232,32 @@ pub fn checked_composition(
     bindings: &MediaBindings,
     config: &RenderConfig,
 ) -> Result<(Composition, Vec<Diagnostic>), crate::json::ParseError> {
-    let store = media::UploadedMedia::new(staged, Arc::clone(&assets), bindings.clone(), config);
-    // `BoundSources` checks the families bound to uploads.
-    let known_font = |family: &str| store.knows_font(family);
-    let composition = crate::json::parse_value_with_store(payload, &store)?;
+    // Only timing expressions need to open an uploaded file before the render starts.
+    let store = LazyCell::new(|| {
+        LocalMediaStore::with_fonts(
+            PathBuf::new(),
+            FontCatalog::without_media(None, false),
+            &RenderConfig::default(),
+        )
+        .with_assets(Arc::clone(&assets))
+        .with_bindings(bindings.clone())
+    });
+    let composition = crate::json::parse_value_with_metadata(payload, &mut move |name, kind| {
+        let details = if staged(name) {
+            "media from the manifest is fetched when the render starts, after its timing is \
+             read; upload it as an asset to read it in a timing expression"
+        } else if bindings.asset(name).is_none() {
+            "only uploaded assets can be read before the render starts"
+        } else {
+            return MediaMetadata::read(&*store, name, kind);
+        };
+        Err(MediaFailure::not_found(name, details)
+            .wanting(&[kind])
+            .into())
+    })?;
+    let fonts =
+        LazyCell::new(|| FontCatalog::without_media(config.font_dir(), config.system_fonts));
+    let known_font = |family: &str| staged(family) || fonts.resolve(family, || None).is_some();
     let diagnostics = crate::json::check_composition(
         &composition,
         payload,

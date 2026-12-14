@@ -18,17 +18,14 @@ use super::{
     session::RenderSession,
 };
 
-/// The frames after each one a frame reads that a video starts decoding ahead.
 const MEDIA_PREFETCH_LOOKAHEAD_FRAMES: u32 = 30;
 
-/// The device of a renderer that video decoders share, when hardware decode runs on it.
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub(super) type DecodeDevice = Option<lumen_ffmpeg::VulkanDevice>;
 #[cfg(not(all(target_os = "linux", feature = "vulkan")))]
 pub(super) type DecodeDevice = ();
 
-/// A renderer, the device decoders share with it, and the room its devices hold in the device
-/// budget. Its fields drop in order, so the room is given back after both devices close.
+/// Keep the reservation last so the renderer and decode device drop before another job can start.
 pub(super) struct HeldRenderer {
     renderer: GpuCompositionRenderer,
     decode_device: DecodeDevice,
@@ -48,8 +45,6 @@ impl HeldRenderer {
         }
     }
 
-    /// Waits for room for the devices of a renderer that draws for an encoder of `family`, then
-    /// opens one as [`Self::create`] does. Cancelling `cancel` ends the wait.
     pub(super) fn open(
         family: EncoderFamily,
         media: &LocalMediaStore,
@@ -59,7 +54,6 @@ impl HeldRenderer {
         Self::create(media, reserve_devices(family, hardware_decode, cancel)?)
     }
 
-    /// A renderer for `media`, as [`Self::renderer_for`] opens it, holding `devices`.
     pub(super) fn create(
         media: &LocalMediaStore,
         devices: DeviceReservation<'static>,
@@ -68,9 +62,7 @@ impl HeldRenderer {
         Ok(Self::new(renderer, decode_device, devices))
     }
 
-    /// A renderer at the media's render scale, with the media's GPU settings, and the device
-    /// hardware decode shares with it when the media asks for hardware decode and the hardware
-    /// has it.
+    /// Try to share the render device with hardware decoders when requested.
     pub(super) fn renderer_for(
         media: &LocalMediaStore,
     ) -> anyhow::Result<(GpuCompositionRenderer, DecodeDevice)> {
@@ -108,10 +100,7 @@ impl DerefMut for HeldRenderer {
     }
 }
 
-/// What one render holds besides its output: the composition, the media it reads, the renderer it
-/// draws with, and the session the renderer goes back to once the render ends well. Its fields
-/// drop in order, so the media's decoders close before the renderer and its room do, whether the
-/// render ends well, fails or is cancelled.
+/// Per-render state. On failure or cancellation the media decoders must close before the renderer.
 pub(super) struct Job<'a> {
     pub(super) composition: &'a Composition,
     pub(super) media: LocalMediaStore,
@@ -121,11 +110,8 @@ pub(super) struct Job<'a> {
 }
 
 impl<'a> Job<'a> {
-    /// A job drawing with the renderer `open` returns, given the media, the renderer `session`
-    /// lends if it lends one, and `cancel`, along with whatever else `open` opened with it. A
-    /// render that may encode on a GPU, or decodes on one, closes the session's renderer first, so
-    /// it waits for its own devices' room with none held there, and keeps no session. Decoders
-    /// share the renderer's device once it opens.
+    /// Hardware codecs need their own devices. Release the session before waiting for capacity.
+    /// Attach decoders only after encoder fallback has selected the final renderer.
     pub(super) fn open<T>(
         composition: &'a Composition,
         mut media: LocalMediaStore,
@@ -159,7 +145,6 @@ impl<'a> Job<'a> {
         Ok((job, opened))
     }
 
-    /// Compiles the composition to render frames in `format`, with `alpha`.
     pub(super) fn compile(
         &mut self,
         alpha: OutputAlpha,
@@ -171,8 +156,7 @@ impl<'a> Job<'a> {
             .map_err(|err| Error::engine("failed to compile composition", err))
     }
 
-    /// Starts decoding the video frames `frame` reads, and the frames that follow them, and lets
-    /// each video drop the rest.
+    /// Keep a lookahead window for each source frame the composition reads.
     pub(super) fn prefetch(&self, frame: u32) {
         let Ok(requirements) =
             crate::media::collect_frame_requirements(self.composition, &self.media, frame)
@@ -198,7 +182,6 @@ impl<'a> Job<'a> {
         }
     }
 
-    /// Binds, uploads and submits frame `frame` to the renderer's own output texture.
     pub(super) fn render_raster(
         &mut self,
         frame: u32,
@@ -216,8 +199,6 @@ impl<'a> Job<'a> {
         timed(&mut timing.render, || uploaded.submit()).map_err(failed)
     }
 
-    /// What the job did over `frames` frames that took `timing`. The media closes, then the
-    /// renderer goes back to the session or closes too.
     pub(super) fn finish(self, frames: u32, timing: RenderTiming) -> RenderReport {
         let Self {
             media,
