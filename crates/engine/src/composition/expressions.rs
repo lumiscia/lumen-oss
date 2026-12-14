@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    composition::{CompositionTemplate, PropDef, Scene},
+    composition::{CompositionTemplate, PropDef, ScenePart},
     error::LumenError,
     expr::{
         BinaryOp, BuiltinFn, ExprNode, Expression, ExpressionContext, GlobalVar,
@@ -32,11 +32,11 @@ const GLYPH_PARAMS: [&str; 4] = [
 /// other expressions nested inside a param, located at the node. `templates` declare the props
 /// a clip sets, and `metadata` is what the `media_*` calls read, or `None` in a check without it.
 pub(super) fn expression_problems(
-    scene: &Scene,
-    template: Option<&str>,
+    part: ScenePart<'_>,
     templates: &BTreeMap<String, CompositionTemplate>,
     metadata: Option<&AssetMetadata>,
 ) -> Vec<LumenError> {
+    let scene = part.scene;
     let graph = &scene.graph;
     let ctx = ExpressionContext {
         fps: scene.timeline.fps(),
@@ -54,12 +54,8 @@ pub(super) fn expression_problems(
     NodeKind::sort_by_id(&mut nodes);
     for node in nodes {
         let id = node.id();
-        let in_template = |error: LumenError| match template {
-            Some(template) => error.in_template(template),
-            None => error,
-        };
         let locate = |details: String, param: &str| {
-            in_template(LumenError::evaluate(details).located(id, param))
+            part.locate(LumenError::evaluate(details).located(id, param))
         };
         let mut params = Vec::new();
         for param in node.param_ids() {
@@ -69,7 +65,9 @@ pub(super) fn expression_problems(
             params.push(expression as *const Expression);
             let problem = match reads.problem(node, Some(param), expression) {
                 Some(details) => Some(locate(details, param)),
-                None => constant_failure(node, param, expression, &ctx).map(in_template),
+                None => {
+                    constant_failure(node, param, expression, &ctx).map(|error| part.locate(error))
+                }
             };
             errors.extend(problem);
         }

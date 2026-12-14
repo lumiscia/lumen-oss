@@ -889,7 +889,7 @@ fn load(
     let checked = check_assets(&builder, Some(&mut discovered), record);
     end_phase(&mut discovered.errors)?;
     let reads = discovered.reads;
-    match metadata {
+    let table = match metadata {
         Metadata::Read(read) => {
             let mut table = AssetMetadata::new();
             for (name, MetadataRead { kind, reads }) in &reads {
@@ -911,30 +911,22 @@ fn load(
                 }
             }
             end_phase(&mut errors)?;
-            for load in &loads {
-                match load.value(&load_context(&builder.scene, Some(&table))) {
-                    Ok(value) => set_load_value(&mut builder, load.target, value),
-                    Err(error) => errors.push(error),
-                }
-            }
-            end_phase(&mut errors)?;
-            builder.metadata = Some(table);
+            Some(table)
         }
-        Metadata::Unchecked => {
-            for load in &loads {
-                let value = if load.reads_metadata() {
-                    Ok(1.0)
-                } else {
-                    load.value(&load_context(&builder.scene, None))
-                };
-                match value {
-                    Ok(value) => set_load_value(&mut builder, load.target, value),
-                    Err(error) => errors.push(error),
-                }
-            }
-            end_phase(&mut errors)?;
+        Metadata::Unchecked => None,
+    };
+    for load in &loads {
+        let value = match &table {
+            None if load.reads_metadata() => Ok(1.0),
+            table => load.value(&load_context(&builder.scene, table.as_ref())),
+        };
+        match value {
+            Ok(value) => set_load_value(&mut builder, load.target, value),
+            Err(error) => errors.push(error),
         }
     }
+    end_phase(&mut errors)?;
+    builder.metadata = table;
     let duration_frames = builder.scene.timeline.duration_frames;
     for template in builder.compositions.values_mut() {
         if !template.has_duration {
@@ -1071,35 +1063,21 @@ fn build_nodes(nodes: &[Object<NodeJson>], errors: &mut Vec<LumenError>) -> Grap
                 continue;
             }
         };
-        if let NodeKind::Instance2d(instance) = &node_kind
-            && let Some((param, details)) = instance.data_read_problem()
-        {
-            errors.push(
-                DocumentError::InvalidParam {
-                    at: At::param(id, param),
-                    details,
-                }
-                .into(),
-            );
-            continue;
-        }
-        let count_problem = match &node_kind {
-            NodeKind::Instance2d(instance) => count_read_problem(&instance.params.count),
+        // A problem with what an instance node's data or count reads is reported on its own.
+        let read_problem = match &node_kind {
+            NodeKind::Instance2d(instance) => instance.data_read_problem().or_else(|| {
+                count_read_problem(&instance.params.count).map(|details| ("count", details))
+            }),
             #[cfg(feature = "3d")]
-            NodeKind::Instance3d(instance) => count_read_problem(&instance.params.count),
+            NodeKind::Instance3d(instance) => {
+                count_read_problem(&instance.params.count).map(|details| ("count", details))
+            }
             _ => None,
         };
-        if let Some(details) = count_problem {
-            errors.push(
-                DocumentError::InvalidParam {
-                    at: At::param(id, "count"),
-                    details,
-                }
-                .into(),
-            );
-            continue;
-        }
-        let invalid = node_kind.literal_param_errors();
+        let invalid = match read_problem {
+            Some(problem) => vec![problem],
+            None => node_kind.literal_param_errors(),
+        };
         if !invalid.is_empty() {
             errors.extend(invalid.into_iter().map(|(param, details)| {
                 DocumentError::InvalidParam {
