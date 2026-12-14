@@ -74,6 +74,19 @@ async function initSyncDuringPreview() {
   assert.equal(controller.durationFrames(), 90);
 }
 
+async function initSyncDuringInstantiation() {
+  const {
+    default: initialize,
+    initSync,
+    LumenPreviewController,
+  } = await import("../wasm/lumen_wasm.js");
+  const pending = initialize({ module_or_path: WASM });
+  const installed = initSync({ module: WASM });
+  const controller = liveController(LumenPreviewController);
+  assert.equal((await pending).memory, installed.memory);
+  assert.equal(controller.durationFrames(), 90);
+}
+
 async function retryAfterFailure() {
   const held = holdFetches();
   const load = await bindingsLoader();
@@ -90,6 +103,7 @@ async function retryAfterFailure() {
 const scenarios = {
   overlappingPreviews,
   initSyncDuringPreview,
+  initSyncDuringInstantiation,
   retryAfterFailure,
 };
 
