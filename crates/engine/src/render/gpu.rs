@@ -8,10 +8,8 @@ use std::{
 
 use crate::{
     composition::Composition,
-    gpu::{GpuCompositionRenderer, NodeTiming},
-    media::MediaStore,
+    gpu::{GpuCompositionRenderer, NodeTiming, OutputAlpha},
 };
-use anyhow::Context;
 use lumen_ffmpeg::{EncodeCodec, QualityConfig, QualityRequest, VideoEncoderChoice};
 
 use super::{
@@ -20,13 +18,12 @@ use super::{
     archive::{ArchiveError, StoredZip},
     encode_target::{EncodeTarget, OpenedTarget},
     image_render::ImageRender,
+    job::{HeldRenderer, Job},
     media::{LocalMediaStore, media_root},
     output::{self, archive_frame_name},
     resolve_encoder,
-    session::{HeldRenderer, RenderSession},
+    session::RenderSession,
 };
-
-pub(super) const MEDIA_PREFETCH_LOOKAHEAD_FRAMES: u32 = 30;
 
 /// What [`render_project`] produced: the bytes of a file in `format`, which for a sequence is the
 /// ZIP of its frames. [`OutputFormat::content_type`] and [`OutputFormat::extension`] describe it.
@@ -330,17 +327,12 @@ pub struct RenderTiming {
 
 /// A render with its encoder open and its composition compiled, ready to write frames to `output`.
 pub struct VideoRender<'a> {
-    composition: &'a Composition,
     frames: Range<u32>,
     target: EncodeTarget,
     encoder: String,
     path: &'static str,
-    media_store: LocalMediaStore,
-    cancel: CancelToken,
-    /// The session that lent the renderer, or keeps the one this render opens, once it ends well.
-    session: Option<&'a mut RenderSession>,
-    // Last, so everything holding a device closes before its room is given back.
-    renderer: HeldRenderer,
+    // Last, so the encoder closes before the devices it may share do.
+    job: Job<'a>,
 }
 
 impl<'a> VideoRender<'a> {
@@ -371,12 +363,12 @@ impl<'a> VideoRender<'a> {
     /// [`Self::open`], with `session`'s renderer when it lends one.
     pub(super) fn open_with(
         composition: &'a Composition,
-        mut media_store: LocalMediaStore,
+        media_store: LocalMediaStore,
         choice: VideoEncoderChoice,
         output: &Path,
         render: &RenderOutput,
         cancel: CancelToken,
-        mut session: Option<&'a mut RenderSession>,
+        session: Option<&'a mut RenderSession>,
     ) -> Result<Self, Error> {
         if !render.format.is_video() {
             return Err(Error::new(
@@ -407,24 +399,26 @@ impl<'a> VideoRender<'a> {
         .map_err(|message| Error::new(ErrorCode::InvalidOutput, message, false))?;
         tracing::info!(encoder = %choice.first().encoder, codec = ?info.codec, "selected video encoder");
 
-        let keeps_alpha = choice.alpha();
-        let hardware_encoder = EncodeTarget::may_encode_on_gpu(&choice);
-        let lent = RenderSession::lend(&mut session, &mut media_store, hardware_encoder)?;
-        let OpenedTarget {
-            renderer,
-            target,
-            encoder,
-            path,
-        } = EncodeTarget::open(
-            &choice,
+        let gpu_encoder = EncodeTarget::may_encode_on_gpu(&choice);
+        let (
+            mut job,
+            OpenedTarget {
+                target,
+                encoder,
+                path,
+            },
+        ) = Job::open(
             composition,
-            &mut media_store,
-            output,
-            &cancel,
-            lent,
+            media_store,
+            cancel,
+            session,
+            gpu_encoder,
+            |media, lent, cancel| {
+                EncodeTarget::open(&choice, composition, media, output, cancel, lent)
+            },
         )?;
         tracing::info!(encoder, path, "opened video encoder");
-        if let Some(adapter) = renderer.gpu_renderer().adapter_info() {
+        if let Some(adapter) = job.renderer.gpu_renderer().adapter_info() {
             tracing::info!(
                 adapter = %adapter.name,
                 backend = ?adapter.backend,
@@ -436,41 +430,33 @@ impl<'a> VideoRender<'a> {
                 "rendering with GPU adapter"
             );
         }
-        let mut render = Self {
-            composition,
+        // An encoder without alpha shows the frame over black; one with alpha takes it
+        // premultiplied.
+        let alpha = if choice.alpha() {
+            OutputAlpha::Premultiplied
+        } else {
+            OutputAlpha::Opaque
+        };
+        job.compile(alpha, target.output_format())?;
+        Ok(Self {
             frames,
             target,
             encoder,
             path,
-            media_store,
-            cancel,
-            session,
-            renderer,
-        };
-        // An encoder without alpha shows the frame over black; one with alpha takes it
-        // premultiplied.
-        render.renderer.set_output_alpha(if keeps_alpha {
-            crate::gpu::OutputAlpha::Premultiplied
-        } else {
-            crate::gpu::OutputAlpha::Opaque
-        });
-        render
-            .renderer
-            .compile_with_output_format(composition, render.target.output_format())
-            .map_err(|err| Error::engine("failed to compile composition", err))?;
-        Ok(render)
+            job,
+        })
     }
 
     /// Sets the most glyph, stroke and decoration instances one text node may draw, as
     /// [`GpuCompositionRenderer::set_max_text_glyphs`] does.
     pub fn set_max_text_glyphs(&mut self, glyphs: usize) {
-        self.renderer.set_max_text_glyphs(glyphs);
+        self.job.renderer.set_max_text_glyphs(glyphs);
     }
 
     /// Times each node's own bind, as [`GpuCompositionRenderer::set_profile_nodes`] does, and
     /// reports it in [`RenderReport::node_timing`].
     pub fn set_profile_nodes(&mut self, profile: bool) {
-        self.renderer.set_profile_nodes(profile);
+        self.job.renderer.set_profile_nodes(profile);
     }
 
     /// The encoder that opened, which is a later candidate when an earlier one wouldn't.
@@ -495,17 +481,11 @@ impl<'a> VideoRender<'a> {
         let total_frames = self.frames.end - self.frames.start;
         let mut timing = RenderTiming::default();
         for frame in self.frames.clone() {
-            self.cancel.check()?;
-            prefetch_media_frames(self.composition, &self.media_store, frame);
+            self.job.cancel.check()?;
+            self.job.prefetch(frame);
             let pts = frame - self.frames.start;
-            self.target.write_frame(
-                &mut self.renderer,
-                self.composition,
-                &self.media_store,
-                frame,
-                pts,
-                &mut timing,
-            )?;
+            self.target
+                .write_frame(&mut self.job, frame, pts, &mut timing)?;
             let completed = pts + 1;
             let ratio = (completed as f32 / total_frames as f32).clamp(0.0, 1.0);
             on_progress(RenderProgress {
@@ -515,20 +495,9 @@ impl<'a> VideoRender<'a> {
                 ratio,
             });
         }
-        self.target.finish(
-            &self.renderer,
-            self.composition,
-            &self.media_store,
-            &self.frames,
-            &self.cancel,
-            &mut timing,
-        )?;
+        self.target.finish(&self.job, &self.frames, &mut timing)?;
         timing.total = started.elapsed();
-        let report = RenderReport::finish(&mut self.renderer, total_frames, timing);
-        if let Some(session) = self.session {
-            session.keep(self.renderer);
-        }
-        Ok(report)
+        Ok(self.job.finish(total_frames, timing))
     }
 }
 
@@ -536,57 +505,13 @@ fn invalid_render_profile(err: lumen_ffmpeg::FfmpegError) -> Error {
     Error::new(ErrorCode::InvalidRenderProfile, err.to_string(), false)
 }
 
-pub(super) fn prefetch_media_frames(
-    composition: &Composition,
-    media_store: &LocalMediaStore,
-    frame: u32,
-) {
-    let Ok(requirements) =
-        crate::media::collect_frame_requirements(composition, media_store, frame)
-    else {
-        return;
-    };
-    for video in requirements.videos {
-        let Ok((_, resolver)) = media_store.video(&video.stream_id) else {
-            continue;
-        };
-        let mut frames = video.frames;
-        for required_frame in frames.clone() {
-            for offset in 1..=MEDIA_PREFETCH_LOOKAHEAD_FRAMES {
-                frames.push(required_frame.saturating_add(offset));
-            }
-        }
-        frames.sort_unstable();
-        frames.dedup();
-        for frame in &frames {
-            let _ = resolver.enqueue_frame(*frame);
-        }
-        resolver.retain_frames(&frames);
-    }
-}
-
 /// Creates a renderer at the media store's render scale that hardware decode can share a device
 /// with, when decode is asked for and the hardware has it.
 pub fn create_gpu_renderer(
     media_store: &mut LocalMediaStore,
 ) -> anyhow::Result<GpuCompositionRenderer> {
-    #[cfg(all(target_os = "linux", feature = "vulkan"))]
-    if media_store.video_options.prefer_hardware_decode {
-        match pollster::block_on(GpuCompositionRenderer::new_vulkan_decode_with_settings(
-            &media_store.gpu,
-        )) {
-            Ok((mut renderer, device)) => {
-                renderer.set_render_scale(media_store.render_scale)?;
-                media_store.video_options.vulkan_device = Some(device);
-                return Ok(renderer);
-            }
-            Err(error) => tracing::info!(%error, "renderer has no Vulkan decode device"),
-        }
-    }
-    let mut renderer =
-        pollster::block_on(GpuCompositionRenderer::new_with_settings(&media_store.gpu))
-            .context("failed to initialize wgpu renderer")?;
-    renderer.set_render_scale(media_store.render_scale)?;
+    let (renderer, decode_device) = HeldRenderer::renderer_for(media_store)?;
+    media_store.decode_on(&decode_device);
     Ok(renderer)
 }
 

@@ -11,10 +11,9 @@ use lumen_ffmpeg::{
 };
 
 use super::{
-    Error, ErrorCode, RenderTiming, create_gpu_renderer, encode_failed, encoder_start_failed,
-    gpu_renderer_failed, has_audio, poll, timed,
+    Error, ErrorCode, RenderTiming, encode_failed, encoder_start_failed, has_audio, poll, timed,
 };
-use crate::render::media::LocalMediaStore;
+use crate::render::job::Job;
 
 pub(in crate::render) struct CudaTarget {
     target: CudaNvencTarget,
@@ -23,15 +22,15 @@ pub(in crate::render) struct CudaTarget {
 }
 
 impl CudaTarget {
+    /// Opens NVENC on frames `renderer` draws into memory CUDA imports.
     pub(super) fn open(
         composition: &Composition,
-        media_store: &mut LocalMediaStore,
+        renderer: &GpuCompositionRenderer,
         output: &Path,
         encoder: &Encoder,
         quality: &EncoderQuality,
         depth: lumen_ffmpeg::BitDepth,
-    ) -> Result<(GpuCompositionRenderer, Self), Error> {
-        let renderer = create_gpu_renderer(media_store).map_err(gpu_renderer_failed)?;
+    ) -> Result<Self, Error> {
         renderer
             .check_output_size(composition)
             .map_err(|err| Error::engine("the output can't be rendered", err))?;
@@ -74,30 +73,26 @@ impl CudaTarget {
         let encoder =
             MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
                 .map_err(|err| encoder_start_failed(err.into()))?;
-        Ok((
-            renderer,
-            Self {
-                target,
-                _pool: pool,
-                encoder,
-            },
-        ))
+        Ok(Self {
+            target,
+            _pool: pool,
+            encoder,
+        })
     }
 
     pub(super) fn write_frame(
         &mut self,
-        renderer: &mut GpuCompositionRenderer,
-        composition: &Composition,
-        media_store: &LocalMediaStore,
+        job: &mut Job,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
+        let renderer = &mut job.renderer;
         timed(&mut timing.render, || {
             renderer.render(
-                composition,
+                job.composition,
                 frame,
-                media_store,
+                &job.media,
                 RenderTarget::External(self.target.external_texture()),
             )
         })

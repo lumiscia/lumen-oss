@@ -14,8 +14,8 @@ use lumen_ffmpeg::{
     VideoEncoderConfig,
 };
 
-use super::{CancelToken, Error, RenderTiming, encode_failed, has_audio, poll_failed, timed};
-use crate::render::media::LocalMediaStore;
+use super::{Error, RenderTiming, encode_failed, has_audio, poll_failed, timed};
+use crate::render::{job::Job, media::LocalMediaStore};
 
 const FRAMES_IN_FLIGHT: usize = 3;
 
@@ -74,22 +74,21 @@ impl MetalTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        renderer: &mut GpuCompositionRenderer,
-        composition: &Composition,
-        media_store: &LocalMediaStore,
+        job: &mut Job,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
+        let renderer = &mut job.renderer;
         let target = self
             .pool
             .acquire(renderer.gpu_renderer(), pts)
             .map_err(|err| Error::engine(format!("failed to acquire frame {frame}"), err))?;
         let submitted = timed(&mut timing.render, || {
             renderer.render(
-                composition,
+                job.composition,
                 frame,
-                media_store,
+                &job.media,
                 RenderTarget::External(target.external_texture()),
             )
         })
@@ -105,17 +104,16 @@ impl MetalTarget {
         Ok(())
     }
 
-    /// Encodes the frames still in flight and returns the encoder, stopping early once `cancel`
-    /// is cancelled.
+    /// Encodes the frames still in flight and returns the encoder, stopping early once the job is
+    /// cancelled.
     pub(super) fn drain(
         mut self,
-        renderer: &GpuCompositionRenderer,
-        cancel: &CancelToken,
+        job: &Job,
         timing: &mut RenderTiming,
     ) -> Result<MuxedEncoder, Error> {
         while !self.pending.is_empty() {
-            cancel.check()?;
-            self.encode_oldest(renderer, timing)?;
+            job.cancel.check()?;
+            self.encode_oldest(&job.renderer, timing)?;
         }
         Ok(self.encoder)
     }

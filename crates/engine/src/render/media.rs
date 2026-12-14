@@ -20,6 +20,7 @@ use anyhow::{Context, anyhow};
 use super::{
     Error, ErrorCode, GpuSettings, RenderConfig,
     fonts::{FontCatalog, ResolvedFont},
+    job::DecodeDevice,
 };
 
 /// The variable the binaries read [`RenderConfig::hardware_decode`] from, with
@@ -57,12 +58,14 @@ impl LocalMediaStore {
         Self::with_fonts(root, fonts, config)
     }
 
-    /// Release the decoder's device reference before returning its reservation.
-    pub(super) fn forget_decode_device(&mut self) {
+    /// Decodes video on `device`, a renderer's, where hardware decode runs on it.
+    pub(super) fn decode_on(&mut self, device: &DecodeDevice) {
         #[cfg(all(target_os = "linux", feature = "vulkan"))]
         {
-            self.video_options.vulkan_device = None;
+            self.video_options.vulkan_device = device.clone();
         }
+        #[cfg(not(all(target_os = "linux", feature = "vulkan")))]
+        let () = *device;
     }
 
     fn with_fonts(root: PathBuf, fonts: FontCatalog, config: &RenderConfig) -> Self {

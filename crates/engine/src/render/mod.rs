@@ -6,6 +6,7 @@ mod error;
 mod fonts;
 mod gpu;
 mod image_render;
+mod job;
 mod media;
 mod output;
 mod plan;
