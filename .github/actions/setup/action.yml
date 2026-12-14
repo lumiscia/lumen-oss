@@ -15,6 +15,19 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Identify the Ubuntu runner image
+      if: inputs.native == 'true'
+      id: image
+      shell: bash
+      run: echo "version=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache/restore@v6
+      if: inputs.native == 'true'
+      id: apt-cache
+      with:
+        path: ${{ runner.temp }}/apt/*.deb
+        key: apt-${{ steps.image.outputs.version }}-${{ inputs.test-tools }}-${{ hashFiles('.github/actions/setup/action.yml') }}
+
     - name: Install system dependencies
       if: inputs.native == 'true'
       shell: bash
@@ -23,8 +36,6 @@ runs:
       run: |
         packages=(
           libavcodec-dev
-          libavdevice-dev
-          libavfilter-dev
           libavformat-dev
           libavutil-dev
           libswresample-dev
@@ -34,8 +45,31 @@ runs:
         if [ "$TEST_TOOLS" = "true" ]; then
           packages+=(ffmpeg libvulkan1 mesa-vulkan-drivers vulkan-tools)
         fi
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+        # Use only Ubuntu's repositories, even when the image has third-party sources.
+        mkdir -p "$RUNNER_TEMP/apt"
+        sources="$RUNNER_TEMP/ubuntu.sources"
+        cp /etc/apt/sources.list.d/ubuntu.sources "$sources"
+        apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::Cache::archives=$RUNNER_TEMP/apt")
+        install=(install -y --no-install-recommends "${packages[@]}")
+
+        # A slow Azure mirror can keep transferring bytes for the entire job.
+        # Bound the downloads, never interrupt dpkg halfway through installation.
+        download() {
+          sudo timeout 45s "${apt[@]}" update --error-on=any &&
+            sudo timeout 90s "${apt[@]}" --download-only "${install[@]}"
+        }
+        if ! download; then
+          echo "::warning::Retrying package downloads from the Ubuntu archive"
+          sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' "$sources"
+          download
+        fi
+        sudo "${apt[@]}" --no-download "${install[@]}"
+
+    - uses: actions/cache/save@v6
+      if: inputs.native == 'true' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/apt/*.deb
+        key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
     - uses: taiki-e/install-action@v2
       if: inputs.wasm-bindgen == 'true'

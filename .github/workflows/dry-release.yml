@@ -2,8 +2,7 @@ name: Dry Release
 
 on:
   workflow_dispatch:
-  # A full release build, so only for changes to what is published or how. The Version Packages
-  # workflow starts it on its branch, which is where source changes get their dry run.
+  # Version PRs change the package manifests, so source changes get a dry run there.
   pull_request:
     branches-ignore: ["integration/*"]
     paths:
