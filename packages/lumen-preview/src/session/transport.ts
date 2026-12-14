@@ -3,6 +3,7 @@ import { clockPositionMs, epochNow, fitClock, type PreviewClock } from "../clock
 import {
   DEFAULT_PLAYBACK,
   describeRangeMisfit,
+  frameAt,
   rangeFrame,
   rangeMs,
   resolvePlaybackRange,
@@ -85,6 +86,9 @@ export class Transport {
   /** Applies the playback options that changed. */
   setPlayback(next: PlaybackSettings): void {
     const previous = this.playback;
+    if (next.volume !== previous.volume || next.muted !== previous.muted) {
+      this.audio?.setVolume(next.volume, next.muted);
+    }
     this.playback = next;
     if (next.rate !== previous.rate) {
       this.#changeRate(next.rate);
@@ -439,9 +443,4 @@ function clampFrame(frame: number, range: PlaybackRange): number {
 
 function sameRange(left: LumenPreviewRange | null, right: LumenPreviewRange | null): boolean {
   return left?.start === right?.start && left?.end === right?.end;
-}
-
-// Matches the worker's rounding, so a frame's own start time doesn't land on the frame before.
-function frameAt(positionMs: number, fps: number): number {
-  return Math.floor((positionMs * fps) / 1_000 + 1e-6);
 }

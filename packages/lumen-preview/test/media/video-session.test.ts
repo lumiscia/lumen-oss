@@ -5,7 +5,7 @@ import { openIndexedMedia } from "../../src/media/indexed-media.js";
 import { DEFAULT_BLOB_CACHE_BYTES, DEFAULT_URL_CACHE_BYTES } from "../../src/media/source.js";
 import type { MediaSourceDefaults } from "../../src/media/source.js";
 import type { VideoSourceRegistration } from "../../src/media/types.js";
-import { VideoSession, createVideoRegistration } from "../../src/media/video-session.js";
+import { VideoSession } from "../../src/media/video-session.js";
 import { errorMediaFailure } from "../../src/session/errors.js";
 
 vi.mock("../../src/media/indexed-media.js", async (original) => ({
@@ -187,11 +187,7 @@ const defaults: MediaSourceDefaults = {
 };
 
 function createSession(options: Omit<VideoSourceRegistration, "source"> = {}) {
-  return new VideoSession(
-    "clip",
-    createVideoRegistration("https://a.test/v.mp4", options),
-    defaults,
-  );
+  return new VideoSession("clip", { ...options, source: "https://a.test/v.mp4" }, defaults);
 }
 
 async function shownFrames(session: VideoSession, requested: number[]) {

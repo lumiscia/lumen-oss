@@ -1,8 +1,8 @@
 import type { AudioIndex } from "../audio-decode.js";
 import { syncVideoFrameToTarget } from "./canvas.js";
 import { LumenMediaError } from "./errors.js";
-import { sameFormats } from "./formats.js";
 import { ImageSession } from "./image-session.js";
+import { samePreviewMediaInput } from "./dependencies.js";
 import { readSceneFile } from "./model.js";
 import {
   DEFAULT_BLOB_CACHE_BYTES,
@@ -24,7 +24,6 @@ import type {
 import {
   DEFAULT_VIDEO_FRAME_CACHE_CAPACITY,
   VideoSession,
-  createVideoRegistration,
   dedupeFrameNumbers,
 } from "./video-session.js";
 
@@ -151,12 +150,10 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
 
   async registerVideoSource(
     streamId: string,
-    source: MediaSourceInput,
-    options: Omit<VideoSourceRegistration, "source"> = {},
+    registration: VideoSourceRegistration,
   ): Promise<VideoFrameMetadata> {
-    const registration = createVideoRegistration(source, options);
     const existing = this.videos.get(streamId);
-    if (existing && sameVideoRegistration(existing.registration, registration)) {
+    if (existing && samePreviewMediaInput(existing.registration, registration)) {
       return this.loadVideoMetadata(streamId);
     }
 
@@ -360,16 +357,4 @@ export class LumenMediaBridge<TTarget extends NativeVideoFrameTarget> {
       }
     }
   }
-}
-
-function sameVideoRegistration(
-  left: VideoSourceRegistration,
-  right: VideoSourceRegistration,
-): boolean {
-  return (
-    sameMediaInput(left.source, right.source) &&
-    left.fps === right.fps &&
-    left.track === right.track &&
-    sameFormats(left.formats, right.formats)
-  );
 }

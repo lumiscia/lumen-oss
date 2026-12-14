@@ -111,8 +111,6 @@ export class LumenPreviewSession {
   // leaves the new attempt to settle.
   #readyAttempt = 0;
   #readyWaiters: ((error: LumenPreviewError | null) => void)[] = [];
-  // The audio sources each load has reported failed to `onError`.
-  #reportedAudio = new WeakMap<Load, Set<string>>();
 
   constructor({ audio, preview, runtime, runtimeUrl, ...inputs }: LumenPreviewSessionOptions) {
     this.#audioOptions = audio;
@@ -264,7 +262,10 @@ export class LumenPreviewSession {
       this.#postEngineCall(attachment, requestId, pending);
     }
     this.#syncOptions(attachment);
-    this.#applyPlayback(attachment, this.#readPlayback(this.#inputs));
+    const playback = this.#readPlayback(this.#inputs);
+    if (playback) {
+      attachment.transport.setPlayback(playback);
+    }
     // The onError of an option that can't be used may have disposed or attached again.
     if (attachment === this.#live) {
       this.#syncInputs(attachment);
@@ -289,7 +290,7 @@ export class LumenPreviewSession {
       return;
     }
     this.#syncOptions(live);
-    this.#applyPlayback(live, playback);
+    live.transport.setPlayback(playback);
     this.#syncInputs(live);
   }
 
@@ -430,19 +431,6 @@ export class LumenPreviewSession {
       }
     }
     return next;
-  }
-
-  /** Applies the playback options that changed. */
-  #applyPlayback(live: Attachment, next: PlaybackSettings | null): void {
-    if (!next) {
-      return;
-    }
-    const { transport } = live;
-    const previous = transport.playback;
-    if (next.volume !== previous.volume || next.muted !== previous.muted) {
-      transport.audio?.setVolume(next.volume, next.muted);
-    }
-    transport.setPlayback(next);
   }
 
   /** Reads the composition again and loads only when the JSON or another input the worker reads changed. */
@@ -644,10 +632,8 @@ export class LumenPreviewSession {
     if (this.#live?.load !== load) {
       return false;
     }
-    const reported = this.#reportedAudio.get(load) ?? new Set<string>();
-    if (!reported.has(source)) {
-      reported.add(source);
-      this.#reportedAudio.set(load, reported);
+    if (!load.reportedAudio.has(source)) {
+      load.reportedAudio.add(source);
       const message = `${failure.source}: ${failure.details}`;
       this.#reportError("audio_failed", "audio", message, [], failure);
     }

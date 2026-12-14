@@ -152,8 +152,8 @@ describe("LumenMediaBridge", () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
       const blob = new Blob(["movie"]);
       const signal = new AbortController().signal;
-      await bridge.registerVideoSource("clip", { kind: "blob", blob }, FPS);
-      await bridge.registerVideoSource("remote", "https://a.test/v.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: { kind: "blob", blob }, ...FPS });
+      await bridge.registerVideoSource("remote", { source: "https://a.test/v.mp4", ...FPS });
 
       expect(await bridge.audioIndex("clip", blob, signal)).toBe(mock.audio);
       expect(await bridge.audioIndex("clip", { kind: "blob", blob }, signal)).toBe(mock.audio);
@@ -164,7 +164,7 @@ describe("LumenMediaBridge", () => {
         await bridge.audioIndex("remote", { kind: "url", url: "https://a.test/v.mp4" }, signal),
       ).toBe(undefined);
 
-      await bridge.registerVideoSource("clip", new Blob(["replaced"]), FPS);
+      await bridge.registerVideoSource("clip", { source: new Blob(["replaced"]), ...FPS });
       expect(await bridge.audioIndex("clip", blob, signal)).toBeUndefined();
     });
   });
@@ -177,7 +177,7 @@ describe("LumenMediaBridge", () => {
         },
       });
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
 
       await expect(
         bridge.loadFrameRequirements({
@@ -193,7 +193,7 @@ describe("LumenMediaBridge", () => {
     it("drops frames decoded for a source that was replaced under the same id", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "old.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "old.mp4", ...FPS });
 
       const gate = deferred();
       mock.decode = async () => {
@@ -204,7 +204,7 @@ describe("LumenMediaBridge", () => {
       await Promise.resolve();
 
       bridge.removeVideoSource("clip");
-      await bridge.registerVideoSource("clip", "new.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "new.mp4", ...FPS });
       gate.resolve();
       await stale;
 
@@ -215,7 +215,7 @@ describe("LumenMediaBridge", () => {
     it("drops a frame whose source is replaced while its pixels are being read", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "old.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "old.mp4", ...FPS });
 
       const gate = deferred();
       const read = fakeFrame();
@@ -239,7 +239,7 @@ describe("LumenMediaBridge", () => {
       const setVideoFrameYuv = vi.fn();
       const { target } = fakeTarget({ setVideoFrameYuv });
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       const nv12 = {
         ...fakeFrame(),
         format: "NV12",
@@ -264,7 +264,7 @@ describe("LumenMediaBridge", () => {
     it("reports an alpha picture that can't be read as that source's frame failing to decode", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.webm", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.webm", ...FPS });
       const color = i420(async () => I420_LAYOUT);
       const alpha = i420(() => Promise.reject(new DOMException("detached", "InvalidStateError")));
       mock.decode = async () => ({
@@ -292,11 +292,11 @@ describe("LumenMediaBridge", () => {
       const sent = () =>
         vi.mocked(target.setVideoFrameYuv).mock.calls.map((call) => call[5].buffer);
 
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       await bridge.loadVideoFrame("clip", 0);
       await bridge.loadVideoFrame("clip", 1);
       bridge.removeVideoSource("clip");
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       await bridge.loadVideoFrame("clip", 0);
 
       const [first, second, third] = sent();
@@ -308,7 +308,7 @@ describe("LumenMediaBridge", () => {
       for (const remove of ["source", "clear"] as const) {
         const { target } = fakeTarget();
         const bridge = new LumenMediaBridge(target);
-        await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+        await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
         let release = () => {};
         const gate = new Promise<void>((resolve) => (release = resolve));
         const first = i420(async () => {
@@ -352,7 +352,7 @@ describe("LumenMediaBridge", () => {
           },
         });
         const bridge = new LumenMediaBridge(target);
-        await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+        await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
         const ahead = bridge.loadFrameRequirements({
           images: [],
           videos: [{ streamId: "clip", frames: [4, 5, 6, 7] }],
@@ -371,7 +371,7 @@ describe("LumenMediaBridge", () => {
     it("shares a held picture only with frames that show that same picture", async () => {
       const { frames, target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       // Every picture has one timestamp, so only identity tells them apart.
       const [a, b] = [{}, {}];
       const shows = [a, a, b, a, a];
@@ -399,7 +399,7 @@ describe("LumenMediaBridge", () => {
       const older: NativeVideoFrameTarget = fakeTarget().target;
       delete older.shareVideoFrame;
       const olderBridge = new LumenMediaBridge(older);
-      await olderBridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await olderBridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       shows.push(a, a);
       await olderBridge.loadFrameRequirements({
         images: [],
@@ -411,7 +411,7 @@ describe("LumenMediaBridge", () => {
     it("joins a frame that is still loading instead of decoding it again", async () => {
       const { target } = fakeTarget();
       const bridge = new LumenMediaBridge(target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
@@ -436,7 +436,7 @@ describe("LumenMediaBridge", () => {
   describe("video sessions", () => {
     it("always disposes the input", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       await bridge.loadVideoFrame("clip", 0);
 
       bridge.removeVideoSource("clip");
@@ -446,7 +446,7 @@ describe("LumenMediaBridge", () => {
 
     it("drops a frame load whose source is removed and whose read is cancelled", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
-      await bridge.registerVideoSource("clip", "clip.mp4", FPS);
+      await bridge.registerVideoSource("clip", { source: "clip.mp4", ...FPS });
       const gate = deferred();
       mock.decode = async () => {
         await gate.promise;
@@ -464,8 +464,14 @@ describe("LumenMediaBridge", () => {
     it("keeps a session for equal inputs", async () => {
       const bridge = new LumenMediaBridge(fakeTarget().target);
 
-      await bridge.registerVideoSource("clip", { kind: "url", url: "https://a.test/v.mp4" }, FPS);
-      await bridge.registerVideoSource("clip", { kind: "url", url: "https://a.test/v.mp4" }, FPS);
+      await bridge.registerVideoSource("clip", {
+        source: { kind: "url", url: "https://a.test/v.mp4" },
+        ...FPS,
+      });
+      await bridge.registerVideoSource("clip", {
+        source: { kind: "url", url: "https://a.test/v.mp4" },
+        ...FPS,
+      });
       expect(mock.inputs).toHaveLength(1);
     });
   });

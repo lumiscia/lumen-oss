@@ -5,12 +5,7 @@ import { LumenMediaError, toMediaError } from "./errors.js";
 import { audioIndexOf, openIndexedMedia } from "./indexed-media.js";
 import type { MediaSourceDefaults } from "./source.js";
 import { createVideoTimeline, normalizeFps, type VideoTimeline } from "./timeline.js";
-import type {
-  MediaSourceInput,
-  VideoFrameMetadata,
-  VideoFramePayload,
-  VideoSourceRegistration,
-} from "./types.js";
+import type { VideoFrameMetadata, VideoFramePayload, VideoSourceRegistration } from "./types.js";
 import { Picture, PictureDecoder, supportedDecoderConfig } from "./video-decoder.js";
 import { VideoPacketReader } from "./video-packets.js";
 
@@ -162,7 +157,6 @@ export class VideoSession {
       const timeline = createVideoTimeline({
         fps: normalizeFps(this.registration.fps),
         index,
-        mimeType: `video/${opened.format}`,
         streamId: this.streamId,
       });
       const { track } = this.registration;
@@ -390,13 +384,6 @@ export class VideoSession {
     );
     return next;
   }
-}
-
-export function createVideoRegistration(
-  source: MediaSourceInput,
-  options: Omit<VideoSourceRegistration, "source"> = {},
-): VideoSourceRegistration {
-  return { ...options, source };
 }
 
 export function dedupeFrameNumbers(frames: Iterable<number>): number[] {

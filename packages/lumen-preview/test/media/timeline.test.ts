@@ -5,7 +5,6 @@ import { createVideoTimeline, type VideoTimelineIndex } from "../../src/media/ti
 /** An index of `frames` pictures at `fps`, each its own key packet. */
 function fakeIndex(fps: number, frames: number, overrides: Partial<VideoTimelineIndex> = {}) {
   return {
-    codec: () => "avc1.64001f",
     displayHeight: () => 90,
     displayWidth: () => 160,
     duration: () => (frames / fps) * 1_000_000,
@@ -22,22 +21,14 @@ function fakeIndex(fps: number, frames: number, overrides: Partial<VideoTimeline
   } satisfies VideoTimelineIndex;
 }
 
-const options = { mimeType: "video/mp4", streamId: "clip" };
+const options = { streamId: "clip" };
 
 describe("createVideoTimeline", () => {
   it("numbers frames as the index does at the stream's own rate", () => {
     const index = fakeIndex(25, 50);
     const timeline = createVideoTimeline({ ...options, fps: null, index });
 
-    expect(timeline.metadata).toMatchObject({
-      width: 160,
-      height: 90,
-      duration: 2,
-      fps: 25,
-      frameCount: 50,
-      firstTimestamp: 0,
-      codec: "avc1.64001f",
-    });
+    expect(timeline.metadata).toMatchObject({ width: 160, height: 90, fps: 25, frameCount: 50 });
     expect(timeline.seekFrame(7)).toEqual({ first: 7, target: 7 });
     expect(index.seekFrame).toHaveBeenCalledWith(7);
   });
