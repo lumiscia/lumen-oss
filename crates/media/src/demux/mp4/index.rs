@@ -147,6 +147,7 @@ pub(super) fn index(track: &mut Track, table: &[u8], file_len: u64, shift: i64) 
         ));
     }
     track.packets.reserve_exact(n);
+    track.decode_start = shift;
     let mut per_chunk = 0;
     let mut dts = shift;
     for (chunk, mut offset) in (1u64..).zip(chunk_offsets) {

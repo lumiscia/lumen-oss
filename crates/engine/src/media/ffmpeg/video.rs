@@ -1153,8 +1153,12 @@ fn resolve_timing(
     let mut fps = resolve_stream_fps(stream, source)?;
     if let Some(base) = above_average_rate(stream, fps) {
         let times = match input.indexed_presentation_times(stream.stream_index) {
-            Some(times) => times,
-            None => {
+            Ok(Some(times)) => times,
+            result => {
+                if result.is_err() {
+                    drop(input);
+                    input = open_input(source)?;
+                }
                 let times = packet_times(&mut input, stream.stream_index);
                 drop(input);
                 input = open_input(source)?;

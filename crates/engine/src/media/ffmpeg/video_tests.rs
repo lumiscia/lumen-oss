@@ -210,10 +210,11 @@ fn frame_counts_come_from_the_video_track() {
 #[test]
 fn variable_rate_frames_show_the_latest_sample_by_their_time() {
     let indexed = |path: &std::path::Path| {
-        let input = open_input(&path.to_string_lossy()).expect("open");
+        let mut input = open_input(&path.to_string_lossy()).expect("open");
         let stream = input.best_video_stream().expect("video stream");
         input
             .indexed_presentation_times(stream.stream_index)
+            .expect("restore input")
             .is_some()
     };
     let Some(path) = encode_clip(
