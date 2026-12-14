@@ -392,6 +392,12 @@ CPU, before upload. `ImageFileResolver` decodes a file at its full size first, s
 decode needs more than the 512 MiB the decoder allows one image still fails as
 `media.too_large` before any reduction, as does a JPEG or BMP declaring more than 1024 pixels per
 byte of its file. This limit can reject a valid run-length encoded BMP with large skipped regions.
+`LocalMediaStore` opens each file once, however many names lead to it and however many threads
+ask for it first, and keeps its decoded image for as long as the store.
+`LocalMediaStore::with_image_memory_limit` also limits what all of a store's images take together:
+the decoded images it keeps, and while an image opens, its file and what decoding and converting
+it take. An image that would go past the limit fails as `media.too_large`. A store has no such
+limit unless one is set.
 
 The engine asks again on each frame that uses a source, to see whether its identity changed, so a
 store should resolve an opened source cheaply and let font, model and environment resolvers read

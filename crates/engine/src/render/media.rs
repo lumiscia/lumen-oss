@@ -2,7 +2,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     path::{Component, Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
+    sync::{Arc, Mutex, PoisonError, RwLock},
 };
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         Asset, AssetKind, AssetResolver, FfmpegAudioResolver, FfmpegResolverOptions,
         FfmpegVideoResolver, FileKind, FileResolver, FontResolver, ImageFileResolver,
         ImageResolver, MediaBindings, MediaIdentity, MediaStore, NoAssets, ResolvedMedia,
-        SourceChecker, TextSession, VideoFrameResolver,
+        SourceChecker, TextSession, VideoFrameResolver, image::ImageMemory,
     },
 };
 use anyhow::{Context, anyhow};
@@ -37,12 +37,13 @@ pub struct LocalMediaStore {
     pub(super) video_options: FfmpegResolverOptions,
     pub(super) gpu: GpuSettings,
     pub(super) render_scale: f32,
-    audios: RwLock<HashMap<String, Opened<FfmpegAudioResolver>>>,
-    images: RwLock<HashMap<String, Opened<ImageFileResolver>>>,
-    videos: RwLock<HashMap<String, Opened<FfmpegVideoResolver>>>,
+    audios: Resolvers<FfmpegAudioResolver>,
+    images: Resolvers<ImageFileResolver>,
+    videos: Resolvers<FfmpegVideoResolver>,
     /// The file each image source under the root resolved to, found once per store, so a store
     /// reads each image file as it was when it first opened it.
     image_paths: RwLock<HashMap<String, String>>,
+    image_memory: ImageMemory,
     fonts: FontCatalog,
     text: TextSession,
 }
@@ -78,10 +79,11 @@ impl LocalMediaStore {
             video_options,
             gpu: config.gpu.clone(),
             render_scale: config.render_scale,
-            audios: RwLock::new(HashMap::new()),
-            images: RwLock::new(HashMap::new()),
-            videos: RwLock::new(HashMap::new()),
+            audios: Resolvers::default(),
+            images: Resolvers::default(),
+            videos: Resolvers::default(),
             image_paths: RwLock::new(HashMap::new()),
+            image_memory: ImageMemory::new(u64::MAX),
             fonts,
             text: TextSession::default(),
         }
@@ -102,6 +104,15 @@ impl LocalMediaStore {
 
     pub fn assets(&self) -> &dyn AssetResolver {
         &*self.assets
+    }
+
+    /// Limits what the images this store has decoded, and the ones it is opening, take together to
+    /// `bytes`: each image's decoded samples, and while it opens its file and what decoding and
+    /// converting it take. An image that would take more fails as `media.too_large`. Without a
+    /// limit, each image is only held to the decoder's own limit.
+    pub fn with_image_memory_limit(mut self, bytes: u64) -> Self {
+        self.image_memory = ImageMemory::new(bytes);
+        self
     }
 
     /// Looks up each name `bindings` binds, as a source or a font family, at its file under the
@@ -191,7 +202,7 @@ impl LocalMediaStore {
         &self,
         source: &str,
         kind: AssetKind,
-        cache: &RwLock<HashMap<String, Opened<T>>>,
+        cache: &Resolvers<T>,
         open: impl FnOnce(&str) -> Result<T, MediaError>,
     ) -> Result<ResolvedMedia<Written<T>>, MediaError> {
         let (resolved, identity) = self.stored_source(source, kind)?;
@@ -203,6 +214,9 @@ impl LocalMediaStore {
 
 /// A file opened once per store, and its identity when it was opened.
 type Opened<T> = (MediaIdentity, Arc<T>);
+
+/// Each file's slot, which holds it once it has opened.
+type Resolvers<T> = RwLock<HashMap<String, Arc<Mutex<Option<Opened<T>>>>>>;
 
 /// A resolver of the file `resolved`, whose failures name `written`, the source as the composition
 /// wrote it, instead: a path in the media root or the asset store means nothing to a client, and
@@ -286,29 +300,31 @@ impl<T: AudioResolver> AudioResolver for Written<T> {
 }
 
 /// The resolver cached for the file `source`, opened with `open` if there is none, and named by
-/// `identity`, or else by what the file was just before. Concurrent first requests may each open
-/// one, but all of them get the one that was cached first.
+/// `identity`, or else by what the file was just before. Concurrent first requests wait for one
+/// open, and a failed open leaves the next request to try again.
 fn cached_resolver<T>(
-    cache: &RwLock<HashMap<String, Opened<T>>>,
+    cache: &Resolvers<T>,
     source: &str,
     identity: Option<MediaIdentity>,
     open: impl FnOnce() -> Result<T, MediaError>,
 ) -> Result<Opened<T>, MediaError> {
-    if let Some((identity, resolver)) = cache
+    let slot = cache
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .get(source)
-    {
+        .cloned();
+    let slot = slot.unwrap_or_else(|| {
+        let mut cache = cache.write().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(cache.entry(source.to_string()).or_default())
+    });
+    let mut opened = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((identity, resolver)) = &*opened {
         return Ok((identity.clone(), Arc::clone(resolver)));
     }
-
     let identity = identity.unwrap_or_else(|| MediaIdentity::of_file(source));
     let resolver = Arc::new(open()?);
-    let mut cache = cache.write().unwrap_or_else(PoisonError::into_inner);
-    let (identity, resolver) = cache
-        .entry(source.to_string())
-        .or_insert((identity, resolver));
-    Ok((identity.clone(), Arc::clone(resolver)))
+    *opened = Some((identity.clone(), Arc::clone(&resolver)));
+    Ok((identity, resolver))
 }
 
 impl std::fmt::Debug for LocalMediaStore {
@@ -346,7 +362,7 @@ impl SourceChecker for LocalMediaStore {
 impl MediaStore for LocalMediaStore {
     fn image(&self, source: &str) -> Result<ResolvedMedia<dyn ImageResolver>, MediaError> {
         let (identity, image) = self.opened(source, AssetKind::Image, &self.images, |file| {
-            ImageFileResolver::open(file.to_string())
+            ImageFileResolver::open_within(file, &self.image_memory)
         })?;
         Ok((identity, image))
     }
@@ -1023,27 +1039,60 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_first_requests_share_one_resolver() {
-        let cache = RwLock::new(HashMap::new());
-        let opened = std::sync::Barrier::new(2);
-        let open = || {
-            opened.wait();
-            Ok(())
+    fn concurrent_first_requests_share_one_open() {
+        let cache = Resolvers::default();
+        let opens = std::sync::atomic::AtomicUsize::new(0);
+        let started = std::sync::Barrier::new(2);
+        let request = || {
+            started.wait();
+            cached_resolver(&cache, "a.png", None, || {
+                opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                Ok(())
+            })
+            .unwrap()
+            .1
         };
 
         let (first, second) = std::thread::scope(|scope| {
-            let first = scope.spawn(|| cached_resolver(&cache, "a.png", None, open).unwrap().1);
-            let second = scope.spawn(|| cached_resolver(&cache, "a.png", None, open).unwrap().1);
+            let first = scope.spawn(request);
+            let second = scope.spawn(request);
             (first.join().unwrap(), second.join().unwrap())
         });
 
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(Arc::ptr_eq(
-            &first,
-            &cached_resolver(&cache, "a.png", None, || panic!("opened a cached source"))
-                .unwrap()
-                .1
-        ));
+        assert_eq!(opens.into_inner(), 1);
+    }
+
+    #[test]
+    fn an_image_memory_limit_counts_each_file_once_and_frees_a_failed_open() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        for (name, side) in [("small.png", 64), ("large.png", 1024), ("other.png", 1024)] {
+            image::RgbaImage::new(side, side).save(path(name)).unwrap();
+        }
+        let other = std::fs::read(path("other.png")).unwrap();
+        std::fs::write(path("truncated.png"), &other[..other.len() / 2]).unwrap();
+        let bindings = MediaBindings::try_from(HashMap::from([(
+            "hero".to_string(),
+            MediaBinding::File("other.png".to_string()),
+        )]))
+        .unwrap();
+        // Room for one large image and the small one, but not for two large ones.
+        let store = LocalMediaStore::new(root.path().to_path_buf(), &RenderConfig::default())
+            .with_bindings(bindings)
+            .with_image_memory_limit(6 << 20);
+
+        assert_eq!(
+            store.image("truncated.png").err().unwrap().code(),
+            "media.decode"
+        );
+        for source in ["large.png", "./large.png", "small.png", "large.png"] {
+            store.image(source).unwrap();
+        }
+        let error = store.image("hero").err().unwrap();
+        assert_eq!(error.code(), "media.too_large");
+        assert!(error.to_string().starts_with("image `hero`"), "{error}");
     }
 
     /// Stored media by id, where `talk` is the one video with sound.
