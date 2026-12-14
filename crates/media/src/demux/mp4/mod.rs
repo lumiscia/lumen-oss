@@ -101,6 +101,11 @@ pub fn open_movie(moov: &[u8], file_len: u64) -> Result<Movie> {
         };
         if is_video {
             track.rotation = rotation(header)?;
+            track.mp4_track_id = match header[0] {
+                0 => Some(u32::from_be_bytes(array(header, 12)?)),
+                1 => Some(u32::from_be_bytes(array(header, 20)?)),
+                _ => None,
+            };
         }
         let edit = edit(trak, movie_scale, scale)?;
         index(&mut track, table, file_len, edit.shift)?;
@@ -157,6 +162,10 @@ fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {
     }
     track.start = (track.start - origin).max(0);
     track.duration -= origin;
+    track.decode_start = track
+        .decode_start
+        .checked_sub(origin)
+        .ok_or(Error::Invalid("timestamp out of range"))?;
     for packet in &mut track.packets {
         packet.pts = packet
             .pts

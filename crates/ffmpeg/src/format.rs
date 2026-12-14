@@ -533,32 +533,151 @@ impl InputContext {
     }
 
     /// The presentation time of every sample in a stream, from the container's index, without
-    /// reading packets. An index holds decode times, so this is `None` unless the stream doesn't
-    /// reorder frames: its codec reports no delay and its first entry is its start time. It is also
-    /// `None` unless the index lists every sample, which a fragmented MP4's doesn't at open.
-    pub fn indexed_presentation_times(&self, stream_index: usize) -> Option<Vec<i64>> {
+    /// reading packets. It is `None` unless the index lists every sample, which a fragmented MP4's
+    /// doesn't at open. An index holds decode times, so a stream that reorders frames has times
+    /// only as [`Self::movie_presentation_times`] gives them. Otherwise the codec reports no delay,
+    /// no entry may be discarded, and the first entry must be the stream's start time.
+    /// An error means the original input position could not be restored. Reopen before reading.
+    pub fn indexed_presentation_times(&mut self, stream_index: usize) -> Result<Option<Vec<i64>>> {
+        // SAFETY: `self.ptr` is an open format context while `self` lives, `stream_index` is below
+        // its stream count, and entries are read only below the count FFmpeg reports for the stream.
         unsafe {
             if stream_index >= (*self.ptr).nb_streams as usize {
-                return None;
+                return Ok(None);
             }
             let stream = *(*self.ptr).streams.add(stream_index);
             let count = sys::avformat_index_get_entries_count(stream);
-            if (*(*stream).codecpar).video_delay != 0
-                || count <= 0
-                || i64::from(count) != (*stream).nb_frames
-            {
-                return None;
+            if count <= 0 || i64::from(count) != (*stream).nb_frames {
+                return Ok(None);
+            }
+            if (*(*stream).codecpar).video_delay != 0 {
+                return self.movie_presentation_times(stream, count);
             }
             let mut times = Vec::with_capacity(count as usize);
             for index in 0..count {
                 let entry = sys::avformat_index_get_entry(stream, index);
                 if entry.is_null() || (*entry).flags() & sys::AVINDEX_DISCARD_FRAME != 0 {
-                    return None;
+                    return Ok(None);
                 }
                 times.push((*entry).timestamp);
             }
-            (times.first() == Some(&(*stream).start_time)).then_some(times)
+            Ok((times.first() == Some(&(*stream).start_time)).then_some(times))
         }
+    }
+
+    /// The packet times of a reordered H.264 stream in an MP4 or MOV, as FFmpeg's `mov` demuxer
+    /// sets them: each index entry's decode time plus its sample's composition offset. The offsets
+    /// come from the `lumen_media` reader of the `moov` box, read through this input's own I/O,
+    /// whose position and status are then put back. They are used only when the reader's samples
+    /// are the stream's `count` entries, at the same bytes and in the same order, so the demuxer
+    /// pairs each entry with its sample's offset. A negative offset makes the demuxer shift its
+    /// decode times, so it gives `None`.
+    fn movie_presentation_times(
+        &mut self,
+        stream: *mut sys::AVStream,
+        count: i32,
+    ) -> Result<Option<Vec<i64>>> {
+        use lumen_media::demux::{Indexer, Indexing};
+        // The `moov` bytes and reads one index may take. A track of a million samples fits.
+        const MAX_BYTES: u64 = 32 << 20;
+        const MAX_READS: usize = 32;
+
+        // SAFETY: `stream` is one of this open context's streams, whose parameters are set at
+        // open, and the context's I/O is either null or open while the context is.
+        let (codec, time_base, track_id, pb) = unsafe {
+            (
+                (*(*stream).codecpar).codec_id,
+                (*stream).time_base,
+                (*stream).id,
+                (*self.ptr).pb,
+            )
+        };
+        // SAFETY: as above.
+        let seekable =
+            unsafe { pb.as_ref() }.is_some_and(|io| io.seekable & sys::AVIO_SEEKABLE_NORMAL != 0);
+        if codec != sys::AVCodecID::AV_CODEC_ID_H264
+            || !self.demuxer().starts_with("mov,")
+            || track_id <= 0
+            || time_base.num != 1
+            || !seekable
+        {
+            return Ok(None);
+        }
+        // SAFETY: `pb` is a seekable open I/O context. A zero `SEEK_CUR` seek reports its position
+        // without moving it.
+        let (position, eof_reached, error) = unsafe {
+            let position = sys::avio_seek(pb, 0, libc::SEEK_CUR);
+            (position, (*pb).eof_reached, (*pb).error)
+        };
+        if position < 0 {
+            return Ok(None);
+        }
+        let read_movie = || {
+            // SAFETY: `pb` is the open, seekable context checked above.
+            let size = unsafe { sys::avio_size(pb) };
+            let mut indexer = Indexer::new(u64::try_from(size).ok()?);
+            let mut budget = MAX_BYTES;
+            for _ in 0..MAX_READS {
+                budget = budget.checked_sub(indexer.needed())?;
+                let at = i64::try_from(indexer.position()).ok()?;
+                let len = i32::try_from(indexer.needed()).ok()?;
+                let mut data = vec![0; len as usize];
+                // SAFETY: `pb` is a seekable open I/O context, and `data` holds `len` bytes.
+                let read = unsafe {
+                    sys::avio_seek(pb, at, libc::SEEK_SET) == at
+                        && sys::avio_read(pb, data.as_mut_ptr(), len) == len
+                };
+                if !read {
+                    return None;
+                }
+                match indexer.feed(&data).ok()? {
+                    Indexing::More(next) => indexer = next,
+                    Indexing::Done(movie) => return Some(movie),
+                }
+            }
+            None
+        };
+        let movie = read_movie();
+        // SAFETY: as above. The demuxer seeks to each sample before reading it, and this puts back
+        // the position, end-of-file flag and error code that it reads between packets.
+        unsafe {
+            if sys::avio_seek(pb, position, libc::SEEK_SET) != position {
+                return Err(crate::FfmpegError::new(
+                    "avio_seek",
+                    "could not restore input after reading the movie index",
+                )
+                .with_path(self.path.clone()));
+            }
+            ((*pb).eof_reached, (*pb).error) = (eof_reached, error);
+        }
+        Ok(movie.and_then(|movie| {
+            let track = movie.video;
+            if track.mp4_track_id != Some(track_id as u32)
+                || i64::from(time_base.den) != i64::from(track.timescale)
+                || track.packets.len() != count as usize
+            {
+                return None;
+            }
+            let mut decode = track.decode_start;
+            let mut times = Vec::with_capacity(track.packets.len());
+            for (index, packet) in (0..count).zip(&track.packets) {
+                // SAFETY: `index` is below the stream's entry count, and nothing here changes the index.
+                let entry = unsafe { sys::avformat_index_get_entry(stream, index).as_ref() }?;
+                let offset = packet.pts.checked_sub(decode)?;
+                decode = decode.checked_add(packet.duration.into())?;
+                let bytes = (
+                    u64::try_from(entry.pos).ok()?,
+                    u64::try_from(entry.size()).ok()?,
+                );
+                if bytes != (packet.bytes.start, packet.bytes.end - packet.bytes.start)
+                    || offset < 0
+                {
+                    return None;
+                }
+                times.push(entry.timestamp.checked_add(offset)?);
+            }
+            Some(times)
+        }))
     }
 
     /// Whether the stream has a separate VP8 or VP9 alpha layer. Its pixel format doesn't show one,
