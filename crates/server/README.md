@@ -339,6 +339,8 @@ baseline, not a hardware performance target.
 |                                   | `LUMEN_VIDEO_ENCODER`                 | platform default            | Encoder name, used when the render options name none.                                                                   |
 |                                   | `LUMEN_HARDWARE_DECODE`               |                             | `1`, `true`, `yes` or `on` turns GPU video decode on, and any other value turns it off.                                 |
 
+Linux workers built with `cargo build --release -p lumen-server --features pipeline-cache` can use the same read-only [Vulkan pipeline seed and deployment settings](../cli/README.md#vulkan-pipeline-seeds) as the CLI.
+
 ## Development
 
 ```bash

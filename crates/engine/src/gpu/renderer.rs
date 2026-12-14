@@ -211,7 +211,7 @@ impl GpuCompositionRenderer {
 
     pub fn from_renderer(renderer: lumen_gpu::Renderer) -> Self {
         Self {
-            graph: FrameGraph::new(renderer.device.clone(), renderer.queue.clone()),
+            graph: FrameGraph::new(&renderer),
             renderer,
             text_atlas: Arc::new(Mutex::new(lumen_text::GlyphAtlas::new(
                 super::types::TEXT_ATLAS_SIZE,

@@ -66,6 +66,15 @@ impl Renderer {
         requirement: VideoRequirement,
         settings: &GpuSettings,
     ) -> Result<(Self, VulkanVideoDevice)> {
+        settings
+            .open(async |settings| Self::open_video_device(requirement, settings).await)
+            .await
+    }
+
+    async fn open_video_device(
+        requirement: VideoRequirement,
+        settings: &GpuSettings,
+    ) -> Result<(Self, VulkanVideoDevice)> {
         let mut instance_desc = settings.instance_descriptor();
         instance_desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(instance_desc);
@@ -75,17 +84,20 @@ impl Renderer {
             .context("no Vulkan wgpu adapter")?;
         let adapter_info = adapter.get_info();
         let limits = adapter.limits();
+        let required_features = settings.required_features(&adapter);
 
         let (open_device, queue_families) = {
             let hal_adapter = unsafe { adapter.as_hal::<wgpu_hal::api::Vulkan>() }
                 .context("wgpu adapter is not using the Vulkan backend")?;
-            open_video_device(&hal_adapter, requirement, &limits)?
+            open_video_device(&hal_adapter, requirement, &limits, required_features)?
         };
+        // SAFETY: The device was opened on this adapter with the same limits and features.
         let (device, queue) = unsafe {
             adapter.create_device_from_hal(
                 open_device,
                 &wgpu::DeviceDescriptor {
                     required_limits: limits,
+                    required_features,
                     ..Default::default()
                 },
             )
@@ -186,6 +198,7 @@ fn open_video_device(
     adapter: &wgpu_hal::vulkan::Adapter,
     requirement: VideoRequirement,
     limits: &wgpu::Limits,
+    required_features: wgpu::Features,
 ) -> Result<(
     wgpu_hal::OpenDevice<wgpu_hal::api::Vulkan>,
     VideoQueueFamilies,
@@ -376,9 +389,11 @@ fn open_video_device(
             args.create_info.p_next = (&raw const av1_encode).cast();
         }
     });
+    // SAFETY: Features and limits come from this adapter. The callback preserves wgpu's
+    // queues, and the priorities and feature structs live through device creation.
     let open_device = unsafe {
         adapter.open_with_callback(
-            wgpu::Features::empty(),
+            required_features,
             limits,
             &wgpu::MemoryHints::default(),
             Some(callback),

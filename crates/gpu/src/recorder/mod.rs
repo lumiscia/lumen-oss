@@ -284,6 +284,8 @@ pub struct RecorderStats {
 }
 
 pub struct Recorder {
+    #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+    pipeline_cache: Option<wgpu::PipelineCache>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     frame: u64,
@@ -317,11 +319,35 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Records on the renderer's device with its cache of built-in pipelines.
+    pub fn for_renderer(renderer: &crate::Renderer) -> Self {
+        let recorder = Self::new(renderer.device.clone(), renderer.queue.clone());
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        let recorder = Self {
+            pipeline_cache: renderer.pipeline_cache.clone(),
+            ..recorder
+        };
+        recorder
+    }
+
+    fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+        {
+            self.pipeline_cache.as_ref()
+        }
+        #[cfg(not(all(target_os = "linux", feature = "pipeline-cache")))]
+        {
+            None
+        }
+    }
+
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let limits = device.limits();
         Self {
             device,
             queue,
+            #[cfg(all(target_os = "linux", feature = "pipeline-cache"))]
+            pipeline_cache: None,
             frame: 0,
             entries: Vec::new(),
             free_slots: Vec::new(),
