@@ -840,7 +840,6 @@ impl MediaStore for Fixture {
     }
 }
 
-// free-fn: the failure each of `Fixture`'s resolving methods gives a source it lacks.
 fn missing(source: &str) -> MediaError {
     MediaError::source_not_found(source, "the bench has no such media")
 }

@@ -891,7 +891,6 @@ fn load(
     })
 }
 
-// free-fn: Both node construction and connection collect errors before a template is complete.
 fn in_template<T>(
     name: &str,
     errors: &mut Vec<LumenError>,

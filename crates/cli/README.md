@@ -214,7 +214,7 @@ A fresh GPU sandbox can start with the built-in pipelines a typical job uses. Ge
 ```sh
 cargo build --release -p lumen-cli --features pipeline-cache
 cargo run --release -p lumen-engine --features pipeline-cache,3d --example pipeline_cache -- \
-  lumen.cache crates/bench/compare/turned-copies.json
+  lumen.cache path/to/composition.json
 sha256sum lumen.cache
 ```
 

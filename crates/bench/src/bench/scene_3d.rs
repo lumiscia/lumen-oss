@@ -509,7 +509,6 @@ impl MediaStore for Scene3dMedia {
     }
 }
 
-// free-fn: the failure each of `Scene3dMedia`'s resolving methods gives a source it lacks.
 fn missing(source: &str) -> MediaError {
     MediaError::source_not_found(source, "not benchmark media")
 }

@@ -583,7 +583,6 @@ impl FontResolver for TestFont {
     }
 }
 
-// free-fn: the failure each of `TestMedia`'s resolving methods gives a source it lacks.
 fn missing(source: &str) -> MediaError {
     MediaError::source_not_found(source, "not registered")
 }

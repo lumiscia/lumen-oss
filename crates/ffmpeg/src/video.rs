@@ -544,7 +544,7 @@ impl VideoDecoder {
         };
         let codec = match (alpha_decoder, config.mode) {
             (Some(decoder), _) => decoder,
-            (None, DecodeMode::Cpu) => InputContext::find_decoder(codec_id)?,
+            (None, DecodeMode::Cpu) => ffi::find_decoder(codec_id)?,
             (None, DecodeMode::Gpu(backend)) => {
                 find_hardware_decoder(codec_id, stable_codec, backend)?
             }

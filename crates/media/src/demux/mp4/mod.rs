@@ -13,7 +13,7 @@
 use super::{Error, Movie, Result, Track, array, rescale};
 use boxes::{box_header, children, find, get};
 use description::{describe, rotation, timescale};
-use index::{edit, index};
+use index::{edit, for_each_sample, index, sample_count};
 
 pub use index::Sample;
 
@@ -159,7 +159,6 @@ fn shift_origin(track: &mut Track, origin: i64) -> Result<()> {
     Ok(())
 }
 
-// free-fn: `open_movie` and `TrackSamples::read` unwrap the `moov` box alike.
 /// The payload of a whole `moov` box, header included.
 fn moov_payload(moov: &[u8]) -> Result<&[u8]> {
     let (kind, start, size) = box_header(moov, moov.len() as u64)?;
@@ -226,8 +225,8 @@ impl TrackSamples {
         if offset_tables > 1 {
             return Err(Error::Invalid("several ctts boxes"));
         }
-        let mut list = Vec::with_capacity(Sample::count(table, file_len)?);
-        Sample::each(table, file_len, |sample| {
+        let mut list = Vec::with_capacity(sample_count(table, file_len)?);
+        for_each_sample(table, file_len, |sample| {
             list.push(sample);
             Ok(())
         })?;
