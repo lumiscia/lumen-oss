@@ -1,6 +1,6 @@
 {
   "name": "@lumiscia/lumen-preview",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Browser preview runtime, media bridge and WebAssembly renderer for Lumen compositions, with a Node adapter.",
   "keywords": [
     "gpu",
