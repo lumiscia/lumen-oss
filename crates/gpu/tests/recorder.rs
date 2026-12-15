@@ -20,22 +20,45 @@ fn setup() -> (MutexGuard<'static, Renderer>, Recorder) {
 /// A runtime program writing `value` to the red channel of texel `x`, so a pass that ran another
 /// program shows it.
 fn program_writing(recorder: &mut Recorder, value: u32, x: u32) -> ProgramRef {
+    queue_writing(recorder, value, x, 0).expect("program")
+}
+
+/// [`program_writing`], queued with `tag` when the recorder batches programs.
+fn queue_writing(
+    recorder: &mut Recorder,
+    value: u32,
+    x: u32,
+    tag: u64,
+) -> Result<ProgramRef, FrameError> {
+    recorder.dynamic_compute_program(
+        "test",
+        u64::from(value) << 32 | u64::from(x),
+        || {
+            format!(
+                "@group(0) @binding(0) var output: texture_storage_2d<rgba8unorm, write>;\n\
+                 @compute @workgroup_size(1) fn cs_main() {{\n\
+                   textureStore(output, vec2<i32>({x}, 0), vec4<f32>({value}.0 / 255.0, 0.0, 0.0, 1.0));\n\
+                 }}"
+            )
+        },
+        "cs_main",
+        LAYOUT,
+        tag,
+    )
+}
+
+/// A runtime program that doesn't compile, queued with `tag`.
+fn queue_broken(recorder: &mut Recorder, hash: u64, tag: u64) -> ProgramRef {
     recorder
         .dynamic_compute_program(
-            "test",
-            u64::from(value) << 32 | u64::from(x),
-            || {
-                format!(
-                    "@group(0) @binding(0) var output: texture_storage_2d<rgba8unorm, write>;\n\
-                     @compute @workgroup_size(1) fn cs_main() {{\n\
-                       textureStore(output, vec2<i32>({x}, 0), vec4<f32>({value}.0 / 255.0, 0.0, 0.0, 1.0));\n\
-                     }}"
-                )
-            },
+            "broken",
+            hash,
+            || "@compute @workgroup_size(1) fn cs_main() { let x: u32 = 1.5; }".to_owned(),
             "cs_main",
             LAYOUT,
+            tag,
         )
-        .expect("program")
+        .expect("queued")
 }
 
 /// Submits the frame and returns the red channel of `size` texels of `target`.
@@ -671,6 +694,100 @@ fn batched_static_programs_compile_together_and_share_modules() {
 }
 
 #[test]
+fn batched_runtime_programs_compile_together_once_per_source() {
+    let (renderer, mut recorder) = setup();
+    let size = Size::new(3, 1);
+    let usage = TextureDesc::storage(size, FORMAT).usage;
+
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let first = queue_writing(&mut recorder, 11, 0, 0).expect("queue first");
+    let again = queue_writing(&mut recorder, 11, 0, 1).expect("queue first again");
+    assert_eq!(first, again);
+    let second = queue_writing(&mut recorder, 22, 1, 2).expect("queue second");
+    let third = recorder
+        .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+        .expect("queue third");
+    assert_eq!(recorder.program_count(), 0);
+    recorder.finish_program_batch().expect("compile batch");
+    assert_eq!(recorder.stats().programs_created, 3);
+    assert_eq!(recorder.stats().shader_modules_created, 3);
+
+    let target = recorder.acquire(size, FORMAT, usage);
+    for program in [first, second, third] {
+        recorder.compute(program, &[(0, Res::Tex(target))], WHOLE);
+    }
+    assert_eq!(
+        submit_and_read(&renderer, &mut recorder, target, size),
+        [11, 22, 42]
+    );
+
+    // The next batch finds them all.
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    assert_eq!(
+        queue_writing(&mut recorder, 22, 1, 0).expect("cached"),
+        second
+    );
+    recorder.finish_program_batch().expect("nothing to compile");
+    assert_eq!(recorder.stats().programs_created, 3);
+}
+
+#[test]
+fn a_runtime_program_failing_in_a_batch_names_its_tag_and_keeps_the_rest() {
+    let (renderer, mut recorder) = setup();
+    let size = Size::new(3, 1);
+    let usage = TextureDesc::storage(size, FORMAT).usage;
+
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    let valid = queue_writing(&mut recorder, 33, 0, 10).expect("queue valid");
+    let builtin = recorder
+        .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+        .expect("queue built-in");
+    queue_broken(&mut recorder, 1, 11);
+    queue_broken(&mut recorder, 2, 12);
+    let target = recorder.acquire(size, FORMAT, usage);
+    recorder.compute(builtin, &[(0, Res::Tex(target))], WHOLE);
+    let error = recorder
+        .finish_program_batch()
+        .expect_err("a shader that doesn't compile");
+    // The first queued failure, whichever thread finished first.
+    assert_eq!(error.tag, Some(11), "{error}");
+    assert_eq!(recorder.pass_count(), 0);
+    assert_eq!(recorder.program_count(), 2);
+    assert_eq!(recorder.stats().programs_created, 2);
+    assert_eq!(recorder.stats().shader_modules_created, 2);
+
+    // What built is found again rather than compiled, and the failed source compiles anew.
+    recorder.begin_frame();
+    recorder.begin_program_batch();
+    assert_eq!(
+        queue_writing(&mut recorder, 33, 0, 0).expect("cached"),
+        valid
+    );
+    assert_eq!(
+        recorder
+            .compute_program("third", SECOND_SHADER, "write_third", LAYOUT)
+            .expect("cached built-in"),
+        builtin
+    );
+    queue_broken(&mut recorder, 2, 13);
+    let error = recorder.finish_program_batch().expect_err("still broken");
+    assert_eq!(error.tag, Some(13), "{error}");
+    assert_eq!(recorder.stats().programs_created, 2);
+
+    recorder.begin_frame();
+    let target = recorder.acquire(size, FORMAT, usage);
+    recorder.compute(valid, &[(0, Res::Tex(target))], WHOLE);
+    recorder.compute(builtin, &[(0, Res::Tex(target))], WHOLE);
+    assert_eq!(
+        submit_and_read(&renderer, &mut recorder, target, size),
+        [33, 0, 42]
+    );
+}
+
+#[test]
 fn a_failed_or_aborted_program_batch_rolls_back_cleanly() {
     let (renderer, mut recorder) = setup();
     let size = Size::new(3, 1);
@@ -691,7 +808,7 @@ fn a_failed_or_aborted_program_batch_rolls_back_cleanly() {
     assert_eq!(recorder.stats().shader_modules_created, 0);
 
     // A batch with a valid shader and a missing entry point fails cleanly on worker threads
-    // without panicking, and rolls back every queued slot.
+    // without panicking, keeping the valid program and dropping the broken one with its module.
     recorder.begin_frame();
     recorder.begin_program_batch();
     let _ = recorder
@@ -700,10 +817,13 @@ fn a_failed_or_aborted_program_batch_rolls_back_cleanly() {
     let _ = recorder
         .compute_program("broken", ENTRIES_SHADER, "missing", LAYOUT)
         .expect("queue broken");
-    assert!(recorder.finish_program_batch().is_err());
-    assert_eq!(recorder.program_count(), 0);
-    assert_eq!(recorder.stats().programs_created, 0);
-    assert_eq!(recorder.stats().shader_modules_created, 0);
+    let error = recorder
+        .finish_program_batch()
+        .expect_err("missing entry point");
+    assert_eq!(error.tag, None);
+    assert_eq!(recorder.program_count(), 1);
+    assert_eq!(recorder.stats().programs_created, 1);
+    assert_eq!(recorder.stats().shader_modules_created, 1);
 
     // Subsequent valid batch on the same recorder still works.
     recorder.begin_frame();

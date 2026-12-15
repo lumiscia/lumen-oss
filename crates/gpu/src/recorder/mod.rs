@@ -39,7 +39,7 @@ pub struct Dispatch {
 }
 
 /// Why the recorder failed a frame.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum FrameError {
     /// The frame recorded more data than the device's buffers hold.
     TooLarge(String),
@@ -57,6 +57,28 @@ impl std::fmt::Display for FrameError {
 }
 
 impl std::error::Error for FrameError {}
+
+/// Why a program batch failed: the error of the first queued program that failed to build, with
+/// the tag it was queued with when it was built from runtime source.
+#[derive(Debug)]
+pub struct ProgramError {
+    pub tag: Option<u64>,
+    pub error: FrameError,
+}
+
+impl std::fmt::Display for ProgramError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for ProgramError {}
+
+impl From<ProgramError> for FrameError {
+    fn from(error: ProgramError) -> Self {
+        error.error
+    }
+}
 
 /// Bytes of pooled textures kept before unused ones are dropped regardless of age.
 pub const DEFAULT_POOL_BUDGET_BYTES: u64 = 384 << 20;
@@ -304,7 +326,7 @@ pub struct Recorder {
     /// Programs of `'static` shaders by their source. A `'static` shader isn't guaranteed one
     /// address, so a second key for the same program finds it here.
     static_shaders: foldhash::HashMap<&'static str, StaticShader>,
-    /// Whether `'static` program misses queue into `pending_programs` to compile in parallel at
+    /// Whether program misses queue into `pending_programs` to compile in parallel at
     /// [`Self::finish_program_batch`].
     batching_programs: bool,
     pending_programs: Vec<PendingProgram>,

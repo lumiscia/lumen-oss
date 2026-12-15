@@ -467,7 +467,15 @@ impl GpuCompositionRenderer {
         composition: &Composition,
         output_format: lumen_gpu::wgpu::TextureFormat,
     ) -> crate::Result<()> {
-        self.reset_recorded(output_format);
+        // Compiling the composition the frames are recorded for again keeps what they built, such
+        // as its runtime shaders' programs.
+        if self.output_format == output_format
+            && self.graph.fingerprint() == Some(composition.fingerprint())
+        {
+            self.abandon_open_frame();
+        } else {
+            self.reset_recorded(output_format);
+        }
         self.graph.prepare(composition, output_format)
     }
 

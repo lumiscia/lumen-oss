@@ -163,6 +163,12 @@ impl RenderSession {
     /// device takes, or closes it when the budget has too little room to spare for it.
     pub(super) fn keep(&mut self, mut held: HeldRenderer) {
         held.renderer.release_keeping_programs();
+        // Lets wgpu free the pipelines of dropped runtime shaders now rather than at the next use.
+        let _ = held
+            .renderer
+            .gpu_renderer()
+            .device
+            .poll(lumen_gpu::wgpu::PollType::Poll);
         held.reserve_only_renderer();
         if held.devices.idle() {
             self.kept = Some(held);

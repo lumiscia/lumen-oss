@@ -260,6 +260,8 @@ pub(crate) struct Programs<'a> {
     output_format: wgpu::TextureFormat,
     /// The outputs of the node building its programs that its graph reads.
     reads: OutputSet,
+    /// The node of each runtime shader asked for, by the tag its program was queued with.
+    shader_nodes: Vec<NodeId>,
 }
 
 impl Programs<'_> {
@@ -322,7 +324,9 @@ impl Programs<'_> {
             .st
             .shaders
             .cached_shader(self.st.tick, key, inputs, build)?;
-        dynamic_program(self.rec, node, label, &shader)?;
+        let tag = self.shader_nodes.len() as u64;
+        self.shader_nodes.push(node);
+        dynamic_program(self.rec, tag, node, label, &shader)?;
         Ok(shader)
     }
 }
@@ -345,9 +349,11 @@ pub(crate) type ShaderParts = (
 );
 
 /// The program of `node`'s shader. The source is the composition's, so a shader the device
-/// refuses is the node's failure rather than the device's.
+/// refuses is the node's failure rather than the device's. In a program batch it compiles at
+/// `finish_program_batch`, whose failure names `tag`.
 fn dynamic_program(
     rec: &mut Recorder,
+    tag: u64,
     node: NodeId,
     label: &str,
     shader: &CachedShader,
@@ -358,14 +364,29 @@ fn dynamic_program(
         || shader.assembled.to_string(),
         "cs_main",
         &shader.layout,
+        tag,
     )
-    .map_err(|error| {
-        RenderError::evaluating::<crate::node::processing::wgsl_shader::WgslShader>(
-            node,
-            error.to_string(),
-        )
-        .into()
-    })
+    .map_err(|error| shader_error(node, &error))
+}
+
+fn shader_error(node: NodeId, error: &lumen_gpu::FrameError) -> LumenError {
+    RenderError::evaluating::<crate::node::processing::wgsl_shader::WgslShader>(
+        node,
+        error.to_string(),
+    )
+    .into()
+}
+
+/// The error for a program batch that failed: the shader's node's, placed in its template, for a
+/// runtime shader `locate` finds by its tag, and the recorder's otherwise.
+fn program_batch_error<'t>(
+    error: lumen_gpu::ProgramError,
+    locate: impl FnOnce(u64) -> Option<(NodeId, Option<&'t str>)>,
+) -> LumenError {
+    match error.tag.and_then(locate) {
+        Some((node, template)) => in_scene(shader_error(node, &error.error), template),
+        None => gpu_error(error.error),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -543,6 +564,7 @@ impl FrameGraph {
                 retention: Retention::default(),
                 depth: crate::scope::Depth::default(),
                 text_uploads: TextUploads::default(),
+                shader_nodes: Vec::new(),
                 text_atlas,
                 atlas_texture: &mut *atlas_texture,
                 #[cfg(feature = "ffmpeg")]
@@ -555,6 +577,7 @@ impl FrameGraph {
             let output = cx.scope.output;
             let raster = cx.input(output.into());
             let text_uploads = cx.text_uploads;
+            let shader_nodes = cx.shader_nodes;
             // A font loaded during the walk may have changed what it measured.
             if font_generation(media) == generation {
                 let raster = match raster {
@@ -564,7 +587,12 @@ impl FrameGraph {
                         return Err(error);
                     }
                 };
-                self.recorder.finish_program_batch().map_err(gpu_error)?;
+                self.recorder.finish_program_batch().map_err(|error| {
+                    program_batch_error(error, |tag| {
+                        let &(node, scene) = shader_nodes.get(usize::try_from(tag).ok()?)?;
+                        Some((node, composition.template_name(scene)))
+                    })
+                })?;
                 self.resolve(raster)?;
                 let captured = std::mem::take(&mut self.state.pending_captures);
                 self.state.captures.extend(captured);
@@ -657,17 +685,29 @@ impl FrameGraph {
             st: &mut self.state,
             output_format,
             reads: OutputSet::default(),
+            shader_nodes: Vec::new(),
         };
+        // The template of each of `programs.shader_nodes`.
+        let mut shader_templates = Vec::new();
         let walked = composition.try_for_each_recorded_node(|template, graph, node| {
             programs.reads = reads_of(graph, node);
-            node.programs(&mut programs)
-                .map_err(|error| in_scene(error, template))
+            let built = node
+                .programs(&mut programs)
+                .map_err(|error| in_scene(error, template));
+            shader_templates.resize(programs.shader_nodes.len(), template);
+            built
         });
+        let shader_nodes = programs.shader_nodes;
         if let Err(error) = walked {
             self.recorder.abort_program_batch();
             return Err(error);
         }
-        self.recorder.finish_program_batch().map_err(gpu_error)?;
+        self.recorder.finish_program_batch().map_err(|error| {
+            program_batch_error(error, |tag| {
+                let index = usize::try_from(tag).ok()?;
+                Some((*shader_nodes.get(index)?, shader_templates[index]))
+            })
+        })?;
         Ok(())
     }
 
@@ -846,6 +886,11 @@ impl FrameGraph {
         self.held.clear();
     }
 
+    /// The fingerprint of the composition recorded for since the last `reset`.
+    pub(crate) fn fingerprint(&self) -> Option<u64> {
+        self.state.fingerprint
+    }
+
     /// Frees everything recording holds, as `reset` alone keeps its pool and programs for the next
     /// composition.
     pub(crate) fn release(&mut self) {
@@ -971,6 +1016,8 @@ pub(crate) struct FrameCx<'a> {
     /// How many nodes that count towards the depth limit the walk is recording inside.
     depth: crate::scope::Depth,
     pub(crate) text_uploads: TextUploads,
+    /// The node and scene of each runtime shader recorded, by the tag its program was queued with.
+    shader_nodes: Vec<(NodeId, SceneId)>,
     text_atlas: &'a Arc<Mutex<lumen_text::GlyphAtlas>>,
     atlas_texture: &'a mut Option<Arc<wgpu::Texture>>,
     #[cfg(feature = "ffmpeg")]

@@ -562,3 +562,66 @@ fn a_shader_projects_through_the_camera_of_its_scene() {
         ),
     ]);
 }
+
+#[test]
+fn shaders_that_fail_together_report_the_first_recorded_and_keep_what_built() {
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    let media = TestMedia::default();
+    // Picked by expressions, so each frame's batch compiles them together.
+    let broken = |value: &str| format!("='{}'", fill_shader(&format!("vec4<f32>({value}")));
+    let valid = format!("='{}'", fill_shader("vec4<f32>(0.5)"));
+    let shader = |id: u32, source: &str| json!({ "id": id, "type": "wgsl_shader", "in": { "source": id - 1 }, "params": { "shader": source } });
+    let composition = Composition::from(scene(
+        (8, 4),
+        json!([
+            background(1, BLACK),
+            shader(2, &broken("1.0")),
+            shader(3, &valid),
+            shader(4, &broken("0.0")),
+        ]),
+    ));
+    for attempt in 0..3 {
+        let before = renderer.created_program_count();
+        let error = renderer
+            .render(&composition, 0.0, &media, RenderTarget::Owned)
+            .expect_err("two shaders don't compile");
+        assert_eq!(error.code(), "render.node_evaluation", "{error}");
+        let message = error.to_string();
+        assert!(
+            message.contains("node 2") && !message.contains("node 4"),
+            "attempt {attempt}: {message}"
+        );
+        // The built-in programs and the valid shader are kept, and only the first attempt builds
+        // them.
+        let created = renderer.created_program_count() - before;
+        if attempt == 0 {
+            assert!(created >= 2, "{created} programs built");
+        } else {
+            assert_eq!(created, 0, "attempt {attempt}");
+        }
+    }
+}
+
+#[test]
+fn compiling_a_composition_again_builds_no_shader_again() {
+    let gpu = gpu();
+    let mut renderer = gpu.renderer();
+    let media = TestMedia::default();
+    let composition = Composition::from(shader_scene(
+        &fill_shader("vec4<f32>(0.25, 0.5, 0.75, 1.0)"),
+        json!({}),
+        &[BLACK],
+    ));
+    renderer.compile(&composition).expect("compile");
+    let created = renderer.created_program_count();
+    assert!(created > 0);
+    renderer.compile(&composition).expect("compile again");
+    assert_eq!(renderer.created_program_count(), created);
+    let frame = render(&mut renderer, &composition, 0.0, &media);
+    assert_eq!(frame.rgba[..4], [137, 188, 225, 255]);
+    renderer
+        .compile(&composition)
+        .expect("compile after a frame");
+    assert_eq!(renderer.created_program_count(), created);
+}
