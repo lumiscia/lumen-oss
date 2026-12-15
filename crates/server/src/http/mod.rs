@@ -25,8 +25,8 @@ use lumen_server_api::{Method, OPERATIONS};
 use self::{
     auth::require_token,
     media::{
-        complete_multipart, create_media, create_url_media, delete_media, get_content, get_media,
-        put_content, put_part, start_multipart,
+        complete_multipart, create_media, create_media_batch, create_url_media, delete_media,
+        get_content, get_media, put_content, put_part, start_multipart,
     },
     routes::{
         cancel_render, check_render, create_render, get_render, get_render_artifact, health,
@@ -324,6 +324,7 @@ fn router(state: AppState) -> Router {
     .serve("renderSocket", render_socket)
     .serve("getRenderArtifact", get_render_artifact)
     .serve("createMedia", create_media)
+    .serve("createMediaBatch", create_media_batch)
     .serve("createMediaFromUrl", create_url_media)
     .serve("getMedia", get_media)
     .serve("deleteMedia", delete_media)

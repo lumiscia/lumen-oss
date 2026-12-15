@@ -5,12 +5,12 @@ use crate::{
     gpu::{CudaNvencTarget, CudaNvencTargetPool, RenderTarget},
 };
 use anyhow::anyhow;
-use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
+use lumen_ffmpeg::{AudioPacketEncoder, BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
 
 use super::{Error, RenderTiming, encode_failed, gpu_texture_encoder, poll, timed};
 use crate::render::{
     device_budget::DeviceReservation,
-    job::{HeldRenderer, Job, RendererOpen},
+    job::{FrameJob, HeldRenderer, RendererOpen},
 };
 
 pub(in crate::render) struct CudaTarget {
@@ -50,6 +50,7 @@ impl CudaTarget {
             candidate,
             depth,
             GpuBackend::Cuda,
+            &renderer.timing.encoder_open,
             |config| config.cuda_ordinal = Some(pool.cuda_ordinal()),
         )?;
         Ok((
@@ -64,17 +65,17 @@ impl CudaTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        job: &mut Job,
+        job: &mut FrameJob,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
-        let renderer = &mut job.renderer;
+        let renderer = &mut *job.renderer;
         timed(&mut timing.render, || {
             renderer.render(
                 job.composition,
                 frame,
-                &job.media,
+                job.media,
                 RenderTarget::External(self.target.external_texture()),
             )
         })
@@ -94,6 +95,10 @@ impl CudaTarget {
                 .write_gpu_frame(&self.target.video_input(&frame_ref))
                 .map_err(|err| encode_failed(format!("encode failed at frame {frame}: {err}")))
         })
+    }
+
+    pub(super) fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        self.encoder.take_audio_encoder()
     }
 
     pub(super) fn into_encoder(self) -> MuxedEncoder {

@@ -180,7 +180,7 @@ impl<'a> ImageRender<'a> {
             None => Box::new(self.frames.clone()),
         };
         let total_frames = frames.len() as u32;
-        let mut timing = RenderTiming::default();
+        let mut timing = self.job.open_timing;
         let job = &mut self.job;
         let output_size = job.renderer.output_size(job.composition);
         let mut ring = ReadbackRing::for_frames(

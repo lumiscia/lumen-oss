@@ -1381,3 +1381,113 @@ fn a_session_lends_its_vulkan_video_renderer_to_renders_it_opens() {
     assert_eq!(encode(&mut session).unwrap(), "zero_copy");
     assert_eq!(session.created_programs(), programs);
 }
+
+#[test]
+fn a_video_reports_its_open_and_compile_time_and_finalizes_after_its_frames() {
+    let setup = Setup::new();
+    let scratch = tempfile::tempdir().unwrap();
+    let composition = ramp(true);
+    let output = setup.temp.path().join("out.mp4");
+    let mut session = RenderSession::new(Default::default());
+    let encode = |session: &mut RenderSession| {
+        let render = session
+            .open_video(
+                &composition,
+                LocalMediaStore::new(setup.media.path().to_path_buf(), &RenderConfig::default()),
+                &RendererConfig::default(),
+                VideoEncoderChoice::single("libx264", EncoderQuality::default()),
+                &output,
+                &video(range(Some(24), Some(48))),
+                CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(render.path(), "cpu_upload");
+        let mut stages = Vec::new();
+        let report = render
+            .run(&mut |progress| {
+                stages.push((progress.stage, progress.frame, progress.ratio));
+            })
+            .unwrap();
+        assert_eq!(stages.len(), 25);
+        assert!(stages[..24].iter().all(|(stage, ..)| *stage == "rendering"));
+        assert_eq!(stages[24], ("finalizing", 24, 1.0));
+        let bytes = fs::read(&output).unwrap();
+        let (seconds, samples) = durations(&bytes, scratch.path());
+        assert!((seconds - 1.0).abs() < 1e-6, "{seconds}");
+        assert!(samples.abs_diff(SAMPLE_RATE) <= 1100, "{samples}");
+        report.timing
+    };
+
+    let opened = encode(&mut session);
+    assert!(opened.device_open > std::time::Duration::ZERO, "{opened:?}");
+    assert!(
+        opened.encoder_open > std::time::Duration::ZERO,
+        "{opened:?}"
+    );
+    assert!(opened.compile > std::time::Duration::ZERO, "{opened:?}");
+    assert!(opened.audio_mix > std::time::Duration::ZERO, "{opened:?}");
+    let lent = encode(&mut session);
+    assert_eq!(lent.device_open, std::time::Duration::ZERO, "{lent:?}");
+    assert!(lent.compile > std::time::Duration::ZERO, "{lent:?}");
+}
+
+/// An hour of timeline with the voice under it, whose first frame draws `source`.
+fn an_hour_with_audio(source: &str) -> Composition {
+    parse_composition(&json!({
+        "timeline": { "fps": FPS, "duration_frames": FPS * 3600 },
+        "render_settings": { "width": 16, "height": 16 },
+        "assets": { source: "image", "voice.wav": "audio" },
+        "audio": voice(),
+        "nodes": [
+            { "id": 1, "type": "media_in", "params": { "source": source } },
+            { "id": 2, "type": "media_output" }
+        ],
+        "connections": [{ "from_node": 1, "from_port": "output", "to_node": 2, "to_port": "source" }]
+    }))
+    .unwrap()
+}
+
+/// The audio of an hour stops with the video that fails or is cancelled, long before it could have
+/// mixed, and the caller's token is left as the caller set it.
+#[test]
+fn audio_stops_with_a_video_that_fails_or_is_cancelled() {
+    let setup = Setup::new();
+    let still = setup.media.path().join("still.png");
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([255, 0, 0, 255]))
+        .save(&still)
+        .unwrap();
+    let output = setup.temp.path().join("out.mp4");
+    let run = |composition: &Composition, cancel_at: Option<u32>| {
+        let cancel = CancelToken::new();
+        let render = super::VideoRender::open(
+            composition,
+            LocalMediaStore::new(setup.media.path().to_path_buf(), &RenderConfig::default()),
+            &RendererConfig::default(),
+            VideoEncoderChoice::single("libx264", EncoderQuality::default()),
+            &output,
+            &RenderOutput::of(OutputFormat::Mp4),
+            cancel.clone(),
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let error = render
+            .run(&mut |progress| {
+                if Some(progress.frame) == cancel_at {
+                    cancel.cancel();
+                }
+            })
+            .unwrap_err();
+        let spent = started.elapsed();
+        assert!(spent.as_secs() < 10, "the audio ran on for {spent:?}");
+        (error.code(), cancel.is_cancelled())
+    };
+
+    assert_eq!(
+        run(&an_hour_with_audio("missing.png"), None),
+        (ErrorCode::Engine("media.not_found"), false)
+    );
+    assert_eq!(
+        run(&an_hour_with_audio("still.png"), Some(3)),
+        (ErrorCode::Cancelled, true)
+    );
+}

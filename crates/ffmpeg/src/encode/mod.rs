@@ -12,7 +12,7 @@ mod tests;
 mod video;
 mod video_gpu;
 
-pub use audio::AudioEncoderConfig;
+pub use audio::{AudioEncoderConfig, AudioPacketEncoder, EncodedAudioPacket};
 pub use choice::{EncoderCandidate, VideoEncoderChoice};
 pub use codec::{
     BitDepth, Encoder, EncoderFamily, EncoderInfo, check_alpha, check_audio_encoder,

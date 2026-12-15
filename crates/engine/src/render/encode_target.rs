@@ -1,5 +1,5 @@
 use std::{
-    ops::Range,
+    cell::Cell,
     path::Path,
     time::{Duration, Instant},
 };
@@ -9,16 +9,16 @@ use crate::{
     gpu::{EncodeYuvFormat, EncodeYuvLayout, GpuCompositionRenderer, RasterHandle, YuvConverter},
 };
 use lumen_ffmpeg::{
-    BitDepth, CpuVideoFrame, Encoder, EncoderCandidate, EncoderFamily, FfmpegError, PixelFormat,
-    VideoEncoderChoice, check_alpha, check_bit_depth,
+    AudioPacketEncoder, BitDepth, CpuVideoFrame, EncodedAudioPacket, Encoder, EncoderCandidate,
+    EncoderFamily, FfmpegError, PixelFormat, VideoEncoderChoice, check_alpha, check_bit_depth,
 };
 use lumen_gpu::wgpu::{PollType, SubmissionIndex};
 
 use super::{
     CancelToken, Error, ErrorCode,
-    encoder::{AudioCancelled, EncoderSink, has_audio, write_composited_audio},
+    encoder::{AudioCancelled, EncoderSink, has_audio},
     gpu::RenderTiming,
-    job::{GpuEncoder, HeldRenderer, Job, RendererOpen},
+    job::{FrameJob, GpuEncoder, HeldRenderer, Job, RendererOpen},
     readback::{ReadbackRing, ReadbackSource},
 };
 
@@ -176,18 +176,30 @@ impl EncodeTarget {
                 };
                 let held = match lent.take().filter(|held| held.covers(shares)) {
                     Some(held) => Ok(held),
-                    None => renderer.vulkan_video(reserve_shared_video_device(cancel)?),
+                    None => renderer
+                        .vulkan_video(timed_cell(&renderer.timing.device_wait, || {
+                            reserve_shared_video_device(cancel)
+                        })?),
                 };
                 Some(
                     held.and_then(|held| {
-                        vulkan::VulkanTarget::open(composition, held, output, candidate, bit_depth)
+                        vulkan::VulkanTarget::open(
+                            composition,
+                            held,
+                            output,
+                            candidate,
+                            bit_depth,
+                            &renderer.timing.encoder_open,
+                        )
                     })
                     .map(|(held, target)| (held, Self::Vulkan(target), "zero_copy")),
                 )
             }
             #[cfg(all(target_os = "linux", feature = "cuda", feature = "vulkan"))]
             EncoderFamily::Nvenc => {
-                let devices = reserve_devices(family, renderer.hardware_decode, cancel)?;
+                let devices = timed_cell(&renderer.timing.device_wait, || {
+                    reserve_devices(family, renderer.hardware_decode, cancel)
+                })?;
                 Some(
                     cuda::CudaTarget::open(
                         composition,
@@ -202,7 +214,9 @@ impl EncodeTarget {
             }
             #[cfg(all(target_os = "macos", feature = "metal"))]
             EncoderFamily::VideoToolbox => {
-                let devices = reserve_devices(family, renderer.hardware_decode, cancel)?;
+                let devices = timed_cell(&renderer.timing.device_wait, || {
+                    reserve_devices(family, renderer.hardware_decode, cancel)
+                })?;
                 Some(
                     metal::MetalTarget::open(
                         composition,
@@ -240,6 +254,7 @@ impl EncodeTarget {
             alpha,
             composition,
             output,
+            &renderer.timing.encoder_open,
         ) {
             Ok(target) => {
                 if let Some(error) = unavailable {
@@ -267,23 +282,26 @@ impl EncodeTarget {
         alpha: bool,
         composition: &Composition,
         output: &Path,
+        encoder_open: &Cell<Duration>,
     ) -> Result<Self, Error> {
         let (encoder, quality) = (&candidate.encoder, &candidate.quality);
         renderer
             .check_output_size(composition)
             .map_err(|err| Error::engine("failed to render", err))?;
         let size = renderer.output_size(composition);
-        let sink = EncoderSink::create(
-            output,
-            size.width,
-            size.height,
-            composition.timeline().fps(),
-            encoder,
-            quality,
-            bit_depth,
-            alpha,
-            has_audio(composition),
-        )
+        let sink = timed_cell(encoder_open, || {
+            EncoderSink::create(
+                output,
+                size.width,
+                size.height,
+                composition.timeline().fps(),
+                encoder,
+                quality,
+                bit_depth,
+                alpha,
+                has_audio(composition),
+            )
+        })
         .map_err(encoder_start_failed)?;
         let format = yuv_format(sink.input_format()).ok_or_else(|| {
             Error::new(
@@ -324,7 +342,7 @@ impl EncodeTarget {
     /// output, which counts from 0 whichever frame the output starts at.
     pub(super) fn write_frame(
         &mut self,
-        job: &mut Job,
+        job: &mut FrameJob,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
@@ -336,7 +354,7 @@ impl EncodeTarget {
                 ring,
             } => {
                 let raster = job.render_raster(frame, timing)?.raster;
-                let renderer = &job.renderer;
+                let renderer = &*job.renderer;
                 poll(renderer, frame, timing, None)?;
                 checked_size(renderer.output_size(job.composition), &raster, frame)?;
                 timed(&mut timing.render, || {
@@ -361,13 +379,29 @@ impl EncodeTarget {
         }
     }
 
-    /// Writes the audio of `frames` after the last frame and finishes the output. Checks the job's
-    /// cancel token between the frames it drains, between audio chunks and before it finishes the
-    /// encoder.
+    /// Takes out the encoder of the output's audio stream, so the audio can encode on another
+    /// thread while frames render. [`finish`](Self::finish) writes the packets it makes. `None`
+    /// when the output has no audio.
+    pub(super) fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        match self {
+            Self::Cpu { sink, .. } => sink.take_audio_encoder(),
+            #[cfg(all(target_os = "linux", feature = "vulkan"))]
+            Self::Vulkan(target) => target.take_audio_encoder(),
+            #[cfg(all(target_os = "linux", feature = "cuda", feature = "vulkan"))]
+            Self::Cuda(target) => target.take_audio_encoder(),
+            #[cfg(all(target_os = "macos", feature = "metal"))]
+            Self::Metal(target) => target.take_audio_encoder(),
+        }
+    }
+
+    /// Encodes the frames still in flight, writes `audio`, the packets of the encoder
+    /// [`take_audio_encoder`](Self::take_audio_encoder) took, after the last of them, and finishes
+    /// the output. Checks the job's cancel token between the frames it drains and before it
+    /// finishes the encoder.
     pub(super) fn finish(
         self,
         job: &Job,
-        frames: &Range<u32>,
+        audio: Vec<EncodedAudioPacket>,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
         match self {
@@ -387,22 +421,23 @@ impl EncodeTarget {
                     };
                     send_read(&mut sink, converter.layout(), Some(read), timing)?;
                 }
-                timed(&mut timing.audio_mix, || {
-                    write_composited_audio(job, frames, |frame| sink.send_audio(frame))
-                })
-                .map_err(audio_render_failed)?;
                 job.cancel.check()?;
-                timed(&mut timing.encode_finish, || sink.finish())
-                    .map_err(|err| encode_failed(format!("{err:#}")))
+                timed(&mut timing.encode_finish, || {
+                    if !audio.is_empty() {
+                        sink.send_audio(audio)?;
+                    }
+                    sink.finish()
+                })
+                .map_err(|err| encode_failed(format!("{err:#}")))
             }
             #[cfg(all(target_os = "linux", feature = "vulkan"))]
-            Self::Vulkan(target) => finish_muxed(target.into_encoder(), job, frames, timing),
+            Self::Vulkan(target) => finish_muxed(target.into_encoder(), job, audio, timing),
             #[cfg(all(target_os = "linux", feature = "cuda", feature = "vulkan"))]
-            Self::Cuda(target) => finish_muxed(target.into_encoder(), job, frames, timing),
+            Self::Cuda(target) => finish_muxed(target.into_encoder(), job, audio, timing),
             #[cfg(all(target_os = "macos", feature = "metal"))]
             Self::Metal(target) => {
                 let encoder = target.drain(job, timing)?;
-                finish_muxed(encoder, job, frames, timing)
+                finish_muxed(encoder, job, audio, timing)
             }
         }
     }
@@ -414,6 +449,10 @@ impl EncodeTarget {
     all(target_os = "linux", feature = "vulkan"),
     all(target_os = "macos", feature = "metal"),
 ))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "encoder config plus the open timing accumulator"
+)]
 fn gpu_texture_encoder(
     composition: &Composition,
     output: &Path,
@@ -421,6 +460,7 @@ fn gpu_texture_encoder(
     candidate: &EncoderCandidate,
     depth: BitDepth,
     backend: lumen_ffmpeg::GpuBackend,
+    encoder_open: &Cell<Duration>,
     configure: impl FnOnce(&mut lumen_ffmpeg::VideoEncoderConfig),
 ) -> anyhow::Result<lumen_ffmpeg::MuxedEncoder> {
     use crate::audio::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE};
@@ -441,14 +481,15 @@ fn gpu_texture_encoder(
     configure(&mut config);
     let audio = has_audio(composition)
         .then(|| AudioEncoderConfig::aac(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS as u16));
-    let encoder =
+    let encoder = timed_cell(encoder_open, || {
         MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
-            .with_context(|| format!("`{}` failed to start", candidate.encoder.name()))?;
+    })
+    .with_context(|| format!("`{}` failed to start", candidate.encoder.name()))?;
     super::encoder::warn_if_container_cropped(&encoder);
     Ok(encoder)
 }
 
-/// Writes the audio to an encoder on this thread and finishes it.
+/// Writes the audio packets after the last frame and finishes the encoder.
 #[cfg(any(
     all(target_os = "linux", feature = "vulkan"),
     all(target_os = "macos", feature = "metal"),
@@ -456,26 +497,31 @@ fn gpu_texture_encoder(
 fn finish_muxed(
     mut encoder: lumen_ffmpeg::MuxedEncoder,
     job: &Job,
-    frames: &Range<u32>,
+    audio: Vec<EncodedAudioPacket>,
     timing: &mut RenderTiming,
 ) -> Result<(), Error> {
-    timed(&mut timing.audio_mix, || {
-        write_composited_audio(job, frames, |frame| {
-            encoder
-                .write_audio_frame(&frame)
-                .map_err(|err| anyhow::anyhow!("lumen-ffmpeg audio encode failed: {err}"))
-        })
-    })
-    .map_err(audio_render_failed)?;
     job.cancel.check()?;
-    timed(&mut timing.encode_finish, || encoder.finish())
-        .map_err(|err| encode_failed(err.to_string()))
+    timed(&mut timing.encode_finish, || {
+        if !audio.is_empty() {
+            encoder.write_audio_packets(audio)?;
+        }
+        encoder.finish()
+    })
+    .map_err(|err| encode_failed(err.to_string()))
 }
 
 pub(super) fn timed<T>(total: &mut Duration, work: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let result = work();
     *total += started.elapsed();
+    result
+}
+
+/// [`timed`], adding to a total that others hold too.
+pub(super) fn timed_cell<T>(total: &Cell<Duration>, work: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let result = work();
+    total.set(total.get() + started.elapsed());
     result
 }
 
@@ -580,7 +626,7 @@ pub(super) fn gpu_renderer_failed(err: anyhow::Error) -> Error {
 }
 
 /// A failure mixing the audio has the engine's code, and one encoding it is `encode_failed`.
-fn audio_render_failed(err: anyhow::Error) -> Error {
+pub(super) fn audio_render_failed(err: anyhow::Error) -> Error {
     if err.is::<AudioCancelled>() {
         return Error::cancelled();
     }
@@ -847,10 +893,10 @@ mod tests {
         let mut timing = RenderTiming::default();
         for frame in 0..3 {
             target
-                .write_frame(&mut job, frame, frame, &mut timing)
+                .write_frame(&mut job.frame_job(), frame, frame, &mut timing)
                 .unwrap();
         }
-        target.finish(&job, &(0..3), &mut timing).unwrap();
+        target.finish(&job, Vec::new(), &mut timing).unwrap();
         let frames = decode_yuv(&output);
         assert_eq!(frames.len(), 3);
         // The encoder writes red (255, 0, 0) as BT.709 limited-range Y'CbCr.

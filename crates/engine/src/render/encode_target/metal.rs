@@ -7,12 +7,12 @@ use crate::{
         RenderedFrame,
     },
 };
-use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
+use lumen_ffmpeg::{AudioPacketEncoder, BitDepth, EncoderCandidate, GpuBackend, MuxedEncoder};
 
 use super::{Error, RenderTiming, encode_failed, gpu_texture_encoder, poll_failed, timed};
 use crate::render::{
     device_budget::DeviceReservation,
-    job::{HeldRenderer, Job, RendererOpen},
+    job::{FrameJob, HeldRenderer, Job, RendererOpen},
 };
 
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -51,6 +51,7 @@ impl MetalTarget {
             candidate,
             depth,
             GpuBackend::Metal,
+            &renderer.timing.encoder_open,
             |_| {},
         )?;
         Ok((
@@ -65,12 +66,12 @@ impl MetalTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        job: &mut Job,
+        job: &mut FrameJob,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
-        let renderer = &mut job.renderer;
+        let renderer = &mut *job.renderer;
         let target = self
             .pool
             .acquire(renderer.gpu_renderer(), pts)
@@ -79,7 +80,7 @@ impl MetalTarget {
             renderer.render(
                 job.composition,
                 frame,
-                &job.media,
+                job.media,
                 RenderTarget::External(target.external_texture()),
             )
         })
@@ -93,6 +94,10 @@ impl MetalTarget {
             self.encode_oldest(renderer, timing)?;
         }
         Ok(())
+    }
+
+    pub(super) fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        self.encoder.take_audio_encoder()
     }
 
     /// Encodes the frames still in flight and returns the encoder, stopping early once the job is

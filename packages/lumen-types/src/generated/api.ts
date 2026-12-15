@@ -45,6 +45,23 @@ export interface CompletedPart {
   readonly partNumber: number;
 }
 
+/**
+ * The body of `POST /media/batch`, which creates up to 50 media at once, or none when any of them
+ * can't be created.
+ */
+export interface CreateMediaBatchRequest {
+  /** 1 to 50 media, each as `POST /media` takes it. */
+  readonly media: readonly CreateMediaRequest[];
+}
+
+/**
+ * The answer to `POST /media/batch`: each media and where to `PUT` its content, in the order the
+ * request listed them.
+ */
+export interface CreateMediaBatchResponse {
+  readonly media: readonly UploadTargetResponse[];
+}
+
 /** The body of `POST /media`, which creates media to upload the content of. */
 export interface CreateMediaRequest {
   /** 1 to 255 characters. The server decides what the file is from its bytes, not this. */
@@ -506,6 +523,8 @@ export const apiOperations = {
   health: { method: "GET", path: "/health", request: "none", response: "json" },
   /** Creates media to upload the content of, and says where to send it. */
   createMedia: { method: "POST", path: "/media", request: "json", response: "json" },
+  /** Creates up to 50 media at once, or none of them, and says where to send each. */
+  createMediaBatch: { method: "POST", path: "/media/batch", request: "json", response: "json" },
   /** Downloads a file once and keeps it as media. */
   createMediaFromUrl: { method: "POST", path: "/media/url", request: "json", response: "json" },
   /** The media as it is now. */
@@ -547,6 +566,7 @@ export type ApiOperationId = keyof typeof apiOperations;
 export interface ApiOperationTypes {
   readonly health: { readonly request: undefined; readonly response: Health };
   readonly createMedia: { readonly request: CreateMediaRequest; readonly response: UploadTargetResponse };
+  readonly createMediaBatch: { readonly request: CreateMediaBatchRequest; readonly response: CreateMediaBatchResponse };
   readonly createMediaFromUrl: { readonly request: UrlMediaRequest; readonly response: MediaResponse };
   readonly getMedia: { readonly request: undefined; readonly response: MediaResponse };
   readonly deleteMedia: { readonly request: undefined; readonly response: undefined };

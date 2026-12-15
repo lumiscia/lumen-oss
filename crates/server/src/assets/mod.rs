@@ -43,6 +43,8 @@ struct Entry {
     deleted: bool,
     /// Whether completed bytes are being checked, which no other write may race.
     finishing: bool,
+    /// Whether a whole-file `PUT` is currently receiving bytes for this entry.
+    receiving_content: bool,
     /// Multipart uploads by id.
     uploads: HashMap<String, Upload>,
     /// Bytes this media's uploads hold on disk before it is checked: stored parts and bodies still
@@ -59,6 +61,7 @@ impl Entry {
             leases: 0,
             deleted: false,
             finishing: false,
+            receiving_content: false,
             uploads: HashMap::new(),
             staged_bytes: 0,
         }
@@ -270,10 +273,23 @@ impl AssetStore {
     /// A pending upload, waiting for its bytes, unless `max_pending` media already are. A media
     /// stops counting once its bytes are checked, or it is deleted or expires.
     pub fn create(&self, upload: NewUpload) -> Result<Media, StoreError> {
-        if upload.size_bytes > self.inner.max_bytes {
+        let mut created = self.create_batch(vec![upload])?;
+        Ok(created.remove(0))
+    }
+
+    /// Pending uploads for every one of `uploads`, in order, or none of them: when one is too
+    /// large, they would take the pending count past `max_pending`, or a record can't be written.
+    pub fn create_batch(&self, uploads: Vec<NewUpload>) -> Result<Vec<Media>, StoreError> {
+        if uploads
+            .iter()
+            .any(|upload| upload.size_bytes > self.inner.max_bytes)
+        {
             return Err(StoreError::TooLarge(self.inner.max_bytes));
         }
-        let (media, expires_at_ms) = self.new_media(MediaSource::Upload, None, upload);
+        let created: Vec<(Media, u64)> = uploads
+            .into_iter()
+            .map(|upload| self.new_media(MediaSource::Upload, None, upload))
+            .collect();
         // Counted from the entries and inserted under one lock, so no path can leave a slot taken
         // and concurrent creates can't pass the cap together.
         let now = now_ms();
@@ -282,12 +298,25 @@ impl AssetStore {
             .values()
             .filter(|entry| entry.media.status == MediaStatus::Pending && entry.visible(now))
             .count();
-        if pending >= self.inner.max_pending {
+        if pending.saturating_add(created.len()) > self.inner.max_pending {
             return Err(StoreError::TooManyPending(self.inner.max_pending));
         }
-        let entry = Entry::new(media.clone(), expires_at_ms);
-        self.persist(&entry.stored())?;
-        entries.insert(media.id.clone(), entry);
+        let mut persisted = Vec::with_capacity(created.len());
+        for (media, expires_at_ms) in created {
+            let entry = Entry::new(media, expires_at_ms);
+            if let Err(error) = self.persist(&entry.stored()) {
+                // Nothing references these yet, so removing them leaves no part of the batch.
+                for entry in persisted.iter().chain([&entry]) {
+                    let _ = fs::remove_dir_all(self.entry_dir(&entry.media.id));
+                }
+                return Err(error.into());
+            }
+            persisted.push(entry);
+        }
+        let media = persisted.iter().map(|entry| entry.media.clone()).collect();
+        for entry in persisted {
+            entries.insert(entry.media.id.clone(), entry);
+        }
         Ok(media)
     }
 
@@ -367,13 +396,34 @@ impl AssetStore {
         Ok(entry.media.size_bytes)
     }
 
+    /// Reserves the whole-file upload for pending `id`, refusing an overlapping `PUT` with `Busy`.
+    fn begin_whole_upload<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<(u64, WholeUploadGuard<'a>), StoreError> {
+        let now = now_ms();
+        let mut entries = self.entries();
+        let entry = entries
+            .get_mut(id)
+            .filter(|entry| entry.visible(now))
+            .ok_or(StoreError::NotFound)?;
+        if entry.media.status != MediaStatus::Pending {
+            return Err(StoreError::NotPending);
+        }
+        if entry.finishing || entry.receiving_content {
+            return Err(StoreError::Busy);
+        }
+        entry.receiving_content = true;
+        Ok((entry.media.size_bytes, WholeUploadGuard { store: self, id }))
+    }
+
     /// Takes the whole file in one body, then checks it.
     pub async fn put_content<S, E>(&self, id: &str, body: S) -> Result<Media, StoreError>
     where
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: fmt::Display,
     {
-        let size = self.pending_size(id)?;
+        let (size, _upload) = self.begin_whole_upload(id)?;
         let mut staging = Staging::new(self, id, &self.entry_dir(id), 0);
         let received = staging.write(body).await?;
         if received != size {
@@ -807,6 +857,20 @@ async fn probe_blocking(path: PathBuf) -> Result<(MediaKind, MediaMetadata), Str
         .unwrap_or_else(|error| Err(format!("the file could not be checked: {error}")))
 }
 
+/// Clears `receiving_content` when a whole-file `PUT` finishes, fails, or is dropped.
+struct WholeUploadGuard<'a> {
+    store: &'a AssetStore,
+    id: &'a str,
+}
+
+impl Drop for WholeUploadGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(entry) = self.store.entries().get_mut(self.id) {
+            entry.receiving_content = false;
+        }
+    }
+}
+
 /// A body being written for `id` to a temporary file, its bytes counted toward what `id`'s uploads
 /// hold on disk as they arrive. Dropping it, even with its request, removes the file and stops
 /// counting them, unless `kept` says a stored part now owns both.
@@ -1191,6 +1255,39 @@ mod tests {
             .map(|name| bytes_under(&entry.join(name)))
             .sum();
         assert_eq!(held, 1024, "only the new part is held");
+    }
+
+    #[tokio::test]
+    async fn overlapping_whole_file_put_is_busy_not_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            AssetStore::open(dir.path(), Duration::from_secs(60), 1024, usize::MAX).unwrap();
+        let id = store.create(new_upload(TINY_PNG.len())).unwrap().id;
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Bytes, &'static str>>(1);
+        let first_stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+        tx.send(Ok(Bytes::copy_from_slice(&TINY_PNG[..10])))
+            .await
+            .unwrap();
+
+        let store_first = store.clone();
+        let id_first = id.clone();
+        let first =
+            tokio::spawn(async move { store_first.put_content(&id_first, first_stream).await });
+
+        // Wait until the first request has entered `put_content` and staged its first chunk.
+        while store.entries().get(&id).is_none_or(|e| e.staged_bytes == 0) {
+            tokio::task::yield_now().await;
+        }
+
+        let overlap = store.put_content(&id, stream_of(TINY_PNG)).await;
+        assert!(matches!(overlap, Err(StoreError::Busy)), "got {overlap:?}");
+
+        // Once the first request finishes with an error and drops, a retry succeeds cleanly.
+        tx.send(Err("disconnected")).await.unwrap();
+        assert!(matches!(first.await.unwrap(), Err(StoreError::Body(_))));
+
+        let media = store.put_content(&id, stream_of(TINY_PNG)).await.unwrap();
+        assert_eq!(media.status, MediaStatus::Validated);
     }
 
     fn bytes_under(path: &Path) -> u64 {

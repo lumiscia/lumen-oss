@@ -293,6 +293,8 @@ impl FrameCx<'_> {
         label: &str,
         shader: &CachedShader,
     ) -> crate::Result<ProgramRef> {
-        super::dynamic_program(self.rec, node, label, shader)
+        let tag = self.shader_nodes.len() as u64;
+        self.shader_nodes.push((node, self.scope.id));
+        super::dynamic_program(self.rec, tag, node, label, shader)
     }
 }

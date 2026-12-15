@@ -83,6 +83,35 @@
         "required": ["etag", "partNumber"],
         "type": "object"
       },
+      "CreateMediaBatchRequest": {
+        "description": "The body of `POST /media/batch`, which creates up to 50 media at once, or none when any of them\ncan't be created.",
+        "properties": {
+          "media": {
+            "description": "1 to 50 media, each as `POST /media` takes it.",
+            "items": {
+              "$ref": "#/components/schemas/CreateMediaRequest"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": ["media"],
+        "type": "object"
+      },
+      "CreateMediaBatchResponse": {
+        "description": "The answer to `POST /media/batch`: each media and where to `PUT` its content, in the order the\nrequest listed them.",
+        "properties": {
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/UploadTargetResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["media"],
+        "type": "object"
+      },
       "CreateMediaRequest": {
         "description": "The body of `POST /media`, which creates media to upload the content of.",
         "properties": {
@@ -1217,6 +1246,117 @@
           }
         ],
         "summary": "Creates media to upload the content of, and says where to send it.",
+        "tags": ["media"]
+      }
+    },
+    "/media/batch": {
+      "post": {
+        "operationId": "createMediaBatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMediaBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateMediaBatchResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`invalid_request_body`: The body is not JSON, or not the JSON the route takes.",
+            "x-lumen-codes": ["invalid_request_body"]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`unauthorized`: The bearer token is missing or wrong.",
+            "x-lumen-codes": ["unauthorized"]
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`request_too_large`: The JSON body is over the server's limit.\n\n`media_too_large`: The media is over the server's size limit, or the bytes sent are more than `sizeBytes`.",
+            "x-lumen-codes": ["request_too_large", "media_too_large"]
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`invalid_request_body`: The body is not JSON, or not the JSON the route takes.",
+            "x-lumen-codes": ["invalid_request_body"]
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`invalid_request_body`: The body is not JSON, or not the JSON the route takes.",
+            "x-lumen-codes": ["invalid_request_body"]
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`media_store_failed`: The server failed to store the media.",
+            "x-lumen-codes": ["media_store_failed"]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`media_upload_limit`: As many uploads as the server allows are waiting for their content.",
+            "x-lumen-codes": ["media_upload_limit"]
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Creates up to 50 media at once, or none of them, and says where to send each.",
         "tags": ["media"]
       }
     },

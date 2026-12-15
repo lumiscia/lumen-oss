@@ -8,7 +8,7 @@ import type {
   UploadMediaOptions,
 } from "./types.js";
 
-export const defaultAssetConcurrency = 4;
+export const defaultAssetConcurrency = 8;
 
 /** A batch finished with failures. Reuse successful uploads and retry only the failed keys. */
 export class AssetUploadError extends LumenError {

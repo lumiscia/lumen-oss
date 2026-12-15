@@ -1634,6 +1634,66 @@ fn media_waiting_for_its_content_is_capped_until_one_is_checked() {
 }
 
 #[test]
+fn media_batches_create_every_listed_media_in_order_or_none() {
+    let server = Server::start(&["--media-max-pending", "3", "--media-max-bytes", "1024"]);
+    let item = |name: &str, size: u64| json!({ "contentType": "image/png", "fileName": name, "sizeBytes": size });
+    let stored = || {
+        fs::read_dir(server.media_dir.path())
+            .expect("media directory")
+            .count()
+    };
+    let refused = |items: Vec<Value>, status: StatusCode, code: &str| {
+        let response = server.post_to("/media/batch", &json!({ "media": items }));
+        assert_eq!(response.status(), status);
+        assert_eq!(error_code(response), code);
+        assert_eq!(stored(), 0, "a refused batch left media behind");
+    };
+
+    refused(Vec::new(), StatusCode::BAD_REQUEST, "invalid_request_body");
+    refused(
+        (0..51).map(|i| item(&format!("{i}.png"), 1)).collect(),
+        StatusCode::BAD_REQUEST,
+        "invalid_request_body",
+    );
+    refused(
+        vec![item("a.png", 1), item("", 1)],
+        StatusCode::BAD_REQUEST,
+        "invalid_request_body",
+    );
+    refused(
+        vec![item("a.png", 1), item("b.png", 1025)],
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "media_too_large",
+    );
+    refused(
+        (0..4).map(|i| item(&format!("{i}.png"), 1)).collect(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "media_upload_limit",
+    );
+
+    let names = ["c.png", "a.png", "b.png"];
+    let size = TINY_PNG.len() as u64;
+    let created = server.post_to(
+        "/media/batch",
+        &json!({ "media": names.map(|name| item(name, size)) }),
+    );
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created: Value = created.json().expect("batch body");
+    let targets = created["media"].as_array().expect("media list");
+    let listed: Vec<&str> = targets
+        .iter()
+        .map(|target| target["media"]["fileName"].as_str().expect("file name"))
+        .collect();
+    assert_eq!(listed, names);
+    for target in targets {
+        assert_eq!(target["media"]["status"], "pending");
+        let uploaded =
+            server.put_bytes(target["uploadUrl"].as_str().expect("upload url"), TINY_PNG);
+        assert_eq!(uploaded.status(), StatusCode::OK);
+    }
+}
+
+#[test]
 fn media_multipart_uploads_join_the_listed_parts_in_order() {
     let server = Server::start(&[]);
     let jpeg = normal_sized_jpeg();
@@ -2410,7 +2470,8 @@ fn media_uploads_hold_at_most_their_size_plus_a_part_being_replaced() {
         1024
     );
 
-    // A single upload in flight counts too, and stops counting once its client goes away.
+    // A single upload in flight blocks an overlapping PUT with 409 and counts its bytes against
+    // multipart uploads until its client goes away.
     let single =
         media_id(&create_upload(&server, "one.bin", "application/octet-stream", 1024)["media"]);
     let content = format!("/media/{single}/content");
@@ -2423,12 +2484,25 @@ fn media_uploads_hold_at_most_their_size_plus_a_part_being_replaced() {
     wait_until("the partial upload never arrived", TIMEOUT, || {
         temp_bytes(&entry) >= 1000
     });
-    let refused = server.put_bytes(&content, &[0; 1024]);
-    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let overlap = server.put_bytes(&content, &[0; 1024]);
+    assert_eq!(overlap.status(), StatusCode::CONFLICT);
+    assert_eq!(error_code(overlap), "media_upload_in_progress");
+    let single_upload_id = server
+        .post_to(&format!("/media/{single}/multipart"), &json!({}))
+        .json::<Value>()
+        .expect("multipart id")["uploadId"]
+        .as_str()
+        .expect("uploadId")
+        .to_string();
+    let refused_part = server.put_bytes(
+        &format!("/media/{single}/multipart/{single_upload_id}/parts/1"),
+        &[0; 100],
+    );
+    assert_eq!(refused_part.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(error_code(refused_part), "media_too_large");
     drop(partial);
     wait_until("a dropped upload kept its bytes counted", TIMEOUT, || {
         let response = server.put_bytes(&content, &[0; 1024]);
-        assert_ne!(response.status(), StatusCode::CONFLICT);
         response.status() == StatusCode::OK
     });
     assert_eq!(temp_bytes(&entry), 0);

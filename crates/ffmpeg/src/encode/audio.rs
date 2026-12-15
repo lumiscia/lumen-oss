@@ -1,13 +1,13 @@
 use std::ptr;
 
 use crate::audio::AudioFrame;
-use crate::ffi::{self, AvFrame, CodecContextGuard, sys};
+use crate::ffi::{self, AvFrame, AvPacket, CodecContextGuard, sys};
 use crate::{FfmpegError, Result};
 use sys::AVMediaType::AVMEDIA_TYPE_AUDIO;
 use sys::AVSampleFormat::{AV_SAMPLE_FMT_FLT, AV_SAMPLE_FMT_FLTP};
 
 use super::codec::{find_audio_encoder, select_audio_sample_format};
-use super::common::{refresh_stream_time_base, send_frame_and_write_packets};
+use super::common::{refresh_stream_time_base, send_frame_and_receive_packets, write_packet};
 use super::output::OutputContext;
 
 #[derive(Debug, Clone)]
@@ -130,10 +130,30 @@ impl AudioEncoder {
         Ok(())
     }
 
+    /// Where the encoder's packets go in the output: its stream, the time base the encoder stamps
+    /// packets in, and the stream's.
+    pub(in crate::encode) fn stream(&self) -> AudioStream {
+        AudioStream {
+            index: self.stream_index,
+            codec_time_base: unsafe { (*self.context).time_base },
+            stream_time_base: self.stream_time_base,
+        }
+    }
+
     pub(in crate::encode) fn send_audio_frame(
         &mut self,
         output: &mut OutputContext,
         frame: &AudioFrame,
+    ) -> Result<()> {
+        let stream = self.stream();
+        self.encode(frame, &mut |mut packet| stream.write(output, &mut packet))
+    }
+
+    /// Encodes `frame`, handing each packet the encoder finishes to `on_packet`.
+    fn encode(
+        &mut self,
+        frame: &AudioFrame,
+        on_packet: &mut dyn FnMut(AvPacket) -> Result<()>,
     ) -> Result<()> {
         self.validate_audio_frame(frame)?;
         let samples_per_packet = self.frame_size.saturating_mul(self.channels as usize);
@@ -143,7 +163,7 @@ impl AudioEncoder {
             &mut pending,
             &frame.interleaved_f32,
             samples_per_packet,
-            |packet| self.send_samples(output, packet, frame_size),
+            |packet| self.send_samples(packet, frame_size, on_packet),
         );
         self.pending = pending;
         result
@@ -170,21 +190,28 @@ impl AudioEncoder {
     }
 
     pub(in crate::encode) fn flush(&mut self, output: &mut OutputContext) -> Result<()> {
+        let stream = self.stream();
+        self.drain(&mut |mut packet| stream.write(output, &mut packet))
+    }
+
+    /// Encodes the samples still pending, padded with silence to a whole packet, and flushes the
+    /// encoder.
+    fn drain(&mut self, on_packet: &mut dyn FnMut(AvPacket) -> Result<()>) -> Result<()> {
         if !self.pending.is_empty() {
             let channels = self.channels as usize;
             let samples = self.pending.len().div_ceil(channels);
             let mut chunk = std::mem::take(&mut self.pending);
             chunk.resize(samples.saturating_mul(channels), 0.0);
-            self.send_samples(output, &chunk, samples)?;
+            self.send_samples(&chunk, samples, on_packet)?;
         }
-        self.send_frame(output, ptr::null())
+        send_frame_and_receive_packets(self.context, ptr::null(), 0, on_packet)
     }
 
     fn send_samples(
         &mut self,
-        output: &mut OutputContext,
         samples: &[f32],
         sample_count: usize,
+        on_packet: &mut dyn FnMut(AvPacket) -> Result<()>,
     ) -> Result<()> {
         let mut frame = AvFrame::new()?;
         unsafe {
@@ -207,20 +234,78 @@ impl AudioEncoder {
             (*frame.as_mut_ptr()).pts = self.next_pts;
         }
         self.next_pts = self.next_pts.saturating_add(sample_count as i64);
-        self.send_frame(output, frame.as_ptr())
+        send_frame_and_receive_packets(self.context, frame.as_ptr(), 0, on_packet)
     }
+}
 
-    fn send_frame(&mut self, output: &mut OutputContext, frame: *const sys::AVFrame) -> Result<()> {
-        send_frame_and_write_packets(
-            self.context,
-            frame,
+/// The output stream an audio encoder writes to.
+#[derive(Clone, Copy)]
+pub(in crate::encode) struct AudioStream {
+    index: usize,
+    codec_time_base: sys::AVRational,
+    stream_time_base: sys::AVRational,
+}
+
+impl AudioStream {
+    pub(in crate::encode) fn write(
+        &self,
+        output: &mut OutputContext,
+        packet: &mut AvPacket,
+    ) -> Result<()> {
+        write_packet(
             output,
-            self.stream_index,
+            packet,
+            self.index,
+            self.codec_time_base,
             self.stream_time_base,
-            0,
         )
     }
 }
+
+/// The audio encoder of a [`MuxedEncoder`](super::MuxedEncoder), taken out with
+/// [`MuxedEncoder::take_audio_encoder`](super::MuxedEncoder::take_audio_encoder) so audio can
+/// encode on another thread. It keeps the packets it makes for
+/// [`MuxedEncoder::write_audio_packets`](super::MuxedEncoder::write_audio_packets).
+pub struct AudioPacketEncoder {
+    encoder: AudioEncoder,
+    packets: Vec<EncodedAudioPacket>,
+}
+
+impl AudioPacketEncoder {
+    pub(in crate::encode) fn new(encoder: AudioEncoder) -> Self {
+        Self {
+            encoder,
+            packets: Vec::new(),
+        }
+    }
+
+    /// Appends interleaved f32 samples to the stream, which starts at time zero, as
+    /// [`MuxedEncoder::write_audio_frame`](super::MuxedEncoder::write_audio_frame) does.
+    pub fn encode(&mut self, frame: &AudioFrame) -> Result<()> {
+        let packets = &mut self.packets;
+        self.encoder.encode(frame, &mut |packet| {
+            packets.push(EncodedAudioPacket(packet));
+            Ok(())
+        })
+    }
+
+    /// Flushes the encoder and returns every packet of the stream, in the order it made them.
+    pub fn finish(mut self) -> Result<Vec<EncodedAudioPacket>> {
+        let packets = &mut self.packets;
+        self.encoder.drain(&mut |packet| {
+            packets.push(EncodedAudioPacket(packet));
+            Ok(())
+        })?;
+        Ok(self.packets)
+    }
+}
+
+/// A packet an [`AudioPacketEncoder`] made, timestamped in its encoder's time base. It keeps the
+/// encoder's side data, such as Opus skip samples, and AAC priming's negative timestamps.
+pub struct EncodedAudioPacket(pub(in crate::encode) AvPacket);
+
+// The packet owns its data, and nothing else refers to it.
+unsafe impl Send for EncodedAudioPacket {}
 
 impl Drop for AudioEncoder {
     fn drop(&mut self) {

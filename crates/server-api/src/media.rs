@@ -14,6 +14,20 @@ pub struct CreateMediaRequest {
     pub size_bytes: u64,
 }
 
+/// The most media one `POST /media/batch` creates.
+pub const MAX_MEDIA_BATCH: usize = 50;
+
+/// The body of `POST /media/batch`, which creates up to 50 media at once, or none when any of them
+/// can't be created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMediaBatchRequest {
+    /// 1 to 50 media, each as `POST /media` takes it.
+    #[cfg_attr(feature = "metadata", schemars(length(min = 1, max = 50)))]
+    pub media: Vec<CreateMediaRequest>,
+}
+
 /// The body of `POST /media/url`, which downloads a file once and keeps it as media.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
@@ -68,6 +82,15 @@ pub struct UploadTargetResponse {
     pub media: Media,
     /// `lumen-server`'s is relative to the server: `/media/{id}/content`.
     pub upload_url: String,
+}
+
+/// The answer to `POST /media/batch`: each media and where to `PUT` its content, in the order the
+/// request listed them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "metadata", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMediaBatchResponse {
+    pub media: Vec<UploadTargetResponse>,
 }
 
 /// The answer to reading media, uploading its content, completing a multipart upload and

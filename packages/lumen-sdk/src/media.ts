@@ -46,15 +46,26 @@ export function parseMedia(value: unknown): Media {
   };
 }
 
-/** Reads the response to creating an upload: the media and where to PUT it. */
-export function parseUploadTarget(body: Record<string, unknown>): {
+/** Created media and where to PUT its content. */
+export interface UploadTarget {
   readonly media: Media;
   readonly uploadUrl: string;
-} {
-  if (typeof body.uploadUrl !== "string") {
+}
+
+/** Reads the response to creating an upload: the media and where to PUT it. */
+export function parseUploadTarget(body: unknown): UploadTarget {
+  if (!isRecord(body) || typeof body.uploadUrl !== "string") {
     throw malformed("media upload");
   }
   return { media: parseMedia(body.media), uploadUrl: body.uploadUrl };
+}
+
+/** Reads the response to creating `count` uploads at once, one target per upload in order. */
+export function parseUploadTargets(body: Record<string, unknown>, count: number): UploadTarget[] {
+  if (!Array.isArray(body.media) || body.media.length !== count) {
+    throw malformed("media batch");
+  }
+  return body.media.map(parseUploadTarget);
 }
 
 export function parseUploadId(body: Record<string, unknown>): string {

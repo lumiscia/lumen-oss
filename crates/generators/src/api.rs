@@ -5,9 +5,10 @@
 use anyhow::{Context, Result, anyhow, bail};
 use lumen_server_api::{
     ANY_RENDER_FAILURE, Body, CheckReport, CheckRequest, CompleteMultipartRequest,
-    CreateMediaRequest, CreateRenderResponse, ErrorBody, ErrorCode, Health, MediaResponse,
-    MultipartUploadResponse, OPERATIONS, Operation, OutputFormat, PartResponse, RenderEvent,
-    RenderRequest, RenderResponse, RenderWebhook, UploadTargetResponse, UrlMediaRequest,
+    CreateMediaBatchRequest, CreateMediaBatchResponse, CreateMediaRequest, CreateRenderResponse,
+    ErrorBody, ErrorCode, Health, MediaResponse, MultipartUploadResponse, OPERATIONS, Operation,
+    OutputFormat, PartResponse, RenderEvent, RenderRequest, RenderResponse, RenderWebhook,
+    UploadTargetResponse, UrlMediaRequest,
 };
 use schemars::{SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
@@ -203,6 +204,7 @@ fn schemas() -> Result<Map<String, Value>> {
     requests.subschema_for::<RenderRequest>();
     requests.subschema_for::<CheckRequest>();
     requests.subschema_for::<CreateMediaRequest>();
+    requests.subschema_for::<CreateMediaBatchRequest>();
     requests.subschema_for::<UrlMediaRequest>();
     requests.subschema_for::<CompleteMultipartRequest>();
     let mut responses = settings(SchemaSettings::draft2020_12().for_serialize()).into_generator();
@@ -213,6 +215,7 @@ fn schemas() -> Result<Map<String, Value>> {
     responses.subschema_for::<RenderEvent>();
     responses.subschema_for::<RenderWebhook>();
     responses.subschema_for::<UploadTargetResponse>();
+    responses.subschema_for::<CreateMediaBatchResponse>();
     responses.subschema_for::<MediaResponse>();
     responses.subschema_for::<MultipartUploadResponse>();
     responses.subschema_for::<PartResponse>();

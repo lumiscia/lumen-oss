@@ -6,7 +6,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lumen_server_api::{
-    CompleteMultipartRequest, CreateMediaRequest, ErrorCode, MediaKind, MediaResponse,
+    CompleteMultipartRequest, CreateMediaBatchRequest, CreateMediaBatchResponse,
+    CreateMediaRequest, ErrorCode, MAX_MEDIA_BATCH, Media, MediaKind, MediaResponse,
     MultipartUploadResponse, PartResponse, UploadTargetResponse, UrlMediaRequest,
 };
 
@@ -106,20 +107,61 @@ fn bounded(field: &str, value: String, max_chars: usize) -> Result<String, ApiEr
     Ok(value)
 }
 
+/// `input`'s fields, checked, naming them after `path` in an error.
+fn new_upload(path: &str, input: CreateMediaRequest) -> Result<NewUpload, ApiError> {
+    Ok(NewUpload {
+        content_type: bounded(
+            &format!("{path}contentType"),
+            input.content_type,
+            MAX_CONTENT_TYPE_CHARS,
+        )?,
+        file_name: bounded(
+            &format!("{path}fileName"),
+            input.file_name,
+            MAX_FILE_NAME_CHARS,
+        )?,
+        size_bytes: input.size_bytes,
+    })
+}
+
+fn upload_target(media: Media) -> UploadTargetResponse {
+    let upload_url = format!("/media/{}/content", media.id);
+    UploadTargetResponse { media, upload_url }
+}
+
 pub(super) async fn create_media(
     State(state): State<AppState>,
     input: Result<Json<CreateMediaRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
-    let media = state.assets.create(NewUpload {
-        content_type: bounded("contentType", input.content_type, MAX_CONTENT_TYPE_CHARS)?,
-        file_name: bounded("fileName", input.file_name, MAX_FILE_NAME_CHARS)?,
-        size_bytes: input.size_bytes,
-    })?;
-    let upload_url = format!("/media/{}/content", media.id);
+    let media = state.assets.create(new_upload("", input)?)?;
+    Ok((StatusCode::CREATED, Json(upload_target(media))).into_response())
+}
+
+/// Creates every listed media or none, checking each before any is created.
+pub(super) async fn create_media_batch(
+    State(state): State<AppState>,
+    input: Result<Json<CreateMediaBatchRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(input) = input?;
+    if input.media.is_empty() || input.media.len() > MAX_MEDIA_BATCH {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequestBody,
+            format!("media must list 1 to {MAX_MEDIA_BATCH} items"),
+        ));
+    }
+    let uploads = input
+        .media
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| new_upload(&format!("media[{index}]."), item))
+        .collect::<Result<Vec<_>, _>>()?;
+    let media = state.assets.create_batch(uploads)?;
+    let media = media.into_iter().map(upload_target).collect();
     Ok((
         StatusCode::CREATED,
-        Json(UploadTargetResponse { media, upload_url }),
+        Json(CreateMediaBatchResponse { media }),
     )
         .into_response())
 }
