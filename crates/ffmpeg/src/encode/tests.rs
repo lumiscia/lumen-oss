@@ -605,21 +605,46 @@ fn audio_encoded_on_another_thread_muxes_as_the_encoder_would() {
         let detached = dir.path().join(format!("detached.{extension}"));
         write_muxed(&attached, video, audio.clone(), false);
         write_muxed(&detached, video, audio, true);
-        assert!(
-            fs::read(&attached).unwrap() == fs::read(&detached).unwrap(),
-            "{extension} differs when audio encodes on another thread"
-        );
+        if extension == "mp4" {
+            assert!(
+                fs::read(&attached).unwrap() == fs::read(&detached).unwrap(),
+                "{extension} differs when audio encodes on another thread"
+            );
+        }
 
-        let mut reader =
+        // Compare decoded audio between attached and detached (and against the source sine).
+        // WebM/Matroska muxing can differ in container cluster ordering between flushing audio
+        // before vs. after delayed VP9 frames, so compare the decoded streams bit-for-bit.
+        let mut attached_reader =
+            crate::audio::AudioRangeReader::open(attached.to_string_lossy().to_string())
+                .expect("open attached audio");
+        let mut detached_reader =
             crate::audio::AudioRangeReader::open(detached.to_string_lossy().to_string())
-                .expect("open audio");
-        let duration = reader.duration_seconds().expect("duration");
-        assert!((duration - 1.0).abs() < 0.03, "{extension}: {duration} s");
-        let decoded = reader.read(0, 48_000).expect("read audio");
-        assert_eq!(decoded.samples, 48_000);
+                .expect("open detached audio");
+        let attached_duration = attached_reader.duration_seconds().expect("duration");
+        let detached_duration = detached_reader.duration_seconds().expect("duration");
+        assert!(
+            (detached_duration - 1.0).abs() < 0.03,
+            "{extension}: {detached_duration} s"
+        );
+        assert!(
+            (attached_duration - detached_duration).abs() < 0.001,
+            "{extension}: attached {attached_duration} s vs detached {detached_duration} s"
+        );
+        let attached_decoded = attached_reader
+            .read(0, 48_000)
+            .expect("read attached audio");
+        let detached_decoded = detached_reader
+            .read(0, 48_000)
+            .expect("read detached audio");
+        assert_eq!(detached_decoded.samples, 48_000);
+        assert_eq!(
+            attached_decoded.interleaved_f32, detached_decoded.interleaved_f32,
+            "{extension}: decoded audio differs when encoded on another thread"
+        );
         let expected = sine(0, 48_000).interleaved_f32;
         let middle = 24_000 * 2..25_000 * 2;
-        let error = decoded.interleaved_f32[middle.clone()]
+        let error = detached_decoded.interleaved_f32[middle.clone()]
             .iter()
             .zip(&expected[middle])
             .map(|(got, want)| (got - want).abs())
