@@ -125,7 +125,7 @@ A source the composition stops naming is released: a read still in flight is can
 
 ### Source names
 
-A source is found by its exact name in `assets`, whatever the name looks like: `clips/a.mp4`, `file://clips/a.mp4` and `https://example.com/a.mp4` are names like any other, and each loads the entry under that name. A declared name with no entry fails to load as `media.not_found`. The preview never reads a name as a path or URL by itself. The `lumen` CLI reads a name nothing binds as a path under its media root, and `lumen-server` refuses one; the [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#assets) compares the hosts.
+A source is found by its exact name in `assets`, whatever the name looks like: `clips/a.mp4`, `file://clips/a.mp4` and `https://example.com/a.mp4` are names like any other, and each loads the entry under that name. A declared name with no entry fails to load as `media.not_found`. The preview never reads a name as a path or URL by itself. The `lumen` CLI reads a name nothing binds as a path under its media root, and `lumen-server` refuses one; the [engine README](https://github.com/lumiscia/lumen/tree/main/crates/engine#assets) compares the hosts.
 
 A composition can't hold a source or font family written `asset:<id>` or starting with `lumen:`: it fails to load with `node.invalid_param`, on every host. Name the media and bind the name in `assets`.
 
@@ -220,7 +220,7 @@ A `worker_failed` error means the worker failed to start, or that it or the engi
 
 An error a callback (`onError`, `onStats`, `onTimeUpdate`, `onEnded` or a `preview.subscribe` listener) throws is thrown again on a task of its own, so it reaches the page's error handling without stopping the preview.
 
-Diagnostic codes are public API, and new ones can appear in a patch release, so handle codes you don't know by their `severity`. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#diagnostics) lists them.
+Diagnostic codes are public API, and new ones can appear in a patch release, so handle codes you don't know by their `severity`. The [engine README](https://github.com/lumiscia/lumen/tree/main/crates/engine#diagnostics) lists them.
 
 ## Checking compositions
 
@@ -334,6 +334,6 @@ The preview object from `createLumenPreview()` is read-only for an app: it has `
 
 `/bindings` and `/node` load the wasm, as [Checking compositions](#checking-compositions) shows, and `/urls` and `/urls-2d` name the [runtime files](#runtime-files), which the remaining entry points export. The root entry and `/preview` never load the wasm.
 
-The preview draws the 3D scene nodes too. The [3D guide](https://github.com/lumiscia/lumen-oss/blob/main/docs/3d.md) covers them.
+The preview draws the 3D scene nodes too. The [3D guide](https://github.com/lumiscia/lumen/blob/main/docs/3d.md) covers them.
 
-See the [Lumen repository](https://github.com/lumiscia/lumen-oss#readme) for the full quickstart and `examples/`.
+See the [Lumen repository](https://github.com/lumiscia/lumen#readme) for the full quickstart and `examples/`.

@@ -20,8 +20,7 @@ use lumen_ffmpeg::{
 use crate::preview;
 
 /// Where the reference for every option lives; the help prints one line pointing to it.
-const REFERENCE: &str =
-    "Reference: https://github.com/lumiscia/lumen-oss/tree/main/crates/cli#readme";
+const REFERENCE: &str = "Reference: https://github.com/lumiscia/lumen/tree/main/crates/cli#readme";
 
 /// Renders, checks and previews Lumen compositions
 #[derive(Debug, Parser)]

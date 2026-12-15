@@ -11,14 +11,14 @@
     "rendering",
     "video"
   ],
-  "homepage": "https://github.com/lumiscia/lumen-oss/tree/main/crates/cli#readme",
+  "homepage": "https://github.com/lumiscia/lumen/tree/main/crates/cli#readme",
   "bugs": {
-    "url": "https://github.com/lumiscia/lumen-oss/issues"
+    "url": "https://github.com/lumiscia/lumen/issues"
   },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lumiscia/lumen-oss.git",
+    "url": "git+https://github.com/lumiscia/lumen.git",
     "directory": "packages/lumen-cli"
   },
   "bin": {

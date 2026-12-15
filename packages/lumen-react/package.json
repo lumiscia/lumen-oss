@@ -10,14 +10,14 @@
     "react",
     "rendering"
   ],
-  "homepage": "https://github.com/lumiscia/lumen-oss#readme",
+  "homepage": "https://github.com/lumiscia/lumen#readme",
   "bugs": {
-    "url": "https://github.com/lumiscia/lumen-oss/issues"
+    "url": "https://github.com/lumiscia/lumen/issues"
   },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lumiscia/lumen-oss.git",
+    "url": "git+https://github.com/lumiscia/lumen.git",
     "directory": "packages/lumen-react"
   },
   "files": [

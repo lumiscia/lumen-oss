@@ -43,7 +43,7 @@ pnpm add @lumiscia/lumen-svelte @lumiscia/lumen-shared
 />
 ```
 
-[`@lumiscia/lumen-preview`](https://github.com/lumiscia/lumen-oss/tree/main/packages/lumen-preview#playback-controls) lists what each does and what is rejected.
+[`@lumiscia/lumen-preview`](https://github.com/lumiscia/lumen/tree/main/packages/lumen-preview#playback-controls) lists what each does and what is rejected.
 
 Pass `assets` to `Player` to bind each asset the composition declares, fonts included, to its file, such as `assets={{ interview: "/media/interview.mp4", Brand: "/fonts/Brand.ttf" }}`. `examples/vite-svelte` is a complete app.
 
@@ -55,7 +55,7 @@ import { Player, createLumenPreview } from "@lumiscia/lumen-svelte/2d";
 
 The preview renders and mixes audio in a worker that loads the wasm renderer, and plays the audio through an audio worklet. All three files come from `@lumiscia/lumen-preview`, a dependency of this package, and Vite or plain ESM finds them next to it. They can be on another origin, such as a CDN, that sends CORS headers. A worker on another origin starts from a `blob:` URL that imports it, so a Content Security Policy must allow `blob:` and that origin in `worker-src`.
 
-The reliable way to host these files with any bundler or CDN is `runtimeUrl`: copy the three files the `Player`'s manifest names (`runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `/urls-2d` for the `/2d` `Player`) into one directory, which the [`@lumiscia/lumen-preview` README](https://github.com/lumiscia/lumen-oss/tree/main/packages/lumen-preview#runtime-files) lists. With it, `Player` loads every file from that directory and needs none of the Vite settings below.
+The reliable way to host these files with any bundler or CDN is `runtimeUrl`: copy the three files the `Player`'s manifest names (`runtime` from `@lumiscia/lumen-preview/urls`, or `runtime2d` from `/urls-2d` for the `/2d` `Player`) into one directory, which the [`@lumiscia/lumen-preview` README](https://github.com/lumiscia/lumen/tree/main/packages/lumen-preview#runtime-files) lists. With it, `Player` loads every file from that directory and needs none of the Vite settings below.
 
 ```svelte
 <Player {preview} {composition} runtimeUrl="/lumen-runtime/" />
@@ -72,6 +72,6 @@ export default defineConfig({
 });
 ```
 
-`onError` on `Player` is called with each failure the state's `error` shows. When the engine rejects the composition, its `diagnostics` say what is wrong and where, each with a `severity`, a public `code`, a JSON pointer `path` and a `message`. New codes can appear in a patch release, so handle codes you don't know by their `severity`. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#diagnostics) lists them.
+`onError` on `Player` is called with each failure the state's `error` shows. When the engine rejects the composition, its `diagnostics` say what is wrong and where, each with a `severity`, a public `code`, a JSON pointer `path` and a `message`. New codes can appear in a patch release, so handle codes you don't know by their `severity`. The [engine README](https://github.com/lumiscia/lumen/tree/main/crates/engine#diagnostics) lists them.
 
-See the [Lumen repository](https://github.com/lumiscia/lumen-oss#readme) for the full quickstart and `examples/`.
+See the [Lumen repository](https://github.com/lumiscia/lumen#readme) for the full quickstart and `examples/`.
