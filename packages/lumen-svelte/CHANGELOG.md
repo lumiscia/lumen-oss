@@ -1,5 +1,13 @@
 # @lumiscia/lumen-svelte
 
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [61a6da3]
+- Updated dependencies [e0dcf78]
+  - @lumiscia/lumen-preview@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes

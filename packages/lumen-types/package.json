@@ -1,6 +1,6 @@
 {
   "name": "@lumiscia/lumen-types",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Generated TypeScript schema and metadata types for Lumen compositions.",
   "keywords": [
     "lumen",

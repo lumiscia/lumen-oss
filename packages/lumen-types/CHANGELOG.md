@@ -1,5 +1,11 @@
 # @lumiscia/lumen-types
 
+## 0.8.3
+
+### Patch Changes
+
+- 61a6da3: Add `POST /media/batch` bulk media creation, SDK batch uploads with higher default concurrency (8) and transient retries, parallel custom WGSL shader compilation, parallel audio mixing and encoding, and open/compile timing fields on `RenderTiming`.
+
 ## 0.8.2
 
 No changes in this release.

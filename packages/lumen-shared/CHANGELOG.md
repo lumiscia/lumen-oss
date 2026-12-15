@@ -1,5 +1,12 @@
 # @lumiscia/lumen-shared
 
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [61a6da3]
+  - @lumiscia/lumen-types@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes
