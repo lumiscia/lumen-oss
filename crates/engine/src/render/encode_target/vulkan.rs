@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{cell::Cell, path::Path, time::Duration};
 
 use crate::{
     composition::Composition,
@@ -31,6 +31,7 @@ impl VulkanTarget {
         output: &Path,
         candidate: &EncoderCandidate,
         depth: BitDepth,
+        encoder_open: &Cell<Duration>,
     ) -> anyhow::Result<(HeldRenderer, Self)> {
         let device = held
             .video
@@ -55,6 +56,7 @@ impl VulkanTarget {
             candidate,
             depth,
             GpuBackend::Vulkan,
+            encoder_open,
             |config| config.vulkan_device = Some(device),
         )?;
         Ok((

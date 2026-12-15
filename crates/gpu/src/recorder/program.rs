@@ -253,7 +253,13 @@ impl Recorder {
     /// when more than one is queued) and leaves batching mode. The programs that build are kept
     /// even when others fail; the error is that of the first queued program that failed, and the
     /// recorded passes, which may name a failed one, are dropped.
-    pub fn finish_program_batch(&mut self) -> Result<(), ProgramError> {
+    pub fn finish_program_batch(&mut self) -> Result<()> {
+        self.finish_program_batch_tagged().map_err(Into::into)
+    }
+
+    /// [`Self::finish_program_batch`], keeping the `tag` a failed dynamic program was queued with
+    /// via [`Self::dynamic_compute_program_tagged`].
+    pub fn finish_program_batch_tagged(&mut self) -> Result<(), ProgramError> {
         self.batching_programs = false;
         if self.pending_programs.is_empty() {
             return Ok(());
@@ -651,8 +657,21 @@ impl Recorder {
 
     /// A program built from a shader source only known at runtime, cached by a hash of what
     /// varies it, so an expression-selected source compiles once per distinct source. In a batch
-    /// it compiles with the rest, and a failure carries `tag`.
+    /// it compiles with the rest.
     pub fn dynamic_compute_program(
+        &mut self,
+        label: &str,
+        source_hash: u64,
+        shader: impl FnOnce() -> String,
+        entry: &'static str,
+        layout: &[LayoutEntry],
+    ) -> Result<ProgramRef> {
+        self.dynamic_compute_program_tagged(label, source_hash, shader, entry, layout, 0)
+    }
+
+    /// [`Self::dynamic_compute_program`], tagging a queued build so
+    /// [`Self::finish_program_batch_tagged`] reports `tag` if compiling it fails.
+    pub fn dynamic_compute_program_tagged(
         &mut self,
         label: &str,
         source_hash: u64,

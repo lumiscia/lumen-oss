@@ -183,7 +183,14 @@ impl EncodeTarget {
                 };
                 Some(
                     held.and_then(|held| {
-                        vulkan::VulkanTarget::open(composition, held, output, candidate, bit_depth)
+                        vulkan::VulkanTarget::open(
+                            composition,
+                            held,
+                            output,
+                            candidate,
+                            bit_depth,
+                            &renderer.timing.encoder_open,
+                        )
                     })
                     .map(|(held, target)| (held, Self::Vulkan(target), "zero_copy")),
                 )
@@ -247,6 +254,7 @@ impl EncodeTarget {
             alpha,
             composition,
             output,
+            &renderer.timing.encoder_open,
         ) {
             Ok(target) => {
                 if let Some(error) = unavailable {
@@ -274,23 +282,26 @@ impl EncodeTarget {
         alpha: bool,
         composition: &Composition,
         output: &Path,
+        encoder_open: &Cell<Duration>,
     ) -> Result<Self, Error> {
         let (encoder, quality) = (&candidate.encoder, &candidate.quality);
         renderer
             .check_output_size(composition)
             .map_err(|err| Error::engine("failed to render", err))?;
         let size = renderer.output_size(composition);
-        let sink = EncoderSink::create(
-            output,
-            size.width,
-            size.height,
-            composition.timeline().fps(),
-            encoder,
-            quality,
-            bit_depth,
-            alpha,
-            has_audio(composition),
-        )
+        let sink = timed_cell(encoder_open, || {
+            EncoderSink::create(
+                output,
+                size.width,
+                size.height,
+                composition.timeline().fps(),
+                encoder,
+                quality,
+                bit_depth,
+                alpha,
+                has_audio(composition),
+            )
+        })
         .map_err(encoder_start_failed)?;
         let format = yuv_format(sink.input_format()).ok_or_else(|| {
             Error::new(
@@ -438,6 +449,10 @@ impl EncodeTarget {
     all(target_os = "linux", feature = "vulkan"),
     all(target_os = "macos", feature = "metal"),
 ))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "encoder config plus the open timing accumulator"
+)]
 fn gpu_texture_encoder(
     composition: &Composition,
     output: &Path,
@@ -445,6 +460,7 @@ fn gpu_texture_encoder(
     candidate: &EncoderCandidate,
     depth: BitDepth,
     backend: lumen_ffmpeg::GpuBackend,
+    encoder_open: &Cell<Duration>,
     configure: impl FnOnce(&mut lumen_ffmpeg::VideoEncoderConfig),
 ) -> anyhow::Result<lumen_ffmpeg::MuxedEncoder> {
     use crate::audio::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE};
@@ -465,9 +481,10 @@ fn gpu_texture_encoder(
     configure(&mut config);
     let audio = has_audio(composition)
         .then(|| AudioEncoderConfig::aac(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS as u16));
-    let encoder =
+    let encoder = timed_cell(encoder_open, || {
         MuxedEncoder::create_with_audio(output.to_string_lossy().to_string(), config, audio)
-            .with_context(|| format!("`{}` failed to start", candidate.encoder.name()))?;
+    })
+    .with_context(|| format!("`{}` failed to start", candidate.encoder.name()))?;
     super::encoder::warn_if_container_cropped(&encoder);
     Ok(encoder)
 }

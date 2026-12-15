@@ -51,6 +51,7 @@ impl MetalTarget {
             candidate,
             depth,
             GpuBackend::Metal,
+            &renderer.timing.encoder_open,
             |_| {},
         )?;
         Ok((

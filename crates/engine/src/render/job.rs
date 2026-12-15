@@ -1,4 +1,4 @@
-use std::{cell::Cell, time::Instant};
+use std::cell::Cell;
 
 use anyhow::Context;
 use lumen_ffmpeg::EncoderFamily;
@@ -96,13 +96,15 @@ pub(super) struct RendererOpen<'a> {
     pub timing: &'a OpenTiming,
 }
 
-/// Where the time opening a render went before its encoder started, counted as it is spent.
+/// Where the time opening a render went, counted as it is spent.
 #[derive(Default)]
 pub(super) struct OpenTiming {
     /// Waiting for room in the device budget.
     pub device_wait: Cell<std::time::Duration>,
     /// Creating renderers and their devices.
     pub device_open: Cell<std::time::Duration>,
+    /// Opening video encoders, including any candidate that failed to start.
+    pub encoder_open: Cell<std::time::Duration>,
 }
 
 impl RendererOpen<'_> {
@@ -269,16 +271,11 @@ impl<'a> Job<'a> {
             hardware_decode,
             timing: &timing,
         };
-        let started = Instant::now();
         let (held, opened) = open(renderer, lent, &cancel)?;
-        let (device_wait, device_open) = (timing.device_wait.get(), timing.device_open.get());
         let open_timing = RenderTiming {
-            device_wait,
-            device_open,
-            encoder_open: started
-                .elapsed()
-                .saturating_sub(device_wait)
-                .saturating_sub(device_open),
+            device_wait: timing.device_wait.get(),
+            device_open: timing.device_open.get(),
+            encoder_open: timing.encoder_open.get(),
             ..RenderTiming::default()
         };
         let HeldRenderer {

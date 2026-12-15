@@ -2470,7 +2470,8 @@ fn media_uploads_hold_at_most_their_size_plus_a_part_being_replaced() {
         1024
     );
 
-    // A single upload in flight counts too, and stops counting once its client goes away.
+    // A single upload in flight blocks an overlapping PUT with 409 and counts its bytes against
+    // multipart uploads until its client goes away.
     let single =
         media_id(&create_upload(&server, "one.bin", "application/octet-stream", 1024)["media"]);
     let content = format!("/media/{single}/content");
@@ -2483,12 +2484,25 @@ fn media_uploads_hold_at_most_their_size_plus_a_part_being_replaced() {
     wait_until("the partial upload never arrived", TIMEOUT, || {
         temp_bytes(&entry) >= 1000
     });
-    let refused = server.put_bytes(&content, &[0; 1024]);
-    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let overlap = server.put_bytes(&content, &[0; 1024]);
+    assert_eq!(overlap.status(), StatusCode::CONFLICT);
+    assert_eq!(error_code(overlap), "media_upload_in_progress");
+    let single_upload_id = server
+        .post_to(&format!("/media/{single}/multipart"), &json!({}))
+        .json::<Value>()
+        .expect("multipart id")["uploadId"]
+        .as_str()
+        .expect("uploadId")
+        .to_string();
+    let refused_part = server.put_bytes(
+        &format!("/media/{single}/multipart/{single_upload_id}/parts/1"),
+        &[0; 100],
+    );
+    assert_eq!(refused_part.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(error_code(refused_part), "media_too_large");
     drop(partial);
     wait_until("a dropped upload kept its bytes counted", TIMEOUT, || {
         let response = server.put_bytes(&content, &[0; 1024]);
-        assert_ne!(response.status(), StatusCode::CONFLICT);
         response.status() == StatusCode::OK
     });
     assert_eq!(temp_bytes(&entry), 0);

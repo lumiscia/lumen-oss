@@ -867,6 +867,11 @@ describe("Lumen upload retries", () => {
     await expect(created.upload()).resolves.toMatchObject({ status: "validated" });
     expect(created.requests.filter((request) => request === "POST /v1/media")).toHaveLength(3);
 
+    // Network errors on create are not retried, so a lost response never duplicates pending media.
+    const droppedCreate = singleUploadWith(["network", "ok", "ok"]);
+    await expect(droppedCreate.upload()).rejects.toMatchObject({ code: "network_error" });
+    expect(droppedCreate.requests).toEqual(["POST /v1/media"]);
+
     const refused = singleUploadWith(["ok", 400]);
     await expect(refused.upload()).rejects.toMatchObject({ code: "put_failed", status: 400 });
     expect(refused.requests).toHaveLength(2);

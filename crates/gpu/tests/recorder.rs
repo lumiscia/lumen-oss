@@ -30,7 +30,7 @@ fn queue_writing(
     x: u32,
     tag: u64,
 ) -> Result<ProgramRef, FrameError> {
-    recorder.dynamic_compute_program(
+    recorder.dynamic_compute_program_tagged(
         "test",
         u64::from(value) << 32 | u64::from(x),
         || {
@@ -50,7 +50,7 @@ fn queue_writing(
 /// A runtime program that doesn't compile, queued with `tag`.
 fn queue_broken(recorder: &mut Recorder, hash: u64, tag: u64) -> ProgramRef {
     recorder
-        .dynamic_compute_program(
+        .dynamic_compute_program_tagged(
             "broken",
             hash,
             || "@compute @workgroup_size(1) fn cs_main() { let x: u32 = 1.5; }".to_owned(),
@@ -750,7 +750,7 @@ fn a_runtime_program_failing_in_a_batch_names_its_tag_and_keeps_the_rest() {
     let target = recorder.acquire(size, FORMAT, usage);
     recorder.compute(builtin, &[(0, Res::Tex(target))], WHOLE);
     let error = recorder
-        .finish_program_batch()
+        .finish_program_batch_tagged()
         .expect_err("a shader that doesn't compile");
     // The first queued failure, whichever thread finished first.
     assert_eq!(error.tag, Some(11), "{error}");
@@ -773,7 +773,9 @@ fn a_runtime_program_failing_in_a_batch_names_its_tag_and_keeps_the_rest() {
         builtin
     );
     queue_broken(&mut recorder, 2, 13);
-    let error = recorder.finish_program_batch().expect_err("still broken");
+    let error = recorder
+        .finish_program_batch_tagged()
+        .expect_err("still broken");
     assert_eq!(error.tag, Some(13), "{error}");
     assert_eq!(recorder.stats().programs_created, 2);
 
@@ -818,7 +820,7 @@ fn a_failed_or_aborted_program_batch_rolls_back_cleanly() {
         .compute_program("broken", ENTRIES_SHADER, "missing", LAYOUT)
         .expect("queue broken");
     let error = recorder
-        .finish_program_batch()
+        .finish_program_batch_tagged()
         .expect_err("missing entry point");
     assert_eq!(error.tag, None);
     assert_eq!(recorder.program_count(), 1);

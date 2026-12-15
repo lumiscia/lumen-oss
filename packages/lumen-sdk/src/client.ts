@@ -465,12 +465,12 @@ export class Lumen {
     });
   }
 
-  /** Creates media with `createMedia`, sending it again after a transient failure. */
+  /** Creates media with `createMedia`, retrying only server refusals so lost responses don't duplicate pending media. */
   async #createMedia(
     create: CreateMediaBody,
     signal: AbortSignal | undefined,
   ): Promise<UploadTarget> {
-    const body = await retrying(signal, isTransient, () =>
+    const body = await retrying(signal, isCreateRetryable, () =>
       this.#request("createMedia", {}, { body: create, signal }),
     );
     return parseUploadTarget(body);
@@ -516,7 +516,7 @@ export class Lumen {
     if (this.#batchCreateUnsupported) return undefined;
     let body: Record<string, unknown>;
     try {
-      body = await retrying(signal, isTransient, () =>
+      body = await retrying(signal, isBatchCreateRetryable, () =>
         this.#request(
           "createMediaBatch",
           {},
@@ -530,10 +530,11 @@ export class Lumen {
         return undefined;
       }
       if (
-        error.status !== undefined &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 429
+        error.code === "media_upload_limit" ||
+        (error.status !== undefined &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429)
       ) {
         return undefined;
       }
@@ -850,6 +851,19 @@ function isTransient(error: unknown): error is LumenError {
       error.status === 429 ||
       (error.status !== undefined && error.status >= 500))
   );
+}
+
+/** Server refusals where a create wasn't committed; excludes `network_error` to avoid duplicates. */
+function isCreateRetryable(error: unknown): error is LumenError {
+  return (
+    error instanceof LumenError &&
+    (error.status === 429 || (error.status !== undefined && error.status >= 500))
+  );
+}
+
+/** Excludes `media_upload_limit`, which falls back to creating items individually instead. */
+function isBatchCreateRetryable(error: unknown): error is LumenError {
+  return isCreateRetryable(error) && error.code !== "media_upload_limit";
 }
 
 function isRetryablePartError(error: unknown): error is LumenError {

@@ -50,6 +50,7 @@ impl CudaTarget {
             candidate,
             depth,
             GpuBackend::Cuda,
+            &renderer.timing.encoder_open,
             |config| config.cuda_ordinal = Some(pool.cuda_ordinal()),
         )?;
         Ok((

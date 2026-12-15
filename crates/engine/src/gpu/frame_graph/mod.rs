@@ -350,7 +350,7 @@ pub(crate) type ShaderParts = (
 
 /// The program of `node`'s shader. The source is the composition's, so a shader the device
 /// refuses is the node's failure rather than the device's. In a program batch it compiles at
-/// `finish_program_batch`, whose failure names `tag`.
+/// `finish_program_batch_tagged`, whose failure names `tag`.
 fn dynamic_program(
     rec: &mut Recorder,
     tag: u64,
@@ -358,7 +358,7 @@ fn dynamic_program(
     label: &str,
     shader: &CachedShader,
 ) -> crate::Result<ProgramRef> {
-    rec.dynamic_compute_program(
+    rec.dynamic_compute_program_tagged(
         label,
         shader.id,
         || shader.assembled.to_string(),
@@ -587,12 +587,14 @@ impl FrameGraph {
                         return Err(error);
                     }
                 };
-                self.recorder.finish_program_batch().map_err(|error| {
-                    program_batch_error(error, |tag| {
-                        let &(node, scene) = shader_nodes.get(usize::try_from(tag).ok()?)?;
-                        Some((node, composition.template_name(scene)))
-                    })
-                })?;
+                self.recorder
+                    .finish_program_batch_tagged()
+                    .map_err(|error| {
+                        program_batch_error(error, |tag| {
+                            let &(node, scene) = shader_nodes.get(usize::try_from(tag).ok()?)?;
+                            Some((node, composition.template_name(scene)))
+                        })
+                    })?;
                 self.resolve(raster)?;
                 let captured = std::mem::take(&mut self.state.pending_captures);
                 self.state.captures.extend(captured);
@@ -702,12 +704,14 @@ impl FrameGraph {
             self.recorder.abort_program_batch();
             return Err(error);
         }
-        self.recorder.finish_program_batch().map_err(|error| {
-            program_batch_error(error, |tag| {
-                let index = usize::try_from(tag).ok()?;
-                Some((*shader_nodes.get(index)?, shader_templates[index]))
-            })
-        })?;
+        self.recorder
+            .finish_program_batch_tagged()
+            .map_err(|error| {
+                program_batch_error(error, |tag| {
+                    let index = usize::try_from(tag).ok()?;
+                    Some((*shader_nodes.get(index)?, shader_templates[index]))
+                })
+            })?;
         Ok(())
     }
 

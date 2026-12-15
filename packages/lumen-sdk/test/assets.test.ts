@@ -170,6 +170,30 @@ describe("Lumen uploadAssets", () => {
     }
   });
 
+  test("falls back to single creates on media_upload_limit without caching unsupported", async () => {
+    const host = fakeHost(() => validated("image"), {
+      batch: () => failure(503, "media_upload_limit"),
+    });
+    const both = { logo: assets.logo, backdrop: { ...assets.logo, name: "backdrop" } } as const;
+
+    const uploaded = await host.lumen.uploadAssets(
+      both,
+      { logo: file("logo.png"), backdrop: file("b.png") },
+      { concurrency: 1 },
+    );
+    expect(uploaded.logo.id).toBe("logo.png");
+    expect(uploaded.backdrop.id).toBe("b.png");
+    expect(host.batches).toEqual([2]);
+
+    // A later upload tries the batch route again instead of caching it as unsupported.
+    await host.lumen.uploadAssets(
+      both,
+      { logo: file("c.png"), backdrop: file("d.png") },
+      { concurrency: 1 },
+    );
+    expect(host.batches).toEqual([2, 2]);
+  });
+
   test("a rejected or mismatched asset fails alone, keeping the others and its media", async () => {
     const host = fakeHost((id) =>
       id === "a.mp4"
