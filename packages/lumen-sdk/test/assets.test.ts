@@ -27,12 +27,25 @@ function mediaBody(id: string, fields: Record<string, unknown> = {}) {
   };
 }
 
+interface FakeHostOptions {
+  /** Answers `POST /media/batch` instead of creating every listed file. */
+  readonly batch?: (() => Response) | undefined;
+  /** Answers `POST /media` for a file instead of creating it. */
+  readonly create?: ((fileName: string) => Response | undefined) | undefined;
+  /** Whether an upload answers with the media already checked. */
+  readonly checkOnPut?: boolean;
+}
+
+const failure = (status: number, code: string) =>
+  Response.json({ code, error: code }, { status, headers: { "retry-after": "0" } });
+
 /**
  * A host that names each upload after its file and validates it on the first read, as `checked`
  * says. Responses wait a tick so concurrent uploads overlap.
  */
-function fakeHost(checked: (id: string) => Record<string, unknown>) {
+function fakeHost(checked: (id: string) => Record<string, unknown>, options: FakeHostOptions = {}) {
   const requests: string[] = [];
+  const batches: number[] = [];
   let inFlight = 0;
   let maxInFlight = 0;
   const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -46,18 +59,27 @@ function fakeHost(checked: (id: string) => Record<string, unknown>) {
     if (init.signal?.aborted) {
       throw init.signal.reason;
     }
+    const target = (fileName: string) => ({
+      media: mediaBody(fileName),
+      uploadUrl: `/v1/media/${fileName}/content`,
+    });
+    if (method === "POST" && url.pathname === "/v1/media/batch") {
+      const { media } = JSON.parse(String(init.body)) as { media: { fileName: string }[] };
+      batches.push(media.length);
+      return (
+        options.batch?.() ?? Response.json({ media: media.map((item) => target(item.fileName)) })
+      );
+    }
     if (method === "POST") {
       const { fileName } = JSON.parse(String(init.body)) as { fileName: string };
-      return Response.json({
-        media: mediaBody(fileName),
-        uploadUrl: `/v1/media/${fileName}/content`,
-      });
+      return options.create?.(fileName) ?? Response.json(target(fileName));
     }
     const id = decodeURIComponent(url.pathname.split("/")[3] ?? "");
-    return Response.json({ media: method === "PUT" ? mediaBody(id) : mediaBody(id, checked(id)) });
+    const checkNow = method === "GET" || options.checkOnPut === true;
+    return Response.json({ media: checkNow ? mediaBody(id, checked(id)) : mediaBody(id) });
   }) as typeof globalThis.fetch;
   const lumen = new Lumen({ apiKey: "test-key", baseUrl: "https://api.test/v1", fetch });
-  return { lumen, requests, maxInFlight: () => maxInFlight };
+  return { lumen, requests, batches, maxInFlight: () => maxInFlight };
 }
 
 const validated = (kind: string) => ({ status: "validated", kind });
@@ -93,6 +115,59 @@ describe("Lumen uploadAssets", () => {
 
     expect(Object.keys(result)).toHaveLength(5);
     expect(host.maxInFlight()).toBe(2);
+  });
+
+  test("creates many files 50 to a request, 8 uploads at a time by default", async () => {
+    const host = fakeHost(() => validated("image"), { checkOnPut: true });
+    const names = Array.from({ length: 120 }, (_, index) => `asset${index}`);
+    const many = Object.fromEntries(
+      names.map((name) => [name, { type: "asset", name, kind: "image" }]),
+    ) as Record<string, AssetRef<string, "image">>;
+    const files = Object.fromEntries(names.map((name) => [name, file(`${name}.png`)]));
+
+    const result = await host.lumen.uploadAssets(many, files);
+
+    expect(names.map((name) => result[name]?.id)).toEqual(names.map((name) => `${name}.png`));
+    expect(host.batches).toEqual([50, 50, 20]);
+    expect(host.requests).not.toContain("POST /v1/media");
+    expect(host.maxInFlight()).toBe(8);
+  });
+
+  test("creates files one by one, from then on, on a host without the batch route", async () => {
+    for (const missing of [failure(404, "route_not_found"), failure(405, "method_not_allowed")]) {
+      const host = fakeHost((id) => validated(id === "a.mp4" ? "video" : "image"), {
+        batch: () => missing,
+        checkOnPut: true,
+      });
+      const files = { interview: file("a.mp4"), logo: file("logo.png") };
+
+      await host.lumen.uploadAssets(assets, files);
+      await host.lumen.uploadAssets(assets, files);
+
+      expect(host.batches).toEqual([2]);
+      expect(host.requests.filter((request) => request === "POST /v1/media")).toHaveLength(4);
+    }
+  });
+
+  test("a batch a client error refuses is created file by file, so the error has its key", async () => {
+    for (const refused of [failure(413, "media_too_large"), failure(404, "media_not_found")]) {
+      const host = fakeHost(() => validated("image"), {
+        batch: () => refused.clone(),
+        create: (fileName) =>
+          fileName === "big.png" ? failure(413, "media_too_large") : undefined,
+        checkOnPut: true,
+      });
+      const both = { logo: assets.logo, backdrop: { ...assets.logo, name: "backdrop" } } as const;
+      const files = { logo: file("logo.png"), backdrop: file("big.png") };
+
+      await expect(host.lumen.uploadAssets(both, files)).rejects.toMatchObject({
+        uploaded: { logo: { id: "logo.png" } },
+        failed: { backdrop: { error: { code: "media_too_large", status: 413 } } },
+      });
+      // The batch route is there, so the next upload asks for a batch again.
+      await host.lumen.uploadAssets(both, { logo: file("logo.png"), backdrop: file("b.png") });
+      expect(host.batches).toEqual([2, 2]);
+    }
   });
 
   test("a rejected or mismatched asset fails alone, keeping the others and its media", async () => {

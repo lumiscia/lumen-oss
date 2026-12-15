@@ -270,10 +270,23 @@ impl AssetStore {
     /// A pending upload, waiting for its bytes, unless `max_pending` media already are. A media
     /// stops counting once its bytes are checked, or it is deleted or expires.
     pub fn create(&self, upload: NewUpload) -> Result<Media, StoreError> {
-        if upload.size_bytes > self.inner.max_bytes {
+        let mut created = self.create_batch(vec![upload])?;
+        Ok(created.remove(0))
+    }
+
+    /// Pending uploads for every one of `uploads`, in order, or none of them: when one is too
+    /// large, they would take the pending count past `max_pending`, or a record can't be written.
+    pub fn create_batch(&self, uploads: Vec<NewUpload>) -> Result<Vec<Media>, StoreError> {
+        if uploads
+            .iter()
+            .any(|upload| upload.size_bytes > self.inner.max_bytes)
+        {
             return Err(StoreError::TooLarge(self.inner.max_bytes));
         }
-        let (media, expires_at_ms) = self.new_media(MediaSource::Upload, None, upload);
+        let created: Vec<(Media, u64)> = uploads
+            .into_iter()
+            .map(|upload| self.new_media(MediaSource::Upload, None, upload))
+            .collect();
         // Counted from the entries and inserted under one lock, so no path can leave a slot taken
         // and concurrent creates can't pass the cap together.
         let now = now_ms();
@@ -282,12 +295,25 @@ impl AssetStore {
             .values()
             .filter(|entry| entry.media.status == MediaStatus::Pending && entry.visible(now))
             .count();
-        if pending >= self.inner.max_pending {
+        if pending.saturating_add(created.len()) > self.inner.max_pending {
             return Err(StoreError::TooManyPending(self.inner.max_pending));
         }
-        let entry = Entry::new(media.clone(), expires_at_ms);
-        self.persist(&entry.stored())?;
-        entries.insert(media.id.clone(), entry);
+        let mut persisted = Vec::with_capacity(created.len());
+        for (media, expires_at_ms) in created {
+            let entry = Entry::new(media, expires_at_ms);
+            if let Err(error) = self.persist(&entry.stored()) {
+                // Nothing references these yet, so removing them leaves no part of the batch.
+                for entry in persisted.iter().chain([&entry]) {
+                    let _ = fs::remove_dir_all(self.entry_dir(&entry.media.id));
+                }
+                return Err(error.into());
+            }
+            persisted.push(entry);
+        }
+        let media = persisted.iter().map(|entry| entry.media.clone()).collect();
+        for entry in persisted {
+            entries.insert(entry.media.id.clone(), entry);
+        }
         Ok(media)
     }
 

@@ -19,9 +19,10 @@ use serde::{Deserialize, Serialize};
 pub use error::{ErrorBody, ErrorCode};
 pub use event::RenderEvent;
 pub use media::{
-    CompleteMultipartRequest, CompletedPart, CreateMediaRequest, FontFace, Media, MediaKind,
-    MediaMetadata, MediaResponse, MediaSource, MediaStatus, MultipartUploadResponse, PartResponse,
-    UploadTargetResponse, UrlMediaRequest,
+    CompleteMultipartRequest, CompletedPart, CreateMediaBatchRequest, CreateMediaBatchResponse,
+    CreateMediaRequest, FontFace, MAX_MEDIA_BATCH, Media, MediaKind, MediaMetadata, MediaResponse,
+    MediaSource, MediaStatus, MultipartUploadResponse, PartResponse, UploadTargetResponse,
+    UrlMediaRequest,
 };
 pub use operation::{ANY_RENDER_FAILURE, Body, Method, OPERATIONS, Operation, PathParam};
 pub use output::{FrameRange, OutputFormat, RenderOutput, VideoBitDepth, VideoCodec};

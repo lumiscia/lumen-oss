@@ -1634,6 +1634,66 @@ fn media_waiting_for_its_content_is_capped_until_one_is_checked() {
 }
 
 #[test]
+fn media_batches_create_every_listed_media_in_order_or_none() {
+    let server = Server::start(&["--media-max-pending", "3", "--media-max-bytes", "1024"]);
+    let item = |name: &str, size: u64| json!({ "contentType": "image/png", "fileName": name, "sizeBytes": size });
+    let stored = || {
+        fs::read_dir(server.media_dir.path())
+            .expect("media directory")
+            .count()
+    };
+    let refused = |items: Vec<Value>, status: StatusCode, code: &str| {
+        let response = server.post_to("/media/batch", &json!({ "media": items }));
+        assert_eq!(response.status(), status);
+        assert_eq!(error_code(response), code);
+        assert_eq!(stored(), 0, "a refused batch left media behind");
+    };
+
+    refused(Vec::new(), StatusCode::BAD_REQUEST, "invalid_request_body");
+    refused(
+        (0..51).map(|i| item(&format!("{i}.png"), 1)).collect(),
+        StatusCode::BAD_REQUEST,
+        "invalid_request_body",
+    );
+    refused(
+        vec![item("a.png", 1), item("", 1)],
+        StatusCode::BAD_REQUEST,
+        "invalid_request_body",
+    );
+    refused(
+        vec![item("a.png", 1), item("b.png", 1025)],
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "media_too_large",
+    );
+    refused(
+        (0..4).map(|i| item(&format!("{i}.png"), 1)).collect(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "media_upload_limit",
+    );
+
+    let names = ["c.png", "a.png", "b.png"];
+    let size = TINY_PNG.len() as u64;
+    let created = server.post_to(
+        "/media/batch",
+        &json!({ "media": names.map(|name| item(name, size)) }),
+    );
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created: Value = created.json().expect("batch body");
+    let targets = created["media"].as_array().expect("media list");
+    let listed: Vec<&str> = targets
+        .iter()
+        .map(|target| target["media"]["fileName"].as_str().expect("file name"))
+        .collect();
+    assert_eq!(listed, names);
+    for target in targets {
+        assert_eq!(target["media"]["status"], "pending");
+        let uploaded =
+            server.put_bytes(target["uploadUrl"].as_str().expect("upload url"), TINY_PNG);
+        assert_eq!(uploaded.status(), StatusCode::OK);
+    }
+}
+
+#[test]
 fn media_multipart_uploads_join_the_listed_parts_in_order() {
     let server = Server::start(&[]);
     let jpeg = normal_sized_jpeg();

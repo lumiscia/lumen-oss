@@ -750,7 +750,7 @@ describe("Lumen check and media routes", () => {
   });
 });
 
-describe("Lumen multipart part retries", () => {
+describe("Lumen upload retries", () => {
   type Step = "network" | "body" | "busy" | 500 | 429 | 409 | 400 | "ok";
 
   function uploadWith(steps: Step[]) {
@@ -815,6 +815,75 @@ describe("Lumen multipart part retries", () => {
 
     await expect(upload()).resolves.toMatchObject({ id: "media 1" });
     expect(partRequests()).toBe(2);
+  });
+
+  /** A one-request upload whose creates and `PUT`s answer as `steps` say, in turn. */
+  function singleUploadWith(steps: (Step | 503 | "uploaded" | "checking")[], reads: string[] = []) {
+    const requests: string[] = [];
+    let step = 0;
+    const answer = (code: string) => {
+      const current = steps[step] ?? "ok";
+      step += 1;
+      if (current === "network") throw new TypeError("socket hang up");
+      if (current === "uploaded" || current === "checking") {
+        const conflict =
+          current === "uploaded" ? "media_already_uploaded" : "media_upload_in_progress";
+        return Response.json({ code: conflict, error: conflict }, { status: 409 });
+      }
+      if (typeof current === "number") {
+        return Response.json(
+          { code, error: "no" },
+          { status: current, headers: { "retry-after": "0" } },
+        );
+      }
+      return undefined;
+    };
+    const stub = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(`${init.method ?? "GET"} ${path}`);
+      if (path === "/v1/media") {
+        return (
+          answer("create_failed") ??
+          Response.json({ media: mediaBody(), uploadUrl: "/v1/media/m/content" })
+        );
+      }
+      if (init.method === "PUT") {
+        return answer("put_failed") ?? Response.json({ media: mediaBody({ status: "validated" }) });
+      }
+      return Response.json({ media: mediaBody({ status: reads.shift() ?? "validated" }) });
+    }) as typeof fetch;
+    const lumen = new Lumen({ apiKey: "test-key", baseUrl: "https://api.test/v1", fetch: stub });
+    const upload = () => lumen.uploadMedia({ body: new Uint8Array(3), contentType: "video/mp4" });
+    return { requests, upload };
+  }
+
+  test("a one-request upload is created and sent again after a transient failure", async () => {
+    const { requests, upload } = singleUploadWith(["ok", "network", 503, "ok"]);
+
+    await expect(upload()).resolves.toMatchObject({ status: "validated" });
+    expect(requests).toEqual(["POST /v1/media", ...Array(3).fill("PUT /v1/media/m/content")]);
+
+    const created = singleUploadWith([503, 429, "ok", "ok"]);
+    await expect(created.upload()).resolves.toMatchObject({ status: "validated" });
+    expect(created.requests.filter((request) => request === "POST /v1/media")).toHaveLength(3);
+
+    const refused = singleUploadWith(["ok", 400]);
+    await expect(refused.upload()).rejects.toMatchObject({ code: "put_failed", status: 400 });
+    expect(refused.requests).toHaveLength(2);
+  });
+
+  test("a resent upload the host already has, or is still checking, reads the media", async () => {
+    const uploaded = singleUploadWith(["ok", "network", "uploaded"]);
+    await expect(uploaded.upload()).resolves.toMatchObject({ status: "validated" });
+    expect(uploaded.requests.at(-1)).toBe("GET /v1/media/media%201");
+
+    const checking = singleUploadWith(["ok", "network", "checking"], ["pending", "validated"]);
+    await expect(checking.upload()).resolves.toMatchObject({ status: "validated" });
+    expect(checking.requests.slice(3)).toEqual(Array(2).fill("GET /v1/media/media%201"));
+
+    // A conflict on the first attempt is someone else's upload, not a lost response.
+    const first = singleUploadWith(["ok", "uploaded"]);
+    await expect(first.upload()).rejects.toMatchObject({ code: "media_already_uploaded" });
   });
 
   test("a part whose response is not JSON is not sent again", async () => {

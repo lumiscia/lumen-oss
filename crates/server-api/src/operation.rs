@@ -304,6 +304,22 @@ pub const OPERATIONS: &[Operation] = &[
         token: true,
     },
     Operation {
+        id: "createMediaBatch",
+        method: Method::Post,
+        path: "/media/batch",
+        tag: "media",
+        summary: "Creates up to 50 media at once, or none of them, and says where to send each.",
+        params: &[],
+        request: Body::Json("CreateMediaBatchRequest"),
+        success: &[(201, Body::Json("CreateMediaBatchResponse"))],
+        errors: &[
+            (413, &["media_too_large"]),
+            (500, &["media_store_failed"]),
+            (503, &["media_upload_limit"]),
+        ],
+        token: true,
+    },
+    Operation {
         id: "createMediaFromUrl",
         method: Method::Post,
         path: "/media/url",
@@ -496,6 +512,7 @@ mod tests {
             id("PUT", "/media/m_1/multipart/u_1/parts/2"),
             Some("putMultipartPart")
         );
+        assert_eq!(id("POST", "/media/batch"), Some("createMediaBatch"));
         assert_eq!(id("GET", "/renders/check"), None);
         assert_eq!(id("DELETE", "/media/url"), None);
         assert_eq!(id("GET", "/renders"), None);

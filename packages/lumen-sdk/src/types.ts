@@ -183,7 +183,7 @@ export type UploadAssetFiles<
 > = { readonly [Name in Key]: UploadAssetFile };
 
 export interface UploadAssetsOptions<Key extends string = string> {
-  /** How many files upload at once. Defaults to 4. */
+  /** How many files upload at once. Defaults to 8. */
   readonly concurrency?: number;
   /**
    * Called as each asset starts uploading, waits for the host to validate it, and succeeds or

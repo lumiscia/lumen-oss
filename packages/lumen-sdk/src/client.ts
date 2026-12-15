@@ -17,7 +17,14 @@ import {
   uploadOptionsOf,
 } from "./assets.js";
 import { LumenError, errorFromResponse, isRecord, readDiagnostics } from "./errors.js";
-import { parseMedia, parsePart, parseUploadId, parseUploadTarget } from "./media.js";
+import {
+  parseMedia,
+  parsePart,
+  parseUploadId,
+  parseUploadTarget,
+  parseUploadTargets,
+  type UploadTarget,
+} from "./media.js";
 import { isTerminal, parseRender, renderError, resolveUrl } from "./render.js";
 import { watchRender, type SocketUpdate } from "./socket.js";
 import type {
@@ -55,9 +62,14 @@ const maxSocketGapMs = 30_000;
 const giveUpAfterMs = 10 * 60_000;
 const maxBackoffMs = 30_000;
 const maxRateLimitBackoffMs = 60_000;
-/** A multipart upload sends each part this many times before giving up on it. */
-const maxPartAttempts = 3;
-const partRetryBaseMs = 500;
+/**
+ * An upload sends each request that creates media, single-request content and multipart part this
+ * many times before giving up on it.
+ */
+const maxUploadAttempts = 3;
+const uploadRetryBaseMs = 500;
+/** The most media one `createMediaBatch` request creates. */
+const maxMediaBatch = 50;
 /** Media is read again this long after an upload while the host checks it, doubling to the maximum. */
 const readyPollBaseMs = 250;
 const maxReadyPollMs = 5_000;
@@ -92,6 +104,13 @@ function operationPath<Id extends ApiOperationId>(id: Id, params: PathParams<Id>
   );
 }
 
+/** What `createMedia` takes for one upload. */
+interface CreateMediaBody {
+  readonly contentType: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+}
+
 interface RequestOptions {
   readonly body?: unknown;
   readonly idempotencyKey?: string | undefined;
@@ -105,6 +124,8 @@ export class Lumen {
   /** Waits on this client send no request before this time, after the API rate limited one. */
   #cooldownUntil = 0;
   #rateLimitStreak = 0;
+  /** Whether the host answered that it has no `createMediaBatch`, so media is created one by one. */
+  #batchCreateUnsupported = false;
 
   constructor(options: LumenOptions) {
     this.#apiKey = options.apiKey;
@@ -316,50 +337,16 @@ export class Lumen {
    * `assets`, as `{ assets: { logo: upload } }`.
    */
   async uploadMedia(options: UploadMediaOptions): Promise<Media> {
-    const { body, signal } = options;
-    const sizeBytes = body instanceof ReadableStream ? options.sizeBytes : sizeOf(body);
-    if (sizeBytes === undefined) {
-      throw new LumenError("invalid_upload", "Uploading a stream requires sizeBytes.");
-    }
-
-    const fileName =
-      options.fileName ??
-      (body instanceof Blob && "name" in body && typeof body.name === "string"
-        ? body.name
-        : undefined);
-    const contentType =
-      options.contentType ??
-      (body instanceof Blob && body.type !== "" ? body.type : undefined) ??
-      (fileName !== undefined ? contentTypeOf(fileName) : undefined) ??
-      "application/octet-stream";
-
-    const created = await this.#request(
-      "createMedia",
-      {},
-      {
-        body: { contentType, fileName: fileName ?? "upload", sizeBytes },
-        signal,
-      },
-    );
-    const upload = parseUploadTarget(created);
-
-    if (body instanceof ReadableStream || sizeBytes > singleRequestLimitBytes) {
-      return this.#uploadParts(upload.media.id, body, sizeBytes, signal);
-    }
-
-    const response = await this.#send(new URL(upload.uploadUrl, this.#baseUrl), {
-      body: body as BodyInit,
-      headers: { "content-type": contentType },
-      method: "PUT",
-      signal,
-    });
-    return parseMedia((await readJson(response, signal)).media);
+    const create = createMediaBody(options);
+    const target = await this.#createMedia(create, options.signal);
+    return this.#uploadContent(target, create, options);
   }
 
   /**
    * Uploads a file for each of the declared assets `files` names, `concurrency` at a time, and
    * waits until the host has validated each as its declared kind. Any of the assets may be left
-   * out, and a `lut` doesn't upload. An `AssetUploadError` retains the completed media and
+   * out, and a `lut` doesn't upload. Several files are created up to 50 per request where the host
+   * can, and one by one where it can't. An `AssetUploadError` retains the completed media and
    * individual failures. Nothing here starts a render.
    *
    * ```ts
@@ -391,6 +378,7 @@ export class Lumen {
       }
     }
 
+    const targetOf = keys.length > 1 ? this.#batchTargets(keys, fileOf, signal) : undefined;
     const uploaded: Record<string, UploadedAsset> = Object.create(null);
     const failed: Record<string, FailedAssetUpload> = Object.create(null);
     let settled = 0;
@@ -404,7 +392,10 @@ export class Lumen {
       try {
         signal?.throwIfAborted();
         report(key, "uploading");
-        media = await this.uploadMedia(uploadOptionsOf(fileOf[key] as UploadAssetFile, signal));
+        const upload = uploadOptionsOf(fileOf[key] as UploadAssetFile, signal);
+        const create = createMediaBody(upload);
+        const target = (await targetOf?.(key)) ?? (await this.#createMedia(create, upload.signal));
+        media = await this.#uploadContent(target, create, upload);
         if (media.status !== "validated" && media.status !== "rejected") report(key, "validating");
         for (let delayMs = readyPollBaseMs, failures = 0; !isReadyAs(media, ref);) {
           await sleep(jittered(delayMs), signal);
@@ -474,6 +465,145 @@ export class Lumen {
     });
   }
 
+  /** Creates media with `createMedia`, sending it again after a transient failure. */
+  async #createMedia(
+    create: CreateMediaBody,
+    signal: AbortSignal | undefined,
+  ): Promise<UploadTarget> {
+    const body = await retrying(signal, isTransient, () =>
+      this.#request("createMedia", {}, { body: create, signal }),
+    );
+    return parseUploadTarget(body);
+  }
+
+  /**
+   * Where each of `keys` uploads to, created with `createMediaBatch` up to 50 at a time: each batch
+   * when one of its keys first asks, so media isn't left waiting for content long before it is
+   * sent. Resolves `undefined` for a key the host couldn't create in a batch, which is created on
+   * its own instead: one the host has no batch route for, or whose batch a client error refused, so
+   * that error is told apart by key. Any other failure rejects every key of its batch.
+   */
+  #batchTargets(
+    keys: readonly string[],
+    fileOf: Readonly<Record<string, UploadAssetFile | undefined>>,
+    signal: AbortSignal | undefined,
+  ): (key: string) => Promise<UploadTarget | undefined> {
+    const creates: { key: string; create: CreateMediaBody }[] = [];
+    for (const key of keys) {
+      try {
+        creates.push({
+          key,
+          create: createMediaBody(uploadOptionsOf(fileOf[key] as UploadAssetFile, signal)),
+        });
+      } catch {
+        // Fails again, for this key alone, when its upload starts.
+      }
+    }
+    const batchOf = new Map<string, () => Promise<ReadonlyMap<string, UploadTarget> | undefined>>();
+    for (let start = 0; start < creates.length; start += maxMediaBatch) {
+      const batch = creates.slice(start, start + maxMediaBatch);
+      let created: Promise<ReadonlyMap<string, UploadTarget> | undefined> | undefined;
+      const create = () => (created ??= this.#createBatch(batch, signal));
+      for (const { key } of batch) batchOf.set(key, create);
+    }
+    return async (key) => (await batchOf.get(key)?.())?.get(key);
+  }
+
+  async #createBatch(
+    batch: readonly { key: string; create: CreateMediaBody }[],
+    signal: AbortSignal | undefined,
+  ): Promise<ReadonlyMap<string, UploadTarget> | undefined> {
+    if (this.#batchCreateUnsupported) return undefined;
+    let body: Record<string, unknown>;
+    try {
+      body = await retrying(signal, isTransient, () =>
+        this.#request(
+          "createMediaBatch",
+          {},
+          { body: { media: batch.map(({ create }) => create) }, signal },
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof LumenError)) throw error;
+      if (error.code === "route_not_found" || error.code === "method_not_allowed") {
+        this.#batchCreateUnsupported = true;
+        return undefined;
+      }
+      if (
+        error.status !== undefined &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      ) {
+        return undefined;
+      }
+      throw error;
+    }
+    const targets = parseUploadTargets(body, batch.length);
+    return new Map(batch.map(({ key }, index) => [key, targets[index] as UploadTarget]));
+  }
+
+  /**
+   * Sends created media its content: a stream or a body over 64 MiB in parts, anything else in one
+   * request, which is sent again after a transient failure. When an earlier attempt's response was
+   * lost, the host may already have the content, or still be checking it, and answers `409`: the
+   * media is then read instead.
+   */
+  async #uploadContent(
+    target: UploadTarget,
+    create: CreateMediaBody,
+    options: UploadMediaOptions,
+  ): Promise<Media> {
+    const { body, signal } = options;
+    const { id } = target.media;
+    if (body instanceof ReadableStream || create.sizeBytes > singleRequestLimitBytes) {
+      return this.#uploadParts(id, body, create.sizeBytes, signal);
+    }
+    // A Blob or BufferSource, which can be sent again.
+    const url = new URL(target.uploadUrl, this.#baseUrl);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const response = await this.#send(url, {
+          body: body as BodyInit,
+          headers: { "content-type": create.contentType },
+          method: "PUT",
+          signal,
+        });
+        return parseMedia((await readJson(response, signal)).media);
+      } catch (error) {
+        if (attempt > 1 && error instanceof LumenError && error.status === 409) {
+          if (error.code === "media_already_uploaded") {
+            return this.getMedia(id, signal === undefined ? {} : { signal });
+          }
+          if (error.code === "media_upload_in_progress") {
+            const media = await this.#mediaOnceChecked(id, signal);
+            // Still pending: the check ended without a result, as it does when the request that
+            // sent the bytes drops, so they go again.
+            if (media.status !== "pending") return media;
+            if (attempt < maxUploadAttempts) continue;
+          }
+        }
+        if (attempt >= maxUploadAttempts || !isTransient(error)) {
+          throw error;
+        }
+        // Even when the host asks for no wait, so it notices the dropped request first and doesn't
+        // count its bytes against the new one.
+        await sleep(jittered(Math.max(error.retryAfterMs ?? 0, retryDelayMs(attempt))), signal);
+      }
+    }
+  }
+
+  /** Reads media until it leaves `pending` or a few reads have found it there, and returns it. */
+  async #mediaOnceChecked(id: string, signal: AbortSignal | undefined): Promise<Media> {
+    let media: Media | undefined;
+    for (let delayMs = readyPollBaseMs; delayMs <= maxReadyPollMs; delayMs *= 2) {
+      await sleep(jittered(delayMs), signal);
+      media = await this.getMedia(id, signal === undefined ? {} : { signal });
+      if (media.status !== "pending") break;
+    }
+    return media as Media;
+  }
+
   async #uploadParts(
     id: string,
     body: UploadMediaOptions["body"],
@@ -506,21 +636,14 @@ export class Lumen {
     part: Blob | Uint8Array<ArrayBuffer>,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly etag: string; readonly partNumber: number }> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        const response = await this.#send(url, {
-          body: part,
-          method: apiOperations.putMultipartPart.method,
-          signal,
-        });
-        return parsePart(await readJson(response, signal));
-      } catch (error) {
-        if (attempt >= maxPartAttempts || !isRetryablePartError(error)) {
-          throw error;
-        }
-        await sleep(jittered(error.retryAfterMs ?? partRetryBaseMs * 2 ** (attempt - 1)), signal);
-      }
-    }
+    return retrying(signal, isRetryablePartError, async () => {
+      const response = await this.#send(url, {
+        body: part,
+        method: apiOperations.putMultipartPart.method,
+        signal,
+      });
+      return parsePart(await readJson(response, signal));
+    });
   }
 
   /**
@@ -638,6 +761,29 @@ export class Lumen {
   }
 }
 
+/**
+ * What `createMedia` takes for an upload: its size, name and content type, from the options or
+ * else the body. Throws for a stream without `sizeBytes`.
+ */
+function createMediaBody(options: UploadMediaOptions): CreateMediaBody {
+  const { body } = options;
+  const sizeBytes = body instanceof ReadableStream ? options.sizeBytes : sizeOf(body);
+  if (sizeBytes === undefined) {
+    throw new LumenError("invalid_upload", "Uploading a stream requires sizeBytes.");
+  }
+  const fileName =
+    options.fileName ??
+    (body instanceof Blob && "name" in body && typeof body.name === "string"
+      ? body.name
+      : undefined);
+  const contentType =
+    options.contentType ??
+    (body instanceof Blob && body.type !== "" ? body.type : undefined) ??
+    (fileName !== undefined ? contentTypeOf(fileName) : undefined) ??
+    "application/octet-stream";
+  return { contentType, fileName: fileName ?? "upload", sizeBytes };
+}
+
 /** The id of media given as an id or as the media itself. */
 function mediaId(media: string | Pick<Media, "id">): string {
   return typeof media === "string" ? media : media.id;
@@ -710,6 +856,32 @@ function isRetryablePartError(error: unknown): error is LumenError {
   return (
     isTransient(error) || (error instanceof LumenError && error.code === "upload_part_in_progress")
   );
+}
+
+/** The wait before attempt `attempt + 1` of an upload request: 500 ms, doubling. */
+function retryDelayMs(attempt: number): number {
+  return uploadRetryBaseMs * 2 ** (attempt - 1);
+}
+
+/**
+ * Calls `send` until it succeeds, up to `maxUploadAttempts` times while its failures are
+ * `retryable`, waiting before each attempt for the host's `Retry-After` or else a doubling backoff.
+ */
+async function retrying<T>(
+  signal: AbortSignal | undefined,
+  retryable: (error: unknown) => error is LumenError,
+  send: () => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      if (attempt >= maxUploadAttempts || !retryable(error)) {
+        throw error;
+      }
+      await sleep(jittered(error.retryAfterMs ?? retryDelayMs(attempt)), signal);
+    }
+  }
 }
 
 /** `ms`, lengthened by up to 25% so that waits started together drift apart. */
