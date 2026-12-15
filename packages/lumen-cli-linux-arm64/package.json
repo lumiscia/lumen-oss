@@ -2,14 +2,14 @@
   "name": "@lumiscia/lumen-cli-linux-arm64",
   "version": "0.8.2",
   "description": "The lumen binary for Linux on arm64. Install @lumiscia/lumen-cli to get it.",
-  "homepage": "https://github.com/lumiscia/lumen-oss/tree/main/crates/cli#readme",
+  "homepage": "https://github.com/lumiscia/lumen/tree/main/crates/cli#readme",
   "bugs": {
-    "url": "https://github.com/lumiscia/lumen-oss/issues"
+    "url": "https://github.com/lumiscia/lumen/issues"
   },
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lumiscia/lumen-oss.git",
+    "url": "git+https://github.com/lumiscia/lumen.git",
     "directory": "packages/lumen-cli-linux-arm64"
   },
   "files": [

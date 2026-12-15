@@ -22,7 +22,7 @@ resolver = "3"
 version = "0.8.2"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/lumiscia/lumen-oss"
+repository = "https://github.com/lumiscia/lumen"
 
 [workspace.lints.clippy]
 fallible_impl_from = "deny"

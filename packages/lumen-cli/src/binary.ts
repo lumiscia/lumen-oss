@@ -11,7 +11,7 @@ export function resolveBinary(): string {
       `${platformPackage} is not installed. Prebuilt binaries exist for Linux (glibc) on ` +
         "x64 and arm64 and for macOS on arm64, and are optional dependencies, so an install that " +
         "omits optional dependencies leaves them out. On other systems, build from source: " +
-        "https://github.com/lumiscia/lumen-oss/tree/main/crates/cli",
+        "https://github.com/lumiscia/lumen/tree/main/crates/cli",
     );
   }
 }

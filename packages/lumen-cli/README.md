@@ -1,6 +1,6 @@
 # @lumiscia/lumen-cli
 
-The `lumen` command checks and renders [Lumen](https://github.com/lumiscia/lumen-oss) compositions on a local GPU.
+The `lumen` command checks and renders [Lumen](https://github.com/lumiscia/lumen) compositions on a local GPU.
 
 ```bash
 npm install -g @lumiscia/lumen-cli
@@ -13,7 +13,7 @@ lumen preview composition.json -o sheet.png
 
 It installs a prebuilt binary for Linux on x64 and arm64 (glibc 2.28 or later) and for macOS on Apple silicon, with FFmpeg linked in. Rendering needs a GPU, with Vulkan on Linux and Metal on macOS.
 
-`lumen render --help`, `lumen check --help` and `lumen preview --help` list every flag, and the [CLI README](https://github.com/lumiscia/lumen-oss/tree/main/crates/cli#readme) explains them.
+`lumen render --help`, `lumen check --help` and `lumen preview --help` list every flag, and the [CLI README](https://github.com/lumiscia/lumen/tree/main/crates/cli#readme) explains them.
 
 ## From a script
 

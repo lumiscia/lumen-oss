@@ -10,7 +10,7 @@
 
 <p>
 <a href="https://www.npmjs.com/package/@lumiscia/lumen-sdk"><img alt="npm" src="https://img.shields.io/npm/v/@lumiscia/lumen-sdk?style=flat-square&label=lumen-sdk&color=0b0b0b" /></a>
-<a href="https://github.com/lumiscia/lumen-oss/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/lumiscia/lumen-oss/ci.yml?branch=main&style=flat-square&label=ci&color=0b0b0b" /></a>
+<a href="https://github.com/lumiscia/lumen/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/lumiscia/lumen/ci.yml?branch=main&style=flat-square&label=ci&color=0b0b0b" /></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-0b0b0b?style=flat-square" /></a>
 </p>
 

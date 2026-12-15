@@ -6,7 +6,7 @@ Builds Lumen compositions in TypeScript. A composition is a graph of typed nodes
 pnpm add @lumiscia/lumen-shared
 ```
 
-Coming from 0.7? [Migrating to 0.8](https://github.com/lumiscia/lumen-oss/blob/main/docs/migrating-to-0.8.md) lists every breaking change with before and after examples.
+Coming from 0.7? [Migrating to 0.8](https://github.com/lumiscia/lumen/blob/main/docs/migrating-to-0.8.md) lists every breaking change with before and after examples.
 
 ## A first composition
 
@@ -218,7 +218,7 @@ export const film = composition({
 });
 ```
 
-There is no `speed` param: `time_remap` evaluates its input at the frame its `frame` expression gives, for a picture or a scene. `source` is a declared asset or a template's asset prop; any other expression there is `node.invalid_param`. Timing is static: the range params take literals and values known before the first frame, such as `assets.interview.frames.sub(30)`, and a read of `frame`, `time` or a node there is `timing.not_static`. `reverse` and `on_end` take literals only. `reverse`, `loop` and `ping_pong` need the length of what they play, which is `range_end_frame` or the video's frame count. A clip of a template uses the same params, as [Precompositions](#precompositions) shows. The [engine README](https://github.com/lumiscia/lumen-oss/tree/main/crates/engine#playback-ranges) gives the exact frame each one shows when the rates differ.
+There is no `speed` param: `time_remap` evaluates its input at the frame its `frame` expression gives, for a picture or a scene. `source` is a declared asset or a template's asset prop; any other expression there is `node.invalid_param`. Timing is static: the range params take literals and values known before the first frame, such as `assets.interview.frames.sub(30)`, and a read of `frame`, `time` or a node there is `timing.not_static`. `reverse` and `on_end` take literals only. `reverse`, `loop` and `ping_pong` need the length of what they play, which is `range_end_frame` or the video's frame count. A clip of a template uses the same params, as [Precompositions](#precompositions) shows. The [engine README](https://github.com/lumiscia/lumen/tree/main/crates/engine#playback-ranges) gives the exact frame each one shows when the rates differ.
 
 ## Audio
 
@@ -629,7 +629,7 @@ export const film = composition({
 { "from_node": 4, "from_port": "matte", "matte": "title", "to_node": 6, "to_port": "mask" }
 ```
 
-The connection carries the matte's name, and the engine finds its channel when the document loads, so reordering `mattes` keeps the mask on the same object. An unknown name, or a `mask_mode` that picks another channel, fails the load. The [3D guide](https://github.com/lumiscia/lumen-oss/blob/main/docs/3d.md) covers outputs, mattes and the scene nodes.
+The connection carries the matte's name, and the engine finds its channel when the document loads, so reordering `mattes` keeps the mask on the same object. An unknown name, or a `mask_mode` that picks another channel, fails the load. The [3D guide](https://github.com/lumiscia/lumen/blob/main/docs/3d.md) covers outputs, mattes and the scene nodes.
 
 ## Adding nodes one at a time
 
@@ -650,6 +650,6 @@ composition.addOutput(merged);
 
 ## 3D scenes
 
-The scene nodes (`shape_3d`, `model_3d`, `camera_3d`, `light_3d`, `merge_3d`, `render_3d` and the rest) are built the same way. A scene input takes scene nodes, and `render_3d` turns a scene into a picture. The [3D guide](https://github.com/lumiscia/lumen-oss/blob/main/docs/3d.md) covers cameras, lights, materials, glTF models and the rest, with the JSON of every example.
+The scene nodes (`shape_3d`, `model_3d`, `camera_3d`, `light_3d`, `merge_3d`, `render_3d` and the rest) are built the same way. A scene input takes scene nodes, and `render_3d` turns a scene into a picture. The [3D guide](https://github.com/lumiscia/lumen/blob/main/docs/3d.md) covers cameras, lights, materials, glTF models and the rest, with the JSON of every example.
 
-See the [Lumen repository](https://github.com/lumiscia/lumen-oss#readme) for the quickstart and `examples/`.
+See the [Lumen repository](https://github.com/lumiscia/lumen#readme) for the quickstart and `examples/`.

@@ -37,4 +37,4 @@ const draft = { quality: "draft", scale: 0.5 } satisfies RenderConfig;
 
 To build a composition, use [`@lumiscia/lumen-shared`](https://www.npmjs.com/package/@lumiscia/lumen-shared).
 
-See the [Lumen repository](https://github.com/lumiscia/lumen-oss#readme) for the full quickstart and `examples/`.
+See the [Lumen repository](https://github.com/lumiscia/lumen#readme) for the full quickstart and `examples/`.
