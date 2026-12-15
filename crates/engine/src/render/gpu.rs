@@ -1,8 +1,13 @@
 use std::{
     fs,
     ops::Range,
+    panic,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -16,9 +21,10 @@ use super::{
     CancelToken, Error, ErrorCode, OutputFormat, RenderOptions, RenderOutput, RenderProgress,
     SequenceLimits,
     archive::{ArchiveError, StoredZip},
-    encode_target::EncodeTarget,
+    encode_target::{EncodeTarget, audio_render_failed},
+    encoder::encode_composited_audio,
     image_render::ImageRender,
-    job::{HeldRenderer, Job, RendererConfig, RendererOpen},
+    job::{FrameJob, HeldRenderer, Job, OpenTiming, RendererConfig, RendererOpen},
     media::{LocalMediaStore, media_root},
     output::{self, archive_frame_name},
     resolve_encoder,
@@ -316,8 +322,20 @@ impl RenderReport {
 }
 
 /// Time spent per step, summed over the render.
+///
+/// `device_wait`, `device_open`, `encoder_open` and `compile` are spent opening the render, before
+/// [`VideoRender::run`] or [`ImageRender::run`] starts, and the rest while it runs. `audio_mix`
+/// runs on a thread of its own while frames render, so the steps don't add up to `total`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderTiming {
+    /// Waiting for room in the GPU device budget, which other renders hold.
+    pub device_wait: Duration,
+    /// Creating the renderer and its devices. Zero for a renderer a [`RenderSession`] lent.
+    pub device_open: Duration,
+    /// Starting the video encoder and its output, including candidates that failed to start.
+    pub encoder_open: Duration,
+    /// Compiling the composition into the renderer's pipeline.
+    pub compile: Duration,
     pub bind: Duration,
     pub upload: Duration,
     pub render: Duration,
@@ -328,8 +346,10 @@ pub struct RenderTiming {
     /// Copying finished frames to the CPU, which only the CPU paths do.
     pub readback: Duration,
     pub encode_send: Duration,
+    /// Mixing and encoding the audio, on its own thread while frames render.
     pub audio_mix: Duration,
     pub encode_finish: Duration,
+    /// The wall time of the run, which leaves out opening the render.
     pub total: Duration,
 }
 
@@ -482,11 +502,12 @@ impl<'a> VideoRender<'a> {
         self.path
     }
 
-    /// Renders and encodes the frames of the range, then the audio of the same span, and finishes
-    /// the output, which starts at time 0. Cancelling stops it at the next frame boundary, audio
-    /// chunk or drained frame, and before the encoder finishes; once the output is complete it is
-    /// too late. A render opened with [`RenderSession::open_video`] then gives its renderer back to
-    /// the session.
+    /// Renders and encodes the frames of the range while the audio of the same span mixes and
+    /// encodes on another thread, then writes the audio after the last frame and finishes the
+    /// output, which starts at time 0. Cancelling stops it at the next frame boundary, audio chunk
+    /// or drained frame, and before the encoder finishes; once the output is complete it is too
+    /// late. A failure of either the video or the audio stops the other. A render opened with
+    /// [`RenderSession::open_video`] then gives its renderer back to the session.
     pub fn run(
         mut self,
         on_progress: &mut dyn FnMut(RenderProgress),
@@ -506,26 +527,107 @@ impl<'a> VideoRender<'a> {
     ) -> Result<(RenderReport, Option<HeldRenderer>), Error> {
         let started = Instant::now();
         let total_frames = self.frames.end - self.frames.start;
-        let mut timing = RenderTiming::default();
-        for frame in self.frames.clone() {
-            self.job.cancel.check()?;
-            self.job.prefetch(frame);
-            let pts = frame - self.frames.start;
-            self.target
-                .write_frame(&mut self.job, frame, pts, &mut timing)?;
-            let completed = pts + 1;
-            let ratio = (completed as f32 / total_frames as f32).clamp(0.0, 1.0);
-            on_progress(RenderProgress {
-                stage: "rendering",
-                frame: completed,
-                total_frames,
-                ratio,
+        let mut timing = self.job.open_timing;
+        let audio = self.target.take_audio_encoder();
+        let frames = self.frames.clone();
+        let target = &mut self.target;
+        let job = &mut self.job;
+        // Set when the video or the audio fails, so the other stops early. The caller's token is
+        // left alone.
+        let stop = AtomicBool::new(false);
+        let audio = thread::scope(|scope| {
+            let (composition, media, cancel) = (job.composition, &job.media, &job.cancel);
+            let (stop, frames) = (&stop, &frames);
+            let audio_thread = audio.map(|encoder| {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let packets =
+                        encode_composited_audio(composition, media, cancel, stop, frames, encoder);
+                    if packets.is_err() {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    (packets, started.elapsed())
+                })
             });
-        }
-        self.target.finish(&self.job, &self.frames, &mut timing)?;
+            let mut frame_job = FrameJob {
+                composition,
+                media,
+                cancel,
+                renderer: &mut job.renderer,
+            };
+            let video = render_frames(
+                &mut frame_job,
+                target,
+                frames,
+                stop,
+                &mut timing,
+                on_progress,
+            );
+            if video.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            let audio = audio_thread.map(|thread| match thread.join() {
+                Ok((packets, spent)) => {
+                    timing.audio_mix = spent;
+                    packets
+                }
+                Err(panicked) => panic::resume_unwind(panicked),
+            });
+            let rendered_all = video?;
+            let packets = match audio {
+                Some(packets) => packets.map_err(audio_render_failed)?,
+                None => Vec::new(),
+            };
+            if !rendered_all {
+                return Err(Error::new(
+                    ErrorCode::RenderFailed,
+                    "the video stopped before its last frame",
+                    false,
+                ));
+            }
+            Ok(packets)
+        })?;
+        on_progress(RenderProgress {
+            stage: "finalizing",
+            frame: total_frames,
+            total_frames,
+            ratio: 1.0,
+        });
+        self.target.finish(&self.job, audio, &mut timing)?;
         timing.total = started.elapsed();
         Ok(self.job.finish(total_frames, timing))
     }
+}
+
+/// Renders and encodes `frames` of `job`, reporting each. Returns `false` when it stopped early
+/// because `stop` was set.
+fn render_frames(
+    job: &mut FrameJob,
+    target: &mut EncodeTarget,
+    frames: &Range<u32>,
+    stop: &AtomicBool,
+    timing: &mut RenderTiming,
+    on_progress: &mut dyn FnMut(RenderProgress),
+) -> Result<bool, Error> {
+    let total_frames = frames.end - frames.start;
+    for frame in frames.clone() {
+        job.cancel.check()?;
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        job.prefetch(frame);
+        let pts = frame - frames.start;
+        target.write_frame(job, frame, pts, timing)?;
+        let completed = pts + 1;
+        let ratio = (completed as f32 / total_frames as f32).clamp(0.0, 1.0);
+        on_progress(RenderProgress {
+            stage: "rendering",
+            frame: completed,
+            total_frames,
+            ratio,
+        });
+    }
+    Ok(true)
 }
 
 fn invalid_render_profile(err: lumen_ffmpeg::FfmpegError) -> Error {
@@ -541,6 +643,7 @@ pub fn create_gpu_renderer(
     let (renderer, video) = RendererOpen {
         config,
         hardware_decode: media_store.video_options.prefer_hardware_decode,
+        timing: &OpenTiming::default(),
     }
     .renderer()?;
     media_store.decode_on(&video);

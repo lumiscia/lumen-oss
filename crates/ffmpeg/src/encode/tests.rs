@@ -507,3 +507,123 @@ fn prores_options_that_would_drop_alpha_fail_at_open() {
     let shift = decoded.depth - 10;
     assert_eq!(alpha_sample(&decoded, 56, 32) >> shift, 300);
 }
+
+fn sine(offset: usize, samples: usize) -> crate::audio::AudioFrame {
+    let interleaved_f32 = (offset..offset + samples)
+        .flat_map(|sample| {
+            let value = (sample as f32 / 48_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.2;
+            [value, value]
+        })
+        .collect();
+    crate::audio::AudioFrame {
+        sample_rate: 48_000,
+        channels: 2,
+        samples,
+        interleaved_f32,
+    }
+}
+
+/// One second of audio and 30 frames of video, with the audio written by the encoder itself or by
+/// one taken out of it onto another thread, in uneven chunks.
+fn write_muxed(
+    path: &std::path::Path,
+    video: &str,
+    audio: super::AudioEncoderConfig,
+    detach: bool,
+) {
+    let mut muxed = MuxedEncoder::create_with_audio(
+        path.to_string_lossy().to_string(),
+        VideoEncoderConfig::cpu_rgba(64, 64, 30, video),
+        Some(audio),
+    )
+    .expect("create encoder");
+    let chunks = [1, 1023, 4096, 30_000, 12_880];
+    assert_eq!(chunks.iter().sum::<usize>(), 48_000);
+    let encode = |mut write: Box<dyn FnMut(&crate::audio::AudioFrame) + Send + '_>| {
+        let mut offset = 0;
+        for samples in chunks {
+            write(&sine(offset, samples));
+            offset += samples;
+        }
+    };
+    if detach {
+        let mut audio = muxed.take_audio_encoder().expect("an audio encoder");
+        assert!(muxed.take_audio_encoder().is_none());
+        assert!(muxed.write_audio_frame(&sine(0, 1)).is_err());
+        let packets = std::thread::scope(|scope| {
+            let audio_thread = scope.spawn(move || {
+                encode(Box::new(|frame| audio.encode(frame).expect("encode audio")));
+                audio.finish().expect("flush audio")
+            });
+            for pts in 0..30 {
+                muxed
+                    .write_video_frame(&noisy_frame(64, 64, pts))
+                    .expect("write video frame");
+            }
+            audio_thread.join().unwrap()
+        });
+        let first = packets.first().expect("audio packets").0.pts();
+        if path.extension().is_some_and(|extension| extension == "mp4") {
+            // AAC's priming samples come before time zero.
+            assert!(first.is_some_and(|pts| pts < 0), "{first:?}");
+        }
+        muxed
+            .write_audio_packets(packets)
+            .expect("write audio packets");
+    } else {
+        for pts in 0..30 {
+            muxed
+                .write_video_frame(&noisy_frame(64, 64, pts))
+                .expect("write video frame");
+        }
+        encode(Box::new(|frame| {
+            muxed.write_audio_frame(frame).expect("write audio frame")
+        }));
+    }
+    muxed.finish().expect("finish");
+}
+
+#[test]
+fn audio_encoded_on_another_thread_muxes_as_the_encoder_would() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (extension, video, audio) in [
+        ("mp4", "libx264", super::AudioEncoderConfig::aac(48_000, 2)),
+        (
+            "webm",
+            "libvpx-vp9",
+            super::AudioEncoderConfig::opus(48_000, 2),
+        ),
+    ] {
+        let audio_encoder = audio.encoder_name.clone().unwrap_or_else(|| "aac".into());
+        if super::codec::encoder_info(&video.into()).is_err()
+            || super::check_audio_encoder(&audio).is_err()
+        {
+            eprintln!("{video} or {audio_encoder} not in this FFmpeg build; skipping {extension}");
+            continue;
+        }
+        let attached = dir.path().join(format!("attached.{extension}"));
+        let detached = dir.path().join(format!("detached.{extension}"));
+        write_muxed(&attached, video, audio.clone(), false);
+        write_muxed(&detached, video, audio, true);
+        assert!(
+            fs::read(&attached).unwrap() == fs::read(&detached).unwrap(),
+            "{extension} differs when audio encodes on another thread"
+        );
+
+        let mut reader =
+            crate::audio::AudioRangeReader::open(detached.to_string_lossy().to_string())
+                .expect("open audio");
+        let duration = reader.duration_seconds().expect("duration");
+        assert!((duration - 1.0).abs() < 0.03, "{extension}: {duration} s");
+        let decoded = reader.read(0, 48_000).expect("read audio");
+        assert_eq!(decoded.samples, 48_000);
+        let expected = sine(0, 48_000).interleaved_f32;
+        let middle = 24_000 * 2..25_000 * 2;
+        let error = decoded.interleaved_f32[middle.clone()]
+            .iter()
+            .zip(&expected[middle])
+            .map(|(got, want)| (got - want).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(error < 0.05, "{extension}: decoded sine is off by {error}");
+    }
+}

@@ -5,14 +5,16 @@ use crate::{
     gpu::{RenderedFrame, VulkanVideoTarget},
 };
 use anyhow::anyhow;
-use lumen_ffmpeg::{BitDepth, EncoderCandidate, GpuBackend, GpuVideoInput, MuxedEncoder};
+use lumen_ffmpeg::{
+    AudioPacketEncoder, BitDepth, EncoderCandidate, GpuBackend, GpuVideoInput, MuxedEncoder,
+};
 use lumen_gpu::wgpu::SubmissionIndex;
 
 use super::{
     Error, RenderTiming, checked_size, encode_failed, gpu_texture_encoder, poll, render_failed,
     timed,
 };
-use crate::render::job::{HeldRenderer, Job};
+use crate::render::job::{FrameJob, HeldRenderer};
 
 pub(in crate::render) struct VulkanTarget {
     target: VulkanVideoTarget,
@@ -67,13 +69,13 @@ impl VulkanTarget {
 
     pub(super) fn write_frame(
         &mut self,
-        job: &mut Job,
+        job: &mut FrameJob,
         frame: u32,
         pts: u32,
         timing: &mut RenderTiming,
     ) -> Result<(), Error> {
         let RenderedFrame { raster, submission } = job.render_raster(frame, timing)?;
-        let renderer = &job.renderer;
+        let renderer = &*job.renderer;
         checked_size(renderer.output_size(job.composition), &raster, frame)?;
         let video_frame = timed(&mut timing.render, || {
             self.target.convert(
@@ -97,6 +99,10 @@ impl VulkanTarget {
                 .write_gpu_frame(&GpuVideoInput::Vulkan(&video_frame))
         })
         .map_err(|err| encode_failed(format!("encode failed at frame {frame}: {err}")))
+    }
+
+    pub(super) fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        self.encoder.take_audio_encoder()
     }
 
     pub(super) fn into_encoder(self) -> MuxedEncoder {

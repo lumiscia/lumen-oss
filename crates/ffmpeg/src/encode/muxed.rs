@@ -3,7 +3,9 @@ use crate::gpu::GpuVideoInput;
 use crate::video::CpuVideoFrame;
 use crate::{FfmpegError, Result};
 
-use super::audio::{AudioEncoder, AudioEncoderConfig};
+use super::audio::{
+    AudioEncoder, AudioEncoderConfig, AudioPacketEncoder, AudioStream, EncodedAudioPacket,
+};
 use super::output::OutputContext;
 use super::video::{ContainerCrop, VideoEncoder, VideoEncoderConfig};
 
@@ -11,6 +13,8 @@ pub struct MuxedEncoder {
     output: OutputContext,
     video: VideoEncoder,
     audio: Option<AudioEncoder>,
+    /// The audio stream, which outlasts an audio encoder taken out of this one.
+    audio_stream: Option<AudioStream>,
 }
 
 impl MuxedEncoder {
@@ -33,10 +37,12 @@ impl MuxedEncoder {
         if let Some(audio) = audio.as_mut() {
             audio.refresh_stream_time_base(&output)?;
         }
+        let audio_stream = audio.as_ref().map(AudioEncoder::stream);
         Ok(Self {
             output,
             video,
             audio,
+            audio_stream,
         })
     }
 
@@ -57,6 +63,29 @@ impl MuxedEncoder {
             ));
         };
         audio.send_audio_frame(&mut self.output, frame)
+    }
+
+    /// Takes out the audio encoder, so audio can encode on another thread while video encodes on
+    /// this one. Its packets come back through [`write_audio_packets`](Self::write_audio_packets),
+    /// and [`write_audio_frame`](Self::write_audio_frame) fails from then on. `None` when the
+    /// output has no audio stream or the encoder was already taken.
+    pub fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        self.audio.take().map(AudioPacketEncoder::new)
+    }
+
+    /// Writes packets an encoder [`take_audio_encoder`](Self::take_audio_encoder) took out made,
+    /// in order, to the audio stream.
+    pub fn write_audio_packets(&mut self, packets: Vec<EncodedAudioPacket>) -> Result<()> {
+        let Some(stream) = self.audio_stream else {
+            return Err(FfmpegError::new(
+                "MuxedEncoder::write_audio_packets",
+                "encoder was created without an audio stream",
+            ));
+        };
+        for mut packet in packets {
+            stream.write(&mut self.output, &mut packet.0)?;
+        }
+        Ok(())
     }
 
     pub fn container_crop(&self) -> Option<ContainerCrop> {

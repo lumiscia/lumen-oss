@@ -39,6 +39,27 @@ pub(crate) fn send_frame_and_write_packets(
     stream_time_base: sys::AVRational,
     unset_duration: i64,
 ) -> Result<()> {
+    let codec_time_base = unsafe { (*context).time_base };
+    send_frame_and_receive_packets(context, frame, unset_duration, &mut |mut packet| {
+        write_packet(
+            output,
+            &mut packet,
+            stream_index,
+            codec_time_base,
+            stream_time_base,
+        )
+    })
+}
+
+/// Sends `frame` to the encoder, or flushes it when `frame` is null, and hands every packet it has
+/// ready to `on_packet` as the encoder made it, timestamps in the encoder's time base and side data
+/// intact. Packets the encoder left without a duration get `unset_duration`.
+pub(crate) fn send_frame_and_receive_packets(
+    context: *mut sys::AVCodecContext,
+    frame: *const sys::AVFrame,
+    unset_duration: i64,
+    on_packet: &mut dyn FnMut(AvPacket) -> Result<()>,
+) -> Result<()> {
     unsafe {
         ffi::check(
             sys::avcodec_send_frame(context, frame),
@@ -55,16 +76,30 @@ pub(crate) fn send_frame_and_write_packets(
             return Err(ffi::error_from_code("avcodec_receive_packet", result));
         }
         unsafe {
-            (*packet.as_mut_ptr()).stream_index = stream_index as i32;
             if (*packet.as_mut_ptr()).duration == 0 {
                 (*packet.as_mut_ptr()).duration = unset_duration;
             }
-            sys::av_packet_rescale_ts(packet.as_mut_ptr(), (*context).time_base, stream_time_base);
-            ffi::check(
-                sys::av_interleaved_write_frame(output.ptr, packet.as_mut_ptr()),
-                "av_interleaved_write_frame",
-            )
-            .map_err(|error| output.output_error(error))?;
         }
+        on_packet(packet)?;
+    }
+}
+
+/// Writes `packet`, whose timestamps are in `codec_time_base`, to the output's stream
+/// `stream_index`.
+pub(crate) fn write_packet(
+    output: &mut OutputContext,
+    packet: &mut AvPacket,
+    stream_index: usize,
+    codec_time_base: sys::AVRational,
+    stream_time_base: sys::AVRational,
+) -> Result<()> {
+    unsafe {
+        (*packet.as_mut_ptr()).stream_index = stream_index as i32;
+        sys::av_packet_rescale_ts(packet.as_mut_ptr(), codec_time_base, stream_time_base);
+        ffi::check(
+            sys::av_interleaved_write_frame(output.ptr, packet.as_mut_ptr()),
+            "av_interleaved_write_frame",
+        )
+        .map_err(|error| output.output_error(error))
     }
 }

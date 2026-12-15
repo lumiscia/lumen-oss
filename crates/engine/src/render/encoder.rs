@@ -1,7 +1,10 @@
 use std::{
     ops::Range,
     path::Path,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
 };
 
@@ -11,27 +14,32 @@ use crate::{
 };
 use anyhow::{Context, anyhow};
 use lumen_ffmpeg::{
-    AudioEncoderConfig, AudioFrame, BitDepth, CpuVideoFrame, Encoder, EncoderQuality, FfmpegError,
-    MuxedEncoder, PixelFormat, Rational, VideoEncoderConfig,
+    AudioEncoderConfig, AudioFrame, AudioPacketEncoder, BitDepth, CpuVideoFrame,
+    EncodedAudioPacket, Encoder, EncoderQuality, FfmpegError, MuxedEncoder, PixelFormat, Rational,
+    VideoEncoderConfig,
 };
 
-use super::job::Job;
+use super::{CancelToken, media::LocalMediaStore};
 
 const ENCODER_FRAME_QUEUE_CAPACITY: usize = 2;
 
 enum EncoderMessage {
     Video(CpuVideoFrame),
-    Audio(AudioFrame),
+    AudioPackets(Vec<EncodedAudioPacket>),
     Finish,
 }
 
 /// Encodes CPU frames on a writer thread. Sending after the writer has failed returns the writer's
-/// own error, and dropping the sink without `finish` abandons the output.
+/// own error, and dropping the sink without `finish` abandons the output. With audio, the writer
+/// hands its audio encoder back to encode elsewhere, and writes the packets it makes.
 pub(super) struct EncoderSink {
     message_tx: Option<mpsc::SyncSender<EncoderMessage>>,
     writer_handle: Option<JoinHandle<anyhow::Result<()>>>,
     input_format: PixelFormat,
+    audio: Option<AudioPacketEncoder>,
 }
+
+type Started = (PixelFormat, Option<AudioPacketEncoder>);
 
 impl EncoderSink {
     #[allow(clippy::too_many_arguments)]
@@ -58,16 +66,17 @@ impl EncoderSink {
 
         let (message_tx, message_rx) =
             mpsc::sync_channel::<EncoderMessage>(ENCODER_FRAME_QUEUE_CAPACITY);
-        let (startup_tx, startup_rx) = mpsc::sync_channel::<Result<PixelFormat, FfmpegError>>(1);
+        let (startup_tx, startup_rx) = mpsc::sync_channel::<Result<Started, FfmpegError>>(1);
         let output = output.to_string_lossy().to_string();
         let writer_handle = thread::spawn(move || {
             let mut encoder = match MuxedEncoder::create_with_audio(output, config, audio) {
-                Ok(encoder) => {
+                Ok(mut encoder) => {
                     warn_if_container_cropped(&encoder);
                     let format = encoder
                         .cpu_input_format()
                         .expect("a CPU upload encoder takes CPU frames");
-                    let _ = startup_tx.send(Ok(format));
+                    let audio = encoder.take_audio_encoder();
+                    let _ = startup_tx.send(Ok((format, audio)));
                     encoder
                 }
                 Err(error) => {
@@ -87,10 +96,10 @@ impl EncoderSink {
                             )
                         })?;
                     }
-                    EncoderMessage::Audio(frame) => {
-                        encoder.write_audio_frame(&frame).map_err(|error| {
-                            anyhow!("lumen-ffmpeg audio encode failed: {error}")
-                        })?;
+                    EncoderMessage::AudioPackets(packets) => {
+                        encoder
+                            .write_audio_packets(packets)
+                            .map_err(|error| anyhow!("lumen-ffmpeg audio write failed: {error}"))?;
                     }
                     EncoderMessage::Finish => {
                         return encoder.finish().map_err(|error| {
@@ -101,7 +110,7 @@ impl EncoderSink {
             }
             Ok(())
         });
-        let input_format = startup_rx
+        let (input_format, audio) = startup_rx
             .recv()
             .map_err(|_| anyhow!("lumen-ffmpeg encoder startup thread stopped"))?
             .map_err(anyhow::Error::new)?;
@@ -109,6 +118,7 @@ impl EncoderSink {
             message_tx: Some(message_tx),
             writer_handle: Some(writer_handle),
             input_format,
+            audio,
         })
     }
 
@@ -121,8 +131,14 @@ impl EncoderSink {
         self.send(EncoderMessage::Video(frame))
     }
 
-    pub(super) fn send_audio(&mut self, frame: AudioFrame) -> anyhow::Result<()> {
-        self.send(EncoderMessage::Audio(frame))
+    /// The encoder for the output's audio stream, which [`send_audio`](Self::send_audio) takes the
+    /// packets of. `None` without audio, or once taken.
+    pub(super) fn take_audio_encoder(&mut self) -> Option<AudioPacketEncoder> {
+        self.audio.take()
+    }
+
+    pub(super) fn send_audio(&mut self, packets: Vec<EncodedAudioPacket>) -> anyhow::Result<()> {
+        self.send(EncoderMessage::AudioPackets(packets))
     }
 
     pub(super) fn finish(mut self) -> anyhow::Result<()> {
@@ -186,7 +202,7 @@ pub(super) fn warn_if_container_cropped(encoder: &MuxedEncoder) {
     }
 }
 
-/// Why the audio stopped before its last chunk: the render was cancelled.
+/// Why the audio stopped before its last chunk: the render was cancelled, or its video failed.
 #[derive(Debug)]
 pub(super) struct AudioCancelled;
 
@@ -206,28 +222,28 @@ fn frame_sample(frame: u32, fps: Rational) -> u64 {
     ((samples * 2 + numerator) / (numerator * 2)) as u64
 }
 
-/// Mixes the audio of `job` over `frames`, a range of the timeline's frames, a chunk at a time.
-/// The output starts at the sample the first frame starts at and ends where the last one does, so
-/// it lasts as long as the frames do. Stops with [`AudioCancelled`] before the chunk that follows a
-/// cancellation of the job.
-pub(super) fn write_composited_audio(
-    job: &Job,
+/// Mixes the audio of `composition` over `frames`, a range of the timeline's frames, a chunk at a
+/// time, and encodes it with `encoder`, returning every packet. The audio starts at the sample the
+/// first frame starts at and ends where the last one does, so it lasts as long as the frames do.
+/// Stops with [`AudioCancelled`] before the chunk that follows `cancel` being cancelled or `stop`
+/// being set.
+pub(super) fn encode_composited_audio(
+    composition: &Composition,
+    media: &LocalMediaStore,
+    cancel: &CancelToken,
+    stop: &AtomicBool,
     frames: &Range<u32>,
-    mut write_frame: impl FnMut(AudioFrame) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    let composition = job.composition;
-    if !has_audio(composition) {
-        return Ok(());
-    }
-
+    mut encoder: AudioPacketEncoder,
+) -> anyhow::Result<Vec<EncodedAudioPacket>> {
     let fps = Rational::from_fps(composition.timeline().fps())?;
     let end_sample = frame_sample(frames.end, fps);
-    let mut mixer = AudioMixer::new(composition, &job.media);
+    let mut mixer = AudioMixer::new(composition, media);
     let mut start_sample = frame_sample(frames.start, fps);
-    let chunk_frames = (AUDIO_SAMPLE_RATE as usize).saturating_mul(30);
+    // Short, so a render whose video stops doesn't wait long for its audio.
+    let chunk_frames = (AUDIO_SAMPLE_RATE as usize).saturating_mul(2);
 
     while start_sample < end_sample {
-        if job.cancel.is_cancelled() {
+        if cancel.is_cancelled() || stop.load(Ordering::Relaxed) {
             return Err(AudioCancelled.into());
         }
         let frames = usize::try_from((end_sample - start_sample).min(chunk_frames as u64))
@@ -235,11 +251,17 @@ pub(super) fn write_composited_audio(
         let mixed = mixer
             .mix_range(start_sample, frames)
             .with_context(|| format!("audio mix failed at sample {start_sample}"))?;
-        write_frame(audio_frame_from_buffer(&mixed))?;
+        encoder
+            .encode(&audio_frame_from_buffer(&mixed))
+            .map_err(|err| anyhow!("lumen-ffmpeg audio encode failed: {err}"))?;
         start_sample = start_sample.saturating_add(frames as u64);
     }
-
-    Ok(())
+    if cancel.is_cancelled() || stop.load(Ordering::Relaxed) {
+        return Err(AudioCancelled.into());
+    }
+    encoder
+        .finish()
+        .map_err(|err| anyhow!("lumen-ffmpeg audio encode failed: {err}"))
 }
 
 pub(super) fn has_audio(composition: &Composition) -> bool {
@@ -282,6 +304,7 @@ mod tests {
             message_tx: Some(message_tx),
             writer_handle: Some(writer_handle),
             input_format: PixelFormat::Yuv420p,
+            audio: None,
         });
         assert!(closed.load(Ordering::SeqCst));
     }

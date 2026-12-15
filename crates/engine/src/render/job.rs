@@ -1,3 +1,5 @@
+use std::{cell::Cell, time::Instant};
+
 use anyhow::Context;
 use lumen_ffmpeg::EncoderFamily;
 use lumen_gpu::{GpuSettings, wgpu::TextureFormat};
@@ -13,7 +15,7 @@ use crate::{
 use super::{
     CancelToken, Error, RenderReport, RenderTiming,
     device_budget::{DeviceReservation, renderer_contexts, reserve_devices},
-    encode_target::{gpu_renderer_failed, timed},
+    encode_target::{gpu_renderer_failed, timed, timed_cell},
     media::LocalMediaStore,
     session::RenderSession,
 };
@@ -85,11 +87,22 @@ impl RendererConfig {
 }
 
 /// What a render opens renderers with: `config`, on a device hardware decoders share when
-/// `hardware_decode` is set and the hardware has one.
+/// `hardware_decode` is set and the hardware has one. Time spent waiting for device room and
+/// creating renderers adds up in `timing`.
 #[derive(Clone, Copy)]
 pub(super) struct RendererOpen<'a> {
     pub config: &'a RendererConfig,
     pub hardware_decode: bool,
+    pub timing: &'a OpenTiming,
+}
+
+/// Where the time opening a render went before its encoder started, counted as it is spent.
+#[derive(Default)]
+pub(super) struct OpenTiming {
+    /// Waiting for room in the device budget.
+    pub device_wait: Cell<std::time::Duration>,
+    /// Creating renderers and their devices.
+    pub device_open: Cell<std::time::Duration>,
 }
 
 impl RendererOpen<'_> {
@@ -100,12 +113,16 @@ impl RendererOpen<'_> {
         family: EncoderFamily,
         cancel: &CancelToken,
     ) -> Result<HeldRenderer, Error> {
-        self.held(reserve_devices(family, self.hardware_decode, cancel)?)
+        let devices = timed_cell(&self.timing.device_wait, || {
+            reserve_devices(family, self.hardware_decode, cancel)
+        })?;
+        self.held(devices)
     }
 
     /// A renderer holding `devices`.
     pub(super) fn held(self, devices: DeviceReservation<'static>) -> Result<HeldRenderer, Error> {
-        let (renderer, video) = self.renderer().map_err(gpu_renderer_failed)?;
+        let (renderer, video) = timed_cell(&self.timing.device_open, || self.renderer())
+            .map_err(gpu_renderer_failed)?;
         Ok(HeldRenderer {
             renderer,
             video,
@@ -120,9 +137,11 @@ impl RendererOpen<'_> {
         self,
         devices: DeviceReservation<'static>,
     ) -> anyhow::Result<HeldRenderer> {
-        let (mut renderer, device) = pollster::block_on(
-            GpuCompositionRenderer::new_vulkan_video_with_settings(&self.config.gpu),
-        )?;
+        let (mut renderer, device) = timed_cell(&self.timing.device_open, || {
+            pollster::block_on(GpuCompositionRenderer::new_vulkan_video_with_settings(
+                &self.config.gpu,
+            ))
+        })?;
         self.config.apply(&mut renderer)?;
         Ok(HeldRenderer {
             renderer,
@@ -201,6 +220,18 @@ pub(super) struct Job<'a> {
     /// Whether a session may keep the renderer: the render opens no encoder with devices of its
     /// own.
     reusable: bool,
+    /// The time opening the render and compiling the composition took, which the report adds to
+    /// the run's.
+    pub(super) open_timing: RenderTiming,
+}
+
+/// What rendering a frame uses of a [`Job`]: the renderer, mutably, and the rest shared, so audio
+/// can mix from the same composition and media while frames render.
+pub(super) struct FrameJob<'j> {
+    pub(super) composition: &'j Composition,
+    pub(super) media: &'j LocalMediaStore,
+    pub(super) cancel: &'j CancelToken,
+    pub(super) renderer: &'j mut GpuCompositionRenderer,
 }
 
 impl<'a> Job<'a> {
@@ -232,11 +263,24 @@ impl<'a> Job<'a> {
             Some(session) => session.lend(config, needs)?,
             None => None,
         };
+        let timing = OpenTiming::default();
         let renderer = RendererOpen {
             config,
             hardware_decode,
+            timing: &timing,
         };
+        let started = Instant::now();
         let (held, opened) = open(renderer, lent, &cancel)?;
+        let (device_wait, device_open) = (timing.device_wait.get(), timing.device_open.get());
+        let open_timing = RenderTiming {
+            device_wait,
+            device_open,
+            encoder_open: started
+                .elapsed()
+                .saturating_sub(device_wait)
+                .saturating_sub(device_open),
+            ..RenderTiming::default()
+        };
         let HeldRenderer {
             renderer,
             video,
@@ -251,6 +295,7 @@ impl<'a> Job<'a> {
             video,
             devices,
             reusable,
+            open_timing,
         };
         Ok((job, opened))
     }
@@ -261,15 +306,66 @@ impl<'a> Job<'a> {
         format: TextureFormat,
     ) -> Result<(), Error> {
         self.renderer.set_output_alpha(alpha);
-        self.renderer
-            .compile_with_output_format(self.composition, format)
-            .map_err(|err| Error::engine("failed to compile composition", err))
+        timed(&mut self.open_timing.compile, || {
+            self.renderer
+                .compile_with_output_format(self.composition, format)
+        })
+        .map_err(|err| Error::engine("failed to compile composition", err))
+    }
+
+    /// The parts of the job rendering a frame uses.
+    pub(super) fn frame_job(&mut self) -> FrameJob<'_> {
+        FrameJob {
+            composition: self.composition,
+            media: &self.media,
+            cancel: &self.cancel,
+            renderer: &mut self.renderer,
+        }
     }
 
     /// Keep a lookahead window for each source frame the composition reads.
+    pub(super) fn prefetch(&mut self, frame: u32) {
+        self.frame_job().prefetch(frame);
+    }
+
+    pub(super) fn render_raster(
+        &mut self,
+        frame: u32,
+        timing: &mut RenderTiming,
+    ) -> Result<RenderedFrame, Error> {
+        self.frame_job().render_raster(frame, timing)
+    }
+
+    /// What the render did, and its renderer when a session may keep it. The media closes first.
+    pub(super) fn finish(
+        self,
+        frames: u32,
+        timing: RenderTiming,
+    ) -> (RenderReport, Option<HeldRenderer>) {
+        let Self {
+            media,
+            mut renderer,
+            video,
+            devices,
+            reusable,
+            ..
+        } = self;
+        let report = RenderReport::finish(&mut renderer, frames, timing);
+        drop(media);
+        let held = HeldRenderer {
+            renderer,
+            video,
+            devices,
+        };
+        (report, reusable.then_some(held))
+    }
+}
+
+impl FrameJob<'_> {
+    /// Keep a lookahead window for each source frame the composition reads.
     pub(super) fn prefetch(&self, frame: u32) {
         let Ok(requirements) =
-            crate::media::collect_frame_requirements(self.composition, &self.media, frame)
+            crate::media::collect_frame_requirements(self.composition, self.media, frame)
         else {
             return;
         };
@@ -302,34 +398,10 @@ impl<'a> Job<'a> {
         };
         let bound = timed(&mut timing.bind, || {
             self.renderer
-                .bind_frame(self.composition, frame, &self.media, RenderTarget::Owned)
+                .bind_frame(self.composition, frame, self.media, RenderTarget::Owned)
         })
         .map_err(failed)?;
         let uploaded = timed(&mut timing.upload, || bound.upload()).map_err(failed)?;
         timed(&mut timing.render, || uploaded.submit()).map_err(failed)
-    }
-
-    /// What the render did, and its renderer when a session may keep it. The media closes first.
-    pub(super) fn finish(
-        self,
-        frames: u32,
-        timing: RenderTiming,
-    ) -> (RenderReport, Option<HeldRenderer>) {
-        let Self {
-            media,
-            mut renderer,
-            video,
-            devices,
-            reusable,
-            ..
-        } = self;
-        let report = RenderReport::finish(&mut renderer, frames, timing);
-        drop(media);
-        let held = HeldRenderer {
-            renderer,
-            video,
-            devices,
-        };
-        (report, reusable.then_some(held))
     }
 }
